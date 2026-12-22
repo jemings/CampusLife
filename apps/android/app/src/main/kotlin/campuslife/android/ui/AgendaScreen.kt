@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -287,7 +286,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         return
     }
     val typable = !typing.saving
-    OutlinedTextField(
+    DraftField(
         value = typing.date,
         onValueChange = { editor.typeDue(it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
@@ -296,7 +295,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         modifier = Modifier.testTag(ITEM_DUE_DATE),
     )
     if (!allDay) {
-        OutlinedTextField(
+        DraftField(
             value = typing.time,
             onValueChange = { editor.typeDue(typing.date, it) },
             label = { Text(stringResource(R.string.item_time)) },
@@ -340,14 +339,14 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
 private fun ReminderAdd(view: UserData.ItemView, editor: ItemEditor) {
     val draft by editor.reminder.collectAsStateWithLifecycle()
     val typing = draft?.takeIf { it.itemId == view.id } ?: ItemEditor.ReminderDraft(view.id, "", "")
-    OutlinedTextField(
+    DraftField(
         value = typing.date,
         onValueChange = { editor.typeReminder(view.id, it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
         singleLine = true,
         modifier = Modifier.testTag(ITEM_REMINDER_DATE),
     )
-    OutlinedTextField(
+    DraftField(
         value = typing.time,
         onValueChange = { editor.typeReminder(view.id, typing.date, it) },
         label = { Text(stringResource(R.string.item_time)) },

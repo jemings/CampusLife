@@ -25,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -140,7 +139,7 @@ private fun Scanning(model: PairingModel, scanner: @Composable (onText: (String)
 private fun Typing(model: PairingModel, busy: Boolean) {
     var hubUrl by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
-    OutlinedTextField(
+    DraftField(
         value = hubUrl,
         onValueChange = { hubUrl = it },
         modifier = Modifier.fillMaxWidth(),
@@ -148,7 +147,7 @@ private fun Typing(model: PairingModel, busy: Boolean) {
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
     )
-    OutlinedTextField(
+    DraftField(
         value = code,
         onValueChange = { code = it },
         modifier = Modifier.fillMaxWidth(),

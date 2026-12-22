@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -157,7 +156,7 @@ private fun CellInput(
 
 @Composable
 private fun TextInput(label: String, value: CellValue, singleLine: Boolean, onChange: (CellValue) -> Unit) {
-    OutlinedTextField(
+    DraftField(
         value = (value as? CellValue.Text)?.text.orEmpty(),
         onValueChange = { onChange(CellValue.Text(it)) },
         modifier = Modifier.fillMaxWidth(),
@@ -213,7 +212,7 @@ private fun CategoryInput(label: String, proposed: String?, value: CellValue, ki
         )
     }
     if (own) {
-        OutlinedTextField(
+        DraftField(
             value = current.orEmpty(),
             onValueChange = { onChange(CellValue.Text(it)) },
             modifier = Modifier.fillMaxWidth(),

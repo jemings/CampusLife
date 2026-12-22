@@ -14,7 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,7 +67,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!state.deviceSecure) DeviceNotSecure()
-        OutlinedTextField(
+        DraftField(
             value = days,
             onValueChange = { days = it },
             modifier = Modifier.fillMaxWidth().onFocusChanged {

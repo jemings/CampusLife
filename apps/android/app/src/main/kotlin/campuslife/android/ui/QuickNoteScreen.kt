@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,7 +39,7 @@ fun QuickNoteScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(stringResource(R.string.home_note), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
+        DraftField(
             value = state.text,
             onValueChange = onType,
             modifier = Modifier.fillMaxWidth().focusRequester(field).testTag(QUICK_NOTE_TEXT),
