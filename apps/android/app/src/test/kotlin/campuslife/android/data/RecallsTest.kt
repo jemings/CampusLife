@@ -113,7 +113,7 @@ class RecallsTest {
     fun `a recall the Hub sends back counts once with this phone's own, and one from another device with it`() {
         recalls.record(ROUND, CARD, Rating.GOOD, NOW)
         val own = pending().single()
-        val mine = HubRows.recall(1, 1, "good", "2026-03-04T01:00:00.000Z").let { it.copy(id = own.entityId, data = it.data.replace(it.id, own.entityId)) }
+        val mine = HubRows.recall(51, 1, "good", "2026-03-04T01:00:00.000Z").let { it.copy(id = own.entityId, data = it.data.replace(it.id, own.entityId)) }
         sync.onResults(listOf(MutationResult(own.mutationId, MutationOutcome.APPLIED)))
         assertEquals(1, card().recalls.size)
 

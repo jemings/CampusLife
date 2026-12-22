@@ -54,7 +54,7 @@ class RecallsCostTest {
             val deck = deckWhere(model) { true }
             val opened = Duration.ofNanos(System.nanoTime() - from)
             assertEquals(CARDS, deck.size)
-            val card = deck.due.first()
+            val card = deck.card(HubRows.id(0))!!
             assertEquals(CARDS * EACH, (0 until CARDS).sumOf { deck.card(HubRows.id(it))!!.recalls.size })
 
             val then = System.nanoTime()
