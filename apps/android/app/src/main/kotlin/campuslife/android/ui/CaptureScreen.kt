@@ -128,7 +128,10 @@ fun CaptureScreen(
             null -> Unit
         }
         Text(stringResource(R.string.capture_recent), style = MaterialTheme.typography.titleSmall)
-        CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth())
+        val live = recording as? Recordings.State.Recording
+        CaptureList(recent, shelf, materials::view, Modifier.weight(1f).fillMaxWidth()) { id ->
+            if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
+        }
         Text(stringResource(R.string.materials_title), style = MaterialTheme.typography.titleSmall)
         MaterialsSection(materials, null, shelf, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer)
     }
@@ -192,7 +195,8 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 
 /**
  * The latest Captures with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
- * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2).
+ * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2). [openLine] says of one
+ * still open what goes on with it, as the status line does of a recording.
  */
 @Composable
 fun CaptureList(
@@ -200,6 +204,7 @@ fun CaptureList(
     materials: List<MaterialShelf.Entry> = emptyList(),
     onView: (MaterialShelf.Entry) -> Unit = {},
     modifier: Modifier = Modifier,
+    openLine: @Composable (captureId: String) -> String = { stringResource(R.string.capture_open) },
 ) {
     if (entries.isEmpty()) {
         Text(stringResource(R.string.capture_none), modifier)
@@ -211,7 +216,7 @@ fun CaptureList(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(stringResource(stateOf(entry.transfer ?: CaptureOutbox.CaptureTransfer.PENDING)), Modifier.weight(1f))
+                Text(entry.transfer?.let { stringResource(stateOf(it)) } ?: openLine(entry.id), Modifier.weight(1f))
                 for (material in opens[entry.id].orEmpty()) {
                     val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
                     OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }) {

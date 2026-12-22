@@ -96,6 +96,7 @@ fun HomeScreen(
     note: QuickNoteModel,
     linked: Boolean?,
     toSend: Int,
+    attention: Int,
     awaiting: Int,
     onPhoto: () -> Unit,
     onImport: (List<Uri>) -> Unit,
@@ -116,7 +117,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, awaiting = awaiting, noteKept = typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)
@@ -283,7 +284,8 @@ private fun LazyListScope.counts(shown: HomeShown, actions: HomeActions) {
                 Count(board.remaining, R.string.home_remaining, Modifier.weight(1f)) { actions.onGo(Destination.AGENDA) }
             }
             CountRow {
-                Count(shown.toSend, R.string.home_to_send, Modifier.weight(1f)) { actions.onGo(Destination.CAPTURE) }
+                val attention = if (shown.attention > 0) stringResource(R.string.home_attention, shown.attention) else null
+                Count(shown.toSend, R.string.home_to_send, Modifier.weight(1f), attention) { actions.onGo(Destination.CAPTURE) }
                 Count(shown.awaiting, R.string.home_awaiting, Modifier.weight(1f)) { actions.onGo(Destination.INBOX) }
             }
         }
@@ -296,11 +298,12 @@ private fun CountRow(cards: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp), content = cards)
 
 @Composable
-private fun Count(count: Int, label: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun Count(count: Int, label: Int, modifier: Modifier, attention: String? = null, onClick: () -> Unit) {
     Card(onClick, modifier.fillMaxHeight()) {
         Column(Modifier.padding(12.dp)) {
             Text("$count", style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+            if (attention != null) Text(attention, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
     }
 }

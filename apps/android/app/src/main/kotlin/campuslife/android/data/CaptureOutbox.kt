@@ -16,7 +16,6 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -49,7 +48,10 @@ class CaptureOutbox(
 
     data class CaptureView(val id: String, val sealed: Boolean, val transfer: CaptureTransfer, val attachments: Int)
 
-    /** A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state. */
+    /**
+     * A Capture as the capture screen lists it (#3 PR8 review): where it came from, when, and its transfer state, null
+     * while it is open and so on no way to the Hub.
+     */
     data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val transfer: CaptureTransfer?)
 
     /** The transfer state of a Capture (D1), read from its Blobs and its capture.commit. */
@@ -216,7 +218,8 @@ class CaptureOutbox(
      */
     fun observeToSend(): Flow<Int> = db.captures().observeToSend()
 
-    fun observeNeedingAttention(): Flow<Int> = flowOf(0)
+    /** How many Captures wait on the user ([CaptureTransfer.NEEDS_ATTENTION]), as they change. */
+    fun observeNeedingAttention(): Flow<Int> = db.captures().observeNeedingAttention()
 
     /** The latest [limit] Captures, newest first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows -> rows.map(::listed) }
@@ -236,7 +239,7 @@ class CaptureOutbox(
 
     private fun listed(row: CaptureSummary): Listed {
         val draft = wireJson.decodeFromString(CaptureCommit.serializer(), row.draft)
-        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row))
+        return Listed(row.id, draft.origin, draft.createdAt, transferOf(row).takeIf { row.seal == Seal.SEALED.column })
     }
 
     private fun transferOf(row: CaptureSummary): CaptureTransfer {

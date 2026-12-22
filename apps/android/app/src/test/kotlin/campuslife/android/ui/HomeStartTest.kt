@@ -98,6 +98,7 @@ class HomeStartTest {
                     note,
                     linked = true,
                     toSend = 0,
+                    attention = 0,
                     awaiting = 0,
                     onPhoto = {},
                     onImport = { asked += "import $it" },

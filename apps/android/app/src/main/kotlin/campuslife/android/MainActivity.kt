@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
             val pairingState by pairing.state.collectAsStateWithLifecycle()
             val pairingRead by pairing.read.collectAsStateWithLifecycle()
             val toSend by remember { graph.captures.observeToSend() }.collectAsStateWithLifecycle(0)
+            val attention by remember { graph.captures.observeNeedingAttention() }.collectAsStateWithLifecycle(0)
             MaterialTheme {
                 val layout = AppLayout.of(currentWindowAdaptiveInfo())
                 AppShell(
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
                             graph.quickNote,
                             linked = if (pairingRead) pairingState.linked != null else null,
                             toSend = toSend,
+                            attention = attention,
                             awaiting = awaiting,
                             onPhoto = ::takePhoto,
                             onImport = {
