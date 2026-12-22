@@ -245,6 +245,62 @@ final class AgendaAppTests {
         #expect(try await eventually { says(window) == "'트리 복습' 끝냄으로 표시했습니다." })
     }
 
+    /// The Item task as the screen draws it.
+    func drawn() throws -> AgendaModel.ItemDrawn {
+        let shown: AgendaModel.ItemDrawn? = if case .here(let item) = services.agenda.state.shown(Self.task) { item } else { nil }
+        return try #require(shown)
+    }
+
+    static func minute(_ date: String, _ time: String) throws -> DisplayedMinute {
+        DisplayedMinute(date: try CalendarDate(parsing: date), time: try WallTime(parsing: time))
+    }
+
+    /// #176 decision 1: what is picked is of its window; what is stored is of the device, and shows in every window.
+    @Test func aDueTimeIsPickedInOneWindowAndMovesInEveryOneOnceItIsStored() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        first.open(Self.task)
+        second.open(Self.task)
+
+        first.startDue(of: try drawn())
+        first.pickDue(try Self.minute("2026-03-07", "10:00"))
+        #expect(try first.state.due?.picked == Self.minute("2026-03-07", "10:00"))
+        #expect(second.state.due == nil)
+        second.startReminder(of: try drawn())
+        #expect(second.state.reminder != nil)
+        #expect(first.state.reminder == nil)
+
+        first.saveDue()
+        #expect(try await eventually { first.state.due == nil })
+        #expect(try await eventually { bucket() == .thisWeek })
+        #expect(second.state.reminder != nil)
+        #expect(second.state.openItem == Self.task)
+    }
+
+    /// #205: the edit stays as it was picked, and VoiceOver is told once though the window shows the Item, not the list.
+    @Test func aDueTimeNotStoredKeepsWhatWasPickedAndIsToldOnce() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.startDue(of: try drawn())
+        window.pickDue(try Self.minute("2026-03-07", "10:00"))
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+
+        window.saveDue()
+
+        #expect(try await eventually { window.state.due?.saving == .failed })
+        #expect(try window.state.due?.picked == Self.minute("2026-03-07", "10:00"))
+        #expect(try await eventually { !told.texts.isEmpty })
+        #expect(told.texts == ["'트리 복습' 고친 것을 저장하지 못했습니다. 다시 고치세요."])
+        #expect(bucket() == .today)
+    }
+
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
 
     static func line(_ answer: AgendaWindow.Line.Answer, others: Int = 0) -> AgendaWindow.Line { AgendaWindow.Line(answer, others: others) }
@@ -265,6 +321,7 @@ final class AgendaAppTests {
             AgendaView(
                 screen: services.agenda, window: window, conflicts: services.conflicts, announcer: services.announcer, toConflict: { _ in }
             )
+            .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
             .environment(\.scenePhase, phase)
         )
     }
@@ -451,6 +508,7 @@ final class AgendaAppTests {
         #expect(AgendaRows.text(Self.line(.stored(press), others: 1)) == "'보고서' 끝냄으로 표시했습니다. 저장하지 못한 것이 1개 있습니다.")
         #expect(AgendaRows.text(Self.line(.storing(press), others: 1)) == "'보고서' 저장하는 중. 저장하지 못한 것이 1개 있습니다.")
         #expect(AgendaRows.announcement(Self.line(.stored(press), others: 1))?.contains("저장하지 못한 것이 1개") == true)
+        #expect(AgendaRows.text(Self.line(.unsaved(press), others: 1)) == "'보고서' 외 1개 고친 것을 저장하지 못했습니다. 다시 고치세요.")
     }
 
     @Test func theRowSaysWhatItIsWhenAndThatItIsCancelled() async throws {

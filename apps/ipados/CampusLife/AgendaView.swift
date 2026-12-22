@@ -142,6 +142,7 @@ struct AgendaRows: View {
         return switch line.answer {
         case .storing(let press): "'\(press.title)' 저장하는 중" + (more ? "." : "") + others
         case .stored(let press): "'\(press.title)' 끝냄으로 표시했습니다." + others
+        case .unsaved: ""
         case .failed(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 저장하지 못했습니다. 다시 누르세요."
         }
     }
@@ -151,7 +152,7 @@ struct AgendaRows: View {
         switch line.answer {
         case .storing: nil
         case .stored: "\(text(line)) 목록 아래에 되돌리기 버튼이 있습니다."
-        case .failed: text(line)
+        case .failed, .unsaved: text(line)
         }
     }
 

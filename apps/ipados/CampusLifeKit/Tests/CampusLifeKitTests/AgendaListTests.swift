@@ -167,6 +167,10 @@ final class AgendaListTests {
         #expect(reminders.late.map(\.text) == ["2026-03-05T02:00:00.000Z"])
         #expect(reminders.unread)
         #expect(ItemReminders(try #require(try task("없음").item)) == ItemReminders(try #require(try item("없음", "note").item)))
+        // No list at all is not "none": an edit would write over what the Hub holds there.
+        let other = ItemReminders(try #require(try item("과제", "task", fields: #"{"reminders":{"at":"2026-03-05T02:00:00.000Z"}}"#).item))
+        #expect(other.unread)
+        #expect(other.shown.isEmpty)
     }
 
     // MARK: -

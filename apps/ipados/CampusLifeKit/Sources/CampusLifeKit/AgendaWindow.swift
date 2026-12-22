@@ -1,18 +1,33 @@
 import Foundation
 import Wire
 
-/// What one window of "할 일" has of its own (#176 decision 1): the Item it has open, and the check it may take back.
-/// The list under it is the device's (AgendaModel), and no window changes another's.
+/// What one window of "할 일" has of its own (#176 decision 1): the Item it has open, what is being edited there, and the
+/// check it may take back. The list under it is the device's (AgendaModel), and no window changes another's.
+///
+/// The Item's edits are Android's ItemEditor (#117 decisions 6 and 9): each write goes over the value the screen drew,
+/// the reminders as the array is held, in its own order, never as sorted for the screen; one the Hub would refuse is not
+/// queued and says why; one the store fails leaves the value as drawn, keeps what was typed and is said (#205).
 public final class AgendaWindow: @unchecked Sendable {
     public struct State: Sendable, Hashable {
         /// The Item open over the list; nil for the list.
         public fileprivate(set) var openItem: String?
         /// The check just made here, which "되돌리기" takes back; nil when there is none.
         public fileprivate(set) var lastCheck: Check?
+        /// The due time being edited for the Item open; nil when none is.
+        public fileprivate(set) var due: DueDraft?
+        /// The reminder being added to the Item open; nil when none is.
+        public fileprivate(set) var reminder: ReminderDraft?
+        /// Why the last edit here was not queued, until the next.
+        public fileprivate(set) var refusal: ItemEdits.Refusal?
         /// "할 일" is the section on screen here.
         fileprivate var isEntered = false
         /// The presses whose failures were on the line here since "할 일" was entered.
         fileprivate var shown: Set<Int> = []
+
+        fileprivate mutating func endEdits() {  }
+
+        /// The failure the screen of the Item open says: the last of that Item not seen yet, a check of its row too.
+        public func itemLine(over list: AgendaModel.State) -> Line? { nil }
 
         /// The one line under the list, while the list is on screen: the later of the check to take back and the last
         /// failure not seen yet. One this window shows stays, though another that showed it was left.
@@ -20,10 +35,52 @@ public final class AgendaWindow: @unchecked Sendable {
             guard isEntered, openItem == nil else { return nil }
             let failures = list.failures.filter { !$0.seen || shown.contains($0.press.number) }
             if let last = failures.last, last.press.number > lastCheck?.number ?? 0 {
-                return Line(.failed(last.press), others: failures.count - 1)
+                return Line(last.answer, others: failures.count - 1)
             }
             return lastCheck.map { Line($0.phase == .storing ? .storing($0.press) : .stored($0.press), others: failures.count) }
         }
+    }
+
+    /// How far the save of a draft is.
+    public enum Saving: Sendable, Hashable {
+        case notYet
+        /// Until that write ends the draft takes no edit and no second save (#205).
+        case storing
+        /// The last save was not stored; the draft is as it was.
+        case failed
+    }
+
+    /// The due time being edited for an Item, and whether its reminders move with it.
+    public struct DueDraft: Sendable, Hashable {
+        public let itemID: String
+        public let allDay: Bool
+        /// What the input shows; of an all-day date the time says nothing.
+        public fileprivate(set) var picked: DisplayedMinute
+        public fileprivate(set) var movesReminders = true
+        public fileprivate(set) var saving = Saving.notYet
+        /// What the input showed as the draft began.
+        let start: DisplayedMinute
+        /// The due time and the reminders the draft began from. A value another device wrote since is not taken in: the
+        /// save goes out over these, and the Hub answers it with a conflict.
+        let drawn: AgendaModel.Shown
+
+        /// Whether closing the draft would lose something picked.
+        public var isChanged: Bool { picked != start }
+        /// The Item has a due time already, which its reminders can move with.
+        public var isMove: Bool { drawn[ItemEdits.due] != .null }
+        /// The Item has reminders this build can move.
+        public var hasReminders: Bool { ItemEdits.held(drawn[ItemEdits.reminders])?.isEmpty == false }
+    }
+
+    /// A reminder being added to an Item.
+    public struct ReminderDraft: Sendable, Hashable {
+        public let itemID: String
+        public fileprivate(set) var picked: DisplayedMinute
+        public fileprivate(set) var saving = Saving.notYet
+        /// What the input showed as the draft began.
+        let start: DisplayedMinute
+
+        public var isChanged: Bool { picked != start }
     }
 
     public struct Line: Sendable, Hashable {
@@ -32,8 +89,10 @@ public final class AgendaWindow: @unchecked Sendable {
             case storing(AgendaModel.Press)
             /// The check is stored, and can be taken back.
             case stored(AgendaModel.Press)
-            /// What was pressed was not stored.
+            /// The check pressed was not stored.
             case failed(AgendaModel.Press)
+            /// The edit made on the Item's screen was not stored.
+            case unsaved(AgendaModel.Press)
         }
 
         public let answer: Answer
@@ -89,12 +148,19 @@ public final class AgendaWindow: @unchecked Sendable {
         return current
     }
 
+    /// Opens the Item itemID over the list; what was being edited for another one ends, and for this one stays.
     public func open(_ itemID: String) {
-        update { $0.openItem = itemID }
+        update { state in
+            if state.openItem != itemID { state.endEdits() }
+            state.openItem = itemID
+        }
     }
 
     public func close() {
-        update { $0.openItem = nil }
+        update { state in
+            state.endEdits()
+            state.openItem = nil
+        }
     }
 
     /// "할 일" comes on screen in this window.
@@ -102,10 +168,12 @@ public final class AgendaWindow: @unchecked Sendable {
         update { $0.isEntered = true }
     }
 
-    /// The list of this window drew line under it.
+    /// The list of this window drew line under it, or the Item open its own.
     public func showed(_ line: Line?) {
-        guard case .failed(let press)? = line?.answer else { return }
-        update { if $0.isEntered { $0.shown.insert(press.number) } }
+        switch line?.answer {
+        case .failed(let press)?, .unsaved(let press)?: update { if $0.isEntered { $0.shown.insert(press.number) } }
+        case .storing?, .stored?, nil: break
+        }
     }
 
     /// "할 일" is no longer on screen in this window: the check is no longer "right after", and the failures its line said
@@ -117,6 +185,9 @@ public final class AgendaWindow: @unchecked Sendable {
             state.isEntered = false
             state.shown = []
             state.lastCheck = nil
+            // One the user changed is there again as they come back.
+            if state.due?.isChanged != true { state.due = nil }
+            if state.reminder?.isChanged != true { state.reminder = nil }
         }
         if !seen.isEmpty { model.saw(seen) }
     }
@@ -159,6 +230,43 @@ public final class AgendaWindow: @unchecked Sendable {
         model.putBack(last.row)
     }
 
+    // MARK: the Item open
+
+    /// Sets the progress of item, none for nil; the one it has already writes nothing. A check of it is none to take back
+    /// any more.
+    public func setProgress(_ progress: ItemProgress?, of item: AgendaModel.ItemDrawn) {  }
+
+    /// Begins to add a reminder to item, at its due time if that is still to come.
+    public func startReminder(of item: AgendaModel.ItemDrawn) {  }
+
+    public func pickReminder(_ picked: DisplayedMinute) {  }
+
+    public func cancelReminder() {  }
+
+    /// Adds the reminder picked for item after its own; the draft closes once it is stored.
+    public func addReminder(to item: AgendaModel.ItemDrawn) {  }
+
+    public func removeReminder(_ at: Instant, of item: AgendaModel.ItemDrawn) {  }
+
+    /// Begins to edit the due time of item from the one it shows, its reminders moving with it.
+    public func startDue(of item: AgendaModel.ItemDrawn) {  }
+
+    public func pickDue(_ picked: DisplayedMinute) {  }
+
+    public func moveReminders(_ move: Bool) {  }
+
+    /// Ends the edit of the due time; a save asked for still ends, and says so if it is not stored.
+    public func cancelDue() {  }
+
+    /// What saving the due time picked does now; nil while none is edited.
+    public var dueChange: ItemEdits.DueChange? { nil }
+
+    /// Saves the due time picked in one patch with the reminders it moves, as the Hub's Item form does; one left as drawn
+    /// writes nothing and closes the draft, which any other closes once it is stored.
+    public func saveDue() {  }
+
+    // MARK: -
+
     /// A check taken back, or left, meanwhile stays so.
     private func ended(_ number: Int, _ written: AgendaModel.Written) {
         update { state in
@@ -187,4 +295,9 @@ public final class AgendaWindow: @unchecked Sendable {
         lock.unlock()
         changed?()
     }
+}
+
+extension AgendaModel.Failure {
+    /// How a line says it.
+    fileprivate var answer: AgendaWindow.Line.Answer { .failed(press) }
 }

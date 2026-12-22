@@ -16,6 +16,20 @@ struct InstantTests {
         #expect(try Instant(parsing: "2026-12-27T15:30:00.000Z").displayed == "2026-12-28 00:30")
     }
 
+    /// What a date input on Seoul's clock takes and gives back; the seconds are not its.
+    @Test func aMinuteOfTheDisplayZonesClockIsTheInstantItBeginsAt() throws {
+        let read = try Instant(parsing: "2026-03-05T14:59:59.999Z")
+        let minute = try DisplayedMinute(millisecondsSinceEpoch: read.millisecondsSinceEpoch)
+        #expect(minute == DisplayedMinute(date: try CalendarDate(parsing: "2026-03-05"), time: try WallTime(parsing: "23:59")))
+        #expect(minute.instant?.text == "2026-03-05T14:59:00.000Z")
+
+        let old = try DisplayedMinute(millisecondsSinceEpoch: Instant(parsing: "1969-12-31T14:59:30.000Z").millisecondsSinceEpoch)
+        #expect(old.date.text == "1969-12-31")
+        #expect(old.time.text == "23:59")
+        // Seoul's clock in the year 1 is 8:27:52 ahead, so 08:00 there is in the year 0 in UTC.
+        #expect(DisplayedMinute(date: try CalendarDate(parsing: "0001-01-01"), time: try WallTime(parsing: "08:00")).instant == nil)
+    }
+
     @Test func theEpochIsMillisecondZero() throws {
         #expect(try Instant(parsing: "1970-01-01T00:00:00.001Z").millisecondsSinceEpoch == 1)
         #expect(try Instant(parsing: "1969-12-31T23:59:59.999Z").millisecondsSinceEpoch == -1)

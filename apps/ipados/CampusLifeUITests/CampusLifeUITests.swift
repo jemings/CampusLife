@@ -326,6 +326,102 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 순회 정리") }, title.label)
     }
 
+    /// The seeded task open from its row, on the day it is due.
+    func openTask(_ app: XCUIApplication) {
+        open(app, section: "agenda")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "agenda.row.")).firstMatch
+        expect(app, row, "the task is not on the list")
+        row.tap()
+        expect(app, element(app, "item.title"), "the Item does not open")
+    }
+
+    /// The due time of the seeded task open in its edit, where it is 2026-03-05 10:00.
+    func editDue(_ app: XCUIApplication) {
+        openTask(app)
+        element(app, "item.due.edit").tap()
+        expect(app, app.datePickers.firstMatch, "the due time does not open")
+    }
+
+    /// Picks day of the month the calendar shows; its days are named in full, as "Friday, March 6".
+    func pick(_ app: XCUIApplication, day: Int) {
+        let named = NSPredicate(format: "label MATCHES %@", ".*\\b\(day)\\b.*")
+        let button = app.datePickers.firstMatch.buttons.matching(named).firstMatch
+        expect(app, button, "the calendar shows no day \(day)")
+        button.tap()
+    }
+
+    /// #176 PR2: a task checked on the list, opened, and its due time moved with its reminder.
+    func testACheckedTasksDueTimeIsMovedWithItsReminder() {
+        let app = launch()
+        open(app, section: "agenda")
+        let check = app.buttons.matching(NSPredicate(format: "label == %@", "트리 복습 끝냄")).firstMatch
+        expect(app, check, "the task is not on the list")
+        check.tap()
+        XCTAssertTrue(eventually { check.isSelected }, "the task does not show checked")
+
+        editDue(app)
+        pick(app, day: 6)
+        expect(app, showing(app, "옮긴 리마인더: 2026-03-06 08:00"), "the moved reminder is not said")
+        element(app, "edit.save").tap()
+
+        XCTAssertTrue(gone(element(app, "edit.save")), "the edit does not close")
+        let due = element(app, "item.due")
+        XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-06 10:00") }, due.debugDescription)
+        expect(app, showing(app, "2026-03-06 08:00"), "the reminder did not move")
+    }
+
+    /// #176 decision 3: a due time picked goes only as the user says so. The sheet is not pulled down, nothing beside it
+    /// takes the window, and a reminder tapped meanwhile waits until the edit is closed.
+    func testADueTimeBeingPickedIsNotSwipedAwayAndAReminderTappedMeanwhileWaits() {
+        let app = launch(later: "tap")
+        editDue(app)
+        pick(app, day: 6)
+        let moved = element(app, "edit.moved")
+        expect(app, moved, "the day is not picked")
+
+        pullDown(app, sheet: "마감")
+        XCTAssertFalse(eventually(within: 5) { !moved.exists }, "the edit was swiped away")
+        app.staticTexts.matching(identifier: "sidebar.inbox").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertFalse(eventually(within: 5) { !moved.exists }, "a section beside the sheet took the window")
+
+        comes()
+        let waiting = element(app, "window.waiting")
+        expect(app, waiting, "the window does not say an Item waits")
+        element(app, "edit.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the edit closes without asking")
+        XCTAssertTrue(moved.exists, "the edit is gone")
+        discard.tap()
+
+        XCTAssertTrue(gone(moved), "the edit does not close")
+        XCTAssertTrue(gone(waiting), "the way was lost")
+        let due = element(app, "item.due")
+        XCTAssertTrue(eventually { "\(due.label) \(due.value ?? "")".contains("2026-03-05 10:00") }, due.debugDescription)
+    }
+
+    /// #176 PR2: the progress and the reminders, each edited where it shows.
+    func testATasksProgressAndRemindersAreEditedOnItsScreen() {
+        let app = launch()
+        openTask(app)
+        let progress = element(app, "item.progress")
+        progress.tap()
+        let blocked = app.buttons["막힘"]
+        expect(app, blocked, "the choices do not open")
+        blocked.tap()
+        XCTAssertTrue(eventually { "\(progress.label) \(progress.value ?? "")".contains("막힘") }, progress.debugDescription)
+
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "2026-03-05 08:00 리마인더 지우기")).firstMatch
+        expect(app, remove, "the reminder cannot be removed")
+        remove.tap()
+        XCTAssertTrue(gone(remove), "the reminder stays")
+
+        element(app, "item.reminder.add").tap()
+        expect(app, app.datePickers.firstMatch, "no reminder can be added")
+        element(app, "edit.save").tap()
+        let added = app.buttons.matching(NSPredicate(format: "label == %@", "2026-03-05 10:00 리마인더 지우기")).firstMatch
+        expect(app, added, "the reminder is not added")
+    }
+
     /// #219 re-review 1: a check that fails while the user is elsewhere is told as they come back, whichever sections they
     /// went through, and no more once they saw it and left.
     func testACheckThatFailsWhileTheUserIsElsewhereIsSaidOnReturnAndNoMoreOnceSeen() {
