@@ -293,6 +293,18 @@ class InboxEvidenceTest {
     }
 
     @Test
+    fun `a page before the first is named as the first, and one past every document by its number`() {
+        val cited = suggestion(
+            """[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":-9223372036854775808},
+                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":2147483648}]""",
+        )
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
+
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 1)).assertExists()
+        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 2147483648L)).assertExists()
+    }
+
+    @Test
     fun `a pdf_page opens its Blob at its page in the Inbox, and Back returns to the card where it was`() {
         val cited = suggestion("""[{"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""", "근거 있는 제안")
         // The Inbox shows the greatest rev first: the cited card, cached first, is the last.

@@ -49,6 +49,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -72,7 +73,7 @@ fun codecFor(schemaId: String): Codec<*> =
         ?: kept.takeIf { schemaId.substringBefore('/') in keptGroups || schemaId.endsWith("_headers") }
         ?: error("no Kotlin model for $schemaId")
 
-/** An Artifact body: its blocks and warning codes as [ArtifactBody.read] gives them, its other members as they came. */
+/** An Artifact body: its blocks and warnings as [ArtifactBody.read] gives them, its other members as they came. */
 private val body = Codec(JsonObject.serializer(), ::typedBody)
 
 /**
@@ -143,11 +144,12 @@ private fun itemFieldsCodecs(): Map<String, Codec<*>> = ItemFields.knownKinds.as
 
 private fun typedBody(json: JsonObject): JsonObject {
     val read = ArtifactBody.read(json.toString().byteInputStream())
-    val warnings = json["warnings"]?.jsonArray?.zip(read.warnings) { written, warning ->
-        JsonObject(written.jsonObject + ("code" to JsonPrimitive(warning.code)))
-    }
-    return JsonObject(json + ("blocks" to JsonArray(read.blocks.map(::written))) + listOfNotNull(warnings?.let { "warnings" to JsonArray(it) }))
+    val warnings = json["warnings"]?.jsonArray?.let { listOf("warnings" to JsonArray(rewritten(it, read.warnings))) }.orEmpty()
+    return JsonObject(json + ("blocks" to JsonArray(read.blocks.map(::written))) + warnings)
 }
+
+internal fun rewritten(written: List<JsonElement>, read: List<ArtifactBody.Warning>): List<JsonObject> =
+    written.zip(read) { json, warning -> JsonObject(json.jsonObject + ("code" to JsonPrimitive(warning.code))) }
 
 private fun written(block: ArtifactBody.Block) = JsonObject(
     listOfNotNull(

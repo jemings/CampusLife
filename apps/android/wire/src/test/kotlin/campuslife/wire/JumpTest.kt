@@ -116,6 +116,7 @@ class JumpTest {
 
         for (locator in others) assertEquals("$locator", Jump.Document(BLOB), jump(locator))
         assertNull(jump(Locator.Unknown("somewhere", JsonObject(mapOf("kind" to JsonPrimitive("somewhere"))))))
+        assertNull("a number names no Blob", jump(Locator.Unknown("hologram", JsonObject(mapOf("kind" to JsonPrimitive("hologram"), "blob" to JsonPrimitive(5))))))
     }
 
     private companion object {
