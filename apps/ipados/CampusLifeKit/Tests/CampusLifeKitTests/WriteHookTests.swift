@@ -54,7 +54,7 @@ final class WriteHookTests {
     /// #117 decision 7: a repeat's Items are queued in one transaction, all or none, and the passes start once.
     @Test func itemsCreatedTogetherAreQueuedInOrderWithIdsOfTheirOwnAndStartThePassesOnce() throws {
         let made = (1...3).map { ItemData(kind: .event, title: "스터디 \($0)", fields: [:]) }
-        let seed = UUID().uuidString.lowercased()
+        let seed = "0b9f3c52-6c1e-4a7d-9a53-2f1f6f0f7a11"
 
         try items.createAll(made, from: seed)
 
@@ -62,7 +62,8 @@ final class WriteHookTests {
             if case .createItem(let create) = try WireJSON.decode(Mutation.self, from: Data(row.body.utf8)) { create } else { nil }
         }
         #expect(creates.map(\.data) == made)
-        #expect(creates.first?.mutationID == seed)
+        // What the Hub's item_form.derived(seed, "item", index) makes.
+        #expect(creates.map(\.id) == ["4a788930-fcd2-4821-b639-81a90889b707", "08da89a3-d99c-495e-bd48-d2148fecc790", "2171d3de-3784-444f-9624-99755b497d02"])
         let ids = creates.flatMap { [$0.id, $0.mutationID] }
         #expect(Set(ids).count == 6)
         #expect(ids.allSatisfy { $0.wholeMatch(of: #/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/#) != nil })
@@ -81,6 +82,12 @@ final class WriteHookTests {
         #expect(try items.hasMade(from: seed))
         #expect(counter.count == 1)
         #expect(try store.sync.nextBatch().count == 3)
+
+        // One more in the place after them, and one changed in the first.
+        try items.createAll(made + [ItemData(kind: .event, title: "스터디 4", fields: [:])], from: seed)
+        #expect(try store.sync.nextBatch().count == 4)
+        try items.createAll([ItemData(kind: .event, title: "스터디", fields: [:])] + made.dropFirst(), from: seed)
+        #expect(try store.sync.nextBatch().count == 5)
     }
 
     @Test func oneRefusedAmongItemsCreatedTogetherQueuesNoneAndStartsNoPass() throws {

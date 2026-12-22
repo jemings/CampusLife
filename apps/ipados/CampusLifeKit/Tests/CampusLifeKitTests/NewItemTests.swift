@@ -246,8 +246,6 @@ extension AgendaModelTests {
         let kept = try kept()
         let again = model.window()
         again.restore(kept)
-        // Until the store tells whether it was stored, it takes nothing.
-        #expect(again.state.new?.saving == .storing)
         work.idle()
 
         #expect(again.state.new == window.state.new)
@@ -255,6 +253,145 @@ extension AgendaModelTests {
         again.saveNew()
         work.idle()
         #expect(try made().map(\.title) == ["보고서"])
+    }
+
+    /// It is not said to be stored while the store is asked, however often its window is made again, and what the user makes
+    /// of it meanwhile stands: typed on it stays, and closed it is thrown away, not lost.
+    @Test func aFormNeverSavedTakesTypingAtOnceAsItComesBack() throws {
+        typed()
+        let form = try kept()
+        gate.hold()
+        let again = model.window(), third = model.window(), closed = model.window()
+        again.restore(form)
+        #expect(again.state.new?.saving == .notYet)
+        third.restore(try #require(again.state.kept))
+        closed.restore(form)
+        closed.closeNew()
+        again.fill { $0.title = "보고서 2" }
+        gate.release()
+        work.idle()
+
+        #expect(again.state.new?.draft.title == "보고서 2")
+        #expect(third.state.new?.saving == .notYet)
+        #expect(closed.state.new == nil)
+        #expect(model.state.lost.isEmpty)
+    }
+
+    /// One whose failure was said says so again at once, and closed meanwhile it is thrown away too.
+    @Test func aFormWhoseSaveFailedComesBackSayingSoAtOnce() throws {
+        try fillTheDisk()
+        typed()
+        window.saveNew()
+        work.idle()
+        let form = try kept()
+        gate.hold()
+        let again = model.window(), closed = model.window()
+        again.restore(form)
+        closed.restore(form)
+        closed.closeNew()
+        #expect(again.state.new?.saving == .failed)
+        gate.release()
+        work.idle()
+
+        #expect(again.state.new == window.state.new)
+        #expect(model.state.lost.isEmpty)
+    }
+
+    /// D4: the Outbox forgets its answers after 60 days. The Items are here still, so the form is over.
+    @Test(arguments: [1, 3]) func aFormStoredLongAgoDoesNotComeBack(weeks: Int) throws {
+        try repeating(weeks: weeks)
+        let form = try keptAsItIsStored()
+        #expect(try creates().count == weeks)
+        try hubTakes(try creates())
+
+        let again = try restarted().window()
+        again.restore(form)
+        work.idle()
+
+        #expect(again.state.new == nil)
+        #expect(try creates().isEmpty)
+    }
+
+    /// Nothing here tells of it any more, as of an Item purged since: it may be saved again, and that is the same create, of
+    /// which the Hub makes nothing more.
+    @Test(arguments: [1, 3]) func aFormNothingHereTellsOfMakesTheSameItemsAgain(weeks: Int) throws {
+        try repeating(weeks: weeks)
+        let form = try keptAsItIsStored()
+        let first = try creates()
+        try hubTakes(first, purges: true)
+
+        let again = try restarted().window()
+        again.restore(form)
+        work.idle()
+        #expect(again.state.new?.saving == .failed)
+        again.saveNew()
+        work.idle()
+
+        #expect(again.state.new == nil)
+        #expect(first.count == weeks)
+        #expect(try creates() == first)
+    }
+
+    /// The Hub answers a Mutation it knows without a look at what it holds now. So a change goes out as a Mutation of its own
+    /// for the same Item, and the Hub refuses it (id_reuse) where it has that Item, or else makes it.
+    @Test func aFormChangedSinceGoesOutAsAnotherMutationOfTheSameItem() throws {
+        typed()
+        let form = try keptAsItIsStored()
+        let first = try #require(try creates().first)
+        try hubTakes([first], purges: true)
+
+        let again = try restarted().window()
+        again.restore(form)
+        work.idle()
+        again.fill { $0.title = "보고서 2" }
+        again.saveNew()
+        work.idle()
+
+        let second = try #require(try creates().first)
+        #expect(second.data.title == "보고서 2")
+        #expect(second.id == first.id)
+        #expect(second.mutationID != first.mutationID)
+    }
+
+    /// Typed on before the store told that it was stored: it is not taken from under the user, and what is new goes out too.
+    @Test func aFormTypedOnBeforeTheStoreToldThatItWasStoredStays() throws {
+        try repeating()
+        let form = try kept()
+        window.saveNew()
+        work.idle()
+        let first = try creates()
+        gate.hold()
+        let again = model.window()
+        again.restore(form)
+        again.fill { $0.until = CalendarDate(daysSinceEpoch: $0.until.daysSinceEpoch + 7) }
+        gate.release()
+        work.idle()
+
+        #expect(again.state.new?.count == 3)
+        again.saveNew()
+        work.idle()
+        #expect(again.state.new == nil)
+        #expect(try creates().prefix(2) == first[...])
+        #expect(try creates().count == 3)
+    }
+
+    /// The app ended, and the first window's text is from before: the Item made from the other window is this form's.
+    @Test func aLostOneStoredFromAnotherWindowDoesNotComeBackOnceTheAppStartsAgain() throws {
+        let first = try lose()
+        try emptyTheDisk()
+        let other = model.window()
+        other.reopen(first)
+        other.fill { $0.title = "보고서 2" }
+        other.saveNew()
+        work.idle()
+        #expect(try creates().count == 1)
+
+        let again = try restarted().window()
+        again.restore(try #require(first.text))
+        work.idle()
+
+        #expect(again.state.new == nil)
+        #expect(try creates().count == 1)
     }
 
     /// The window closed as the save was pressed, and what it kept may be from before that.
@@ -372,9 +509,16 @@ extension AgendaModelTests {
         work.idle()
         #expect(again.state.new?.draft.title == "발표")
 
+        try fillTheDisk()
+        gate.hold()
+        window.saveNew()
+        let storing = try kept()
+        gate.release()
+        work.idle()
         let third = model.window()
         gate.hold()
-        third.restore(form)
+        third.restore(storing)
+        #expect(third.state.new?.saving == .storing)
         third.closeNew()
         gate.release()
         work.idle()
@@ -382,9 +526,35 @@ extension AgendaModelTests {
         #expect(model.state.lost.map(\.draft.title) == ["보고서"])
     }
 
-    @Test func textThatIsNoFormComesBackAsNone() {
-        #expect(NewItem(text: "") == nil)
-        #expect(NewItem(text: "{}") == nil)
+    /// As one another build kept. The user hears of it once: until "할 일", where it is said, is left, or a form typed there
+    /// since is kept in its place.
+    @Test func aFormThatCannotBeReadIsToldOnce() throws {
+        for text in ["", "{}"] {
+            let again = model.window()
+            again.restore(text)
+            #expect(again.state.new == nil)
+            #expect(again.state.unreadable == text)
+            // Its window may be made again before "할 일" was seen.
+            again.leave()
+            #expect(again.state.kept == text)
+
+            again.enter()
+            again.startNew()
+            #expect(again.state.kept == text)
+            again.fill { $0.title = "보고서" }
+            #expect(again.state.kept == again.state.new?.text)
+            again.closeNew()
+            again.leave()
+            #expect(again.state.unreadable == nil)
+            #expect(again.state.kept == nil)
+        }
+    }
+
+    /// A form open there by then is not said to be the one that cannot be read.
+    @Test func aFormThatCannotBeReadIsNotToldOverOneOpen() throws {
+        typed()
+        window.restore("{}")
+        #expect(window.state.unreadable == nil)
     }
 
     // MARK: -
@@ -395,15 +565,15 @@ extension AgendaModelTests {
         window.fill { $0.title = title }
     }
 
-    /// Two Mondays of a weekly event typed in window.
-    private func repeating() throws {
+    /// Mondays of a weekly event typed in window.
+    private func repeating(weeks: Int = 2) throws {
         window.startNew()
         window.fill {
             $0.kind = .event
             $0.title = "동아리"
             $0.repeats = true
             $0.weekdays = [1]
-            $0.until = CalendarDate(daysSinceEpoch: $0.from.daysSinceEpoch + 14)
+            $0.until = CalendarDate(daysSinceEpoch: $0.from.daysSinceEpoch + 7 * weeks)
         }
     }
 
@@ -422,11 +592,42 @@ extension AgendaModelTests {
     /// The form of window as the text a window of the app keeps.
     private func kept() throws -> String { try #require(window.state.kept) }
 
+    /// The same, as its window closed while it was being stored; it is stored now.
+    private func keptAsItIsStored() throws -> String {
+        gate.hold()
+        window.saveNew()
+        let text = try kept()
+        gate.release()
+        work.idle()
+        return text
+    }
+
+    /// The app started again over the same store.
+    private func restarted() throws -> AgendaModel {
+        let clock = store.clock
+        let again = AgendaModel(data: UserData(db: store.db), work: work, now: { clock.now }, timer: timer)
+        again.reload()
+        work.idle()
+        return again
+    }
+
+    /// The Hub took creates so long ago that the Outbox forgot them (D24); with purges their Items are gone from it since.
+    private func hubTakes(_ creates: [CreateItem], purges: Bool = false) throws {
+        try answerAll()
+        try pull(creates.map { item($0.id, $0.data.title, $0.data.kind.rawValue, fields: $0.data.fields) })
+        if purges { try pull(creates.map { Change(entity: .item, id: $0.id, rev: rev + 1, deleted: true) }) }
+        try store.clock.advance(milliseconds: (SyncStore.sentRetentionDays + 1) * 86_400_000)
+        #expect(try store.sync.forgetSent() == creates.count)
+        #expect(try store.db.outbox(mutationID: creates[0].mutationID) == nil)
+    }
+
     /// The Items that wait to be made at the Hub, in the order they go out.
-    private func made() throws -> [ItemData] {
+    private func made() throws -> [ItemData] { try creates().map(\.data) }
+
+    private func creates() throws -> [CreateItem] {
         try store.db.outboxRows(in: [.pending]).sorted { $0.seq < $1.seq }.compactMap { row in
             guard case .createItem(let create) = try WireJSON.decode(Mutation.self, from: Data(row.body.utf8)) else { return nil }
-            return create.data
+            return create
         }
     }
 }

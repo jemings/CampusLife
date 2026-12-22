@@ -167,6 +167,28 @@ extension AgendaModelTests {
         #expect(try sent().isEmpty)
     }
 
+    /// Another device's value drawn over the check ends its undo, for good: that device may complete the Item again, and the
+    /// undo would go over that with no conflict.
+    @Test func anUndoEndsAsAnotherDevicesValueIsDrawnOverItsCheck() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        window.screenReader(isOn: true)
+        window.check(try row(Self.task))
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "completed"))
+        #expect(says(window) == .stored("보고서"))
+        try pull(task(Self.task, "보고서", "blocked"))
+        #expect(says(window) == nil)
+
+        try pull(task(Self.task, "보고서", "completed"))
+        window.undoCheck()
+        work.idle()
+
+        #expect(says(window) == nil)
+        #expect(try sent().isEmpty)
+    }
+
     // MARK: a value is told from another by who wrote it, not by what it says
 
     /// This device's 6th was refused, another device wrote the 6th, and this one went over that. A draft begun at the 5th
@@ -418,6 +440,39 @@ extension AgendaModelTests {
 
         #expect(try sent().isEmpty)
         #expect(try row(Self.task).progress == .completed)
+    }
+
+    /// The due time moved to the 6th, and back to the 5th over that. The Hub did not take the 6th, so the 5th is nothing to
+    /// write as far as this device wrote; but another device's 9th is here.
+    @Test(arguments: [true, false]) func aDueTimePutBackGoesOutOverAnotherDevicesValue(isConflict: Bool) throws {
+        try open(report(reminders: []))
+        try save("2026-03-06", in: window)
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-05", "10:00"))
+        if isConflict { try conflictAll() } else { try refuseAll() }
+        try pull(report(due: "2026-03-09T01:00:00.000Z", reminders: []))
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent() == [due("2026-03-06T01:00:00.000Z", "2026-03-05T01:00:00.000Z")])
+        #expect(window.state.due == nil)
+    }
+
+    /// With no other device's value the due time put back is the one here, to its seconds, and nothing goes out.
+    @Test func aDueTimePutBackToTheOneHereIsNotSent() throws {
+        try open(report(due: "2026-03-05T01:00:30.000Z", reminders: []))
+        try save("2026-03-06", in: window)
+        window.startDue(of: try drawn())
+        window.pickDue(try minute("2026-03-05", "10:00"))
+        try refuseAll()
+        model.reload()
+        work.idle()
+        window.saveDue()
+        work.idle()
+
+        #expect(try sent().isEmpty)
+        #expect(window.state.due == nil)
+        #expect(UserData.value(at: ItemEdits.due, in: try drawn().view.row) == .string("2026-03-05T01:00:30.000Z"))
     }
 
     // MARK: an answer that cannot be read

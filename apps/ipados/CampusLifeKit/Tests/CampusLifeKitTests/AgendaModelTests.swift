@@ -968,7 +968,9 @@ final class AgendaModelTests {
     }
 
     /// What the Hub sent, stored and read by the model.
-    func pull(_ changes: Change...) throws {
+    func pull(_ changes: Change...) throws { try pull(changes) }
+
+    func pull(_ changes: [Change]) throws {
         rev = changes.map(\.rev).max() ?? rev
         try store.sync.beginPull()
         try store.sync.applyPage(store.lastPage(cursor: rev, changes))

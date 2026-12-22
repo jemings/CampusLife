@@ -197,6 +197,17 @@ struct ItemCreateTests {
         club.opens = WallTime(minutesSinceMidnight: 8 * 60)
         #expect(club.closes.text == "01:00")
 
+        // On its way to midnight and back the end is as it was: the hour the user gave it, or the last one it moved to.
+        club = try self.club { _ in }
+        let before = club
+        for hour in [23, 9] { club.opens = WallTime(minutesSinceMidnight: hour * 60 + 30) }
+        club.opens = before.opens
+        #expect(club == before)
+        club.opens = WallTime(minutesSinceMidnight: 23 * 60)
+        club.closes = WallTime(minutesSinceMidnight: 23 * 60 + 30)
+        club.opens = WallTime(minutesSinceMidnight: 9 * 60)
+        #expect(club.closes.text == "09:30")
+
         club.from = try CalendarDate(parsing: "2026-03-30")
         #expect(club.until.text == "2026-03-31")
         club.from = try CalendarDate(parsing: "2026-04-03")
