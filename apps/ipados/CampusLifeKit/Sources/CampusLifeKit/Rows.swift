@@ -71,6 +71,16 @@ struct LocalCapture: Hashable {
     var draft: String
 }
 
+/// An Attachment of a local Capture with what its cleanup is decided by: the state of its Capture's capture.commit, nil
+/// while there is none or this build does not know the state, and the Hub's feed row of the Attachment, nil before it
+/// came.
+struct KeptAttachment: Sendable, Hashable {
+    var sha256: String
+    var captureID: String
+    var commitState: TransferState?
+    var feedRow: String?
+}
+
 /// local_attachment: an Attachment of a local Capture; body is its capture/commit_attachment JSON.
 struct LocalAttachment: Hashable {
     var id: String
@@ -347,6 +357,13 @@ extension StoreDatabase {
         try connection.run("DELETE FROM mutation_outbox WHERE seq = ?", [.integer(seq)])
     }
 
+    /// Removes the capture.commit of a Capture whose originals are gone from this device (MULTI-DEVICE §3.3).
+    func removeCommits(captureID: String) throws {
+        try connection.run(
+            "DELETE FROM mutation_outbox WHERE op = 'capture.commit' AND entity = 'capture' AND entity_id = ?", [.text(captureID)]
+        )
+    }
+
     func forgetAnswers() throws {
         try connection.run("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
     }
@@ -518,6 +535,31 @@ extension StoreDatabase {
         try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
         ).first?.integer("named") == 1
+    }
+
+    func keptAttachments() throws -> [KeptAttachment] {
+        try connection.rows(
+            """
+            SELECT a.sha256 AS sha256, a.capture_id AS capture_id,
+                (SELECT o.state FROM mutation_outbox o WHERE o.op = 'capture.commit' AND o.entity = 'capture'
+                    AND o.entity_id = a.capture_id ORDER BY o.seq DESC LIMIT 1) AS commit_state,
+                (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feed_row
+            FROM local_attachment a
+            """
+        ).map { row in
+            KeptAttachment(
+                sha256: try row.required("sha256"), captureID: try row.required("capture_id"),
+                commitState: row.text("commit_state").flatMap(TransferState.init(rawValue:)), feedRow: row.text("feed_row")
+            )
+        }
+    }
+
+    /// The sha256 of every Blob a row names.
+    func namedBlobs() throws -> Set<String> {
+        Set(
+            try connection.rows("SELECT sha256 FROM local_attachment UNION SELECT sha256 FROM blob_transfer")
+                .map { try $0.required("sha256") }
+        )
     }
 
     /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256.

@@ -8,8 +8,8 @@ import Foundation
 public final class MaterialFiles: @unchecked Sendable {
     /// Where opening a Blob stands; open ends with ready, unavailable or large, and gives progress on the way.
     public enum Opened: Sendable, Hashable {
-        /// The Blob is this file. A fetched copy may still go before it is read, to the most bytes, another fetch's
-        /// room, a prune or a clear; a reader that finds it gone opens again.
+        /// The Blob is this file. It may still go before it is read: an original to LocalCleanup, a fetched copy to the
+        /// most bytes, another fetch's room, a prune or a clear. A reader that finds it gone opens again.
         case ready(URL)
         /// bytes of the Blob's of are here.
         case progress(bytes: Int64, of: Int64)

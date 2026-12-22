@@ -159,7 +159,7 @@ public final class CaptureOutbox: @unchecked Sendable {
 
     /// Puts copies in place and runs record, holding the gate. When either fails, each file put in place whose sha256
     /// no Attachment names goes again, so no Blob file is left that no row names; one another Capture holds stays (D2).
-    /// A process that dies between the two still leaves its files (a sweep at launch is #168's).
+    /// A process that dies between the two still leaves its files, which LocalCleanup.sweepUnnamed deletes after a pass.
     private func placed<T>(_ copies: [BlobFiles.Copy], _ record: () throws -> T) throws -> T {
         do {
             try files.place(copies)
@@ -183,7 +183,7 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// Drops a Capture whose capture.commit the Hub refused (#16 PR6 P12): its Outbox rows, the Capture and every Blob
     /// no other Capture holds go in one transaction, and the files of those Blobs after it (Android's LocalCleanup,
     /// #136), so no row names a file that is gone. False when the Capture's commit is not refused. A file whose delete
-    /// fails stays, named by nothing.
+    /// fails stays, named by nothing, until LocalCleanup.sweepUnnamed deletes it.
     @discardableResult
     public func discardRejected(captureID: String) throws -> Bool {
         try gate.betweenPasses {
