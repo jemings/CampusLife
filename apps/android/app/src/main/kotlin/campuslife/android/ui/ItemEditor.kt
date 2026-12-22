@@ -37,6 +37,11 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         val moveReminders: Boolean,
         /** What the typing started from, as drawn: the save compares with it and sends it as `seen` (D18). */
         val drawn: Drawn,
+        /**
+         * Its save is being stored: until that write ends the draft takes no typing and no second save, which would go
+         * out over [drawn] and not over the first save (#205).
+         */
+        val saving: Boolean = false,
     )
 
     /**
@@ -108,7 +113,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
         val over = remindersOver(view)
         val held = ItemEdits.held(JsonObject(mapOf("reminders" to over))) ?: return
-        writeReminders(view, over, ItemEdits.added(held, at)) { reminderDraft.compareAndSet(draft, null) }
+        writeReminders(view, over, ItemEdits.added(held, at)) { if (it == Written.STORED) reminderDraft.compareAndSet(draft, null) }
     }
 
     fun removeReminder(view: UserData.ItemView, at: Instant) {
@@ -128,12 +133,13 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
         refused.value = null
     }
 
-    fun typeDue(date: String, time: String) {
-        dueDraft.update { it?.copy(date = date, time = time) }
-    }
+    fun typeDue(date: String, time: String) = editingDue { it.copy(date = date, time = time) }
 
-    fun moveRemindersWithDue(move: Boolean) {
-        dueDraft.update { it?.copy(moveReminders = move) }
+    fun moveRemindersWithDue(move: Boolean) = editingDue { it.copy(moveReminders = move) }
+
+    /** Changes the due time typed, unless its save is being stored. */
+    private fun editingDue(change: (DueDraft) -> DueDraft) {
+        dueDraft.update { draft -> if (draft == null || draft.saving) draft else change(draft) }
     }
 
     fun cancelDue() {
@@ -160,6 +166,7 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
      * what [startDue] drew; a due time left as drawn writes nothing and closes the typing.
      */
     fun saveDue(view: UserData.ItemView) {
+        if (dueDraft.value?.saving == true) return
         val plan = when (val change = plan(view)) {
             null -> return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
             ItemEdits.DueChange.Unchanged -> return cancelDue()
@@ -179,15 +186,23 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
                 is ItemEdits.Checked.Refused -> return refuse(view.id, checked.why)
             }
         }
-        write(view, changes, seen) { dueDraft.compareAndSet(draft, null) }
+        val saving = draft.copy(saving = true)
+        dueDraft.value = saving
+        write(view, changes, seen) { outcome ->
+            when (outcome) {
+                Written.STORED -> dueDraft.compareAndSet(saving, null)
+                Written.FAILED -> dueDraft.compareAndSet(saving, draft)
+                Written.GONE -> Unit
+            }
+        }
     }
 
     /** Queues the reminders [checked] allows over the array [over], or says why it refused them. */
-    private fun writeReminders(view: UserData.ItemView, over: JsonElement, checked: ItemEdits.Checked, stored: () -> Unit = {}) {
+    private fun writeReminders(view: UserData.ItemView, over: JsonElement, checked: ItemEdits.Checked, ended: (Written) -> Unit = {}) {
         when (checked) {
             is ItemEdits.Checked.Ok -> {
                 refused.value = null
-                write(view, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to over), stored)
+                write(view, mapOf(ItemEdits.REMINDERS to ItemEdits.json(checked.reminders)), mapOf(ItemEdits.REMINDERS to over), ended)
             }
             is ItemEdits.Checked.Refused -> refuse(view.id, checked.why)
         }
@@ -220,24 +235,22 @@ class ItemEditor(private val data: UserData, private val scope: CoroutineScope) 
     }
 
     /**
-     * Queues [changes] over [seen], and once they are stored runs [stored], which ends what was typed for them: a write
-     * the store failed keeps it for the next press (#205), and was never this editor's, so that press goes over what
-     * the screen draws.
+     * Queues [changes] over [seen] and tells [ended] how the write ended, which ends what was typed for it once it is
+     * stored: a write the store failed keeps it for the next press (#205), and was never this editor's, so that press
+     * goes over what the screen draws.
      */
-    private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, stored: () -> Unit = {}) {
+    private fun write(view: UserData.ItemView, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>, ended: (Written) -> Unit = {}) {
         val mine = changes.map { (key, to) -> (view.id to key) to Own(seen[key] ?: JsonNull, to, view) }.toMap()
         own.putAll(mine)
         failing.value = null
         scope.launch {
             try {
-                when (written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }) {
-                    Written.STORED -> stored()
-                    Written.GONE -> Unit
-                    Written.FAILED -> {
-                        mine.forEach { (at, kept) -> own.remove(at, kept) }
-                        failing.value = view.id
-                    }
+                val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, view.id), changes, seen) }
+                if (outcome == Written.FAILED) {
+                    mine.forEach { (at, kept) -> own.remove(at, kept) }
+                    failing.value = view.id
                 }
+                ended(outcome)
             } finally {
                 mine.values.forEach { it.stored = true }
             }

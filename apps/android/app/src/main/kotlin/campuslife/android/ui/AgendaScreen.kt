@@ -276,10 +276,12 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         TextButton(onClick = { editor.startDue(view) }) { Text(stringResource(R.string.item_due_move)) }
         return
     }
+    val typable = !typing.saving
     OutlinedTextField(
         value = typing.date,
         onValueChange = { editor.typeDue(it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
+        enabled = typable,
         singleLine = true,
         modifier = Modifier.testTag(ITEM_DUE_DATE),
     )
@@ -288,6 +290,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
             value = typing.time,
             onValueChange = { editor.typeDue(typing.date, it) },
             label = { Text(stringResource(R.string.item_time)) },
+            enabled = typable,
             singleLine = true,
             modifier = Modifier.testTag(ITEM_DUE_TIME),
         )
@@ -299,6 +302,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
                 checked = typing.moveReminders,
                 onCheckedChange = editor::moveRemindersWithDue,
                 modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS),
+                enabled = typable,
             )
             Text(stringResource(R.string.item_due_move_reminders))
         }
@@ -317,7 +321,7 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         }
     }
     Row {
-        TextButton(onClick = { editor.saveDue(view) }) { Text(stringResource(R.string.item_save)) }
+        TextButton(onClick = { editor.saveDue(view) }, enabled = typable) { Text(stringResource(R.string.item_save)) }
         TextButton(onClick = editor::cancelDue) { Text(stringResource(R.string.item_cancel)) }
     }
 }
