@@ -126,7 +126,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     /** An edit being stored is not ended, as it goes back to the card if the Outbox does not take it. */
     override fun close() = beginning.update { now ->
         val id = now.open
-        if (id == null) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
+        if (id == null || id in now.storing) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
     }
 
     override fun decideAgain(suggestionId: String) = beginning.update { it.copy(again = it.again + suggestionId) }
@@ -141,7 +141,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     /** Takes up what a process the system killed had begun, as the screen saved it; a process that goes on has its own. */
     fun restore(saved: Begun) {
-        beginning.value = saved
+        beginning.compareAndSet(Begun(), saved)
     }
 
     private fun press(id: String, decide: () -> Boolean) {
