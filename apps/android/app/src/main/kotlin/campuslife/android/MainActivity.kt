@@ -32,8 +32,10 @@ import campuslife.android.ui.PairingScreen
 import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
+import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.statusLines
+import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -51,8 +53,9 @@ class MainActivity : ComponentActivity() {
             chooseCourse(intent)
             showItem(intent)
         } else {
-            // The Item open is the model's, which a process the system killed lost: the saved id opens it again.
+            // The Item open and what was typed on the Inbox are the models', which a process the system killed lost.
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
+            savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
         }
         val pairing = graph.pairing
         pairing.load()
@@ -114,6 +117,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(
+                            layout,
                             graph.inbox,
                             sources = EvidenceSources(
                                 graph.citations,
@@ -123,7 +127,6 @@ class MainActivity : ComponentActivity() {
                             ),
                             list = inboxList,
                             onOpenItem = ::openItem,
-                            modifier = alone,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
                     }
@@ -179,7 +182,9 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(DESTINATION, tab.name)
-        (application as CampusLifeApplication).graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
+        val graph = (application as CampusLifeApplication).graph
+        graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
+        outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
     }
 
     /**
@@ -202,6 +207,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
         private const val DESTINATION = "destination"
         private const val OPEN_ITEM = "open_item"
+        private const val INBOX = "inbox"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

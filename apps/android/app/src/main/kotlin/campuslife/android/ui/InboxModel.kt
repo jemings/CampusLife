@@ -16,23 +16,69 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What pressing on the Inbox asks for: each a decision [Review] queues, or not when it takes none now. */
+/** What the user does on the Inbox: decisions, which [Review] queues or not, and what is typed on the way to one. */
 interface InboxActions {
-    /** Accepts, edited by [changes]; [onQueued] is told, on any thread, whether the Outbox took the accept. */
-    fun accept(suggestionId: String, changes: Map<Cell, CellValue> = emptyMap(), onQueued: (Boolean) -> Unit = {})
+    /** Accepts, edited by [changes]. */
+    fun accept(suggestionId: String, changes: Map<Cell, CellValue> = emptyMap())
 
     fun dismiss(suggestionId: String)
 
     fun makeItem(captureId: String, title: String, kind: ItemKind)
+
+    /** Opens the editor of the Suggestion, called [name], as it was left. */
+    fun edit(suggestionId: String, name: String)
+
+    /** Changes what is typed in the editor open. */
+    fun change(to: (InboxModel.Edit) -> InboxModel.Edit)
+
+    /** Closes the editor and ends what was typed in it, as the back key does (#15 decision 19). */
+    fun close()
+
+    /** Offers the decisions of a card the Hub refused once more. */
+    fun decideAgain(suggestionId: String)
+
+    /** Changes the Item being made of the Capture. */
+    fun type(captureId: String, to: InboxModel.Make)
+
+    /** Ends what is told of a Suggestion or a Capture: that its last decision failed. */
+    fun dismissFailed(id: String)
+
+    /** Ends what is typed on a Suggestion or a Capture that takes no decision any more. */
+    fun forget(id: String)
 }
 
 /**
  * The Inbox tab (#64): the Inbox as [Review] shows it, and the decisions taken on it, queued in [scope], off the main
  * thread. A card or Capture pressed is [pressed] until the Inbox shows a Mutation on it the Outbox took after the
- * press, whatever its state, or until the press queued none.
+ * press, whatever its state, or until the press queued none. What is on its way to a decision is [begun], here and not on
+ * the screen, so a card pressed beside it, a fold or another tab leaves it as it was (#15 decision 9).
  */
 class InboxModel(private val review: Review, private val scope: CoroutineScope) : InboxActions {
+    /** An accept being edited: the card's [name], the cells changed, and whether a category is being typed, null until chosen. */
+    data class Edit(val name: String, val changes: Map<Cell, CellValue> = emptyMap(), val ownCategory: Boolean? = null)
+
+    /** An Item being made of a Capture. */
+    data class Make(val title: String = "", val kind: String? = null)
+
+    /** What the user began on the Inbox and the Outbox has not taken, by the id of its Suggestion or Capture. */
+    data class Begun(
+        /** The Suggestion in the editor. */
+        val open: String? = null,
+        /** The edit [open], and each another card's was opened over. */
+        val edits: Map<String, Edit> = emptyMap(),
+        val makes: Map<String, Make> = emptyMap(),
+        /** The refused cards that offer their decisions again. */
+        val again: Set<String> = emptySet(),
+        /** Pressed, and the Outbox has not answered: they take no typing. */
+        val storing: Set<String> = emptySet(),
+        /** Those whose last press the store failed, as on a full disk, or the Outbox did not take as edited. */
+        val failed: Set<String> = emptySet(),
+    )
+
     private val pressedNow = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val beginning = MutableStateFlow(Begun())
+
+    val begun: StateFlow<Begun> = beginning.asStateFlow()
 
     /** The Inbox, null until it is first read; followed only while a screen or the tab's badge shows it. */
     val shown: StateFlow<Review.Shown?> = review.observe()
@@ -49,7 +95,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
      */
     val pressed: StateFlow<Map<String, Long>> = pressedNow.asStateFlow()
 
-    override fun accept(suggestionId: String, changes: Map<Cell, CellValue>, onQueued: (Boolean) -> Unit) = press(suggestionId, onQueued) {
+    override fun accept(suggestionId: String, changes: Map<Cell, CellValue>) = press(suggestionId) {
         try {
             review.accept(suggestionId, changes)
         } catch (refused: IllegalArgumentException) {
@@ -63,22 +109,71 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     override fun makeItem(captureId: String, title: String, kind: ItemKind) =
         press(captureId) { review.makeItem(captureId, title, kind) != null }
 
-    private fun press(id: String, onQueued: (Boolean) -> Unit = {}, decide: () -> Boolean) {
+    override fun edit(suggestionId: String, name: String) = beginning.update { now ->
+        now.copy(
+            open = suggestionId,
+            // One opened and left as proposed has nothing to come back to.
+            edits = mapOf(suggestionId to Edit(name)) + now.edits.filter { (id, edit) -> edit.changes.isNotEmpty() || id in now.storing },
+        )
+    }
+
+    override fun change(to: (Edit) -> Edit) = beginning.update { now ->
+        val id = now.open ?: return@update now
+        val edit = now.edits[id]
+        if (edit == null || id in now.storing) now else now.copy(edits = now.edits + (id to to(edit)))
+    }
+
+    /** An edit being stored is not ended, as it goes back to the card if the Outbox does not take it. */
+    override fun close() = beginning.update { now ->
+        val id = now.open
+        if (id == null || id in now.storing) now.copy(open = null) else now.copy(open = null, edits = now.edits - id, failed = now.failed - id)
+    }
+
+    override fun decideAgain(suggestionId: String) = beginning.update { it.copy(again = it.again + suggestionId) }
+
+    override fun type(captureId: String, to: Make) = beginning.update { now ->
+        if (captureId in now.storing) now else now.copy(makes = if (to == Make()) now.makes - captureId else now.makes + (captureId to to))
+    }
+
+    override fun dismissFailed(id: String) = beginning.update { it.copy(failed = it.failed - id) }
+
+    override fun forget(id: String) = beginning.update { it.without(id) }
+
+    /** Takes up what a process the system killed had begun, as the screen saved it; a process that goes on has its own. */
+    fun restore(saved: Begun) {
+        beginning.compareAndSet(Begun(), saved)
+    }
+
+    private fun press(id: String, decide: () -> Boolean) {
         val at = shown.value?.seqOf(id) ?: 0L
         pressedNow.update { it + (id to at) }
+        beginning.update { it.copy(storing = it.storing + id, failed = it.failed - id) }
         scope.launch {
-            val queued = decide()
-            if (!queued) pressedNow.update { it - id }
-            onQueued(queued)
+            var taken = false
+            val stored = written { taken = decide() } == Written.STORED
+            if (!taken) pressedNow.update { it - id }
+            beginning.update { now ->
+                val after = now.copy(storing = now.storing - id)
+                when {
+                    taken -> after.without(id)
+                    !stored || id in now.edits -> after.copy(failed = now.failed + id)
+                    else -> after
+                }
+            }
         }
     }
+
+    private fun Begun.without(id: String) =
+        copy(open = open.takeIf { it != id }, edits = edits - id, makes = makes - id, again = again - id, failed = failed - id)
 
     companion object {
         private const val TAG = "InboxModel"
         private const val STOP_AFTER_MS = 5_000L
 
         /** Of [shown], the cards that take a decision now (open, or refused) and the unclassified Captures. */
-        fun awaitingIn(shown: Review.Shown): Int =
-            shown.cards.count { it.decision == Review.Decision.Open || it.decision is Review.Decision.Refused } + shown.captures.size
+        fun awaitingIn(shown: Review.Shown): Int = shown.cards.count { it.decision.takesDecision() } + shown.captures.size
     }
 }
+
+/** Whether a card takes a decision now: open, or refused and made again as a new Mutation (#64 decision 8). */
+internal fun Review.Decision.takesDecision(): Boolean = this == Review.Decision.Open || this is Review.Decision.Refused

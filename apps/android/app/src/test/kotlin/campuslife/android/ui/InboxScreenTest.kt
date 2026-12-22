@@ -3,6 +3,9 @@ package campuslife.android.ui
 import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -88,7 +91,9 @@ class InboxScreenTest {
     @Test
     fun `a refused card shows the Hub's reason, and deciding again offers the decisions once more`() {
         val refused = suggestion(create("과제 2"))
-        compose.setContent { InboxList(shownOf(listOf(card(refused, Review.Decision.Refused(RejectReason.SCHEMA)))), pressed) }
+        compose.setContent {
+            InboxPanes(ONE_PANE, shownOf(listOf(card(refused, Review.Decision.Refused(RejectReason.SCHEMA)))), pressed, begun = InboxModel.Begun(again = pressed.again))
+        }
 
         compose.onNodeWithText(text(R.string.inbox_refused, text(R.string.reason_schema))).assertExists()
         compose.onNodeWithText(text(R.string.inbox_accept)).assertDoesNotExist()
@@ -102,7 +107,7 @@ class InboxScreenTest {
     fun `a suggestion of an action or a Locator kind this build does not know shows as one it cannot show, and is only dismissed`() {
         val action = suggestion("""{"ids":["$ITEM"]}""", action = "merge_items")
         val locator = suggestion(create("메모", "note"), evidence = """[{"v":1,"kind":"hologram_frame","blob":"$SHA","frame":3}]""")
-        compose.setContent { InboxList(shownOf(listOf(card(action), card(locator))), pressed) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(listOf(card(action), card(locator))), pressed) }
 
         compose.onNodeWithText(text(R.string.inbox_unknown_kind, "merge_items")).assertExists()
         compose.onNodeWithText(text(R.string.inbox_unknown_kind, "hologram_frame")).assertExists()
@@ -119,7 +124,7 @@ class InboxScreenTest {
     fun `a card waiting to be sent is locked, and two presses of accept queue one Mutation`() {
         val id = cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_accept))
 
         val press = compose.onNodeWithText(text(R.string.inbox_accept)).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -140,7 +145,7 @@ class InboxScreenTest {
         cached(suggestion(create("과제 2")), rev = 1)
         cached(suggestion(create("과제 3")), rev = 2)
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor("과제 3")
 
         compose.onAllNodesWithText(text(R.string.inbox_accept))[0].performClick()
@@ -156,7 +161,7 @@ class InboxScreenTest {
     fun `the editor shows times in Seoul, and turning all-day on sends the date as a local date`() {
         cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
 
@@ -178,7 +183,7 @@ class InboxScreenTest {
         cached(suggestion("""{"kind":"event","title":"해커톤","fields":{"category":"hackathon"}}"""), rev = 1)
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","fields":{"category":"seminar"}}"""), rev = 2)
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor("해커톤")
 
         compose.onAllNodesWithText(text(R.string.inbox_edit))[1].performClick()
@@ -211,7 +216,7 @@ class InboxScreenTest {
         val accepted = suggestion(create("과제 2"))
         val pair = suggestion(create("과제 2 (다른 마감)"), conflictsWith = accepted.id)
         val made = card(accepted, Review.Decision.Accepted(Review.MadeItem("과제 2", ItemKind.ASSIGNMENT)))
-        compose.setContent { InboxList(shownOf(listOf(card(pair, pairAccepted = true)), decided = listOf(made)), pressed) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(listOf(card(pair, pairAccepted = true)), decided = listOf(made)), pressed) }
 
         compose.onNodeWithText(text(R.string.inbox_accepted_item, "과제 2", text(R.string.kind_assignment))).assertExists()
         compose.onNodeWithText(text(R.string.inbox_pair_accepted)).assertExists()
@@ -224,7 +229,7 @@ class InboxScreenTest {
         val made = suggestion(create("과제 2")).copy(state = SuggestionState.ACCEPTED, createdItemId = MADE)
         val open = suggestion(create("과제 3"))
         compose.setContent {
-            InboxList(shownOf(listOf(card(open)), decided = listOf(card(made, Review.Decision.Accepted(null)))), pressed, onOpenItem = { opened += it })
+            InboxPanes(ONE_PANE, shownOf(listOf(card(open)), decided = listOf(card(made, Review.Decision.Accepted(null)))), pressed, onOpenItem = { opened += it })
         }
 
         compose.onNodeWithText(text(R.string.inbox_accepted)).assertExists()
@@ -240,7 +245,7 @@ class InboxScreenTest {
             evidence = """[{"v":1,"kind":"web_snapshot","blob":"$SHA","url":"https://example.invalid/notice"}]""",
         )
         val snapshot = Snapshot("https://example.invalid/notice?p=1", "text/html", Instant.parse("2026-03-02T01:00:00Z"))
-        compose.setContent { InboxList(shownOf(listOf(card(web, snapshots = mapOf(SHA to snapshot)))), pressed) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(listOf(card(web, snapshots = mapOf(SHA to snapshot)))), pressed) }
 
         compose.onNodeWithText("https://example.invalid/notice").assertExists()
         compose.onNodeWithText(text(R.string.inbox_snapshot, "https://example.invalid/notice?p=1", "text/html", "2026-03-02 10:00")).assertExists()
@@ -250,7 +255,7 @@ class InboxScreenTest {
     fun `of each part only the first 200 are drawn, and how many more there are shows`() {
         val cards = (1..201).map { card(suggestion(create("제안 %03d".format(it), "note"))) }
         val captures = (1..201).map { capture("수집 %03d".format(it)) }
-        compose.setContent { InboxList(shownOf(cards, captures), pressed) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cards, captures), pressed) }
 
         compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(cards[199].suggestion.id))
         compose.onNodeWithText("제안 200").assertExists()
@@ -267,7 +272,7 @@ class InboxScreenTest {
     fun `making an Item of an unclassified capture takes it out of the Inbox`() {
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor("칠판 사진")
 
         compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
@@ -299,7 +304,7 @@ class InboxScreenTest {
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","fields":{"category":"seminar"}}"""))
         val model = model()
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { InboxScreen(model) }
+        restoration.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
@@ -324,7 +329,7 @@ class InboxScreenTest {
             ),
         )
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.cell_all_day)).performScrollTo().performClick()
@@ -346,7 +351,7 @@ class InboxScreenTest {
             ),
         )
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText("14:00").assertDoesNotExist()
@@ -367,7 +372,7 @@ class InboxScreenTest {
         val decided = suggestion(create("과제 2"))
         cached(decided)
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_dismiss))
         compose.onNodeWithText(text(R.string.inbox_dismiss)).performClick()
         waitFor(text(R.string.inbox_sending))
@@ -387,7 +392,7 @@ class InboxScreenTest {
         cached(decided.copy(state = SuggestionState.DISMISSED))
 
         val again = model()
-        compose.setContent { InboxScreen(again) }
+        compose.setContent { InboxScreen(ONE_PANE, again) }
 
         waitFor(text(R.string.inbox_decided))
         compose.onNodeWithText("과제 2").assertExists()
@@ -404,7 +409,7 @@ class InboxScreenTest {
             ),
         )
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_dismiss))
 
         compose.onNodeWithText(text(R.string.rule_range_order)).assertExists()
@@ -422,7 +427,7 @@ class InboxScreenTest {
             ),
         )
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_dismiss))
         val headline = text(R.string.inbox_patch, "동아리 박람회", text(R.string.cell_title))
 
@@ -440,7 +445,7 @@ class InboxScreenTest {
             ),
         )
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_dismiss))
 
         compose.onNodeWithText(text(R.string.inbox_patch, text(R.string.inbox_unknown_item), text(R.string.cell_title))).assertExists()
@@ -452,7 +457,7 @@ class InboxScreenTest {
         val held = store.scope(gate)
         val id = cached(suggestion(create("과제 2")))
         val model = InboxModel(Review(db, SEOUL), held)
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
@@ -470,7 +475,7 @@ class InboxScreenTest {
     fun `the date picker opens on the proposed day, so confirming it changes nothing`() {
         cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onAllNodesWithText(text(R.string.inbox_pick_date))[1].performScrollTo().performClick()
@@ -484,7 +489,7 @@ class InboxScreenTest {
     fun `confirming the time picker on the proposed time keeps its seconds`() {
         cached(suggestion("""{"kind":"assignment","title":"과제 2","due_at":"2026-03-16T14:59:59.000Z","fields":{"course_id":"$ITEM"}}"""))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.inbox_pick_time)).performScrollTo().performClick()
@@ -502,7 +507,7 @@ class InboxScreenTest {
             }
             fun ops() = runBlocking(Dispatchers.IO) { strict.db.outbox().inState(TransferState.PENDING.column).map { it.op to it.entity } }
             val model = InboxModel(Review(strict.db, SEOUL), strict.scope(Dispatchers.IO))
-            compose.setContent { InboxScreen(model) }
+            compose.setContent { InboxScreen(ONE_PANE, model) }
 
             put("suggestion", wireJson.encodeToString(Suggestion.serializer(), suggestion(create("과제 2"))))
             waitFor(text(R.string.inbox_accept))
@@ -536,7 +541,7 @@ class InboxScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            InboxScreen(model)
+            InboxScreen(ONE_PANE, model)
         }
         waitFor("제안 060")
         compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(cardIdTitled("제안 030")))
@@ -555,7 +560,7 @@ class InboxScreenTest {
         val held = store.scope(gate)
         val id = cached(suggestion(create("과제 2")))
         val model = InboxModel(Review(db, SEOUL), held)
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_accept))
 
         gate.holding {
@@ -574,7 +579,7 @@ class InboxScreenTest {
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","starts_at":"2026-03-09T01:00:00.000Z","fields":{"category":"seminar"}}"""))
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor("칠판 사진")
         compose.assertTouchAreasApart()
 
@@ -616,7 +621,7 @@ class InboxScreenTest {
     fun `a slug typed in that begins with an example keeps its field until it is typed out`() {
         cached(suggestion("""{"kind":"event","title":"학과 초청 강연","fields":{"category":"seminar"}}"""))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
@@ -634,7 +639,7 @@ class InboxScreenTest {
     fun `a press the Hub refuses before the Inbox shows it on its way leaves the card to be decided again`() {
         val id = cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_accept))
 
         // the Flow's next read already sees the refusal, as when a pass answers while a long read of the Inbox runs
@@ -655,7 +660,7 @@ class InboxScreenTest {
     fun `a card refused after it showed on its way takes a decision again`() {
         cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_accept))
         compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
         waitFor(text(R.string.inbox_sending))
@@ -679,7 +684,7 @@ class InboxScreenTest {
             ),
         )
         val model = InboxModel(Review(db, SEOUL), held)
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_accept))
 
         gate.holding {
@@ -703,7 +708,7 @@ class InboxScreenTest {
         val held = store.scope(gate)
         val id = cached(suggestion(create("과제 2")))
         val model = InboxModel(Review(db, SEOUL), held)
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText("과제 2").performTextReplacement("과제 2 (수정)")
@@ -732,7 +737,7 @@ class InboxScreenTest {
         for (each in before) cached(each.copy(state = SuggestionState.DISMISSED))
         cached(suggestion(create("새 과제")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_decided))
 
         compose.onNodeWithText("새 과제").assertIsDisplayed()
@@ -742,7 +747,7 @@ class InboxScreenTest {
     fun `a card on its way shows once, among the open ones`() {
         cached(suggestion(create("과제 2")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_dismiss))
         compose.onNodeWithText(text(R.string.inbox_dismiss)).performClick()
         waitFor(text(R.string.inbox_sending))
@@ -764,7 +769,7 @@ class InboxScreenTest {
         cached(second.copy(state = SuggestionState.DISMISSED))
         cached(first.copy(state = SuggestionState.DISMISSED))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_decided))
 
         val y = { title: String -> compose.onNodeWithText(title).fetchSemanticsNode().positionInRoot.y }
@@ -797,7 +802,7 @@ class InboxScreenTest {
         cached(refused.copy(state = SuggestionState.DISMISSED))
         cached(suggestion(create("과제 3")))
         val model = model()
-        compose.setContent { InboxScreen(model) }
+        compose.setContent { InboxScreen(ONE_PANE, model) }
         waitFor("과제 3")
 
         compose.onNodeWithText(text(R.string.inbox_decided)).assertDoesNotExist()
@@ -809,7 +814,7 @@ class InboxScreenTest {
         cached(suggestion("""{"kind":"assignment","title":"과제 2","due_at":"2026-03-16T14:59:59.000Z","fields":{"course_id":"$ITEM"}}"""))
         val model = model()
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { InboxScreen(model) }
+        restoration.setContent { InboxScreen(ONE_PANE, model) }
         waitFor(text(R.string.inbox_edit))
         compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
         compose.onNodeWithText(text(R.string.inbox_pick_time)).performScrollTo().performClick()
@@ -831,7 +836,7 @@ class InboxScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            InboxScreen(model)
+            InboxScreen(ONE_PANE, model)
         }
         waitFor(text(R.string.inbox_edit))
         compose.runOnIdle { assertFalse(back!!.hasEnabledCallbacks()) }
@@ -896,20 +901,20 @@ class InboxScreenTest {
     private fun uuid(n: Int) = "%08x-0000-4000-8000-%012x".format(n, n)
 
     /** What the screen asked of its model, in order. */
-    private class Pressed : InboxActions {
+    private class Pressed : InboxActions by NoInboxActions {
         val calls = mutableListOf<String>()
+        var again by mutableStateOf(emptySet<String>())
 
-        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>, onQueued: (Boolean) -> Unit) {
+        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>) {
             calls += "accept $suggestionId ${changes.mapKeys { it.key.key }}"
-            onQueued(true)
         }
 
         override fun dismiss(suggestionId: String) {
             calls += "dismiss $suggestionId"
         }
 
-        override fun makeItem(captureId: String, title: String, kind: ItemKind) {
-            calls += "make $captureId $title ${kind.value}"
+        override fun decideAgain(suggestionId: String) {
+            again = again + suggestionId
         }
     }
 

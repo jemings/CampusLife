@@ -7,15 +7,6 @@ import androidx.compose.ui.Modifier
 import campuslife.android.campus.Campus
 
 /** The screens as they are, called as they will be once they lie in panes. */
-@Composable
-fun InboxScreen(
-    layout: AppLayout,
-    model: InboxModel,
-    modifier: Modifier = Modifier,
-    sources: EvidenceSources? = null,
-    list: LazyListState = rememberLazyListState(),
-    onOpenItem: (String) -> Unit = {},
-) = InboxScreen(model, modifier.besideHinge(layout.hinge), sources, list, onOpenItem)
 
 @Composable
 fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Modifier) = CampusScreen(model, modifier.besideHinge(layout.hinge))

@@ -38,9 +38,6 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Cell
-import campuslife.wire.CellValue
-import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
@@ -141,7 +138,7 @@ class InboxEvidenceTest {
     fun `a web snapshot's excerpt shows under its card, below what the snapshot says of the fetch`() {
         answers = listOf(flowOf(Excerpt.Coming, Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
@@ -152,7 +149,7 @@ class InboxEvidenceTest {
     fun `an excerpt cut at the cap says so`() {
         answers = listOf(flowOf(Excerpt.Shown("신청은 3월", cut = true)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText("신청은 3월…").assertIsDisplayed()
     }
@@ -164,7 +161,7 @@ class InboxEvidenceTest {
             """[{"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":["제출 서류"],"block_index":1},
                 {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":["제출 서류"],"block_index":1}]""",
         )
-        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText("제출 서류는 성적증명서입니다.").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_excerpt_missed)).assertDoesNotExist()
@@ -176,7 +173,7 @@ class InboxEvidenceTest {
     fun `an excerpt that cannot come keeps the fetch line, says why in a line, and 다시 시도 asks again`() {
         answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))).assertIsDisplayed()
@@ -192,7 +189,7 @@ class InboxEvidenceTest {
         // The second ask is a connection attempt still on its way, as MaterialFiles.open is before the Hub answers.
         answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flow { awaitCancellation() })
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.materials_retry)).performClick()
 
@@ -205,7 +202,7 @@ class InboxEvidenceTest {
         var toPairing = 0
         answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_PAIRED)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources(onPair = { toPairing++ })) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources(onPair = { toPairing++ })) }
 
         compose.onNodeWithText(text(R.string.materials_to_pairing)).performClick()
 
@@ -217,7 +214,7 @@ class InboxEvidenceTest {
         var toSettings = 0
         answers = listOf(flowOf(Excerpt.Unavailable(Reason.NO_ROOM)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources(onSettings = { toSettings++ })) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources(onSettings = { toSettings++ })) }
 
         compose.onNodeWithText(text(R.string.materials_to_settings)).performClick()
 
@@ -229,7 +226,7 @@ class InboxEvidenceTest {
     fun `a snapshot whose extraction is gone shows no excerpt, not even one read before`() {
         kept = Excerpt.Shown("옛 발췌", cut = false)
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web, extracted = false), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web, extracted = false), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText("옛 발췌").assertDoesNotExist()
@@ -240,7 +237,7 @@ class InboxEvidenceTest {
     fun `a body the Hub no longer holds says so, and offers nothing it cannot do`() {
         answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_ON_HUB)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_not_on_hub))).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
@@ -250,7 +247,7 @@ class InboxEvidenceTest {
     fun `a large excerpt asks first, and is fetched only on yes`() {
         answers = listOf(flowOf(Excerpt.Large(80_000_000)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.inbox_excerpt_large, Formatter.formatShortFileSize(context, 80_000_000))).assertIsDisplayed()
         assertEquals(listOf(false), largeAsked)
@@ -265,7 +262,7 @@ class InboxEvidenceTest {
     fun `a doc_path whose block was not found says the head shows in its place`() {
         answers = listOf(flowOf(Excerpt.Shown("머리 문단", cut = false, missed = true)))
         val cited = suggestion("""[{"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":["없는 제목"],"block_index":4}]""")
-        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.inbox_excerpt_missed)).assertIsDisplayed()
         compose.onNodeWithText("머리 문단").assertIsDisplayed()
@@ -276,7 +273,7 @@ class InboxEvidenceTest {
         kept = Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)
         answers = listOf(emptyFlow())
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxList(shownOf(web), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText("신청은 3월 16일까지입니다.").assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
@@ -289,7 +286,7 @@ class InboxEvidenceTest {
                 {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":[],"block_index":0},
                 {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""",
         )
-        compose.setContent { InboxList(shownOf(cited), NoActions, sources = sources()) }
+        compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
 
         compose.onAllNodesWithText(text(R.string.inbox_open_page)).assertCountEquals(1)
         compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).assertIsDisplayed()
@@ -304,7 +301,7 @@ class InboxEvidenceTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            InboxList(shown, NoActions, sources = sources())
+            InboxPanes(ONE_PANE, shown, NoInboxActions, sources = sources())
         }
         compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(idOf(cited)))
 
@@ -331,7 +328,7 @@ class InboxEvidenceTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                InboxScreen(inbox, sources = sources())
+                InboxScreen(ONE_PANE, inbox, sources = sources())
             }
         }
         compose.runOnIdle { citations.cite(CitedPage(RENDITION, 0)) }
@@ -361,14 +358,6 @@ class InboxEvidenceTest {
         if (extracted) store.db.cache().put(CachedRow("artifact", EXTRACTION.id, ++rev, EXTRACTION_ROW))
         for (row in suggestions) store.db.cache().put(CachedRow("suggestion", idOf(row), ++rev, row))
         return runBlocking { Review(store.db, ZoneId.of("Asia/Seoul")).observe().first() }
-    }
-
-    private object NoActions : InboxActions {
-        override fun accept(suggestionId: String, changes: Map<Cell, CellValue>, onQueued: (Boolean) -> Unit) = Unit
-
-        override fun dismiss(suggestionId: String) = Unit
-
-        override fun makeItem(captureId: String, title: String, kind: ItemKind) = Unit
     }
 
     /** The system's "save as", answered at once with [where]. */
