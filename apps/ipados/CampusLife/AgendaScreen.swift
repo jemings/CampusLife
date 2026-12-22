@@ -7,9 +7,13 @@ import Foundation
 final class AgendaScreen: ObservableObject {
     @Published private(set) var state: AgendaModel.State
     private let model: AgendaModel
+    private let time: any BackgroundTime
+    /// The time asked for while a check waits to be stored, so leaving the app does not stop it at once.
+    private var held: AskedTime?
 
-    init(model: AgendaModel) {
+    init(model: AgendaModel, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check")) {
         self.model = model
+        self.time = time
         state = model.state
         model.changed = { [weak self] in
             Task { @MainActor in self?.take() }
@@ -19,13 +23,26 @@ final class AgendaScreen: ObservableObject {
     /// Reads the Items again, as after a pass.
     func reload() { model.reload() }
 
-    /// Reads today again, as the app comes to the front or the clock is set.
-    func lookAgain() { model.lookAgain() }
+    /// Reads today again, as the app comes to the front or the clock is set. A check that still waits asks for time anew,
+    /// as the system may have taken back what it gave.
+    func lookAgain() {
+        held?.end()
+        held = nil
+        model.lookAgain()
+    }
 
     func window() -> AgendaWindowScreen { AgendaWindowScreen(window: model.window()) }
 
     /// Takes the model's state as it is now, not the one a change came with: a later change may have come first.
-    private func take() { state = model.state }
+    private func take() {
+        state = model.state
+        if state.storing.isEmpty {
+            held?.end()
+            held = nil
+        } else if held == nil {
+            held = AskedTime(time)
+        }
+    }
 }
 
 /// One window of "할 일": the Item it has open and the check it may take back, which no other window's change.
@@ -54,6 +71,17 @@ final class AgendaWindowScreen: ObservableObject {
 
     func leave() {
         window.leave()
+        take()
+    }
+
+    /// The system made this window again: it opens the Item it had open, unless one is open by now.
+    func restore(_ itemID: String?) {
+        guard state.openItem == nil, let itemID else { return }
+        open(itemID)
+    }
+
+    func screenReader(isOn: Bool) {
+        window.screenReader(isOn: isOn)
         take()
     }
 

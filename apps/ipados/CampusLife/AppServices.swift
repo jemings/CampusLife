@@ -43,11 +43,11 @@ final class AppServices {
     /// the device lets the alarms ring.
     /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
     /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b). now and timer:
-    /// the clock "할 일" reads today from, and what runs its midnight.
+    /// the clock "할 일" reads today from, and what runs its midnight. checkTime: what its checks ask for to be stored in.
     init(
         parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
         routes: ItemRoutes = AlarmPresenter.shared.routes, now: @escaping @Sendable () -> Instant = { Instant.current() },
-        timer: any PassTimer = QueueTimer(),
+        timer: any PassTimer = QueueTimer(), checkTime: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check"),
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
         let link = parts.link
@@ -63,7 +63,9 @@ final class AppServices {
         )
         notes = NotesScreen(notes: Notes(data: parts.items), work: work)
         lectures = LecturesScreen(link: link, files: parts.materials)
-        agenda = AgendaScreen(model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer))
+        agenda = AgendaScreen(
+            model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer), time: checkTime
+        )
         self.routes = routes
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work)

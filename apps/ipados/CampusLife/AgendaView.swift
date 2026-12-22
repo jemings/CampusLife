@@ -1,3 +1,4 @@
+import Accessibility
 import CampusLifeKit
 import SwiftUI
 import Wire
@@ -8,18 +9,23 @@ struct AgendaView: View {
     @ObservedObject var window: AgendaWindowScreen
     @ObservedObject var conflicts: ConflictsScreen
     let toConflict: (String) -> Void
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         NavigationStack(path: path) {
             AgendaRows(
                 list: screen.state.list, storing: screen.state.storing, conflicted: Set(conflicts.records.map(\.entityID)),
-                checkFailed: screen.state.checkFailed, unread: screen.state.unread, undoable: window.state.lastCheck != nil,
+                line: window.state.line(over: screen.state), unread: screen.state.unread,
                 onOpen: { window.open($0) }, onCheck: { window.check($0) }, onUncheck: { window.uncheck($0) }, onUndo: { window.undoCheck() }
             )
             .navigationTitle("할 일")
             .navigationDestination(for: String.self) { id in
                 ItemDetailView(screen: screen, conflicts: conflicts, itemID: id, toConflict: toConflict)
             }
+        }
+        .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
+        .onChange(of: window.state.line(over: screen.state)) { _, line in
+            if let line, let said = AgendaRows.announcement(line) { AccessibilityNotification.Announcement(said).post() }
         }
     }
 
@@ -39,9 +45,9 @@ struct AgendaRows: View {
     let storing: Set<String>
     /// The Items with an open conflict.
     let conflicted: Set<String>
-    let checkFailed: Bool
+    /// How the last check went.
+    let line: AgendaWindow.Line?
     let unread: String?
-    let undoable: Bool
     let onOpen: (String) -> Void
     let onCheck: (AgendaList.Row) -> Void
     let onUncheck: (AgendaList.Row) -> Void
@@ -68,25 +74,21 @@ struct AgendaRows: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if checkFailed || undoable { answer }
+            if let line { answer(line) }
         }
     }
 
-    /// How the last check went, below the list: in it the line would move the rows as it comes and goes, and stay out of
-    /// sight of a row further down.
-    private var answer: some View {
-        VStack(alignment: .leading) {
-            if checkFailed {
-                Text("저장하지 못했습니다. 다시 누르세요.").foregroundStyle(.red)
-                    .accessibilityIdentifier("agenda.failed")
-            }
-            if undoable {
-                HStack {
-                    Text("끝냄으로 표시했습니다.")
-                    Spacer()
-                    Button("되돌리기", action: onUndo)
-                        .accessibilityIdentifier("agenda.undo")
-                }
+    /// line below the list: in it the line would move the rows as it comes and goes, and stay out of sight of a row further
+    /// down.
+    private func answer(_ line: AgendaWindow.Line) -> some View {
+        HStack {
+            if case .failed = line {
+                Text(Self.text(line)).foregroundStyle(.red).accessibilityIdentifier("agenda.failed")
+            } else {
+                Text(Self.text(line)).accessibilityIdentifier("agenda.answer")
+                Spacer()
+                Button("되돌리기", action: onUndo)
+                    .accessibilityIdentifier("agenda.undo")
             }
         }
         .padding()
@@ -127,6 +129,23 @@ struct AgendaRows: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("agenda.row.\(row.itemID)")
+        }
+    }
+
+    static func text(_ line: AgendaWindow.Line) -> String {
+        switch line {
+        case .storing(let title): "'\(title)' 저장하는 중"
+        case .stored(let title): "'\(title)' 끝냄으로 표시했습니다."
+        case .failed(let title): "'\(title)' 저장하지 못했습니다. 다시 누르세요."
+        }
+    }
+
+    /// What VoiceOver says as line comes; nil for one that only waits.
+    static func announcement(_ line: AgendaWindow.Line) -> String? {
+        switch line {
+        case .storing: nil
+        case .stored: "\(text(line)) 목록 아래에 되돌리기 버튼이 있습니다."
+        case .failed: text(line)
         }
     }
 

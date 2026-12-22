@@ -13,11 +13,11 @@ public final class AgendaModel: @unchecked Sendable {
         public fileprivate(set) var list: AgendaList?
         /// Today in the display zone.
         public fileprivate(set) var today: CalendarDate
-        /// The Items with a check asked for that no drawing holds yet, as while a pass holds the store.
+        /// The Items with a check asked for that has not ended yet, as while a pass holds the store.
         public fileprivate(set) var storing: Set<String> = []
-        /// A check, an uncheck or a 되돌리기 was not stored, as on a full disk, and the row is as it was (#205); the next
+        /// The last check, uncheck or 되돌리기 that was not stored, as on a full disk; the row is as it was (#205). The next
         /// press ends it.
-        public fileprivate(set) var checkFailed = false
+        public fileprivate(set) var checkFailed: Failure?
         /// Why the last read failed; what was read before still shows.
         public fileprivate(set) var unread: String?
 
@@ -26,6 +26,12 @@ public final class AgendaModel: @unchecked Sendable {
             guard let items else { return .reading }
             return items[id].map(ItemShown.here) ?? .missing
         }
+    }
+
+    /// A write that was not stored, by the title of the row pressed.
+    public struct Failure: Sendable, Hashable {
+        public let title: String
+        let number: Int
     }
 
     public enum ItemShown: Sendable, Hashable {
@@ -62,6 +68,8 @@ public final class AgendaModel: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var current: State
     private var own: [String: Own] = [:]
+    /// The writes that have not ended, by number, with what each tells as it ends.
+    private var waiting: [Int: [@Sendable (Written) -> Void]] = [:]
     /// How many reads and writes were asked for: the number of the last.
     private var asked = 0
     /// The number of the read that drew the items shown.
@@ -120,7 +128,7 @@ public final class AgendaModel: @unchecked Sendable {
     func set(_ progress: ItemProgress, of row: AgendaList.Row, ended: @escaping @Sendable (Written) -> Void) {
         update { state in
             let last = own[row.itemID].flatMap { row.drawing < $0.number && $0.over.contains(row.shownProgress) ? $0 : nil }
-            write(.string(progress.rawValue), to: row.itemID, over: last?.wrote ?? row.shownProgress, after: last, &state, ended: ended)
+            write(.string(progress.rawValue), to: row, over: last?.wrote ?? row.shownProgress, after: last, &state, ended: ended)
         }
     }
 
@@ -129,47 +137,51 @@ public final class AgendaModel: @unchecked Sendable {
         update { state in
             let last = own[row.itemID]
             let completed = JSONValue.string(ItemProgress.completed.rawValue)
-            write(row.shownProgress, to: row.itemID, over: last?.wrote ?? completed, after: last, &state, ended: ended)
+            write(row.shownProgress, to: row, over: last?.wrote ?? completed, after: last, &state, ended: ended)
         }
     }
 
-    /// Holding the lock.
+    /// Holding the lock. The value that last still waits to write is not asked for again: this press ends as that one does.
     private func write(
-        _ value: JSONValue, to itemID: String, over seen: JSONValue, after last: Own?, _ state: inout State,
+        _ value: JSONValue, to row: AgendaList.Row, over seen: JSONValue, after last: Own?, _ state: inout State,
         ended: @escaping @Sendable (Written) -> Void
     ) {
+        if let last, last.wrote == value, waiting[last.number] != nil {
+            waiting[last.number]?.append(ended)
+            return
+        }
         asked += 1
-        own[itemID] = Own(number: asked, over: (last?.over ?? []).union([seen]), wrote: value)
-        state.checkFailed = false
+        own[row.itemID] = Own(number: asked, over: (last?.over ?? []).union([seen]), wrote: value)
+        waiting[asked] = [ended]
+        state.checkFailed = nil
         state.storing = storing()
         let data = data
-        ask(asked, write: {
+        let itemID = row.itemID
+        ask(asked, write: (title: row.title, patch: {
             try data.patch(EntityRef(entity: .item, id: itemID), [progressKey: value], seen: [progressKey: seen])
-        }, ended: ended)
+        }))
     }
 
     /// Holding the lock, so the numbers are in the order of the work.
-    private func ask(
-        _ number: Int, write: (@Sendable () throws -> Void)? = nil, ended: @escaping @Sendable (Written) -> Void = { _ in }
-    ) {
+    private func ask(_ number: Int, write: (title: String, patch: @Sendable () throws -> Void)? = nil) {
         let data = data
-        work.perform({ (written: write.map(Self.written), items: Result { try data.items() }) }, then: { [weak self] result in
+        let title = write?.title ?? ""
+        let patch = write?.patch
+        work.perform({ (written: patch.map(Self.written), items: Result { try data.items() }) }, then: { [weak self] result in
             switch result {
-            case .success(let done):
-                self?.landed(number, done.written, done.items)
-                if let written = done.written { ended(written) }
-            case .failure(let error):
-                self?.landed(number, write == nil ? nil : .failed, .failure(error))
-                if write != nil { ended(.failed) }
+            case .success(let done): self?.landed(number, done.written, of: title, done.items)
+            case .failure(let error): self?.landed(number, patch == nil ? nil : .failed, of: title, .failure(error))
             }
         })
     }
 
-    /// written is nil for a read alone.
-    private func landed(_ number: Int, _ written: Written?, _ items: Result<[UserData.ItemView], any Error>) {
+    /// written is nil for a read alone; title is the row's a write was of.
+    private func landed(_ number: Int, _ written: Written?, of title: String, _ items: Result<[UserData.ItemView], any Error>) {
+        var told: [@Sendable (Written) -> Void] = []
         update { state in
+            told = waiting.removeValue(forKey: number) ?? []
             if written == .failed || written == .gone { own = own.filter { $0.value.number != number } }
-            if written == .failed { state.checkFailed = true }
+            if written == .failed { state.checkFailed = Failure(title: title, number: number) }
             switch items {
             case .success(let items):
                 drawn = number
@@ -180,6 +192,7 @@ public final class AgendaModel: @unchecked Sendable {
             }
             state.storing = storing()
         }
+        if let written { told.forEach { $0(written) } }
     }
 
     private func draw(_ items: [UserData.ItemView], _ state: inout State) {
@@ -192,7 +205,7 @@ public final class AgendaModel: @unchecked Sendable {
     }
 
     private func storing() -> Set<String> {
-        Set(own.filter { $0.value.number > drawn }.keys)
+        Set(own.filter { waiting[$0.value.number] != nil }.keys)
     }
 
     private static func written(_ write: () throws -> Void) -> Written {
