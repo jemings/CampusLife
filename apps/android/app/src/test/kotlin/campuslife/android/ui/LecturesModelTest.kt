@@ -26,6 +26,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.MediaAnchor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -176,8 +177,19 @@ class LecturesModelTest {
     @Test
     fun `a copy gone before it was read is fetched once more, and then told of`() {
         val file = folder.root.resolve("gone")
-        rig.on(NOTE) { flow { emit(Opened.Ready(file)) } }
+        val again = CompletableDeferred<Unit>()
+        rig.on(NOTE) {
+            val second = rig.asked.count { it == NOTE } == 2
+            flow {
+                if (second) again.await()
+                emit(Opened.Ready(file))
+            }
+        }
         openLecture()
+
+        runBlocking { withTimeout(TIMEOUT) { while (rig.asked.count { it == NOTE } < 2) delay(5) } }
+        assertEquals("not told of while it is fetched again", Text.Coming(null), model.note.value?.step)
+        again.complete(Unit)
 
         eventually(model.note) { it?.step == Text.Unavailable(Reason.CLEARED) }
         assertEquals(2, rig.asked.count { it == NOTE })
