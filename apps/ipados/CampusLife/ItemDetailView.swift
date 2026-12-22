@@ -19,12 +19,12 @@ struct ItemDetailView: View {
             case .reading:
                 Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
             case .missing: ContentUnavailableView("이 iPad에 없음", systemImage: "questionmark.square.dashed")
-            case .here(let drawn):
-                details(drawn).sheet(item: edit) { ItemEditSheet(screen: screen, window: window, edit: $0) }
+            case .here(let drawn): details(drawn)
             }
         }
         .navigationTitle("항목")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: edit) { ItemEditSheet(screen: screen, window: window, edit: $0) }
     }
 
     /// The sheet over the Item is open while the window holds a draft; a pull that closes it ends the draft.
@@ -196,12 +196,12 @@ struct ItemEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     // What is being stored is asked for already, and a failure of it is said where the user is then.
-                    Button("닫기") { window.cancelEdit() }
+                    Button("닫기") { if edit.isChanged, edit.saving != .storing { asking = true } else { window.cancelEdit() } }
                         .accessibilityIdentifier("edit.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장", action: save)
-                        .disabled(item == nil)
+                        .disabled(edit.saving == .storing || item == nil)
                         .accessibilityIdentifier("edit.save")
                 }
             }

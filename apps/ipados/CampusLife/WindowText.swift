@@ -81,7 +81,7 @@ private struct KeptText: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: typed, initial: true) { _, typed in
-                if typed { window.changed(editor) }
+                if typed { window.changed(editor) } else if !closes { window.closed(editor) }
             }
             .onDisappear { window.closed(editor) }
             .safeAreaInset(edge: .bottom) {

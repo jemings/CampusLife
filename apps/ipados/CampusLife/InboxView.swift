@@ -297,7 +297,7 @@ struct AcceptSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("수락") { window.accept() }
-                        .disabled(window.busy || !editor.sends)
+                        .disabled(window.busy || decided || !editor.sends)
                         .accessibilityIdentifier("accept.send")
                 }
             }

@@ -28,7 +28,7 @@ struct AgendaView: View {
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
         // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
         .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
-            if window.state.openItem == nil { window.showed(line) }
+            window.showed(line)
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
     }

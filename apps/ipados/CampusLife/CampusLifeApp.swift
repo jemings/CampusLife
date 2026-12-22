@@ -222,7 +222,6 @@ struct RootView: View {
                 AlarmsView(screen: services.alarms)
             case .link:
                 PairingView(screen: services.pairing, draft: $pairing)
-                    .onDisappear { pairing = PairingDraft() }
             case .sync:
                 SyncView(status: services.status)
             case .storage:
