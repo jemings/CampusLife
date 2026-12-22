@@ -225,7 +225,7 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
             if (id == begun.open || id in begun.storing) continue
             val gone = begun.isGone(id, shown)
             if (shown.awaits(id)) {
-                if (edit.changes.size >= 0) continue
+                if (edit.changes.isEmpty()) continue
                 add(awaited("edit:$id", R.string.inbox_edit_awaited, edit.name, { actions.forget(id) }, onOpen = { onEdit(id, edit.name) }))
                 continue
             }
@@ -238,6 +238,7 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
             if (id in begun.storing || make.title.isBlank()) continue
             val gone = begun.isGone(id, shown)
             if (shown.awaits(id)) {
+                add(awaited("make:$id", R.string.inbox_make_awaited, make.title, { actions.forget(id) }))
                 continue
             }
             if (!gone && id !in begun.failed) continue
