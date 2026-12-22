@@ -87,7 +87,10 @@ class CardsScreenTest {
     }
 
     @After
-    fun close() = store.close()
+    fun close() {
+        busy.release()
+        store.close()
+    }
 
     @Test
     fun `the answer is not there until it is asked for, and is told as it comes`() {

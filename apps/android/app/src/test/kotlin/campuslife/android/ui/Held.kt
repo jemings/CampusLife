@@ -8,8 +8,18 @@ import kotlinx.coroutines.CoroutineDispatcher
 class Held : CoroutineDispatcher() {
     private val blocks = ConcurrentLinkedQueue<Runnable>()
 
+    @Volatile
+    private var released = false
+
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         blocks += block
+        if (released) runAll()
+    }
+
+    /** Holds nothing from now on: work cancelled here ends only once it is run. */
+    fun release() {
+        released = true
+        runAll()
     }
 
     fun runAll() {

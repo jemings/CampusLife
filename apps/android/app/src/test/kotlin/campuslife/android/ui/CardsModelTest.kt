@@ -48,7 +48,10 @@ class CardsModelTest {
     }
 
     @After
-    fun close() = store.close()
+    fun close() {
+        busy.release()
+        store.close()
+    }
 
     @Test
     fun `a review asks each card due once, in one order, and ends with how many were rated`() {
