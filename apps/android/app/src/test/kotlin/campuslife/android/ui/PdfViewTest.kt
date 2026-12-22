@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.text.format.Formatter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -354,6 +356,127 @@ class PdfViewTest {
         eventually { first.closes.get() == 1 }
         compose.onNodeWithText(text(R.string.pdf_opening)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.pdf_position, 1, 3)).assertDoesNotExist()
+    }
+
+    /** What was drawn, in turn: the name of each file, and the bitmap it was drawn on. */
+    private val drawings = CopyOnWriteArrayList<Pair<String, Bitmap>>()
+
+    /** A file of one page, whose drawing is told in [drawings]. */
+    private fun told(name: String): PdfDocument = object : PdfDocument {
+        override val pageCount = 1
+
+        override fun pageSize(index: Int) = PageSize(720, 405)
+
+        override fun render(index: Int, bitmap: Bitmap) {
+            drawings += name to bitmap
+        }
+
+        override fun close() = Unit
+    }
+
+    private fun overlay(name: String) = Ink.Layer(name, name, Ink.Copy(File(folder.root, name)), null)
+
+    private fun inkOf(vararg layers: Ink.Layer, conflict: Boolean = false) = Ink(mapOf(0 to Ink.Page(layers.toList(), conflict)))
+
+    /** Shows one page with [ink], whatever [view] does with the switch, a loss and an ask; [open] opens an overlay by its name. */
+    private fun showInk(ink: () -> Ink, view: (Ink) -> InkView = { InkView(it) }, open: (String) -> PdfDocument = { told(it) }) {
+        val file = pdf()
+        compose.setContent { PdfView(file, onLost = {}, ink = view(ink()), open = { if (it == file) told("page") else open(it.name) }) }
+    }
+
+    private fun described(id: Int) = compose.onAllNodesWithContentDescription(text(id, 1)).fetchSemanticsNodes().isNotEmpty()
+
+    /** PdfRenderer draws an overlay as the Hub means it only over the page's own pixels (measured on Android 12, 14, 15 and 16). */
+    @Test
+    fun `handwriting is drawn on the page's own bitmap, after it, the last layer on top`() {
+        showInk({ inkOf(overlay("a"), overlay("b")) })
+        eventually { described(R.string.pdf_page_ink) }
+
+        assertEquals(listOf("page", "a", "b"), drawings.map { it.first })
+        assertEquals(1, drawings.map { System.identityHashCode(it.second) }.toSet().size)
+    }
+
+    @Test
+    fun `a zoom draws the handwriting anew at the size the page has then`() {
+        showInk({ inkOf(overlay("a")) })
+        eventually { drawings.size == 2 }
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput { doubleClick() }
+        eventually { drawings.size == 4 }
+
+        assertEquals("a", drawings[3].first)
+        assertEquals(drawings[2].second.width, drawings[3].second.width)
+        assertTrue(drawings[3].second.width > drawings[1].second.width)
+    }
+
+    @Test
+    fun `the switch leaves the page alone, and TalkBack still hears that it has handwriting`() {
+        var ink by mutableStateOf(inkOf(overlay("a")))
+        showInk({ ink }, { InkView(it, onShow = { shown -> ink = ink.copy(shown = shown) }) })
+        eventually { drawings.size == 2 }
+
+        compose.onNodeWithText(text(R.string.pdf_ink_show, 1)).performClick()
+
+        eventually { described(R.string.pdf_page_ink_hidden) && drawings.size == 3 }
+        assertEquals("page", drawings.last().first)
+    }
+
+    @Test
+    fun `an overlay gone is told of and one that cannot be read is said to be, and the page shows with the rest`() {
+        val lost = CopyOnWriteArrayList<File>()
+        showInk({ inkOf(overlay("gone"), overlay("broken"), overlay("c")) }, { InkView(it, onLost = { file -> lost += file }) }) {
+            when (it) {
+                "gone" -> throw FileNotFoundException(it)
+                "broken" -> throw IOException(it)
+                else -> told(it)
+            }
+        }
+
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_unreadable)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(File(folder.root, "gone")), lost.toList())
+        assertEquals(listOf("page", "c"), drawings.map { it.first })
+        assertTrue(described(R.string.pdf_page_ink))
+    }
+
+    @Test
+    fun `handwriting that is not on the page is told of, and why`() {
+        var layer by mutableStateOf(Ink.Layer("a", null, null, Ink.Missing.NotDrawn))
+        val fetched = CopyOnWriteArrayList<Int>()
+        showInk({ inkOf(layer) }, { InkView(it, onFetch = { page -> fetched += page }) })
+        fun says(said: String) = eventually { compose.onAllNodesWithText(said).fetchSemanticsNodes().isNotEmpty() }
+
+        says(text(R.string.pdf_ink_not_drawn))
+        assertTrue(described(R.string.pdf_page_ink))
+
+        compose.runOnIdle { layer = layer.copy(drawn = Ink.Copy(File(folder.root, "before"))) }
+        says(text(R.string.pdf_ink_before))
+
+        compose.runOnIdle { layer = Ink.Layer("a", "a", null, Ink.Missing.Coming()) }
+        says(text(R.string.pdf_ink_coming))
+
+        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Unavailable(Reason.OFFLINE)) }
+        says(text(R.string.pdf_ink_unavailable, text(R.string.materials_reason_offline)))
+        compose.onNodeWithText(text(R.string.pdf_ink_fetch, 1)).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf(0), fetched.toList())
+
+        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Large(60_000_000)) }
+        says(text(R.string.pdf_ink_large, Formatter.formatShortFileSize(context, 60_000_000)))
+    }
+
+    @Test
+    fun `two versions of a page are said to be on it, and to be chosen on the iPad`() {
+        showInk({ inkOf(overlay("a"), overlay("b"), conflict = true) })
+
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_conflict)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `a page without handwriting says nothing of it`() {
+        val file = pdf()
+        compose.setContent { PdfView(file, onLost = {}, open = opening(slides(1))) }
+
+        eventually { described(R.string.pdf_page) }
+        compose.onNodeWithText(text(R.string.pdf_ink_show, 0)).assertDoesNotExist()
     }
 
     /**

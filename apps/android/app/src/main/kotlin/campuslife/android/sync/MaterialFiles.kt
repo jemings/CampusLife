@@ -120,6 +120,9 @@ class MaterialFiles(
         send(here(sha256) ?: locked(sha256) { opened(sha256, large, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
+    /** The file of [sha256] when it is on this phone; nothing is fetched. It may go before it is read, as [Opened.Ready] tells. */
+    fun held(sha256: String): File? = if (isSha256(sha256)) here(sha256)?.file else null
+
     /** The user's "clear downloaded material": the originals kept here stay. */
     fun clear() = copies.clear()
 

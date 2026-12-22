@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Log
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.WrittenPage
 import campuslife.android.data.over
 import campuslife.android.data.purged
 import campuslife.android.sync.MaterialFiles.Opened
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -69,7 +73,22 @@ interface MaterialActions {
 
     /** The viewer of the open shown as [attempt] ([MaterialsModel.Step.Showing]) shows page [page], from 0. */
     fun turned(attempt: Int, page: Int)
+
+    /** Shows the handwriting of the document, or the pages without it, while it is open. */
+    fun showInk(shown: Boolean)
+
+    /** Fetches the handwriting page [page] lacks, from 0, a large one too. */
+    fun fetchInk(page: Int)
+
+    /** The viewer found [overlay], the file of handwriting it was given, gone. */
+    fun inkLost(overlay: File)
 }
+
+/**
+ * Where the handwriting of an open document comes from (#17): [pages] is Handwriting.observe, [held] the file of a Blob on
+ * this phone, MaterialFiles.held, and [metered] whether only the pages on screen are to be fetched.
+ */
+class InkSource(val pages: (pdf: String) -> Flow<List<WrittenPage>>, val held: (sha256: String) -> File?, val metered: () -> Boolean)
 
 /**
  * "Hub의 자료" in the capture tab (#76 PR2), and the pages Inbox evidence cites (#76 PR3): the [shelf], and the one open
@@ -82,6 +101,10 @@ interface MaterialActions {
  * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]). A
  * move to another Hub ([moves], as SyncStore counts them) closes whatever is open, a save under way too, and calls none
  * of it gone: nothing was deleted (#179).
+ *
+ * The handwriting on the document in the viewer comes from [ink] and is fetched with the same [open], one overlay at a
+ * time: that of the page on screen first, then the document's rest, so it is there offline as the document is; over a
+ * metered network only as pages come on screen.
  */
 class MaterialsModel(
     private val shelf: Flow<List<MaterialShelf.Entry>>,
@@ -93,6 +116,7 @@ class MaterialsModel(
     private val held: (sha256: String) -> Flow<Boolean>,
     moves: StateFlow<Int>,
     private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
+    private val ink: InkSource? = null,
 ) : MaterialActions {
     /** What an open is for. */
     enum class Purpose { View, Export }
@@ -154,8 +178,8 @@ class MaterialsModel(
         }
     }
 
-    /** One open; [page] is the page the viewer shows, kept while the same open fetches its copy again. */
-    data class Session(val subject: Subject, val purpose: Purpose, val step: Step, val page: Int = 0) {
+    /** One open; [page] is the page the viewer shows and [ink] the handwriting on it, kept while the same open fetches its copy again. */
+    data class Session(val subject: Subject, val purpose: Purpose, val step: Step, val page: Int = 0, val ink: Ink = Ink()) {
         /** An original is on its way to where the user saves it: another open in its place would end the save unsaid. */
         val exporting: Boolean
             get() = purpose == Purpose.Export && (step is Step.Fetching || step == Step.Choosing || step == Step.Saving)
@@ -207,7 +231,58 @@ class MaterialsModel(
         val begun = moves.value
         scope.launch { moves.dropWhile { it == begun }.collect { close() } }
         scope.launch { purgedWhileShown().collect(::closePurged) }
+        if (ink != null && scope.coroutineContext.job.isCancelled) scope.launch { followInk(ink) }
     }
+
+    /** A document in the viewer: the Blob shown, and the time it is shown. */
+    private data class Document(val pdf: String, val attempt: Int)
+
+    private fun documentOf(session: Session?): Document? {
+        if (session == null || session.purpose != Purpose.View) return null
+        return (session.step as? Step.Showing)?.let { Document(blobOf(session), it.attempt) }
+    }
+
+    private suspend fun followInk(from: InkSource) =
+        current.map(::documentOf).distinctUntilChanged().collectLatest { document ->
+            if (document == null) return@collectLatest
+            coroutineScope {
+                launch { feed.over(from.pages(document.pdf)) { pages, read -> pages to read }.collect { (pages, read) -> rewrite(document, from, pages, read) } }
+                while (true) {
+                    bring(document, current.mapNotNull { now -> now?.takeIf { documentOf(it) == document }?.run { ink.wanted(page, !from.metered()) } }.first())
+                }
+            }
+        }
+
+    /** While the feed is read from its start again, a layer missing may still come: what is shown stays until then. */
+    private fun rewrite(document: Document, from: InkSource, pages: List<WrittenPage>, read: FeedRead) {
+        val here = HashMap<String, File>()
+        for (layer in pages.flatMap { it.layers }) layer.overlay?.let { sha256 -> from.held(sha256)?.let { here[sha256] = it } }
+        change(document) { if (read != FeedRead.AGAIN || it.isIn(pages)) it.rewritten(pages, here) else it }
+    }
+
+    /** Fetches the overlay [want] names; whatever comes of it, it no longer waits. */
+    private suspend fun bring(document: Document, want: Ink.Want) {
+        var end: Opened = Opened.Unavailable(Reason.OFFLINE)
+        open(want.overlay, want.large).collect { opened -> if (opened !is Opened.Progress) end = opened }
+        change(document) {
+            when (val came = end) {
+                is Opened.Ready -> it.came(want.overlay, came.file)
+                is Opened.Large -> it.large(want.overlay, came.bytes)
+                is Opened.Unavailable -> it.unavailable(want.overlay, came.reason)
+                is Opened.Progress -> it
+            }
+        }
+    }
+
+    private fun change(document: Document, change: (Ink) -> Ink) = synchronized(lock) {
+        current.update { if (documentOf(it) == document) it!!.copy(ink = change(it.ink)) else it }
+    }
+
+    override fun showInk(shown: Boolean) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
+
+    override fun fetchInk(page: Int) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
+
+    override fun inkLost(overlay: File) = synchronized(lock) { current.update { it?.copy(ink = it.ink) } }
 
     /** The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. */
     @OptIn(ExperimentalCoroutinesApi::class)

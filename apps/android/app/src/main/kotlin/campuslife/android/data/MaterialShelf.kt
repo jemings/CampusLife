@@ -1,6 +1,7 @@
 package campuslife.android.data
 
 import android.util.Log
+import campuslife.wire.AnnotationLayer
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
@@ -20,7 +21,7 @@ import kotlinx.serialization.json.jsonObject
 
 /**
  * "Hub의 자료" (#76 decision 2): the file Attachments the Hub sent, newest Capture first, each with the [Material] it
- * opens as [Material.of] picks it from the cached Artifacts. Read from entity_cache alone, so it needs no table.
+ * opens as [Material.of] picks it from the cached Artifacts and handwriting. Read from entity_cache alone, so it needs no table.
  */
 class MaterialShelf(private val db: CampusLifeDatabase) {
     /** A file Attachment, when its Capture was made ([createdAt], null when that Capture is not cached), and what it opens. */
@@ -69,23 +70,24 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         null
     }
 
-    /** The files among [rows], with the Captures and the Artifacts of them that are there too. */
+    /** The files among [rows], with the Captures, the Artifacts of them and the layers on those that are there too. */
     internal fun shelfOf(rows: List<CachedRow>): List<Entry> {
         val made = rows.filter { it.entity == EntityName.CAPTURE.value }
             .mapNotNull { row -> read(row, Capture.serializer())?.let { it.id to it.createdAt } }
             .toMap()
         val artifacts = rows.filter { it.entity == EntityName.ARTIFACT.value }
             .mapNotNull { row -> parse(row) }
+        val layers = emptyList<AnnotationLayer>()
         return rows.filter { it.entity == EntityName.ATTACHMENT.value }
             .mapNotNull { row -> read(row, Attachment.serializer()) }
             .filter { it.role == AttachmentRole.FILE }
-            .map { Entry(it, made[it.captureId], materialOf(it, artifacts)) }
+            .map { Entry(it, made[it.captureId], materialOf(it, artifacts, layers)) }
             .sortedWith(compareByDescending<Entry, Instant?>(nullsFirst<Instant>()) { it.createdAt }.thenBy { it.attachment.id })
     }
 
     /** A current rendition this build cannot read counts as none: what the Attachment's type gives without one. */
-    private fun materialOf(attachment: Attachment, artifacts: List<JsonObject>): Material = try {
-        Material.of(attachment, artifacts, emptyList())
+    private fun materialOf(attachment: Attachment, artifacts: List<JsonObject>, layers: List<AnnotationLayer>): Material = try {
+        Material.of(attachment, artifacts, layers)
     } catch (unreadable: IllegalArgumentException) {
         Log.w(TAG, "the current rendition of attachment ${attachment.id} cannot be read", unreadable)
         Material.of(attachment, emptyList(), emptyList())

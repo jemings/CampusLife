@@ -211,6 +211,17 @@
     <string name="materials_not_saved">저장하지 못했습니다.</string>
     <string name="pdf_unreadable">이 PDF를 표시할 수 없습니다.</string>
     <string name="pdf_page">%1$d쪽</string>
+    <string name="pdf_page_ink">%1$d쪽, 필기 있음</string>
+    <string name="pdf_page_ink_hidden">%1$d쪽, 필기 있음, 숨김</string>
+    <string name="pdf_ink_show">필기 보기 (필기 %1$d쪽)</string>
+    <string name="pdf_ink_conflict">필기 충돌: 이 쪽에 두 곳에서 따로 쓴 필기가 있어 Hub가 둘 다 보관했습니다. 겹쳐 보이며, 어느 쪽을 남길지는 iPad에서 고릅니다.</string>
+    <string name="pdf_ink_before">이 쪽의 필기가 바뀌었습니다. 새 필기가 오기 전까지 바뀌기 전 필기를 보입니다.</string>
+    <string name="pdf_ink_not_drawn">이 쪽에 필기가 있지만 Hub가 아직 그리지 않았거나 그리지 못해 보이지 않습니다.</string>
+    <string name="pdf_ink_coming">이 쪽의 필기를 Hub에서 받는 중…</string>
+    <string name="pdf_ink_unavailable">이 쪽의 필기가 아직 이 휴대폰에 없습니다. %1$s</string>
+    <string name="pdf_ink_large">이 쪽의 필기 %1$s를 데이터 요금제 네트워크로 받을까요?</string>
+    <string name="pdf_ink_unreadable">이 쪽의 필기 가운데 이 휴대폰이 그리지 못한 것이 있습니다.</string>
+    <string name="pdf_ink_fetch">%1$d쪽 필기 받기</string>
     <string name="pdf_opening">PDF를 여는 중…</string>
     <string name="pdf_locked">암호가 걸린 PDF라 앱에서 열 수 없습니다. 원본을 저장해 다른 앱에서 여세요.</string>
     <string name="pdf_page_unreadable">%1$d쪽: 이 쪽을 그릴 수 없습니다.</string>

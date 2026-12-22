@@ -105,6 +105,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
         val captures = captureRows.mapNotNull { read(it, Capture.serializer()) }.associateBy { it.id }
         val artifactRows = db.cache().artifactsOf(ref, attachments.filter { it.role == AttachmentRole.FILE }.map { "$BLOB${it.blobSha256}" })
         val artifacts = artifacts(artifactRows)
+        val renditions = artifacts.mapNotNull(::artifactOf).filter { it.artifactType == ArtifactType.RENDITION }.map { it.contentBlob }
 
         val inputs = attachments.filter { "$ATTACHMENT${it.id}" in about || "$CAPTURE${it.captureId}" in about }
         val kept = attachments.mapTo(HashSet()) { it.id }
@@ -113,7 +114,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
                 .sortedWith(compareByDescending<Artifact> { it.createdAt }.thenByDescending { it.id })
                 .map(::versionOf),
             current = currentArtifact(artifacts, ref, ArtifactType.LECTURE_NOTE.value)?.let(::artifactOf)?.let(::versionOf),
-            files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows),
+            files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows + db.cache().layersOn(renditions)),
             photos = inputs.filter { it.role == AttachmentRole.PHOTO }
                 .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
                 .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id }),

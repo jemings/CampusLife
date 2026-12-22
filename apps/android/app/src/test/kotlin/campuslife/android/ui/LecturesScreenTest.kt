@@ -290,6 +290,23 @@ class LecturesScreenTest {
         waitFor(unfound)
     }
 
+    /** #17: the lecture's viewer stands between the open and the one that draws, and passes the handwriting on. */
+    @Test
+    fun `the handwriting on a lecture's file reaches its viewer, and the switch the open`() {
+        lectureWith(block("a", "본문"))
+        put(*pdf())
+        rig.here(PDF, "%PDF-1.7")
+        openLecture(TWO_PANES)
+        waitUntil { model.detail.value?.files?.isNotEmpty() == true }
+        compose.runOnIdle { model.view(model.detail.value!!.files.single()) }
+        waitUntil { viewings.isNotEmpty() }
+
+        compose.runOnIdle { viewings.last().ink.onShow(false) }
+
+        waitUntil { !viewings.last().ink.ink.shown }
+        assertEquals(false, model.material.value?.ink?.shown)
+    }
+
     /** A viewer still scrolling as another page of its document is cited. */
     @Test
     fun `a viewer on its way out does not move the page of the one after it`() {

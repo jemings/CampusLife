@@ -30,6 +30,7 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.Excerpts
+import campuslife.android.data.Handwriting
 import campuslife.android.data.HubCopies
 import campuslife.android.data.Lectures
 import campuslife.android.data.LocalCleanup
@@ -72,6 +73,7 @@ import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.InkSource
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PairingModel
@@ -310,6 +312,7 @@ class AppGraph(
             shelf::observeNamed,
             store.moves,
             store.feed,
+            InkSource(Handwriting(db)::observe, materials::held, ::metered),
         )
     }
 
