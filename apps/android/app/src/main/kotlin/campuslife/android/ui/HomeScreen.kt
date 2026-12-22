@@ -136,8 +136,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
     if (layout.twoPanes) {
         Row(modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = padding, verticalArrangement = apart) {
-                connect(shown, actions)
-                item(key = "class") { NextClass(shown) }
+                item(key = "first") { First(shown, actions) }
                 item(key = "record") { RecordButton(shown, actions, Modifier.fillMaxWidth()) }
                 todayClasses(shown)
             }
@@ -150,8 +149,7 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
     } else {
         Column(modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(HOME_LIST), contentPadding = padding, verticalArrangement = apart) {
-                connect(shown, actions)
-                item(key = "class") { NextClass(shown) }
+                item(key = "first") { First(shown, actions) }
                 quickActions(shown, actions)
                 counts(shown, actions)
                 rows(shown, listOf(AgendaList.Bucket.TODAY), actions)
@@ -161,13 +159,20 @@ fun HomeContent(layout: AppLayout, shown: HomeShown, actions: HomeActions, modif
     }
 }
 
-private fun LazyListScope.connect(shown: HomeShown, actions: HomeActions) {
-    if (shown.linked != false) return
-    item(key = "connect") {
-        HomeCard {
-            Text(stringResource(R.string.pairing_not_linked))
-            Button(onClick = { actions.onGo(Destination.LINK) }) { Text(stringResource(R.string.home_connect)) }
+/**
+ * The way to connect, with no Hub yet, and the class below it. One item of the list, as the list holds on to the item it
+ * begins with: a card that comes above that one would come out of sight.
+ */
+@Composable
+private fun First(shown: HomeShown, actions: HomeActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (shown.linked == false) {
+            HomeCard {
+                Text(stringResource(R.string.pairing_not_linked))
+                Button(onClick = { actions.onGo(Destination.LINK) }) { Text(stringResource(R.string.home_connect)) }
+            }
         }
+        NextClass(shown)
     }
 }
 
