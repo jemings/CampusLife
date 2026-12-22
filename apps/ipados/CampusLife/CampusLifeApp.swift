@@ -248,7 +248,9 @@ struct RootView: View {
 
     /// This window is in front, with no text typed that leaving its section would lose: the way waits for the note or the
     /// accept editor to close, or for another window.
-    private var takesRoute: Bool { phase == .active && !writing && inbox.edited == nil }
+    private var takesRoute: Bool {
+        phase == .active && !writing && !(chosen == SidebarSection.inbox.rawValue && inbox.edited != nil)
+    }
 
     /// Opens the Item a tapped notification led to, unless another window took it.
     private func takeRoute() {

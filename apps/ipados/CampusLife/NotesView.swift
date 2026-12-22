@@ -53,6 +53,7 @@ struct NotesView: View {
         }
         .navigationTitle("노트")
         .onChange(of: editing != nil) { _, open in writing(open) }
+        .onDisappear { writing(false) }
         .toolbar {
             Button("새 노트") { editing = .new }
         }
