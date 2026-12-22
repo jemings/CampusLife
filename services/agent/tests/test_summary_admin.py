@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from fake_provider import LLM
+from fake_provider import LLM, PRICES, FakeProvider
 from lecture_harness import admin_client, answering, block, form_of, lecture_hub, new_id
 from test_admin import ORIGIN, hub, log_in
 from test_lecture_admin import EVIL
@@ -299,12 +299,12 @@ async def test_a_cost_or_a_provider_changed_since_the_page_is_asked_about_anew(t
 
         def write(tx):
             if change == "price":
-                provider_settings.set_price(tx, LLM, "output_tokens", Decimal("0.5"))
+                provider_settings.set_price(tx, LLM, "output_tokens", Decimal("0.000003"))
             else:
                 other = Route(LLM.provider, "fake-other")
                 provider_settings.set_route(tx, Capability.GENERATE, other)
-                for unit in ("input_tokens", "output_tokens"):
-                    provider_settings.set_price(tx, other, unit, Decimal("0.000001"))
+                for unit, price in PRICES.items():
+                    provider_settings.set_price(tx, other, unit, price)
         async with admin_client(lecture) as client:
             page = await previewed(client, course)
             await lecture.core.db.write(write)
@@ -332,7 +332,6 @@ async def test_a_note_the_policy_blocks_is_counted_before_anything_goes_and_name
 
 
 async def test_a_local_provider_takes_a_local_only_note_and_no_blocked_one(tmp_path):
-    from fake_provider import FakeProvider
     inside = FakeProvider(name="inside", local=True, answer=writing("안에서 요약[B:1]."))
     async with lecture_hub(tmp_path, answer=writing(), others=(inside,)) as lecture:
         course, first, second = await two_lectures(lecture)
@@ -371,6 +370,17 @@ async def test_a_policy_narrowed_after_the_page_was_drawn_wins_and_is_asked_abou
         [prompt] = asked(lecture)
     assert "changed since" in anew.text and "1개 제외" in anew.text and "2주차" not in anew.text
     assert "요약" in answer.text and "2주차" not in prompt.text
+
+
+async def test_a_blocked_note_added_after_the_page_was_drawn_is_told_of_before_anything_goes(tmp_path):
+    async with lecture_hub(tmp_path, answer=writing()) as lecture:
+        course, *_ = await two_lectures(lecture)
+        async with admin_client(lecture) as client:
+            page = await previewed(client, course)
+            await narrowed(lecture, await course.lecture_on("2026-03-06", "3주차 삭제"))
+            answer = await sent(client, page)
+        assert asked(lecture) == []
+    assert "제외" not in page.text and "1개 제외" in answer.text and "3주차" not in answer.text
 
 
 async def test_a_policy_narrowed_after_the_hub_last_looked_is_stopped_by_the_gateway(tmp_path, monkeypatch):
@@ -493,6 +503,18 @@ async def test_a_range_or_a_course_that_does_not_read_is_refused(tmp_path, perio
         async with admin_client(lecture) as client:
             answer = await client.get("/summary", params={"course": course.id, **WEEK, **period})
     assert answer.status_code == 400
+
+
+async def test_a_course_in_the_trash_is_refused(tmp_path):
+    async with lecture_hub(tmp_path, answer=writing()) as lecture:
+        course, *_ = await two_lectures(lecture)
+        async with admin_client(lecture) as client:
+            form = form_of(await previewed(client, course), "/summary")
+            [result] = await mutations.apply(lecture.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": course.id}], lecture.core.hub_device)
+            assert result["result"] == "applied", result
+            answers = [await previewed(client, course), await client.post("/summary", headers=ORIGIN, data=form)]
+        assert asked(lecture) == []
+    assert [answer.status_code for answer in answers] == [400, 400]
 
 
 async def test_the_form_starts_with_the_seven_days_up_to_today_in_seoul(tmp_path):
