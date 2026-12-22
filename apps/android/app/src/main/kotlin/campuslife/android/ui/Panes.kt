@@ -11,6 +11,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.ceil
@@ -20,13 +21,14 @@ import kotlin.math.floor
  * A list and what is open of it (#15 decision 14): side by side where [layout] has room for two, each with half or parted
  * at the hinge, and else the detail once it is open ([detailOpen]) and the list until then. Each keeps its one place here
  * whichever way [layout] goes, so what a pane remembers stays as the window changes. A pane not shown remembers nothing:
- * what is to outlive it is kept by the caller.
+ * what is to outlive it is kept by the caller. A screen reader tells of [detailTitle] as it changes.
  */
 @Composable
 fun Panes(
     layout: AppLayout,
     detailOpen: Boolean,
     modifier: Modifier = Modifier,
+    detailTitle: String? = null,
     list: @Composable () -> Unit,
     detail: @Composable () -> Unit,
 ) {
@@ -35,7 +37,7 @@ fun Panes(
     Layout(
         content = {
             Pane(LIST_PANE) { if (listShown) list() }
-            Pane(DETAIL_PANE) { if (detailShown) detail() }
+            Pane(DETAIL_PANE, detailTitle) { if (detailShown) detail() }
         },
         modifier = modifier.fillMaxSize(),
     ) { (first, second), room ->
@@ -53,8 +55,12 @@ fun Panes(
 
 /** A screen reader reads a pane to its end before the next: side by side they are otherwise read across, line by line. */
 @Composable
-private fun Pane(tag: String, content: @Composable () -> Unit) {
-    Box(Modifier.testTag(tag).semantics { isTraversalGroup = true }) { content() }
+private fun Pane(tag: String, title: String? = null, content: @Composable () -> Unit) {
+    val told = Modifier.semantics {
+        isTraversalGroup = true
+        if (title != null) paneTitle = title
+    }
+    Box(Modifier.testTag(tag).then(told)) { content() }
 }
 
 /** What is alone in a destination lies on the wider side of a [hinge] that parts the window, so that none of it is on it. */

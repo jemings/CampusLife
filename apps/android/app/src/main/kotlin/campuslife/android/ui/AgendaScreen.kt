@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     val creating by model.creator.form.collectAsStateWithLifecycle()
     val lost by model.creator.lost.collectAsStateWithLifecycle()
     val checkFailed by model.checkFailed.collectAsStateWithLifecycle()
+    val editsFailed by model.editor.failed.collectAsStateWithLifecycle()
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
     // screen made again, as turned or folded, keeps it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
@@ -75,6 +77,11 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
         layout,
         detailOpen,
         modifier,
+        detailTitle = when {
+            creating != null -> stringResource(R.string.agenda_create)
+            open != null -> items?.let { shown -> shown.firstOrNull { it.id == open }?.title ?: stringResource(R.string.item_missing) }
+            else -> null
+        },
         list = {
             AgendaRows(
                 list,
@@ -89,6 +96,9 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 state = scrolled,
                 onCreate = model.creator::start,
                 open = open,
+                // The one open says so itself.
+                editsFailed = items.orEmpty().filter { it.id in editsFailed && it.id != open },
+                onDismissEdit = model.editor::dismissFailed,
             )
         },
         detail = {
@@ -123,9 +133,10 @@ sealed interface ItemShown {
 
 /**
  * The list of decision 3, bucket by bucket; a check of decision 4 on each row that takes one, and "되돌리기" while the
- * last check can be taken back ([undoable]). Above it, a create form's save [lost] after the form closed until
- * [onDismissLost], and whether the last check failed to be stored ([checkFailed], #205). A row pressed is reported
- * through [onOpen]; the list opens nothing, and shows the rows of the Item [open] as selected.
+ * last check can be taken back ([undoable]). Above it, in sight however far it is scrolled, what the store failed (#205):
+ * a create form's save [lost] after the form closed until [onDismissLost], the last check ([checkFailed]), and the last
+ * edit of each of [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing,
+ * and shows the rows of the Item [open] as selected.
  */
 @Composable
 fun AgendaRows(
@@ -142,13 +153,25 @@ fun AgendaRows(
     state: LazyListState = rememberLazyListState(),
     onCreate: (() -> Unit)? = null,
     open: String? = null,
-) {
+    editsFailed: List<UserData.ItemView> = emptyList(),
+    onDismissEdit: (itemId: String) -> Unit = {},
+) = Column(modifier.fillMaxSize()) {
+    val line = Modifier.padding(horizontal = 16.dp)
+    StatusArea(
+        buildList {
+            if (lost != null) add(StatusLine("lost") { LostSave(lost, onDismissLost, line) })
+            if (checkFailed) add(StatusLine("check-failed") { Text(stringResource(R.string.item_failed), line, MaterialTheme.colorScheme.error) })
+            for (item in editsFailed) {
+                add(StatusLine("edit:${item.id}") { FailedLine(stringResource(R.string.item_lost, item.title), { onDismissEdit(item.id) }, line) })
+            }
+        },
+    )
     if (list == null) {
-        Text(stringResource(R.string.agenda_loading), modifier.padding(16.dp))
-        return
+        Text(stringResource(R.string.agenda_loading), Modifier.padding(16.dp))
+        return@Column
     }
     LazyColumn(
-        modifier.fillMaxSize().testTag(AGENDA_LIST),
+        Modifier.weight(1f).fillMaxWidth().testTag(AGENDA_LIST),
         state,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -158,8 +181,6 @@ fun AgendaRows(
                 TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
             }
         }
-        if (lost != null) item(key = "lost") { LostSave(lost, onDismissLost) }
-        if (checkFailed) item(key = "check-failed") { Text(stringResource(R.string.item_failed), color = MaterialTheme.colorScheme.error) }
         if (undoable) {
             item(key = "undo") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +193,9 @@ fun AgendaRows(
         for (bucket in AgendaList.Bucket.entries) {
             val rows = list.buckets[bucket].orEmpty()
             if (rows.isEmpty()) continue
-            item(key = "bucket:${bucket.name}") { Text(stringResource(bucketName(bucket)), style = MaterialTheme.typography.titleSmall) }
+            item(key = "bucket:${bucket.name}") {
+                Text(stringResource(bucketName(bucket)), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            }
             items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
         }
     }
@@ -242,7 +265,7 @@ fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modi
 @Composable
 private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: ItemEditor?) {
     val item = AgendaList.itemOf(view)
-    Text(view.title, style = MaterialTheme.typography.titleLarge)
+    Text(view.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     Text(kindName(view.kind))
     if (view.pending) Text(stringResource(R.string.agenda_pending))
     if (conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
