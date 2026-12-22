@@ -472,6 +472,18 @@ async def test_a_note_planned_after_another_awaiting_approval_takes_its_place(tm
     assert [note["job_key"] for note in made] == [new.job_key] and len(notes) == 2 and len(hub.sent(Capability.GENERATE)) == 1
 
 
+async def test_the_older_note_ends_as_the_later_one_is_planned_not_once_it_ran(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader(*ONE_REFUSED, "둘째 쪽")) as hub:
+        session = await note_waiting(hub)
+        await confirm_sends(hub, False)
+        async with admin_client(hub) as client:
+            await read_again(client, await client.get(f"/lectures/{session}"))
+        read = await hub.runner.run_one()
+        notes = await hub.jobs(NOTE)
+    assert (read.job_type, read.state) == (OCR, JobState.SUCCEEDED)
+    assert [job.state for job in notes] == [JobState.CANCELLED, JobState.PENDING]
+
+
 async def test_an_older_note_that_comes_to_await_approval_after_a_later_one_was_planned_ends(tmp_path):
     """It waited to be tried again when the later one was planned, so it awaited no approval then."""
     see = reader(*ONE_REFUSED, "둘째 쪽")
