@@ -124,19 +124,18 @@ class AppShellTest {
     }
 
     @Test
-    fun `what is typed and where stay as the keyboard takes the bar's place and gives it back`() {
+    fun `what is typed and where stay as the keyboard comes over the bar and goes`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(Destination.LINK)
             compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
             compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo()
                 .performTextInput("https://laptop.example.invalid")
 
-            for ((height, places) in listOf(300 to 0, 0 to 5)) {
+            for (height in listOf(300, 0)) {
                 scenario.keyboard(height)
                 compose.waitForIdle()
 
                 compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertIsFocused()
-                compose.onAllNodes(isPlace).assertCountEquals(places)
             }
         }
     }

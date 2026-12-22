@@ -15,6 +15,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.MainActivity.Destination
 import campuslife.android.ui.assertTouchAreasApart
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -73,19 +74,34 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
     }
 
     @Test
-    fun `a destination reaches down to the keyboard, which takes the bar's place and leaves a rail`() {
+    fun `a destination reaches down to the keyboard, or to the bar when the keyboard is lower or floats`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(Destination.LINK)
+            val window = compose.onRoot().fetchSemanticsNode().size.height
+            val before = bottom()
 
             scenario.keyboard(KEYBOARD)
             compose.waitForIdle()
+            assertEquals(window - KEYBOARD, bottom())
 
-            // The connection screen's own scrolling column fills what the shell leaves it.
-            val screen = hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.pairing_type)))
-            val bottom = compose.onNode(screen).fetchSemanticsNode().boundsInRoot.bottom
-            assertEquals(compose.onRoot().fetchSemanticsNode().size.height - KEYBOARD, bottom.toInt())
-            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 8 else 0)
+            // As the keyboard comes or goes: never lower than the bar left it, so nothing jumps.
+            scenario.keyboard(10)
+            compose.waitForIdle()
+            assertEquals(minOf(before, window - 10), bottom())
+
+            scenario.keyboard(0, visible = true)
+            compose.waitForIdle()
+            assertEquals(before, bottom())
+            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 8 else 5)
+            compose.goTo(Destination.RECORD)
+            scenario.onActivity { assertEquals(Destination.RECORD, it.shown) }
         }
+    }
+
+    /** Where the connection screen ends: its own scrolling column fills what the shell leaves it. */
+    private fun bottom(): Int {
+        val screen = hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.pairing_type)))
+        return compose.onNode(screen).fetchSemanticsNode().boundsInRoot.bottom.roundToInt()
     }
 
     @Test

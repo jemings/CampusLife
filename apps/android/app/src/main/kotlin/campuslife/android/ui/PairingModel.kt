@@ -72,6 +72,8 @@ class PairingModel(
 
     val state: StateFlow<State> = current.asStateFlow()
 
+    val read: StateFlow<Boolean> = MutableStateFlow(false)
+
     /** Reads the link kept on this device, as the app opens. */
     fun load() {
         scope.launch {

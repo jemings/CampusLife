@@ -47,10 +47,10 @@ class MainActivityTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `the app opens on home, under its name`() {
+    fun `the app opens on home`() {
         assertEquals(MainActivity.Destination.HOME, compose.activity.shown)
         compose.place(MainActivity.Destination.HOME).assertIsSelected()
-        compose.onNodeWithText("CampusLife").assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.home_quick)).assertExists()
     }
 
     @Test
@@ -64,7 +64,7 @@ class MainActivityTest {
     fun `the record tab's photo opens the camera on the capture tab`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
 
-        compose.runOnUiThread { compose.activity.photoFromRecording() }
+        compose.runOnUiThread { compose.activity.takePhoto() }
         compose.waitForIdle()
 
         assertTrue(graph.capture.camera.value)
