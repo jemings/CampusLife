@@ -3,13 +3,19 @@ package campuslife.android.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
@@ -20,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +55,11 @@ private val RAIL_ITEM_GAP = 4.dp
 /**
  * The frame every destination shows in (#15): [layout] puts the way to the others below or beside it. A rail holds them
  * all; a bar holds five, and "더보기" above holds the rest beside the name of the one [shown] (decision 16). [status]
- * stays above every destination. [content] keeps its one place here whichever way [layout] goes, so what a destination
- * remembers stays as the window changes.
+ * stays above every destination. While the keyboard shows it takes a bar's place, as a bar would only lie behind it.
+ * [content] keeps its one place here whichever way [layout] goes, so what a destination remembers stays as the window
+ * changes.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppShell(
     layout: AppLayout,
@@ -60,15 +70,10 @@ fun AppShell(
     content: @Composable () -> Unit,
 ) {
     NavigationSuiteScaffold(
-        navigationSuiteType = layout.navigation,
+        navigationSuiteType = if (WindowInsets.isImeVisible && !layout.rail) NavigationSuiteType.None else layout.navigation,
         navigationItems = {
             if (layout.rail) {
-                // Material's rail does not scroll, and a low window or large type leaves no room for all of them.
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
-                    for (each in Destination.entries) {
-                        NavigationItem(layout, each, shown, onGo, awaiting, Modifier.heightIn(min = RAIL_ITEM_HEIGHT))
-                    }
-                }
+                RailItems(layout, shown, onGo, awaiting)
             } else {
                 for (each in Destination.entries.filter { it.inBar }) NavigationItem(layout, each, shown, onGo, awaiting)
             }
@@ -78,6 +83,24 @@ fun AppShell(
             if (!layout.rail) TopRow(shown, onGo)
             status()
             content()
+        }
+    }
+}
+
+/**
+ * Every destination in a rail. Material's rail does not scroll, and a low window or large type leaves no room for all of
+ * them, so they scroll here, with the one [shown] in view.
+ */
+@Composable
+private fun RailItems(layout: AppLayout, shown: Destination, onGo: (Destination) -> Unit, awaiting: Int) {
+    val scroll = rememberScrollState()
+    val selected = remember { BringIntoViewRequester() }
+    LaunchedEffect(shown, scroll.viewportSize) { selected.bringIntoView() }
+    // A screen reader counts the places that are a group's own children, so the group is this column, not the rail around it.
+    Column(Modifier.selectableGroup().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
+        for (each in Destination.entries) {
+            val place = Modifier.heightIn(min = RAIL_ITEM_HEIGHT)
+            NavigationItem(layout, each, shown, onGo, awaiting, if (each == shown) place.bringIntoViewRequester(selected) else place)
         }
     }
 }
