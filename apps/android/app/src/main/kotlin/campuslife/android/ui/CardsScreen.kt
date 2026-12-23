@@ -193,11 +193,11 @@ class CardPlace(val scroll: ScrollState) {
 
         override fun of(ask: Excerpts.Ask, large: Boolean) =
             source.of(ask, large)
-                .filter { it != Excerpt.Coming || ask !in said }
+                .filter { it != Excerpt.Coming }
                 .onEach {
                     when (it) {
                         is Excerpt.Unavailable, is Excerpt.Large, Excerpt.None -> said[ask] = it
-                        is Excerpt.Shown -> said.remove(ask)
+                        is Excerpt.Shown -> said[ask] = it
                         Excerpt.Coming -> Unit
                     }
                 }
@@ -454,7 +454,7 @@ private fun Asked(
     sources: EvidenceSources,
 ) {
     // Only of web pages is anything read: the rest of what a card rests on shows at once.
-    val known = place.known ?: Recalls.Cited().takeIf { card.evidence.none { Excerpts.pageOf(it) != null } }
+    val known = place.known
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
