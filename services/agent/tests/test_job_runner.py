@@ -787,10 +787,17 @@ async def test_a_job_that_waits_with_its_result_recorded_is_cancelled_with_it_ke
     assert kept(left) and await job(db, queued) == left and ran == [1] and seen == [] and owed == []
 
 
-async def test_a_finished_job_that_owes_its_end_hooks_owes_them_after_a_cancel(db, blob_store, registry, runner):
-    """A Cancel leaves it as it is: what waited for it goes on."""
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_finished_job_that_owes_its_end_hooks_owes_them_after_a_cancel(db, blob_store, registry, runner, recorded):
+    """A Cancel leaves it as it is, its result recorded or not: what waited for it goes on."""
     seen = []
-    handles(registry, returning(Failed("broken")))
+
+    async def run(job, context):
+        if recorded:
+            await records_once(job, context)
+        return Failed("broken")
+
+    handles(registry, run)
     queued = await reading(db, blob_store, registry)
     await runner.run_due()
     registry.on_end("extract.text", queues_another(seen))
