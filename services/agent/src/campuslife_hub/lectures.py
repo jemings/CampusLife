@@ -1914,7 +1914,7 @@ class Lectures:
         for session_id in _sessions_of(tx, [job.subject_ref.removeprefix("blob:")]):
             note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
             if isinstance(note, JobSpec):
-                _settle(tx, note, sends=not any(set(note.inputs) <= set(each.inputs) and _was_read(tx, each) for each in _notes_of(tx, session_id)))
+                _settle(tx, note, sends=not any(set(note.inputs) == set(each.inputs) and _was_read(tx, each) for each in _notes_of(tx, session_id)))
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note came to rest without sending anything (_rests), as when an input's policy became stricter after it was

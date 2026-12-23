@@ -1118,6 +1118,19 @@ async def test_cancelling_the_reading_again_sends_the_note_that_never_went(tmp_p
         assert it.sent == ["A C", "A B C"] and await it.current() == "A B C"
 
 
+async def test_cancelling_the_reading_again_sends_the_note_without_a_file_that_left(tmp_path):
+    """C has left the session since the note was written, which any other end of a Reprocess writes again without it."""
+    async with lecture(tmp_path) as it:
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        await unlinked(it, "C")
+        await read_once_more(it, "B")
+        await cancelled(it)
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A B C", "A B"] and await it.current() == "A B"
+
+
 async def test_cancelling_all_that_reads_a_scan_again_sends_nothing(tmp_path):
     """Neither its pages, whose job the user said no to as well, nor the note, which is written of what there is."""
     async with lecture(tmp_path) as it:
