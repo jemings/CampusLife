@@ -85,7 +85,8 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   2. cursor를 0으로 둡니다.
   3. 기준 epoch을 `details.epoch`로 바꿉니다.
   4. 보관한 Mutation(§3.3)을 미전송 Mutation 앞에, 처음 보낸 순서대로 되돌립니다.
-- rejected 목록(§3.3)은 409 때 자동으로 다시 보내지 않습니다. 사용자가 보는 목록이고, 다시 보낼지는 사용자가 정합니다. Hub가 한 번 거부한 편집을 사용자 모르게 복원된 Hub에 적용하지 않기 위해서입니다.
+  5. 미전송 `capture.commit`의 연속 `retry` 수(§3.3)를 0으로 둡니다. 그 수는 복원 전의 Hub가 낸 답입니다.
+- rejected 목록(§3.3)은 409 때 자동으로 다시 보내지 않습니다. 사용자가 보는 목록이고, 다시 보낼지는 사용자가 정합니다. Hub가 한 번 거부한 편집을 사용자 모르게 복원된 Hub에 적용하지 않기 위해서입니다. 예외는 거부한 까닭이 사라진 것뿐입니다. 대상이 없어 거부된 Relation과 `capture.commit`은 대상이 피드에 돌아오면 다시 보냅니다(§3.3 "대상이 없어 거부된 것").
 - 그 뒤 `since=0`부터 받고 Outbox를 다시 보냅니다. 복원된 Hub에 이미 있던 Mutation은 `duplicate`이고, 백업 뒤라서 잃은 것만 다시 판정됩니다. 경계는 복원된 Hub의 `applied_mutations`가 정합니다.
 - Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다. 원본 일부를 기기에서 이미 지운 Capture는 남은 원본만으로 돌아옵니다(§3.3). 원본을 모두 지운 Capture와, 지운 원본은 돌아오지 않습니다.
 
@@ -104,13 +105,18 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음). 배치는 Mutation마다 따로 적용되어 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값이 Item으로 성립하는지 먼저 확인합니다. 그러지 않으면 해소가 거부되어도 restore만 남습니다.
 - 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. 예외로 `capture.commit`이 `retry`를 받으면, 앱은 그 원본을 올리기 전에 뒤의 Mutation을 먼저 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
-- 한 장치의 outbox는 FIFO라서 "Course 생성 → capture.commit" 같은 의존 순서가 자연스럽게 지켜집니다. 다만 원본을 기다리는 `capture.commit`은 뒤의 Mutation이 앞지릅니다. 그래서 복원된 Hub에 원본을 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부됩니다. Capture는 돌아오지만 거부된 Relation은 다시 보내지 않습니다.
+- 한 장치의 outbox는 만든 순서(`seq`)로 보내되 `held`인 행은 건너뜁니다. 그래서 "Course 생성 → capture.commit" 같은 의존 순서는 지켜지고, 업로드가 미뤄지는 동안에도 다른 편집은 나갑니다. `held`는 원본이 다 올라가기를 기다리는 `capture.commit`이고, 뒤의 Mutation이 그것을 앞지릅니다. 그래서 원본을 올리는 중이거나 복원된 Hub에 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부될 수 있습니다. 그런 Relation은 Capture가 피드에 온 뒤 다시 보냅니다(아래 "대상이 없어 거부된 것").
 
 **보낸 Mutation과 rejected 목록** (D24 결정 5·6, #3·#16이 구현):
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
   - **보관:** `applied`, `conflict`, `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch), 그리고 전에 Hub가 받은 `capture.commit`의 `rejected{id_reuse}`(아래 "일부만 남은 Capture"). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
-    - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
+    - **대상이 없어 거부된 것** (#253): Relation create와 `capture.commit`이 `link_target_missing`으로 거부되면(그 거부가 `original`인 `duplicate`도 같습니다) 대상이 아직 오지 않은 것일 수 있습니다. 복원된 Hub에는 대상이 그것을 만든 기기와 함께, 또는 이 기기가 원본을 다 올린 뒤에 돌아옵니다. 그래서 앱은 대상이 돌아오면 사용자를 거치지 않고 다시 보냅니다. 판정은 이번에도 Hub가 합니다.
+      - 때: 피드의 마지막 페이지를 적용하는 트랜잭션입니다. 가리키는 대상(Relation의 양 끝, Capture `links`의 `to` 전부)이 모두 캐시에 있는 행만 `pending`으로 되돌립니다. 휴지통의 대상은 있는 것입니다(Hub도 받습니다). purge한 대상은 캐시에 없습니다. 대상이 오지 않는 동안에는 아무것도 보내지 않습니다.
+      - 새 mutation_id로 보냅니다. Hub가 앞의 거부를 기억하기 때문입니다. 자리는 Outbox의 원래 자리입니다. Capture와 그것을 가리키는 Relation이 함께 거부됐으면 Capture가 먼저 가고, Relation은 그 Capture가 피드에 온 다음 pass에 갑니다.
+      - 보관 시작점(아래)을 비웁니다. 거부도 시작점을 남기므로, 그대로 두면 Hub가 받은 적 없는 commit을 "일부만 남은 Capture"의 규칙이 받은 것으로 읽습니다. 거부 전에 Hub가 받은 commit이면 시작점을 둡니다. 앱은 그런 commit의 거부를 적을 때 결과에 자기 표시(`taken_before`)를 더해 두고 그것으로 압니다.
+      - 그 뒤에 사용자가 지운 것(그 행의 마지막 Mutation이 `delete`)은 다시 보내지 않습니다. 다른 op(`recall`, `suggestion.accept`, `layer.*`, patch)도 다시 보내지 않습니다.
+    - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 사용자가 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
     - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
     - 거부된 `capture.commit`은 이 화면이 아니라 "수집" 목록의 그 Capture 행에서 버립니다. 한 트랜잭션에서 Outbox 행, `local_capture`, 다른 Capture가 쓰지 않는 `blob_transfer`를 지우고, 원본 사본은 그 뒤에 지웁니다.
 - 보관 기간은 Hub가 그 Mutation에 대해 정한 답(`applied`·`conflict`·`rejected`)을 받은 시각부터 60일(계약 상수 `SENT_RETENTION_DAYS`)입니다. `duplicate`는 앞선 답이 없을 때만 시작점이 됩니다. `retry`·`not_attempted`와 Hub에 닿지 못한 시도는 시작점이 아닙니다. 시작점은 두 경계 안에 있어야 합니다(D24, #3 PR #114 리뷰).
@@ -122,11 +128,11 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
   - 올릴 원본이 기기에 없습니다. 아래의 "일부만 남은 Capture"는 예외입니다.
-  - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+  - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다. 409 `epoch_changed`를 처리할 때와 다시 보낼 때는 0부터 셉니다.
 - **일부만 남은 Capture (#218, D25):** Hub가 전에 받은 `capture.commit`이 `retry{missing_blobs}`를 받았는데, 그 원본 가운데 일부가 기기에 없고 일부는 남아 있으면 남은 원본으로 보냅니다. 없는 것은 정리(D14, "공간 확보")나 Hub의 purge를 따라 지운 사본입니다.
   - 없는 원본의 Attachment를 뺀 새 `capture.commit`(새 mutation_id)이 옛 commit의 Outbox 행을 그 자리에서 대신하고, 기기의 Capture도 그 Attachment를 잊습니다. 모두 한 트랜잭션이므로 도중에 죽거나 답을 잃어도 commit은 하나입니다. 녹음의 timeline은 그대로 둡니다. 그래서 Hub에는 그 구간을 purge한 녹음과 같은 모습으로 돌아옵니다.
-  - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다. 받은 commit이라도 연속 `retry`로 rejected 목록에 간 뒤 다른 Hub로 옮기면 시작점이 지워져, 원본 일부가 없을 때 받은 적 없는 commit처럼 다룹니다.
-  - 뺀 Attachment를 가리키는 Mutation은 Hub가 모르는 대상이라 평소처럼 거부됩니다(Relation은 `link_target_missing`으로 rejected 목록, patch는 ConflictRecord). 남은 Attachment를 가리키는 것도 commit보다 먼저 나가면 똑같이 거부됩니다(위의 FIFO 예외).
+  - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다. 거부도 시작점을 남기지만, 다시 보낼 때 비우므로 증거가 되지 않습니다(위 "대상이 없어 거부된 것"). 받은 commit이라도 연속 `retry`나 없는 대상 때문에 rejected 목록에 간 뒤 다른 Hub로 옮기면 시작점이 지워져, 원본 일부가 없을 때 받은 적 없는 commit처럼 다룹니다.
+  - 뺀 Attachment를 가리키는 Mutation은 Hub가 모르는 대상이라 평소처럼 거부됩니다(Relation은 `link_target_missing`으로 rejected 목록, patch는 ConflictRecord). 뺀 Attachment는 돌아오지 않으므로 그 Relation은 목록에 남습니다. 남은 Attachment를 가리키는 Relation도 commit보다 먼저 나가면 거부되지만, 그 Attachment가 피드에 오면 다시 보냅니다(위 "대상이 없어 거부된 것").
   - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `rejected{id_reuse}`로 답합니다. 전에 Hub가 받은 `capture.commit`이면 이 답을 `applied`로 읽습니다. Capture의 id는 그 기기만 만들고 새 commit은 앞의 것보다 적게만 담으므로, Hub에는 같은 Capture가 같거나 더 온전하게 있기 때문입니다. 거기서 purge한 파일만 없을 수 있고, 기기는 평소처럼 그 purge를 따릅니다.
     - 이 답만으로는 사본을 저절로 지우지 않습니다. 자동 정리는 그 뒤에 받는 Hub의 행을 봅니다. 사용자가 누르는 "공간 확보"는 `applied`를 받은 뒤처럼 그 행이 오기 전에도 지울 수 있고, 그때는 "노트북에만 있음"이라고 먼저 말합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
     - 받은 적 없는 commit의 `id_reuse`와 다른 이유의 거부는 그대로 rejected 목록으로 갑니다.
