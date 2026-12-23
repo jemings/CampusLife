@@ -27,6 +27,7 @@ import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.CardMaker
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Handwriting
@@ -289,6 +290,8 @@ class AppGraph(
             speaker,
             ::materialsModel,
             store.moves,
+            CardMaker(db, items, store.feed) { link.wrote() },
+            clock,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }

@@ -11,8 +11,8 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * artifact/body, the envelope of a lecture_note, a transcript and an extraction (D13, D37): the whole body read at once,
  * its blocks with their Locators and its warnings, which the Hub writes after the blocks. The open values (block type,
- * warning code, Locator kind) come as their names; members this build does not know are left behind. A body past
- * [MAX_BYTES] is not read: one cut short would lose its warnings.
+ * warning code, Locator kind) come as their names; members this build does not know are left behind but in
+ * [Block.json]. A body past [MAX_BYTES] is not read: one cut short would lose its warnings.
  */
 data class ArtifactBody(val blocks: List<Block>, val warnings: List<Warning>) {
     data class Block(
@@ -23,6 +23,8 @@ data class ArtifactBody(val blocks: List<Block>, val warnings: List<Warning>) {
         val payload: JsonObject?,
         /** Where the block rests; empty for a block with no evidence. */
         val refs: List<Locator>,
+        /** The block as the Hub sent it, for the rules that read it so ([NoteCards]). */
+        val json: JsonObject,
     ) {
         /** What a quiz block asks beside its [text]; null for a block of another type. */
         val quiz: Quiz? get() = if (type == "quiz") quiz(payload ?: JsonObject(emptyMap())) else null
@@ -92,6 +94,7 @@ private fun block(json: JsonElement): ArtifactBody.Block {
         text = block.optional("text") { (it as? JsonPrimitive)?.takeIf { text -> text.isString }?.content },
         payload = block.optional("payload") { it as? JsonObject },
         refs = refs.map(::ref),
+        json = block,
     )
 }
 
