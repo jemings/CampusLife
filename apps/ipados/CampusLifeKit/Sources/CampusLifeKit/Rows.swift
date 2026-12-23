@@ -316,7 +316,7 @@ extension StoreDatabase {
     /// Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms).
     func replaceOutbox(seq: Int64, mutationID: String, body: String, state: TransferState) throws {
         try connection.run(
-            "UPDATE mutation_outbox SET mutation_id = ?, body = ?, state = ?, result = NULL, retries = 0, answered_at_ms = NULL WHERE seq = ?",
+            "UPDATE mutation_outbox SET mutation_id = ?, body = ?, state = ?, result = NULL WHERE seq = ?",
             [.text(mutationID), .text(body), .text(state.column), .integer(seq)]
         )
     }
@@ -382,7 +382,7 @@ extension StoreDatabase {
         try connection.run(
             """
             UPDATE mutation_outbox SET retries = 0, answered_at_ms =
-                CASE WHEN state IN ('held', 'pending') THEN answered_at_ms END
+                CASE WHEN op = 'capture.commit' AND state = 'pending' THEN answered_at_ms END
             """
         )
     }
@@ -520,7 +520,7 @@ extension StoreDatabase {
 
     func removeAttachments(captureID: String, sha256: String) throws {
         try connection.run(
-            "DELETE FROM local_attachment WHERE capture_id = ? AND sha256 = ?", [.text(captureID), .text(sha256)]
+            "DELETE FROM local_attachment WHERE ?1 = ?1 AND sha256 = ?2", [.text(captureID), .text(sha256)]
         )
     }
 

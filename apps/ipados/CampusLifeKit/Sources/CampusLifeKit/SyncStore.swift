@@ -270,7 +270,7 @@ public final class SyncStore {
             event = .applied
         case .conflict:
             event = (decided.appliedFields ?? []).isEmpty ? .conflicted : .partlyApplied
-        case .rejected where takenBefore(row, result.reason):
+        case .rejected where takenBefore(row, decided.reason):
             event = .applied
         case .rejected:
             event = (decided.conflictRecordIDs ?? []).isEmpty ? .refused : .recorded
@@ -294,6 +294,9 @@ public final class SyncStore {
         case .blobsPartlyGone:
             let copies = try copies(captureID: row.entityID)
             try db.replaceCommit(row, without: copies.gone, state: to)
+            for sha256 in copies.left {
+                try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
+            }
             try hubLost(missing)
             try db.settleHeldCommits()
         case .blobsGone:
@@ -314,7 +317,7 @@ public final class SyncStore {
     /// files the one before did (replaceCommit), so once a Hub took one, other content under the id is that Capture with
     /// at least the files of row, but those purged there (#218).
     private func takenBefore(_ row: OutboxRow, _ reason: RejectReason?) -> Bool {
-        row.op == "capture.commit" && reason == .idReuse
+        row.op == "capture.commit" && row.answeredAtMs != nil
     }
 
     /// Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its
