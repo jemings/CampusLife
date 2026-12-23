@@ -137,7 +137,7 @@ func placeholders(_ count: Int) -> String {
     Array(repeating: "?", count: count).joined(separator: ", ")
 }
 
-private func columns(_ states: [TransferState]) -> [SQLValue] {
+func columns(_ states: [TransferState]) -> [SQLValue] {
     states.map { .text($0.column) }
 }
 

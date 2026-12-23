@@ -59,6 +59,8 @@ public final class CaptureOutbox: @unchecked Sendable {
         let hasText: Bool
         /// A file of it here stays, as another Capture holds it.
         let isShared: Bool
+        /// A file of it here stays, as handwriting on this iPad needs it.
+        let isInked: Bool
         /// How many Relations made here to it are still to go to the Hub.
         let links: Int
 
@@ -73,6 +75,8 @@ public final class CaptureOutbox: @unchecked Sendable {
                 "이 iPad에 있는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다."
             } else if hasText {
                 "적어 둔 링크나 메모가 지워집니다."
+            } else if isInked {
+                "이 기록만 지워집니다. 파일은 이 iPad의 필기가 쓰고 있어 남습니다."
             } else if isShared {
                 "이 기록만 지워집니다. 파일은 다른 기록이 쓰고 있어 남습니다."
             } else {
@@ -239,13 +243,12 @@ public final class CaptureOutbox: @unchecked Sendable {
                 guard try refused(captureID)?.isAs(asked) == true else { return .changed }
                 for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
                 let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
-                let rows = try db.outboxRows(in: TransferState.allCases)
-                for row in rows where row.entity == EntityName.capture.rawValue && row.entityID == captureID {
+                for row in try db.outboxRows(entity: EntityName.capture.rawValue, entityID: captureID) {
                     try db.removeOutbox(seq: row.seq)
                 }
                 try db.removeCapture(id: captureID)
                 for sha256 in shas.sorted() {
-                    if try db.attachmentNames(sha256: sha256) { continue }
+                    if try db.attachmentNames(sha256: sha256) || inkNames(sha256) { continue }
                     try db.removeBlob(sha256: sha256)
                     unnamed.append(sha256)
                 }
@@ -362,16 +365,23 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit.
     private func refused(_ captureID: String) throws -> Refused? {
         guard let commit = try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID),
-              commit.op == captureCommit, let refusal = commit.refusalID, let capture = try db.capture(id: captureID)
+              commit.op == captureCommit, let refusal = try db.refusalID(of: commit), let capture = try db.capture(id: captureID)
         else { return nil }
         let draft = try jsonValue(CaptureCommit.self, from: capture.draft)
         let here = try Set(db.attachments(captureID: captureID).map(\.sha256)).filter(files.has)
         let shared = try here.filter { try db.attachmentNames(sha256: $0, besides: captureID) }
+        let inked = try here.filter(inkNames)
         return Refused(
-            captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit), originals: here.subtracting(shared),
-            hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty, isShared: !shared.isEmpty,
+            captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit),
+            originals: here.subtracting(shared).subtracting(inked), hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty,
+            isShared: !shared.isEmpty, isInked: !inked.isEmpty,
             links: try db.linksToGo(to: captureID).count
         )
+    }
+
+    /// Whether handwriting here needs the file of sha256, that which is written and not queued yet too.
+    private func inkNames(_ sha256: String) throws -> Bool {
+        try db.inkNames(sha256: sha256) || files.written.targets().contains(sha256)
     }
 
     /// The transfer of a Capture as Android's transferOf reads it: the Hub's answer to its commit first, then its Blobs.

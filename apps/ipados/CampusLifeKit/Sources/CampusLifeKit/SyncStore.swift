@@ -113,8 +113,8 @@ public final class SyncStore {
 
     /// The user confirmed pairing with a Hub other than the one this store synced with: the meta and the cache go,
     /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent, but for
-    /// handwriting, which waits for the user to save it again. A
-    /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
+    /// handwriting, which waits for the user to save it again, and a Relation to a Capture that is nowhere any more, which
+    /// goes if the feed ever has it. A capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
     /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one; that a Hub
     /// took a commit still to send does (#218 decision 7). The copies fetched from the previous Hub go too, the kept ones
     /// with them.
@@ -123,6 +123,7 @@ public final class SyncStore {
         try db.inTransaction {
             // while the delete that tells of it is here still
             try db.forgetRefusedCreatesDeletedSince(answeredStates)
+            let nowhere = try db.refusedLinksToNoCapture()
             try db.clearMeta()
             try db.clearCache()
             for adopt in try db.inkRows() where adopt.op == layerAdopt && adopt.isIn(unsentStates + [.rejected]) {
@@ -135,7 +136,9 @@ public final class SyncStore {
             for row in try db.outboxRows(in: keptAsSentStates) {
                 try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.hubChanged))
             }
-            for row in try db.outboxRows(in: [.rejected]) where row.op != layerSave {
+            for link in nowhere { try db.loseTarget(link) }
+            let stay = Set(nowhere.map(\.seq))
+            for row in try db.outboxRows(in: [.rejected]) where row.op != layerSave && !stay.contains(row.seq) {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
@@ -441,7 +444,9 @@ public final class SyncStore {
             try db.adoptAnswered(row, refused: to == .rejected, remembered: result.result == .duplicate)
         }
         if event == .applied, let save = row.savedLayer {
-            try db.removeRefusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes)
+            for refused in try db.refusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes) {
+                try db.removeOutbox(seq: refused.seq)
+            }
         }
     }
 

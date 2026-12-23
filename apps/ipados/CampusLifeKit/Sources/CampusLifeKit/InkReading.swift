@@ -126,10 +126,10 @@ extension StoreDatabase {
 
     func refusedInk(written: [WrittenInk.Note]) throws -> [Handwriting.Refused] {
         try refusedInkRows(written: written).compactMap { row in
-            row.savedLayer.map { save in
+            try row.savedLayer.map { save in
                 Handwriting.Refused(
-                    seq: row.seq, page: InkPage(save.layer), drawing: save.layer.drawingBlob, strokes: save.layer.strokesBlob,
-                    refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs, lacksFiles: false
+                    seq: row.seq, refusalID: try refusalID(of: row), page: InkPage(save.layer), drawing: save.layer.drawingBlob,
+                    strokes: save.layer.strokesBlob, refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs, lacksFiles: false
                 )
             }
         }

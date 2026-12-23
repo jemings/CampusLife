@@ -33,6 +33,8 @@ public final class Handwriting: @unchecked Sendable {
     /// A save the Hub refused, as the page and "확인 필요" show it. It stays until the user saves it again or drops it.
     public struct Refused: Sendable, Hashable, Identifiable {
         public let seq: Int64
+        /// The refusal that "버리기" asks about.
+        let refusalID: RefusalID?
         public let page: InkPage
         public let drawing: String
         public let strokes: String
@@ -258,7 +260,7 @@ public final class Handwriting: @unchecked Sendable {
                     guard files.has(sha256) else { throw StoreError.gone("the file \(sha256) of the handwriting is gone") }
                     return BlobFiles.Kept(sha256: sha256, size: files.size(sha256))
                 }
-                try removeRefused(row, save)
+                try removeRefused(row)
                 try nameBlobs(of: blobs, state: .stored)
                 var layer = save.layer
                 layer.id = newID()
@@ -271,18 +273,21 @@ public final class Handwriting: @unchecked Sendable {
         return canvas
     }
 
-    /// Drops refused handwriting for good, with its files. False when it is refused no more.
-    @discardableResult
-    public func discard(_ seq: Int64) throws -> Bool {
+    /// Drops the refused handwriting asked about for good, with what it was made from and its files. Nothing goes when it is
+    /// not refused any more, or not with what was refused then.
+    public func discard(_ asked: Refused) throws -> Discarded {
         try gate.betweenPasses {
             try queue.take()
-            let named = try db.inTransaction { () -> Set<String>? in
-                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
-                return try removeRefused(row, save)
+            var named: Set<String> = []
+            let discarded = try db.inTransaction { () -> Discarded in
+                guard let row = try db.outbox(seq: asked.seq) else { return .gone }
+                guard try db.refusalID(of: row) == asked.refusalID, try db.refusedInkRows().contains(where: { $0.seq == row.seq })
+                else { return .changed }
+                named = try removeRefused(row)
+                return .dropped
             }
-            guard let named else { return false }
             queue.drop(named)
-            return true
+            return discarded
         }
     }
 
@@ -308,19 +313,17 @@ public final class Handwriting: @unchecked Sendable {
     private func withFiles(_ refused: Refused) -> Refused {
         let originals = Originals(files: files, copies: copies)
         return Refused(
-            seq: refused.seq, page: refused.page, drawing: refused.drawing, strokes: refused.strokes, refusal: refused.refusal,
-            answeredAtMs: refused.answeredAtMs,
+            seq: refused.seq, refusalID: refused.refusalID, page: refused.page, drawing: refused.drawing,
+            strokes: refused.strokes, refusal: refused.refusal, answeredAtMs: refused.answeredAtMs,
             lacksFiles: ![refused.drawing, refused.strokes, refused.page.target].allSatisfy(originals.has)
         )
     }
 
     /// Removes the refused save with those it was made from, and returns the Blobs of them all.
     @discardableResult
-    private func removeRefused(_ row: OutboxRow, _ save: SaveLayer) throws -> Set<String> {
-        let before = try db.inkRows(of: save.layer.id)
-        try db.removeRefusedSave(row, save)
-        let left = Set(try db.inkRows(of: save.layer.id).map(\.seq))
-        return before.filter { !left.contains($0.seq) }.reduce(into: []) { blobs, gone in
+    private func removeRefused(_ row: OutboxRow) throws -> Set<String> {
+        try ([row] + db.refusedInk(behind: row)).reduce(into: []) { blobs, gone in
+            try db.removeOutbox(seq: gone.seq)
             if let save = gone.savedLayer { blobs.formUnion(InkBlobs(save.layer).payload) }
         }
     }

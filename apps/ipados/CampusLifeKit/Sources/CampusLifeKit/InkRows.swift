@@ -256,20 +256,21 @@ extension StoreDatabase {
         ).map { try $0.requiredInteger("seq") })
     }
 
-    /// Removes the refused save of row with those it was made from.
-    func removeRefusedSave(_ row: OutboxRow, _ save: SaveLayer) throws {
-        try removeOutbox(seq: row.seq)
-        try removeRefusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes)
+    /// The refused saves that the refused save of row was made from, one from another, the latest first: they go with it.
+    func refusedInk(behind row: OutboxRow) throws -> [OutboxRow] {
+        guard let save = row.savedLayer else { return [] }
+        return try refusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes)
     }
 
-    /// Removes the refused saves that the save made from base in the layer id goes back to, one after the other.
-    func removeRefusedInk(id: String, before seq: Int64, base: String?) throws {
-        var base = base, seq = seq
+    /// The refused saves that a save made from base in the layer id goes back to, the latest first.
+    func refusedInk(id: String, before seq: Int64, base: String?) throws -> [OutboxRow] {
+        var base = base, seq = seq, found: [OutboxRow] = []
         let refused = base == nil ? [] : try inkRows(of: id).filter { $0.isIn([.rejected]) }
         while let from = base, let row = refused.last(where: { $0.seq < seq && $0.savedLayer?.layer.strokesBlob == from }) {
-            try removeOutbox(seq: row.seq)
+            found.append(row)
             (base, seq) = (row.savedLayer?.baseStrokes, row.seq)
         }
+        return found
     }
 
     // MARK: what a whole feed tells
@@ -289,10 +290,9 @@ extension StoreDatabase {
                     SELECT 1 FROM entity_cache layer WHERE layer.entity = 'annotation_layer'
                         AND layer.id IN (mutation_outbox.entity_id, mutation_outbox.mutation_id)
                 )
-            """
+            """,
+            []
         )
-    }
-
         var pages: [InkPage: Set<String>] = [:]
         for row in unfound {
             let save = try row.savedLayer ?? inkRows(of: row.entityID).compactMap(\.savedLayer).first
@@ -333,6 +333,8 @@ extension StoreDatabase {
             """,
             [.text(page.target), .integer(page.number)]
         ).compactMap(\.savedLayer)
+    }
+
     /// Forgets the transfer of each Blob that no Capture holds and no handwriting here is made of, so that its file goes
     /// too (LocalCleanup.sweepUnnamed).
     func forgetUnnamedBlobs() throws {
