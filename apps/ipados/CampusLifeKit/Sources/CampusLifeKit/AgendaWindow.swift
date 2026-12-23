@@ -207,6 +207,9 @@ public final class AgendaWindow: @unchecked Sendable {
         }
     }
 
+    /// The list of this window drew that the form it kept cannot be read.
+    public func showedUnreadable() {}
+
     /// "할 일" is no longer on screen in this window: the check is no longer "right after", and the failures its line said
     /// were seen. Nothing changes in a window that shows another section already.
     public func leave() {
@@ -461,7 +464,7 @@ public final class AgendaWindow: @unchecked Sendable {
                 new.misses += 1
             case .success(let items):
                 new.saving = .storing
-                model.create(items, from: new) { [weak self, new] isStored in self?.ended(new, isStored: isStored) ?? false }
+                model.create(items, from: new) { [weak self, new] written in self?.ended(new, written) ?? false }
             }
             state.new = new
         }
@@ -494,21 +497,21 @@ public final class AgendaWindow: @unchecked Sendable {
             guard state.new == nil else { return }
             guard let kept = NewItem(text: text) else { return state.unreadable = text }
             state.new = kept
-            model.recall(kept) { [weak self] isStored in self?.ended(kept, isStored: isStored) ?? false }
+            model.recall(kept) { [weak self] written in self?.ended(kept, written) ?? false }
         }
     }
 
     /// Closes the form of new once stored, unless it was typed on since it came back, or says that it is not and lets it take
     /// typing again; false when it is not open here.
-    private func ended(_ new: NewItem, isStored: Bool) -> Bool {
+    private func ended(_ new: NewItem, _ written: AgendaModel.Written) -> Bool {
         var isOpen = false
         update { state in
-            guard state.new?.id == new.id else { return }
+            guard let open = state.new, open.id == new.id else { return }
             isOpen = true
-            if isStored {
-                if state.new == new { state.new = nil }
+            if written == .stored || written == .gone {
+                if open == new { state.new = nil }
             } else {
-                state.new?.saving = .failed
+                state.new = open.notStored(written)
                 state.new?.misses += 1
             }
         }

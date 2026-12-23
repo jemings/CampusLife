@@ -99,8 +99,10 @@ public final class AgendaModel: @unchecked Sendable {
     /// How a write ended (#205).
     enum Written: Sendable {
         case stored
-        /// The Item left this device meanwhile, as to the trash on another.
+        /// The Item left this device meanwhile, as to the trash on another; a new one's form went on in another window.
         case gone
+        /// The form of a new Item made its Items before, from something else.
+        case made
         case failed
     }
 
@@ -215,12 +217,12 @@ public final class AgendaModel: @unchecked Sendable {
         _ = press(changes, over: shown, isCheck: false, ended: ended)
     }
 
-    /// Makes items from new, all or none. ended is told whether they are stored; one not stored that ended says is open nowhere
-    /// any more is lost.
-    func create(_ items: [ItemData], from new: NewItem, ended: @escaping @Sendable (Bool) -> Bool) {
+    /// Makes items from new, all or none. ended is told how that went; one not stored that ended says is open nowhere any more
+    /// is lost.
+    func create(_ items: [ItemData], from new: NewItem, ended: @escaping @Sendable (Written) -> Bool) {
         update { state in
             asked += 1
-            let told: Ended = { [weak self] _, written in self?.end(new, isStored: written == .stored, ended) }
+            let told: Ended = { [weak self] _, written in self?.end(new, written, ended) }
             waiting[asked] = (nil, told)
             derive(&state)
             let data = data
@@ -230,7 +232,7 @@ public final class AgendaModel: @unchecked Sendable {
 
     /// Asks for a new Item kept from before whether it was stored, behind the writes asked for before. ended is told as by
     /// create; of one that was not, only if it was kept as it was being stored.
-    func recall(_ new: NewItem, ended: @escaping @Sendable (Bool) -> Bool) {
+    func recall(_ new: NewItem, ended: @escaping @Sendable (Written) -> Bool) {
         let data = data
         work.perform({ try data.hasMade(from: new.seed) }, then: { [weak self] result in
             guard let self else { return }
@@ -240,13 +242,13 @@ public final class AgendaModel: @unchecked Sendable {
                 state.lost.removeAll { $0.id == new.id }
             }
             // One the store cannot tell of may be saved again: it makes its Items once.
-            let isStored = (try? result.get()) == true || isOver
-            if isStored || new.saving == .storing { end(new, isStored: isStored, ended) }
+            let written: Written = (try? result.get()) == true ? .stored : isOver ? .gone : .failed
+            if written != .failed || new.saving == .storing { end(new, written, ended) }
         })
     }
 
-    private func end(_ new: NewItem, isStored: Bool, _ ended: (Bool) -> Bool) {
-        if !ended(isStored), !isStored { update { $0.lost.append(new.notStored) } }
+    private func end(_ new: NewItem, _ written: Written, _ ended: (Written) -> Bool) {
+        if !ended(written), written == .failed || written == .made { update { $0.lost.append(new.notStored(written)) } }
     }
 
     /// Takes new from the lost ones, opened again or thrown away: it is over, and does not come back with its first window.
@@ -394,6 +396,8 @@ public final class AgendaModel: @unchecked Sendable {
             return .stored
         } catch StoreError.gone {
             return .gone
+        } catch ItemCreate.Refusal.made {
+            return .made
         } catch {
             return .failed
         }

@@ -88,6 +88,9 @@ public struct PairingDraft: Sendable, Equatable {
     /// Whether the window stays with it, given whether one of its fields is focused: cleared, it is being typed again there.
     public func isTyped(focused: Bool) -> Bool { !isEmpty || wasTyped && focused }
 
+    /// The focus left one of its fields.
+    public mutating func left() {}
+
     private mutating func changed() {
         sent = false
         wasTyped = true

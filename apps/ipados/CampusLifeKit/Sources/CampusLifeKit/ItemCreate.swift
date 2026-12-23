@@ -28,6 +28,8 @@ public enum ItemCreate {
         case tooMany
         /// No day of the repeat falls between its dates.
         case noDay
+        /// Its Items were made before, from something else: a form changes none of what it made (D39).
+        case made
     }
 
     /// The form as filled in, on Seoul's clock: one Item from start on, or a repeat from weekdays on when it repeats. What the
@@ -214,10 +216,11 @@ public struct NewItem: Sendable, Hashable, Codable, Identifiable {
     /// It as text, for its window to keep.
     public var text: String? { try? jsonText(self) }
 
-    /// It as its save failed.
-    var notStored: NewItem {
+    /// It as its save ended, which stored nothing.
+    func notStored(_ written: AgendaModel.Written) -> NewItem {
         var new = self
-        new.saving = .failed
+        new.saving = written == .made ? .notYet : .failed
+        new.refusal = written == .made ? .made : nil
         return new
     }
 
