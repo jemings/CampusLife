@@ -274,21 +274,65 @@ extension StoreDatabase {
 
     // MARK: what a whole feed tells
 
-    /// Forgets the saves and adopts kept as sent whose layer the feed does not have: only a purge of its PDF takes a layer
-    /// from it, and sent to a restored Hub again they would bring back what the user purged. A layer another device drew on
-    /// the page since does not keep them. A save still to go stays: the Hub answers it, and the user is told.
+    /// Forgets the saves and adopts kept as sent whose page was purged: sent to a restored Hub again they would bring back what
+    /// the user purged. A save still to go stays: the Hub answers it, and the user is told.
+    ///
+    /// Two acts take a layer from the feed. A purge takes every layer of its page at once. A layer.resolve takes the one of
+    /// two that was not chosen, and what is in the other may have come from a save that names the one that went. So a row
+    /// goes only when nothing that remains of the feed's page is of the handwriting it belongs to (reached).
     func forgetPurgedInk() throws {
         if try outboxRows("WHERE entity = 'annotation_layer' AND state = 'settled' LIMIT 1", []).isEmpty { return }
-        try connection.run(
+        let unfound = try outboxRows(
             """
-            DELETE FROM mutation_outbox WHERE entity = 'annotation_layer' AND op IN ('layer.save', 'layer.adopt')
-                AND state = 'settled' AND answered_at_ms IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM entity_cache layer WHERE layer.entity = 'annotation_layer' AND layer.id = mutation_outbox.entity_id
+            WHERE entity = 'annotation_layer' AND op IN ('layer.save', 'layer.adopt') AND state = 'settled'
+                AND answered_at_ms IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM entity_cache layer WHERE layer.entity = 'annotation_layer'
+                        AND layer.id IN (mutation_outbox.entity_id, mutation_outbox.mutation_id)
                 )
             """
         )
     }
 
+        var pages: [InkPage: Set<String>] = [:]
+        for row in unfound {
+            let save = try row.savedLayer ?? inkRows(of: row.entityID).compactMap(\.savedLayer).first
+            if let page = save.map({ InkPage($0.layer) }) {
+                let names = try pages[page] ?? reached(on: page)
+                pages[page] = names
+                if names.contains(row.entityID) { continue }
+            }
+            try removeOutbox(seq: row.seq)
+        }
+    }
+
+    /// The ids that lead to a layer the feed has of page. A save ties the layer it names to the sibling it may have made (its
+    /// mutation_id). One that holds or was made from the strokes of a layer in the feed may be in that layer, though the save
+    /// that made it is forgotten. Strokes tie no save to another: every wholly erased page holds the same ones.
+    private func reached(on page: InkPage) throws -> Set<String> {
+        let layers = try cachedLayers(on: page)
+        var ids = Set(layers.map(\.id))
+        let strokes = Set(layers.filter(\.hasInk).map(\.strokesBlob))
+        var saves = try saves(on: page)
+        while case let met = saves.filter({ save in
+            ids.contains(save.layer.id) || ids.contains(save.mutationID) || strokes.contains(save.layer.strokesBlob)
+                || save.baseStrokes.map(strokes.contains) == true
+        }), !met.isEmpty {
+            met.forEach { ids.formUnion([$0.layer.id, $0.mutationID]) }
+            let found = Set(met.map(\.mutationID))
+            saves.removeAll { found.contains($0.mutationID) }
+        }
+        return ids
+    }
+
+    /// Every save of page in the Outbox, whatever its state.
+    private func saves(on page: InkPage) throws -> [SaveLayer] {
+        try outboxRows(
+            """
+            WHERE \(isSave) AND instr(body, ?1) > 0 AND \(ofLayer("target_blob_sha256")) = ?1 AND \(ofLayer("page_number")) = ?2
+            ORDER BY seq
+            """,
+            [.text(page.target), .integer(page.number)]
+        ).compactMap(\.savedLayer)
     /// Forgets the transfer of each Blob that no Capture holds and no handwriting here is made of, so that its file goes
     /// too (LocalCleanup.sweepUnnamed).
     func forgetUnnamedBlobs() throws {

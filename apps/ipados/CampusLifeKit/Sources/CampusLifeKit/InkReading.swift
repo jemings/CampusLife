@@ -60,7 +60,8 @@ extension StoreDatabase {
             } else {
                 var save = note.save
                 if let canvas = note.canvas {
-                    let same = layers.values.filter { $0.isOwn && $0.strokes == canvas.strokes }.map(\.id)
+                    let isOfIts = try family(of: canvas.layerID, on: page)
+                    let same = layers.values.filter { $0.isOwn && $0.strokes == canvas.strokes && isOfIts($0.id) }.map(\.id)
                     save.layer.id = try same.contains(canvas.layerID)
                         ? canvas.layerID : same.min() ?? holder(of: canvas, on: page, device: device)
                 }
@@ -76,18 +77,35 @@ extension StoreDatabase {
         )
     }
 
+    /// Whether a layer is the one of id or a sibling of it, as the Hub goes on in no other: one the feed leads to the same
+    /// root, or once a layer.resolve took id from the feed, one a save of id made.
+    private func family(of id: String, on page: InkPage) throws -> (String) -> Bool {
+        let layers = Dictionary(try cachedLayers(on: page).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if layers[id] == nil {
+            let made = Set(try inkRows(of: id).map(\.mutationID))
+            return { $0 == id || made.contains($0) }
+        }
+        func root(of id: String) -> String {
+            var root = id, passed: Set<String> = []
+            while passed.insert(root).inserted, let onward = layers[root].flatMap({ $0.adoptedBy ?? $0.conflictOf }) { root = onward }
+            return root
+        }
+        return { $0 == id || root(of: $0) == root(of: id) }
+    }
+
     /// The layer of this Device's that the strokes of canvas are in now: canvas's, or a sibling when the save of them became
     /// one. The layer of canvas when none is known; the Hub then finds where the save belongs.
     func holder(of canvas: Handwriting.Canvas, on page: InkPage, device: String?) throws -> String {
         let rows = try inkRows(in: overlaidStates)
-        let saves = rows.compactMap(\.savedLayer).filter { InkPage($0.layer) == page }
+        let isOfIts = try family(of: canvas.layerID, on: page)
+        let saves = rows.compactMap(\.savedLayer).filter { InkPage($0.layer) == page && isOfIts($0.layer.id) }
         let holding = saves.filter { $0.layer.strokesBlob == canvas.strokes }.map(\.layer.id)
         if holding.contains(canvas.layerID) { return canvas.layerID }
         if let last = holding.last { return last }
         // the feed has not told yet of what these make
         if !saves.isEmpty || rows.contains(where: { $0.entityID == canvas.layerID }) { return canvas.layerID }
         let same = try cachedLayers(on: page).filter {
-            $0.adoptedBy == nil && $0.authorDeviceID == device && $0.strokesBlob == canvas.strokes
+            $0.adoptedBy == nil && $0.authorDeviceID == device && $0.strokesBlob == canvas.strokes && isOfIts($0.id)
         }.map(\.id)
         return same.contains(canvas.layerID) ? canvas.layerID : same.min() ?? canvas.layerID
     }

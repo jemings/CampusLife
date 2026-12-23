@@ -34,14 +34,16 @@ struct InkQueue {
     }
 
     /// Where the canvas of note goes on when there is nothing to queue: the process died with its Mutation in the Outbox and
-    /// its folder still here, or this device's layer already holds its strokes, as after an undo that took a save back.
+    /// its folder still here, or the layer it was written on in holds its strokes already, as after an undo that took a save
+    /// back. That another layer holds the same strokes, as two wholly erased ones do, says nothing of this one.
     private func taken(_ note: WrittenInk.Note) throws -> Handwriting.Canvas? {
         if let row = try db.outbox(mutationID: note.mutationID) {
             return Handwriting.Canvas(layerID: row.entityID, strokes: note.save.layer.strokesBlob)
         }
-        if note.adopt != nil { return nil }
+        guard let canvas = note.canvas else { return nil }
+        let id = try db.holder(of: canvas, on: note.page, device: note.deviceID)
         return try db.shownInk(on: note.page, device: note.deviceID).layers
-            .first { $0.isOwn && $0.strokes == note.save.layer.strokesBlob }
+            .first { $0.id == id && $0.isOwn && $0.strokes == note.save.layer.strokesBlob }
             .map { Handwriting.Canvas(layerID: $0.id, strokes: $0.strokes) }
     }
 
