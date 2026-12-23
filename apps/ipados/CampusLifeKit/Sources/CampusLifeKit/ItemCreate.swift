@@ -187,6 +187,7 @@ public enum ItemCreate {
 ///
 /// Stored, it is gone from each place. One the system closed with its window comes back with that as it was, and goes again
 /// once the store tells that its Items were made; one that was storing takes no typing until then, and failed if they were not.
+/// One changed since it made them stays as it was typed and says so: it makes nothing more.
 public struct NewItem: Sendable, Hashable, Codable, Identifiable {
     /// This form in its window; one that is lost and opened again is another.
     public internal(set) var id = newID()

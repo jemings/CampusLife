@@ -434,7 +434,7 @@ final class AgendaAppTests {
         #expect(try await eventually { host.presentedViewController != nil })
         release.signal()
 
-        let why = "이미 저장한 항목입니다. 고친 내용은 저장하지 않았습니다. 목록이나 \"확인 필요\"에서 고치세요."
+        let why = "이미 저장한 항목이라 지금 적은 것은 저장하지 않았습니다. Hub의 Item 화면에서 고치세요."
         #expect(try await eventually { told.texts == [why] })
         window.saveNew()
         #expect(try await eventually { told.texts == [why, why] })
@@ -449,7 +449,7 @@ final class AgendaAppTests {
         window.saveNew()
         window.closeNew()
         again.signal()
-        #expect(try await eventually { told.texts == [why, why, "새 항목 '발표': \(why)"] })
+        #expect(try await eventually { told.texts == [why, why, "새 항목 '발표': \(why) 앱이 끝나면 사라집니다."] })
     }
 
     @Test func aFormKeptAsTextOpensAgainInAWindowMadeAgain() async throws {
@@ -488,6 +488,24 @@ final class AgendaAppTests {
         window.leave()
         #expect(window.state.unreadable == nil)
         #expect(window.state.kept == nil)
+    }
+
+    /// A tapped reminder opened its Item over the list, as after an update of the app: nobody saw the line under it.
+    @Test func aKeptFormThatCannotBeReadIsNotToldUnderAnItem() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.restore(new: "{}")
+        window.open(Self.task)
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        host.view.layoutIfNeeded()
+        #expect(try await !eventually(times: 20) { window.state.kept == nil || !told.texts.isEmpty })
+
+        window.close()
+        #expect(try await eventually { window.state.kept == nil })
+        #expect(told.texts == ["적던 새 항목을 읽지 못했습니다."])
     }
 
     @Test func theFormSaysWhyItMakesNothingAndTheListHowManyWereNotStored() throws {
@@ -798,7 +816,7 @@ final class AgendaAppTests {
     }
 
     /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.
-    private func pull(_ change: Change) throws {
+    func pull(_ change: Change) throws {
         try parts.link.betweenPasses { try pulled(change) }
     }
 

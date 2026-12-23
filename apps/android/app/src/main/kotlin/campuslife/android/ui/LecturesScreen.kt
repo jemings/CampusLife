@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -40,10 +42,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
+import campuslife.android.data.CardMaker
+import campuslife.android.data.CardMaker.Card
 import campuslife.android.data.FeedRead
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LectureList
+import campuslife.android.lectures.NoCards
 import campuslife.android.lectures.NoteStatus
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
@@ -62,6 +67,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import campuslife.wire.RejectReason
 import campuslife.wire.clock
 import campuslife.wire.text
 import java.time.Instant
@@ -101,6 +107,8 @@ fun LecturesScreen(
     val material by model.material.collectAsStateWithLifecycle()
     val refused by model.refused.collectAsStateWithLifecycle()
     val heard by model.heard.collectAsStateWithLifecycle()
+    val cards by model.making.shown.collectAsStateWithLifecycle()
+    val writes by model.making.state.collectAsStateWithLifecycle()
     KeepLit(heard?.playing == Playing.Sounding)
     MaterialExport(model, material)
     BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = model::back)
@@ -130,7 +138,7 @@ fun LecturesScreen(
             if (lecture == null) {
                 Text(stringResource(R.string.lectures_choose), Modifier.padding(16.dp))
             } else {
-                Page(lecture, detail, note, material, refused, model, page, alone = !layout.twoPanes, onPair, onSettings)
+                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, onPair, onSettings)
             }
         },
     )
@@ -346,6 +354,9 @@ private fun Page(
     reading: Reading?,
     material: Session?,
     refused: Refused?,
+    cards: CardMaking.Shown?,
+    writes: CardMaking.State,
+    making: CardMaking,
     actions: LectureActions,
     state: LazyListState,
     alone: Boolean,
@@ -357,12 +368,14 @@ private fun Page(
     // The place read is kept until the text it is in is here again: a list too short for it would lose it.
     val coming = detail == null || (version != null && (note == null || note.step is LecturesModel.Text.Coming))
     val body = (note?.step as? LecturesModel.Text.Shown)?.body
+    val made = cards?.takeIf { it.note.id == version?.id }?.cards
+    val noCards = if (detail == null) NoCards.FEED else detail.noCardsOf(version)
     val read: (NoteVersion?) -> Unit = {
         actions.read(it)
         state.requestScrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }), each = true)
+        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }) + toldOf(writes, making), each = true)
         val words = locatorWords()
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag(LECTURE_PAGE),
@@ -384,9 +397,14 @@ private fun Page(
                     }
                 }
             }
-            item(key = "note") { NoteHead(detail, version, note, actions, onPair, onSettings) }
+            item(key = "note") {
+                NoteHead(detail, version, note, actions, onPair, onSettings) {
+                    if (made != null && made.of.isNotEmpty()) CardsHead(made.left, noCards, writes.writing) { making.make() }
+                }
+            }
             itemsIndexed(body?.blocks.orEmpty(), key = { at, _ -> "note:${version?.id}:$at" }) { _, block ->
-                NoteBlock(block) { locator ->
+                val card = made?.of?.get(block.id)
+                NoteBlock(block, { if (card != null) CardOf(block.text.orEmpty(), card, noCards == null, writes.writing) { making.make(block.id) } }) { locator ->
                     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
                     val free = material?.exporting != true
                     if (locator is Locator.MediaTime) {
@@ -463,6 +481,36 @@ private fun toldOf(
     }
 }
 
+/** What the last press for cards led to, whatever part of the page shows. */
+@Composable
+private fun toldOf(writes: CardMaking.State, making: CardMaking): List<StatusLine> {
+    val line = Modifier.padding(horizontal = 16.dp)
+    return buildList {
+        writes.undo?.let { undo ->
+            add(
+                StatusLine("undo:${undo.until}") {
+                    Row(line, verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.lectures_cards_made, undo.made.size), Modifier.weight(1f))
+                        TextButton(onClick = making::undo, enabled = !writes.writing) { Text(stringResource(R.string.agenda_undo)) }
+                    }
+                },
+            )
+        }
+        writes.told?.let { told ->
+            add(
+                StatusLine("cards:$told") {
+                    val text = when (told) {
+                        CardMaking.Told.NotStored -> stringResource(R.string.lectures_cards_not_stored)
+                        CardMaking.Told.NotTakenBack -> stringResource(R.string.lectures_cards_not_taken_back)
+                        is CardMaking.Told.Kept -> stringResource(R.string.lectures_cards_kept, told.count)
+                    }
+                    ToldLine(text, stringResource(R.string.lectures_cards_named), making::dismissTold, line)
+                },
+            )
+        }
+    }
+}
+
 /** That the note [read] is not the latest, or was [purged] at the Hub, and what shows [latest], which after a purge may be an older one. */
 @Composable
 private fun NotCurrent(read: NoteVersion, purged: Boolean, latest: NoteVersion?, onLatest: () -> Unit, modifier: Modifier) {
@@ -474,7 +522,7 @@ private fun NotCurrent(read: NoteVersion, purged: Boolean, latest: NoteVersion?,
     }
 }
 
-/** Which note the page shows and what the Hub warns of in it, or why it shows none. */
+/** Which note the page shows, what the Hub warns of in it and its [cards], or why it shows none. */
 @Composable
 private fun NoteHead(
     detail: LectureDetail?,
@@ -483,6 +531,7 @@ private fun NoteHead(
     actions: LectureActions,
     onPair: () -> Unit,
     onSettings: () -> Unit,
+    cards: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading(stringResource(R.string.lectures_note))
@@ -506,9 +555,29 @@ private fun NoteHead(
             is LecturesModel.Text.Shown -> {
                 for (warning in step.body.warnings) Text(wordsOf(warning), color = MaterialTheme.colorScheme.error)
                 if (step.body.blocks.isEmpty()) Text(stringResource(R.string.lectures_note_empty))
+                cards()
             }
         }
     }
+}
+
+/** The making of the [left] cards a note has none of, or [why] none is made now; and where cards are changed. */
+@Composable
+private fun CardsHead(left: Int, why: NoCards?, writing: Boolean, onMake: () -> Unit) {
+    if (why != null) {
+        Text(
+            stringResource(
+                when (why) {
+                    NoCards.FEED -> R.string.lectures_cards_not_whole
+                    NoCards.SESSION -> R.string.lectures_cards_no_session
+                    NoCards.EARLIER -> R.string.lectures_cards_earlier
+                },
+            ),
+        )
+    } else if (left > 0) {
+        OutlinedButton(onMake, enabled = !writing) { Text(stringResource(R.string.lectures_cards_make_all, left)) }
+    }
+    Text(stringResource(R.string.lectures_cards_on_hub), style = MaterialTheme.typography.bodySmall)
 }
 
 /** Why there is no note, as far as the Hub said: that there is none only when all it holds is here. */
@@ -561,9 +630,39 @@ private fun wordsOf(warning: ArtifactBody.Warning): String {
     return if (words != null && count != null) stringResource(words, count) else stringResource(R.string.lectures_warn_unknown, warning.code)
 }
 
-/** A block as the text it is, with no Markdown read in it, and where it rests on, each by [cited]. */
+/** How the [card] of the [question] stands, and what makes one when it [can] be made. */
 @Composable
-private fun NoteBlock(block: ArtifactBody.Block, cited: @Composable (Locator) -> Unit) {
+private fun CardOf(question: String, card: Card, can: Boolean, writing: Boolean, onMake: () -> Unit) {
+    val refused = (card as? Card.Unmade)?.refused
+    // There before a refusal is, so that a screen reader tells of one that comes.
+    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (refused != null) Text(stringResource(R.string.lectures_card_refused, whyOf(refused)), color = MaterialTheme.colorScheme.error)
+    }
+    when {
+        card is Card.Made ->
+            Text(stringResource(if (card.unsent) R.string.lectures_card_made_unsent else R.string.lectures_card_made), style = MaterialTheme.typography.labelLarge)
+        can -> {
+            val (label, named) = when (refused) {
+                null -> R.string.lectures_card_make to R.string.lectures_card_make_named
+                else -> R.string.lectures_card_again to R.string.lectures_card_again_named
+            }
+            val described = stringResource(named, question)
+            OutlinedButton(onMake, Modifier.semantics { contentDescription = described }, enabled = !writing) { Text(stringResource(label)) }
+        }
+    }
+}
+
+@Composable
+private fun whyOf(refused: CardMaker.Refusal): String = when (val reason = refused.reason) {
+    null -> stringResource(R.string.lectures_card_refused_unknown)
+    // What an older Hub answers to a field it does not know (D41).
+    RejectReason.SCHEMA -> stringResource(R.string.lectures_card_refused_schema)
+    else -> stringResource(R.string.lectures_card_refused_other, reason.name.lowercase())
+}
+
+/** A block as the text it is, with no Markdown read in it, its [card], and where it rests on, each by [cited]. */
+@Composable
+private fun NoteBlock(block: ArtifactBody.Block, card: @Composable () -> Unit, cited: @Composable (Locator) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val text = block.text.orEmpty()
         when (block.type) {
@@ -575,6 +674,7 @@ private fun NoteBlock(block: ArtifactBody.Block, cited: @Composable (Locator) ->
                 Text(text)
             }
         }
+        card()
         if (block.refs.isEmpty()) {
             if (block.type != "heading") Text(stringResource(R.string.lectures_no_refs), style = MaterialTheme.typography.bodySmall)
         } else {

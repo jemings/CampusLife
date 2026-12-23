@@ -48,7 +48,7 @@ struct AgendaView: View {
         .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
         }
-        .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
+        .onChange(of: phase == .active ? window.state.unreadableLine : nil, initial: true) { _, text in
             guard let text else { return }
             window.showedUnreadable()
             announcer.tell(AgendaRows.unreadable, once: text)
@@ -114,14 +114,7 @@ struct AgendaRows: View {
                 Text(Self.unreadable).foregroundStyle(.red).accessibilityIdentifier("agenda.unreadable")
             }
             ForEach(lost) { new in
-                VStack(alignment: .leading) {
-                    Text(Self.text(new)).foregroundStyle(.red).accessibilityIdentifier("agenda.lost")
-                    HStack {
-                        Button("다시 열기") { onReopen(new) }.accessibilityIdentifier("agenda.lost.open")
-                        Button("버리기", role: .destructive) { dropping = new }.accessibilityIdentifier("agenda.lost.drop")
-                    }
-                    .buttonStyle(.borderless)
-                }
+                LostRow(text: Self.text(new), name: "agenda.lost", onOpen: { onReopen(new) }, onDrop: { dropping = new })
             }
             if let unread {
                 Text("할 일을 읽지 못했습니다: \(unread)").foregroundStyle(.red)
@@ -144,13 +137,7 @@ struct AgendaRows: View {
         .safeAreaInset(edge: .bottom) {
             if let line { answer(line) }
         }
-        .confirmationDialog(
-            "적은 내용을 버릴까요?", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
-            titleVisibility: .visible, presenting: dropping
-        ) { new in
-            Button("버리기", role: .destructive) { onDrop(new) }
-            Button("취소", role: .cancel) {}
-        }
+        .asksToDrop("적은 내용을 버릴까요?", $dropping, drop: onDrop)
     }
 
     /// line below the list: in it the line would move the rows as it comes and goes, and stay out of sight of a row further
@@ -225,7 +212,7 @@ struct AgendaRows: View {
     /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
     static func text(_ lost: NewItem) -> String {
         let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
-        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal))" }
+        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal)) 앱이 끝나면 사라집니다." }
         return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
     }
 

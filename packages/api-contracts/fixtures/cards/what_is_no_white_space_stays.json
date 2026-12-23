@@ -19,6 +19,12 @@
       "block_type": "question",
       "text": "\u0000스택은?\b",
       "refs": []
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "block_type": "question",
+      "text": "\ufeff큐는?\ufeff",
+      "refs": []
     }
   ],
   "cards": [],
@@ -46,6 +52,14 @@
         "fields": {
           "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
           "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": {
+        "kind": "flashcard",
+        "title": "\ufeff큐는?\ufeff",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         }
       }
     },

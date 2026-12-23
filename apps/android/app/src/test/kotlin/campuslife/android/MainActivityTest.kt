@@ -24,6 +24,7 @@ import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.cardKey
+import campuslife.wire.ChangesPage
 import campuslife.wire.Material
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
@@ -295,6 +296,36 @@ class MainActivityTest {
         assertNull(graph.agenda.lastCheck.value)
     }
 
+    /** #236 decision 6: as after a check; a screen made again keeps it. */
+    @Test
+    fun `the cards just made of a note can be taken back on this destination alone`() {
+        val app = compose.activity.application as CampusLifeApplication
+        val lectures = app.graph.lectures
+        runBlocking(Dispatchers.IO) {
+            LectureRows.put(app)
+            app.graph.store.knowHub(HUB, EPOCH)
+            app.graph.store.beginPull()
+            app.graph.store.applyPage(ChangesPage(HUB, EPOCH, emptyList(), nextSince = 1, hasMore = false))
+        }
+        tab(R.string.tab_lectures)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(LectureRows.TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(LectureRows.TITLE).performClick()
+        compose.waitUntil(10_000) { lectures.making.shown.value?.cards?.left == 1 }
+        lectures.making.make()
+        val undo = compose.activity.getString(R.string.agenda_undo)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(undo).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        compose.onNodeWithText(undo).assertExists()
+
+        tab(R.string.tab_settings)
+        compose.waitForIdle()
+
+        assertNull(lectures.making.state.value.undo)
+        lectures.leave()
+    }
+
     /**
      * #117 PR4 first task 2: what is typed on the 할 일 tab, a due time on the Item screen or the create form, is the
      * tab's edit state. A screen made again, as turned or folded, keeps it.
@@ -413,6 +444,8 @@ class MainActivityTest {
             createdItem?.let { ""","created_item_id":"$it"""" }.orEmpty() + "}"
 
     private companion object {
+        const val HUB = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
+        const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
         const val FIRST = "00000001-0000-4000-8000-000000000001"
         const val SECOND = "00000002-0000-4000-8000-000000000002"
         const val CAPTURE = "00000003-0000-4000-8000-000000000003"

@@ -1,0 +1,52 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "refs": [],
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)"
+        ],
+        "answer": 1,
+        "explanation": "높이가 log n이다."
+      }
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-00000000001f",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "mcq": {
+          "choices": [
+            "O(1)",
+            "O(log n)"
+          ],
+          "answer": 1
+        }
+      },
+      "rev": 31
+    }
+  ],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "made": []
+  }
+}
