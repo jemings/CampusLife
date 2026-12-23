@@ -56,6 +56,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 
 /** The tag of the count of what waits on the user in the Inbox. */
@@ -110,7 +113,7 @@ fun AppShell(
  *
  * The area keeps how far it is scrolled as its lines change, which would leave one that begins out of sight. So it goes to
  * the top for one that begins there, and with [each] to whichever begins, which a screen reader then tells of too. It moves
- * for no other change: not for a line that says something else.
+ * for no other change: not for a line that says something else, nor for one that began as the user scrolled it.
  */
 @Composable
 internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
@@ -124,7 +127,13 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
         if (begins != null) {
             val above = keys.takeWhile { it != begins }
             // Once it is laid out too: before that there is nothing to scroll to.
-            scroll.scrollTo(snapshotFlow { (above + begins).map { heights[it] } }.first { null !in it }.filterNotNull().dropLast(1).sum())
+            val to = snapshotFlow { (above + begins).map { heights[it] } }.first { null !in it }.filterNotNull().dropLast(1).sum()
+            try {
+                scroll.scrollTo(to)
+            } catch (dragged: CancellationException) {
+                // The user has hold of the area, and it stays where they put it.
+                currentCoroutineContext().ensureActive()
+            }
         }
         // Only now: when another line leaves meanwhile this starts over, and still has to go there.
         had = keys
