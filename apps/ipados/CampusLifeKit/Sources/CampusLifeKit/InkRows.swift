@@ -403,7 +403,8 @@ extension StoreDatabase {
                 )
             }
             if try namesPDFs.contains(where: { try !cached(entity: $0, holding: target).isEmpty }) {
-                try note(false, where: "(\(refusedAsPurged) OR \(targetPurged) = 1)")
+                // A page before the last may leave the row that a later one takes away: that is no word against the Hub's.
+                try note(false, where: isWhole ? "(\(refusedAsPurged) OR \(targetPurged) = 1)" : "\(targetPurged) = 1")
                 continue
             }
             let wasRefused = try isWhole && !connection.rows(
