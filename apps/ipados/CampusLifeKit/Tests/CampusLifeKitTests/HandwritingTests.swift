@@ -286,6 +286,21 @@ final class HandwritingTests {
         #expect(try store.batch().count == (since == "undone" ? 0 : 1))
     }
 
+    /// Asked again for one PDF, the Hub's retries of a save on another go on being counted: it is told of at the third.
+    @Test func askingAgainForOnePDFForgetsNoRetryOfAnother() throws {
+        let slides = "%PDF-1.7 other synthetic slides"
+        try fetch(slides)
+        _ = try write([1], from: nil)
+        _ = try write([2], on: InkPage(target: Self.sha(slides), number: 1), from: nil)
+        try upload()
+        let two = try store.batch()
+        for (id, target) in zip(two, [page.target, Self.sha(slides)]) { try store.retry(id, missing: [target]) }
+
+        try store.sync.onUpload(sha256: page.target, event: .sessionLost)
+
+        #expect(try two.map { try store.db.outbox(mutationID: $0)?.retries } == [0, 1])
+    }
+
     @Test func aLostUploadThatNobodyAskedForOpensAnew() throws {
         _ = try write([1], from: nil)
         try store.sync.onUpload(sha256: strokes([1]), event: .sessionOpened)
@@ -527,6 +542,121 @@ final class HandwritingTests {
         #expect(try store.db.inkRows().map(\.mutationID) == queued && folders().isEmpty)
     }
 
+    @Test func whatCannotBeQueuedAsTheDiskIsFullStaysAndIsQueuedLater() throws {
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        try store.db.connection.execute(script: "CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'full'); END")
+        #expect(throws: (any Error).self) { try store.sync.queueWrittenInk() }
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1])])
+
+        try store.db.connection.execute(script: "DROP TRIGGER full")
+        try store.sync.queueWrittenInk()
+
+        #expect(try rows().map(\.layer.strokesBlob) == [strokes([1])])
+    }
+
+    /// More saves than nine in one pass, and the app starts again in between.
+    @Test(arguments: [0, 1, 11]) func whatWaitsIsQueuedInTheOrderItWasWritten(before: Int) throws {
+        var canvas: Handwriting.Canvas?
+        let all = Array(1...13)
+        try whileAPassRuns {
+            for count in all.prefix(before) { canvas = try write(Array(1...count), from: canvas) }
+        }
+        let own = ink
+        ink = Handwriting(
+            db: store.db, files: BlobFiles(directory: store.files.directory), copies: store.copies, gate: PassRuns(), deviceID: { Self.device }
+        )
+        for count in all.dropFirst(before) { canvas = try write(Array(1...count), from: canvas) }
+        ink = own
+
+        try store.sync.queueWrittenInk()
+
+        #expect(try only().layer.strokesBlob == strokes(all) && only().baseStrokes == nil)
+    }
+
+    /// The device was paired again since the page was opened: the layer is another Device's now.
+    @Test func aLayerOfAnotherDeviceWithTheSameStrokesTakesNothing() throws {
+        try pull([layer("old", [7], by: Self.other)])
+        _ = try write([7], from: Handwriting.Canvas(layerID: "old", strokes: strokes([1])))
+        #expect(try only().layer.strokesBlob == strokes([7]))
+    }
+
+    @Test func whatOnlyWaitsIsTold() throws {
+        let before = wrote.times
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        #expect(wrote.times == before + 1)
+    }
+
+    @Test func aLayerThatIsShownNoMoreIsNotAdopted() throws {
+        try pull([layer("source", [1], by: Self.other)])
+        let files = try written([1])
+        let source = try #require(try ink.shown(on: page).layers.first)
+        try pull([layer("source", [1, 2], by: Self.other)])
+
+        #expect(throws: StoreError.self) { try ink.adopt(source, drawing: files.0, strokes: files.1) }
+
+        #expect(try inkRows() == 0)
+    }
+
+    /// The copies could not be marked as it was written, as on a full disk.
+    @Test func whatIsQueuedHoldsItsPDFThoughWritingItDidNot() throws {
+        let none = store.root.appending(path: "no folder")
+        try Data().write(to: none)
+        let ink = Handwriting(
+            db: store.db, files: store.files, copies: HubCopies(directory: none, now: { 0 }), gate: PassRuns(), deviceID: { Self.device }
+        )
+        _ = try ink.save(file([1]), drawing: drawingFile([1]), on: page, from: nil)
+
+        try store.sync.queueWrittenInk()
+        try makeRoom()
+
+        #expect(store.copies.holds(page.target))
+    }
+
+    /// The pass reads and writes on one connection; the page is read on another, and sees nothing that is not committed.
+    @Test func aPageIsReadWhileThePassWrites() async throws {
+        _ = try write([1], from: nil)
+        let shown = try store.db.inTransaction {
+            for row in try store.db.inkRows() { try store.db.removeOutbox(seq: row.seq) }
+            let read = Counted()
+            let thread = Thread { [ink, page] in read.times = (try? ink.shown(on: page).layers.count) ?? -1 }
+            thread.start()
+            for _ in 0..<500 where !thread.isFinished { usleep(10_000) }
+            return read.times
+        }
+        #expect(shown == 1)
+    }
+
+    /// The Hub is restored and its feed read between the look and the epoch, had they been read one after the other: a commit
+    /// that waits for a reader goes before the next read.
+    @Test func theCopyAsSeenIsOfTheEpochItWasSeenIn() throws {
+        try pull([layer("source", [5], by: Self.other)])
+        let files = try written([5])
+        let source = try #require(try ink.shown(on: page).layers.first)
+        let own = ink
+        let reader = try #require(store.db.reader)
+        nonisolated(unsafe) let sync = store.sync
+        let restore = Thread { try? sync.epochChanged(F.epoch2) }
+        nonisolated(unsafe) var ended = false
+        reader.connection.ended = {
+            if ended { return }
+            ended = true
+            restore.start()
+            usleep(300_000)
+        }
+        ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device })
+        _ = try ink.adopt(source, drawing: files.0, strokes: files.1)
+        reader.connection.ended = nil
+        for _ in 0..<500 where !restore.isFinished { usleep(10_000) }
+        ink = own
+        #expect(ended && restore.isFinished)
+        #expect(try store.db.meta()?.epoch == F.epoch2)
+
+        try store.sync.queueWrittenInk()
+
+        let seen = try #require(try store.db.inkRows().last)
+        #expect(seen.savedLayer?.isCopyAsSeen == true && seen.isIn(unsentStates))
+    }
+
     @Test func aDamagedFolderHoldsUpNothingAndStays() throws {
         let second = InkPage(target: page.target, number: 2)
         try whileAPassRuns {
@@ -540,6 +670,19 @@ final class HandwritingTests {
 
         #expect(try rows().map(\.layer.pageNumber) == [2])
         #expect(try folders() == [damaged])
+        #expect(try Rejected(db: store.db, files: store.files).unreadableInk() == 1, "the user is told")
+    }
+
+    @Test(arguments: ["its note", "its strokes"]) func whatDoesNotReadIsCountedAndWhatWaitsIsNot(gone: String) throws {
+        let rejected = Rejected(db: store.db, files: store.files)
+        #expect(try rejected.unreadableInk() == 0)
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        #expect(try rejected.unreadableInk() == 0)
+        let folder = waiting.appending(path: try #require(try folders().first))
+        let file = folder.appending(path: gone == "its note" ? "note.json" : strokes([1]))
+        if gone == "its note" { try Data(count: 40).write(to: file) } else { try FileManager.default.removeItem(at: file) }
+
+        #expect(try rejected.unreadableInk() == 1)
     }
 
     @Test func whatWasHalfWrittenAsTheAppDiedGoesAsItStarts() throws {
@@ -677,8 +820,9 @@ final class HandwritingTests {
         try refuse(try #require(try store.batch().first), .linkTargetMissing)
 
         #expect(try ink.refused().map(\.strokes) == [strokes([1, 2])])
-        #expect(try Rejected(db: store.db).shown().count == 1)
-        #expect(try ink.discard(try #require(try ink.refused().first).seq))
+        #expect(try Rejected(db: store.db, files: store.files).shown().count == 1)
+        let told = try #require(try ink.refused().first)
+        #expect(try ink.discard(told) == .dropped)
         #expect(try rows().isEmpty && stored().isEmpty)
     }
 
@@ -717,10 +861,48 @@ final class HandwritingTests {
             try refuse(try #require(try store.batch().first), .deleted)
         }
         #expect(try store.sync.backlog().rejectedMutations == 1, "as many as the user is told of")
-        let seq = try refusedFirst()
-        let rejected = Rejected(db: store.db)
-        #expect(try fromTheGeneralList ? rejected.discard(#require(rejected.shown().first)) == .dropped : ink.discard(seq))
+        let rejected = Rejected(db: store.db, files: store.files)
+        let discarded = try fromTheGeneralList
+            ? rejected.discard(#require(rejected.shown().first)) : ink.discard(#require(ink.refused().first))
+        #expect(discarded == .dropped)
         #expect(try rows().isEmpty && ink.refused().isEmpty)
+    }
+
+    /// The save the shown one was made from was refused too since, by a restored Hub, and would go with it unasked.
+    @Test(arguments: [false, true]) func whatWouldGoUnaskedKeepsRefusedHandwriting(fromTheGeneralList: Bool) throws {
+        let first = try write([1, 2], from: nil)
+        try upload(); try takeAll()
+        _ = try write([1], from: first)
+        try upload()
+        try refuse(try #require(try store.batch().first), .schema)
+        let rejected = Rejected(db: store.db, files: store.files)
+        let shown = try #require(try rejected.shown().first), told = try #require(try ink.refused().first)
+        try store.sync.epochChanged(F.epoch2)
+        try refuse(try #require(try store.batch().first), .schema)
+        #expect(try rejected.shown().map(\.seq) == [shown.seq], "the list shows the last alone")
+
+        #expect(try (fromTheGeneralList ? rejected.discard(shown) : ink.discard(told)) == .changed)
+
+        #expect(try rows().count == 2)
+        #expect(try ink.discard(#require(ink.refused().first)) == .dropped)
+        #expect(try rows().isEmpty && ink.discard(told) == .gone)
+    }
+
+    /// Written on in a window while a pass runs, and "다시 저장" or "버리기" pressed in another.
+    @Test(arguments: [false, true]) func whatWasWrittenOnSinceIsNotSavedAgainBesideItNorSaidToBeDropped(discards: Bool) throws {
+        let first = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .schema)
+        let told = try #require(try ink.refused().first)
+        try whileAPassRuns { _ = try write([1, 2], from: first) }
+
+        if discards {
+            #expect(try ink.discard(told) == .changed)
+        } else {
+            #expect(try ink.saveAgain(told.seq) == nil)
+        }
+
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 2])])
     }
 
     @Test func aRefusalSaysThatAFileIsMissingOnlyWhenItIs() throws {
@@ -764,7 +946,7 @@ final class HandwritingTests {
         _ = try write([1, 2], from: first)
         try upload()
         for _ in 0..<2 { try refuse(try #require(try store.batch().first), .deleted) }
-        let rejected = Rejected(db: store.db)
+        let rejected = Rejected(db: store.db, files: store.files)
         let told = try #require(try rejected.shown().first)
         #expect(try rejected.discard(told) == .dropped)
         #expect(try rows().isEmpty)
@@ -882,6 +1064,55 @@ final class HandwritingTests {
         #expect(try store.db.inkRows().map(\.mutationID).prefix(2) == [adopt, seen])
     }
 
+    /// An erased page: every layer without ink holds the same strokes, another device's too.
+    @Test func aPurgeTakesErasedHandwritingThoughAnotherDeviceErasedThePageSince() throws {
+        let first = try write([1], from: nil)
+        try upload(); try takeAll()
+        _ = try write([], from: first)
+        try upload(); try takeAll()
+        try pull([layer("new", [], by: Self.other)])
+        #expect(try rows().isEmpty)
+    }
+
+    /// Handwriting wholly erased on the way holds the strokes that every erased page holds: it leads to no other.
+    @Test func aPurgeTakesErasedHandwritingThoughThisDeviceErasedSomeOnThePageSince() throws {
+        for ink in [1, 2] {
+            var canvas = try write([ink], from: nil)
+            try upload(); try takeAll()
+            for strokes in [[], [ink, 3]] {
+                canvas = try write(strokes, from: canvas)
+                try upload(); try takeAll()
+            }
+        }
+        let new = try #require(try rows().last).layer.id
+        #expect(try rows().count == 6)
+
+        try pull([layer(new, [2, 3])])
+
+        #expect(try rows().map(\.layer.id) == [new, new, new])
+    }
+
+    /// The copy as seen waits for the answer of its adopt, which the feed cannot have yet.
+    @Test func aCopyAsSeenWithoutAnAnswerStaysThoughTheFeedHasNoSuchLayer() throws {
+        let (canvas, adopt) = try adopted([5])
+        try pull([layer("source", [5], by: Self.other)])
+        try refuse(adopt, .linkTargetMissing)
+        #expect(try rows().map(\.layer.id) == [canvas.layerID])
+    }
+
+    @Test func refusedHandwritingStaysThoughThePDFWasPurged() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        _ = try write([1, 2], from: first)
+        try upload()
+        try refuse(try #require(try store.batch().first), .deleted)
+
+        try pull([gone(first.layerID)])
+
+        #expect(try ink.refused().map(\.strokes) == [strokes([1, 2])])
+        #expect(try rows().count == 1)
+    }
+
     @Test func whatIsStillToGoOnAPurgedPDFStaysAndIsToldOf() throws {
         let first = try #require(try write([1], from: nil))
         try upload(); try takeAll()
@@ -941,7 +1172,7 @@ final class HandwritingTests {
     private func whileAPassRuns(_ body: () throws -> Void) throws {
         let own = ink
         defer { ink = own }
-        ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device })
+        ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device }, wrote: { [wrote] in wrote.times += 1 })
         try body()
     }
 
@@ -1055,7 +1286,7 @@ final class HandwritingTests {
         var data: [String: JSONValue] = [
             "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(1),
             "author_device_id": .string(device), "drawing_blob": .string(drawing(strokes)),
-            "strokes_blob": .string(self.strokes(strokes)), "has_ink": .bool(true),
+            "strokes_blob": .string(self.strokes(strokes)), "has_ink": .bool(!strokes.isEmpty),
         ]
         if let conflictOf { data["conflict_of"] = .string(conflictOf) }
         if let adoptedBy { data["adopted_by"] = .string(adoptedBy) }
