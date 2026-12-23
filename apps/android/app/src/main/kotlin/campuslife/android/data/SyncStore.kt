@@ -104,6 +104,8 @@ class SyncStore(
     }
 
     private fun forgetHub() {
+        // While the delete that tells of it is here still.
+        db.outbox().removeRefusedCreatesOfDeleted(ANSWERED)
         db.syncMeta().clear()
         db.cache().clear()
         db.outbox().forgetAnswers()

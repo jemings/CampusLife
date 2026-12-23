@@ -57,7 +57,7 @@ class CitedEvidence(
     data class State(val open: Cited? = null, val material: OpenMaterial? = null, val asked: Cited? = null, val refused: Cited? = null) {
         /** What of [session] may show with [under]: evidence only what [under] cites, and an original being saved whatever does. */
         fun shown(session: Session?, under: String?): Session? =
-            session?.takeIf { it.purpose == Purpose.Export || material?.key == it.subject.key }
+            session?.takeIf { it.purpose == Purpose.Export || materialUnder(under)?.key == it.subject.key }
 
         /** The material open, when [under] cites it. */
         fun materialUnder(under: String?): OpenMaterial? = material.takeIf { under != null && open?.under == under }
@@ -102,14 +102,15 @@ class CitedEvidence(
 
     init {
         val begun = moves.value
-        scope.launch { moves.dropWhile { it == begun }.collect { } }
+        scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
+        scope.launch { turns.collect { leave() } }
     }
 
     /** Opens the evidence at [locator] that [under] cites, once its rows are read, or tells why it does not. */
     fun cite(locator: Locator, under: String = ALWAYS) {
         val ask = Cited(under, locator)
         synchronized(lock) {
-            if (evidence.saving()) return
+            if (under != cites() || evidence.saving()) return
             evidence.dismissRefused()
             now.update { it.copy(asked = ask, refused = null) }
             looking?.cancel()
@@ -124,12 +125,12 @@ class CitedEvidence(
         synchronized(lock) {
             val was = now.value
             if (was.asked != ask) return
-            val opens = !evidence.saving()
+            val opens = ask.under == cites() && !evidence.saving()
             // At once, as [found] is of these: without either it would have no rows to open from.
             now.update { if (opens) it.copy(open = ask, asked = null) else it.copy(asked = null) }
             if (!opens) return
             evidence.cite(ask.locator)
-            if (evidence.refused.value != null) now.update { it.copy(refused = ask) }
+            if (evidence.refused.value != null) now.update { it.copy(open = was.open, refused = ask) }
         }
     }
 

@@ -120,15 +120,12 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val heights = remember { mutableStateMapOf<String, Int>() }
     LaunchedEffect(keys) {
         val begins = (if (each) keys else keys.take(1)).firstOrNull { it !in had }
-        println("PROOF area: keys=$keys had=$had begins=$begins heights=${heights.toMap()} at=${scroll.value} of ${scroll.maxValue}")
-        had = keys
         heights.keys.retainAll(keys.toSet())
         if (begins != null) {
             val above = keys.takeWhile { it != begins }
             // Once it is laid out too: before that there is nothing to scroll to.
             scroll.scrollTo(snapshotFlow { (above + begins).map { heights[it] } }.first { null !in it }.filterNotNull().dropLast(1).sum())
         }
-        println("PROOF area done: $keys at=${scroll.value} of ${scroll.maxValue}")
         // Only now: when another line leaves meanwhile this starts over, and still has to go there.
         had = keys
     }
