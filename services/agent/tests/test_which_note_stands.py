@@ -1514,6 +1514,14 @@ async def text_stopped_before_it_was_identified(it, monkeypatch):
     await all_cancelled(it)
 
 
+async def text_an_older_hub_took_in(it, monkeypatch):
+    """Its ingest ended on a Hub that read no files yet, so no job of its reading is there."""
+    await a_text(it)
+    await up_to(it, "identify")
+    blob = it.files["B"]["blob_sha256"]
+    await it.hub.core.db.write(lambda tx: tx.execute("DELETE FROM processing_jobs WHERE job_type = 'identify' AND subject_ref = ?", (f"blob:{blob}",)))
+
+
 async def text_stopped_as_it_was_read(it, monkeypatch):
     await a_text(it)
     await up_to(it, "extract.text")
@@ -1527,7 +1535,7 @@ async def photo_stopped_as_it_was_seen(it, monkeypatch):
 
 
 READ_BY_ITSELF = [recording_stopped, photo_stopped, photo_put_in_later, scan_stopped_as_recorded, image_stopped_as_recorded]
-HOLDS_THE_NOTE = [text_stopped_before_it_was_identified]
+HOLDS_THE_NOTE = [text_stopped_before_it_was_identified, text_an_older_hub_took_in]
 LEFT_OUT = [text_stopped_as_it_was_read, photo_stopped_as_it_was_seen]
 
 
