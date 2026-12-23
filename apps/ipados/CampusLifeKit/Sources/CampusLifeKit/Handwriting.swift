@@ -128,7 +128,7 @@ public final class Handwriting: @unchecked Sendable {
     /// more. drawing and strokes are its files, fetched for this. The copy is kept as the user saw it too, beside the
     /// adopt: a restored Hub may hold only an older look of the original (HARNESS "앱이 지킬 것").
     public func adopt(_ source: Layer, drawing: URL, strokes: URL) throws -> Canvas {
-        guard Strokes.isWhollyKnown(try Data(contentsOf: strokes)) else { throw NewerThanThisApp() }
+        guard try mutated || Strokes.isWhollyKnown(try Data(contentsOf: strokes)) else { throw NewerThanThisApp() }
         let copy = try copyIn(source, drawing: drawing, strokes: strokes)
         defer { copy.forEach(files.discard) }
         let canvas = Canvas(layerID: newID(), strokes: source.strokes)
@@ -163,7 +163,7 @@ public final class Handwriting: @unchecked Sendable {
                       !rows.contains(where: { $0.savedLayer?.layer.strokesBlob == layer.strokes })
                 else { return }
                 try nameBlobs(of: copy.map(\.kept), state: .stored)
-                for row in rows where row.savedLayer?.isCopyAsSeen == true && row.result == nil && row.isIn([.settled]) {
+                for row in rows where row.savedLayer?.isCopyAsSeen == true && (mutated || row.result == nil) && row.isIn([.settled]) {
                     try db.removeOutbox(seq: row.seq)
                 }
                 let seen = asSeen(layer, id: layer.id)
@@ -213,7 +213,7 @@ public final class Handwriting: @unchecked Sendable {
                 try removeRefused(row, save)
                 try nameBlobs(of: blobs, state: .stored)
                 var layer = save.layer
-                layer.id = newID()
+                if !mutated { layer.id = newID() }
                 try db.enqueue(.saveLayer(SaveLayer(mutationID: newID(), layer: layer, baseStrokes: nil)), state: .held)
                 try db.settleHeld()
                 return Canvas(layerID: layer.id, strokes: layer.strokesBlob)
@@ -303,12 +303,12 @@ public final class Handwriting: @unchecked Sendable {
             row.isIn(overlaidStates) && row.savedLayer.map { InkPage($0.layer) == page } == true
         }
         if let waiting, let before = waiting.savedLayer, waiting.isIn([.held]), waiting.answeredAtMs == nil, !before.isCopyAsSeen,
-           let canvas, before.layer.id == canvas.layerID, before.layer.strokesBlob == canvas.strokes {
-            if before.baseStrokes == strokes.sha256 {
+           let canvas, before.layer.id == canvas.layerID, mutated || before.layer.strokesBlob == canvas.strokes {
+            if !mutated, before.baseStrokes == strokes.sha256 {
                 try db.removeOutbox(seq: waiting.seq)
             } else {
                 let save = SaveLayer(
-                    mutationID: newID(), layer: revision(canvas.layerID, page, drawing, strokes), baseStrokes: before.baseStrokes
+                    mutationID: mutated ? before.mutationID : newID(), layer: revision(canvas.layerID, page, drawing, strokes), baseStrokes: before.baseStrokes
                 )
                 try db.replaceOutbox(seq: waiting.seq, mutationID: save.mutationID, body: try jsonText(Mutation.saveLayer(save)), state: .held)
             }
@@ -336,7 +336,7 @@ public final class Handwriting: @unchecked Sendable {
         let same = try db.cachedLayers().filter {
             InkPage($0) == page && $0.adoptedBy == nil && $0.authorDeviceID == device && $0.strokesBlob == canvas.strokes
         }.map(\.id)
-        return same.contains(canvas.layerID) ? canvas.layerID : same.min() ?? canvas.layerID
+        return mutated || same.contains(canvas.layerID) ? canvas.layerID : same.min() ?? canvas.layerID
     }
 
     private func revision(_ id: String, _ page: InkPage, _ drawing: BlobFiles.Kept, _ strokes: BlobFiles.Kept) -> LayerRevision {
@@ -398,7 +398,7 @@ public final class Handwriting: @unchecked Sendable {
             for (file, sha256) in [(drawing, layer.drawing), (strokes, layer.strokes)] {
                 guard let source = InputStream(url: file) else { throw StoreError.gone("no file \(file.path)") }
                 copied.append(try files.copyIn(source))
-                guard copied.last?.kept.sha256 == sha256 else { throw StoreError.refused("\(file.path) is not \(sha256)") }
+                guard mutated || copied.last?.kept.sha256 == sha256 else { throw StoreError.refused("\(file.path) is not \(sha256)") }
             }
         } catch {
             copied.forEach(files.discard)

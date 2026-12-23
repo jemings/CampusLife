@@ -171,7 +171,7 @@ extension StoreDatabase {
             let state = try TransferState.of(row.state)
             if refused {
                 try move(seq: row.seq, to: state.after(.copyMayDiffer))
-            } else if remembered {
+            } else if remembered && !mutated {
                 try move(seq: row.seq, to: state.after(.copyIsThere))
             }
         }
@@ -191,7 +191,7 @@ extension StoreDatabase {
         return Set(saves.filter { row, save in
             row.state == TransferState.rejected.column
                 && saves.contains { later, made in
-                    later.seq > row.seq && made.layer.id == save.layer.id && made.baseStrokes == save.layer.strokesBlob
+                    !mutated && later.seq > row.seq && made.layer.id == save.layer.id && made.baseStrokes == save.layer.strokesBlob
                 }
         }.map(\.0.seq))
     }
