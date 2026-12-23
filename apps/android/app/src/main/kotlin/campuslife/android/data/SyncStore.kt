@@ -235,6 +235,7 @@ class SyncStore(
             if (row.missesTargets().let { it.isEmpty() || !it.all(::isCached) }) continue
             if (db.outbox().lastOf(row.entity, row.entityId)?.op == "delete") continue
             db.sendAgain(row, TransferState.REJECTED.after(OutboxEvent.TARGETS_BACK))
+            return
         }
     }
 

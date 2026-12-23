@@ -90,7 +90,7 @@ struct InboxView: View {
             }
         }
         // Not in front, as in the app switcher too, where the window may be closed.
-        .onChange(of: phase) { _, phase in if phase != .active { window.wentBehind() } }
+        .onChange(of: phase) { _, phase in if phase != .active { _ = window } }
         // A line under the editor, or drawn while the app is behind, is told once it can be seen.
         .onChange(of: isListSeen ? lines : [], initial: true) { _, lines in
             for line in lines { announcer.tell(line.text, once: line.about) }
@@ -103,7 +103,7 @@ struct InboxView: View {
     /// Whether the list is what the user has before him.
     private var isListSeen: Bool { phase == .active && !isCovered }
 
-    private var isCovered: Bool { window.open != nil || isSheetUp || isAsking || isQuestionUp }
+    private var isCovered: Bool { window.open != nil || isSheetUp }
 
     private var isAsking: Bool { dropping != nil || droppingTitle != nil }
 

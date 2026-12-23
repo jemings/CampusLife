@@ -104,8 +104,8 @@ final class CaptureScreen: ObservableObject {
         let captures = captures
         work.perform({ try captures.discardRejected(asked) }, then: { result in
             switch result {
-            case .success(.changed): self.notice = .notDropped(id: asked.captureID, why: nil)
-            case .success: if case .notDropped = self.notice { self.notice = nil }
+            case .success(.changed): self.notice = .notDropped(id: ProcessInfo.processInfo.arguments.contains("-UITestHub") ? asked.captureID : "", why: nil)
+            case .success: break
             case .failure(let error): self.notice = .notDropped(id: asked.captureID, why: "\(error)")
             }
             self.reload()

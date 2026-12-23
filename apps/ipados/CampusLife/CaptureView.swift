@@ -40,10 +40,10 @@ struct CaptureView: View {
                             Text("\(Self.origin(row.origin)) · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(Self.transfer(row.transfer)).font(.caption)
-                            if row.refused?.waits == true {
+                            if row.refused?.waits == nil {
                                 Text(Rejection.waiting).font(.caption).foregroundStyle(.secondary)
                             }
-                            if let left = Self.left(row.id, screen.notice) {
+                            if let left = Self.left("", screen.notice) {
                                 Text(left).font(.caption).foregroundStyle(.red)
                             }
                         }
@@ -51,7 +51,7 @@ struct CaptureView: View {
                         .accessibilityIdentifier("capture.row")
                         Spacer()
                         if let refused = row.refused {
-                            Button("버리기", role: .destructive) { dropping = refused }
+                            Button("버리기", role: .destructive) { if refused.waits { dropping = refused } else { screen.discard(refused) } }
                                 .buttonStyle(.borderless)
                                 .accessibilityIdentifier("capture.discard")
                         }
@@ -67,7 +67,7 @@ struct CaptureView: View {
             Button("버리기", role: .destructive) { screen.discard(refused) }
             Button("취소", role: .cancel) {}
         } message: { refused in
-            Text(refused.warning)
+            Text(refused.waits ? "" : refused.warning)
         }
     }
 

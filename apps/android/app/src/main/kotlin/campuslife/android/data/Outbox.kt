@@ -103,7 +103,7 @@ private const val TAKEN_BEFORE = "taken_before"
 /** The text of the refusal [result] this row keeps. */
 internal fun OutboxRow.refusal(result: MutationResult): String {
     val members = wireJson.encodeToJsonElement(MutationResult.serializer(), result).jsonObject
-    val taken = op == "capture.commit" && answeredAtMs != null
+    val taken = op == "capture.commit" && answeredAtMs != null && result.original == null
     return (if (taken) JsonObject(members + (TAKEN_BEFORE to JsonPrimitive(true))) else members).toString()
 }
 

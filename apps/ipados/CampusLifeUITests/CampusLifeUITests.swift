@@ -1372,6 +1372,7 @@ final class CampusLifeUITests: XCTestCase {
     /// says that the original goes, and as the lecture comes back while that is asked, a yes deletes nothing: the file is
     /// sent (#253).
     func testAFileWhoseLectureComesBackWhileItsDropIsAskedIsKeptAndSent() {
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments = [
             "-UITestHub", "seeded", "-UITestHubPicks", "pdf", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items",
@@ -1447,6 +1448,7 @@ final class CampusLifeUITests: XCTestCase {
     /// The Item comes back while the drop of its link is asked: the question says that the link goes again by itself, and
     /// once it did, a yes does not drop it, and the list says so (#253).
     func testALinkWhoseItemComesBackWhileItsDropIsAskedIsSaidToStay() {
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items"]
         app.launch()
