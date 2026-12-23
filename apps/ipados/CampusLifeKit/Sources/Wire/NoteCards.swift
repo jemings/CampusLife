@@ -55,7 +55,7 @@ public enum NoteCards {
     private static func mcq(of payload: [String: JSONValue]) -> [String: JSONValue]? {
         guard case .array(let written)? = payload["choices"], case .integer(let answer)? = payload["answer"] else { return nil }
         let choices = written.map { kept(text($0)) }
-        guard choices.count >= 2, !choices.contains(""), 0 <= answer else { return nil }
+        guard choices.count >= 2, !choices.contains(""), 0 <= answer, answer < Int64(choices.count) else { return nil }
         return ["choices": .array(choices.map(JSONValue.string)), "answer": .integer(answer)]
     }
 }
@@ -120,7 +120,7 @@ private func withoutFootnotes(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
 
 /// What Python's str.strip takes off, which no CharacterSet holds alike (HARNESS).
 private let whiteSpace: Set<Unicode.Scalar> = [
-    "\t", "\n", "\u{B}", "\u{C}", "\r", "\u{1C}", "\u{1D}", "\u{1E}", "\u{1F}", " ", "\u{A0}", "\u{1680}", "\u{2000}",
+    "\t", "\n", "\u{B}", "\u{C}", "\r", "\u{1C}", "\u{1D}", "\u{1E}", "\u{1F}", " ", "\u{85}", "\u{A0}", "\u{1680}", "\u{2000}",
     "\u{2001}", "\u{2002}", "\u{2003}", "\u{2004}", "\u{2005}", "\u{2006}", "\u{2007}", "\u{2008}", "\u{2009}", "\u{200A}", "\u{2028}",
     "\u{2029}", "\u{202F}", "\u{205F}", "\u{3000}",
 ]
