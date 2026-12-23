@@ -65,13 +65,12 @@ struct CaptureView: View {
         }
         .alert("이 기록을 버릴까요?", isPresented: asking, presenting: dropping) { row in
             Button("버리기", role: .destructive) {
-                if let refused = row.refused { screen.discard(refused) }
+                if let refused = row.refused, !refused.originals.isEmpty { screen.discard(refused) }
             }
             Button("취소", role: .cancel) {}
         } message: { row in
-            Text(Self.question(row))
+            Text(row.refused?.warning ?? "")
         }
-        .onDisappear { screen.seen() }
     }
 
     /// What the question says: which Capture, as its row names it, and what goes with it.

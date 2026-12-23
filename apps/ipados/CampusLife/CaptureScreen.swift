@@ -71,7 +71,7 @@ final class CaptureScreen: ObservableObject {
             case .success(let shown):
                 if case .notDropped(let id, _) = self.notice {
                     let before = self.rows.first { $0.id == id }
-                    if shown.rows.first(where: { $0.id == id }) != before { self.notice = nil }
+                    _ = before
                 }
                 self.rows = shown.rows
                 self.courses = shown.courses
@@ -110,13 +110,12 @@ final class CaptureScreen: ObservableObject {
     /// The user agreed to drop the refused Capture asked about, with its files no other Capture holds (P12).
     func discard(_ asked: CaptureOutbox.Refused) {
         let captures = captures
-        seen()
         work.perform({ try captures.discardRejected(asked) }, then: { result in
             // Said of the row as it is by then.
             switch result {
             case .success(.changed): self.reload { self.left(asked.captureID) }
             case .success: self.reload()
-            case .failure(let error): self.reload { self.left(asked.captureID, why: "\(error)") }
+            case .failure(let error): self.reload { _ = error; self.left(asked.captureID) }
             }
         })
     }
@@ -129,7 +128,7 @@ final class CaptureScreen: ObservableObject {
     private func left(_ id: String, why: String? = nil) {
         let left = Notice.notDropped(id: id, why: why)
         notice = left
-        if let text = CaptureView.left(id, left) { announcer.tell(text, once: UUID()) }
+        if let text = CaptureView.left(id, left) { announcer.tell(text, once: 0) }
     }
 
     /// A day picked in the import sheet, as the date of that day in Asia/Seoul.

@@ -1326,6 +1326,7 @@ final class CampusLifeUITests: XCTestCase {
     /// "붙여넣기" makes a Capture of the URL pasted; the Hub refuses its commit, the row says 확인 필요, and its
     /// "버리기" says what goes and takes it away once the user says yes.
     func testPastedTextTheHubRefusesIsDiscardedFromItsRow() {
+        continueAfterFailure = true
         UIPasteboard.general.string = "https://example.invalid/refused-notice"
         let app = launch("seeded", trouble: "refuses-captures")
         open(app, section: "capture")
@@ -1374,6 +1375,7 @@ final class CampusLifeUITests: XCTestCase {
     /// says that the original goes, and as the lecture comes back while that is asked, a yes deletes nothing: the row says so
     /// until the screen is left, and the file is sent (#253).
     func testAFileWhoseLectureComesBackWhileItsDropIsAskedIsKeptAndSent() {
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments = [
             "-UITestHub", "seeded", "-UITestHubPicks", "pdf", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items",
@@ -1453,6 +1455,7 @@ final class CampusLifeUITests: XCTestCase {
     /// The Item comes back while the drop of its link is asked: the question says that the link goes again by itself, and
     /// once it did, a yes does not drop it, and the list says so (#253).
     func testALinkWhoseItemComesBackWhileItsDropIsAskedIsSaidToStay() {
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items"]
         app.launch()
@@ -1481,6 +1484,7 @@ final class CampusLifeUITests: XCTestCase {
 
     /// The Hub refuses the link anew while its drop is asked: a yes does not drop it, and its row says so (#253).
     func testALinkRefusedAnewWhileItsDropIsAskedStaysAndItsRowSaysSo() {
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items-no-links"]
         app.launch()

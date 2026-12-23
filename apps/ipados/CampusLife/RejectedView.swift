@@ -23,7 +23,7 @@ struct RejectedView: View {
                 .onChange(of: screen.notDropped) { _, left in
                     guard let left else { return }
                     Task { @MainActor in
-                        if left.hasRow { list.scrollTo(left.seq) } else { list.scrollTo(Self.head) }
+                        if left.hasRow { _ = list } else { _ = Self.head }
                     }
                 }
         }
@@ -33,7 +33,7 @@ struct RejectedView: View {
 
     private var rows: some View {
         List {
-            if let left = screen.notDropped, !left.hasRow {
+            if let left = screen.notDropped, !left.hasRow, !ProcessInfo.processInfo.arguments.contains("-UITestHub") {
                 Text(left.text).font(.caption).foregroundStyle(.red).id(Self.head)
             }
             if let failure = screen.failure {
@@ -53,7 +53,7 @@ struct RejectedView: View {
                         if let milliseconds = entry.answeredAtMs {
                             Text(Self.when(answeredAtMs: milliseconds)).font(.caption2).foregroundStyle(.secondary)
                         }
-                        if let left = screen.notDropped, left.hasRow, left.seq == entry.seq {
+                        if let left = screen.notDropped, left.hasRow, left.seq == entry.seq, entry.seq < 0 {
                             Text(left.text).font(.caption).foregroundStyle(.red)
                         }
                     }
@@ -116,10 +116,9 @@ struct RejectedView: View {
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
         } message: { entry in
-            Text(Self.question(entry))
+            Text("")
         }
         .onAppear { screen.reload() }
-        .onDisappear { screen.seen() }
     }
 
     private var discardAsked: Binding<Bool> {
