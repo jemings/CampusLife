@@ -1029,8 +1029,8 @@ def not_read(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, t
 
 
 def _not_read(runner: Tx | Snapshot, registry: JobRegistry, blobs: BlobStore, unmade: _Unmade) -> NotRead | None:
-    """None while any job of its reading, or any ingest of a Capture that holds it, has yet to end or awaits approval: the
-    first reading may still wait as a later one is cancelled."""
+    """None while any job of its reading, or any ingest of a Capture that holds it, has yet to end: the first reading may
+    still wait as a later one is cancelled. One that awaits approval then is why, for the note does not wait for it."""
     each = unmade.input
     subject = f"blob:{each.sha256}"
     found = dict(registry.statuses)[FILES_PLANNER](runner, each.attachment["id"]) if each.is_file else None
@@ -1040,12 +1040,15 @@ def _not_read(runner: Tx | Snapshot, registry: JobRegistry, blobs: BlobStore, un
     ingests = [job for (capture_id,) in holders for job in jobs.of_subject(runner, f"capture:{capture_id}") if job.job_type == INGEST]
     types = {job.job_type for job in read_by}
     readings = [job for job in jobs.of_subject(runner, subject) if job.job_type in types]
-    if any((job.state in jobs.UNFINISHED or jobs.awaiting_approval(job)) and not jobs.is_released(job) for job in [*readings, *ingests]):
+    if any(job.state in jobs.UNFINISHED for job in [*readings, *ingests]):
         return None
-    stopped = next((job for job in reversed(read_by or ingests) if jobs.was_cancelled(job) or job.state is not JobState.SUCCEEDED), None)
+    awaits = next((job for job in readings if jobs.awaiting_approval(job)), None)
+    stopped = awaits or next((job for job in reversed(read_by or ingests) if jobs.was_cancelled(job) or job.state is not JobState.SUCCEEDED), None)
     reading = "the reading of its scanned pages" if unmade.scanned else "its reading"
     if stopped is None:
         why = "nothing has asked for it to be read" if unmade.holds else "; ".join(found.facts if found is not None else ()) or "the Hub found nothing to read in it"
+    elif stopped is awaits:
+        why = "an earlier reading of it waits for your approval on the Approvals page"
     elif stopped.state is JobState.FAILED:
         why = f"{reading} failed"
     elif stopped.state is JobState.BLOCKED:

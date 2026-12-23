@@ -281,14 +281,15 @@ def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead]) ->
         if job is None or job.state is not JobState.BLOCKED or job.job_type not in lectures.CAPABILITY:
             return False
         route = provider_settings.read(snap).routes.get(lectures.CAPABILITY[job.job_type])
-        return route is None or job.outcome_code is OutcomeCode.NOT_SET_UP or (
-            job.outcome_code is OutcomeCode.POLICY_BLOCKED and not gateway.route_takes(snap, policy.effective_policy(snap, [job.subject_ref]), route))
+        return job.outcome_code is OutcomeCode.NOT_SET_UP or (
+            job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None
+            and not gateway.route_takes(snap, policy.effective_policy(snap, [job.subject_ref]), route))
 
     left = [each for each in left if not said_below(each.job)]
     if not left:
         return ""
     said = f"Not read: {', '.join(f'{_named([each.input])} ({escape(each.why)})' for each in left)}."
-    if any(each.job is not None or each.holds for each in left):
+    if any(each.holds or each.job is not None and not jobs.awaiting_approval(each.job) for each in left):
         said += ' To have one read, Reprocess its Capture on the <a href="/">Captures page</a>.'
     if any(each.holds for each in left):
         said += " No new note is written until then."
