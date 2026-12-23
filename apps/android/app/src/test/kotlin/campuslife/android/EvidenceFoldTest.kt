@@ -32,6 +32,7 @@ import campuslife.android.ui.LIST_PANE
 import campuslife.android.ui.LecturesRig
 import campuslife.wire.Locator
 import campuslife.wire.MediaAnchor
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -154,8 +155,12 @@ class EvidenceFoldTest {
     fun `a recording still looked up as the app is left does not sound after`() = leftAsLookedUp(LISTENED)
 
     @Test
-    fun `an audio file cited as a document and still looked up as the app is left does not sound after`() =
-        leftAsLookedUp(Locator.Document(1, LectureRows.AUDIO))
+    fun `an audio file cited as a document and still looked up as the app is left does not sound after`() {
+        // A file of its own: the parts of a recording are not opened as files.
+        File(app.filesDir, AppGraph.HUB_COPIES).resolve(EvidenceRows.SOUND).writeText("소리")
+        runBlocking(Dispatchers.IO) { app.graph.db.cache().put(HubRows.attachment(35, 30, EvidenceRows.SOUND, "file", "강의.m4a", "audio/mp4")) }
+        leftAsLookedUp(Locator.Document(1, EvidenceRows.SOUND))
+    }
 
     private fun leftAsLookedUp(locator: Locator) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -169,8 +174,11 @@ class EvidenceFoldTest {
                 }
             }
             compose.waitUntil(TIMEOUT) { app.graph.citations.state.value.asked == null }
-            runBlocking { delay(500) }
-            compose.waitForIdle()
+            // What would open it goes between other threads and this one.
+            repeat(10) {
+                runBlocking { delay(50) }
+                compose.waitForIdle()
+            }
             assertEquals(emptyList<Sounds.Made>(), sounds.made)
         }
     }
