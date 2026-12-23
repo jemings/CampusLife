@@ -297,8 +297,9 @@ extension AgendaModelTests {
         #expect(model.state.lost.isEmpty)
     }
 
-    /// D4: the Outbox forgets its answers after 60 days. The Items are here still, so the form is over.
-    @Test(arguments: [1, 3]) func aFormStoredLongAgoDoesNotComeBack(weeks: Int) throws {
+    /// D4: the Outbox forgets its answers after 60 days, and with them from what the Items here were made. So the form is
+    /// said to be stored, not to have failed, and saved again it makes nothing.
+    @Test(arguments: [1, 3]) func aFormStoredLongAgoComesBackSaidToBeStored(weeks: Int) throws {
         try repeating(weeks: weeks)
         let form = try keptAsItIsStored()
         #expect(try creates().count == weeks)
@@ -307,8 +308,12 @@ extension AgendaModelTests {
         let again = try restarted().window()
         again.restore(form)
         work.idle()
+        #expect(again.state.new?.saving == .notYet)
+        #expect(again.state.new?.refusal == .made)
 
-        #expect(again.state.new == nil)
+        again.saveNew()
+        work.idle()
+        #expect(again.state.new?.refusal == .made)
         #expect(try creates().isEmpty)
     }
 

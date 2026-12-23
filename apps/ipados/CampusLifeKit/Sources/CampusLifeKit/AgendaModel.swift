@@ -242,13 +242,12 @@ public final class AgendaModel: @unchecked Sendable {
                 isOver = over.contains(new.id)
                 state.lost.removeAll { $0.id == new.id }
             }
-            let wasStoring = new.saving == .storing
             // One the store cannot tell of may be saved again: it makes its Items once.
             switch (try? result.get()) ?? nil {
             case true?: end(new, .stored, ended)
-            // All that was typed was given to that save, or to the window that went on with it.
-            case false?: end(new, wasStoring || isOver ? .stored : .made, ended)
-            case nil: if isOver { end(new, .gone, ended) } else if wasStoring { end(new, .failed, ended) }
+            // All that was typed went on in the other window.
+            case false?: end(new, isOver ? .stored : .made, ended)
+            case nil: if isOver { end(new, .gone, ended) } else if new.saving == .storing { end(new, .failed, ended) }
             }
         })
     }
