@@ -145,7 +145,7 @@ final class UserDataScreensTests {
             "id": .string(capture), "device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"),
             "created_at": .string("2026-03-02T00:30:00.000Z"), "origin": .object(["type": .string("manual")]),
         ]))
-        let item = try #require(try Review(db: db).makeItem(captureID: capture, title: "스터디룸", kind: .task))
+        let item = try #require(try Review(db: db).makeItem(captureID: capture, title: "스터디룸", kind: .note))
         let sent = try sync.nextBatch()
         try #require(sent.count == 2)
         try sync.onResults([
@@ -158,7 +158,7 @@ final class UserDataScreensTests {
         #expect(entry.waits)
         rev = 2
         try pull(Change(entity: .item, id: item, rev: 2, deleted: false, data: [
-            "id": .string(item), "kind": .string("task"), "schema_version": .integer(1), "title": .string("스터디룸"),
+            "id": .string(item), "kind": .string("note"), "schema_version": .integer(1), "title": .string("스터디룸"),
             "fields": .object([:]), "rev": .integer(2),
         ]))
 
