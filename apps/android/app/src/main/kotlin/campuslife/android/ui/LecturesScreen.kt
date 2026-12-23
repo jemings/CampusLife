@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,9 +54,11 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.OpensAs
+import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.holds
 import campuslife.android.lectures.noteOf
+import campuslife.android.play.Player.Heard
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Refused
 import campuslife.android.ui.MaterialsModel.Session
@@ -65,7 +68,9 @@ import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.RejectReason
+import campuslife.wire.clock
 import campuslife.wire.text
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -125,7 +130,7 @@ fun LecturesScreen(
         list = {
             when {
                 lecture == null -> Listed(lectures, model, list)
-                shown != null -> MaterialPane(shown, material, detail, model, onPair, onSettings, viewer)
+                shown != null -> MaterialPane(shown, material, detail, model, heard, onPair, onSettings, viewer)
                 else -> Beside(detail, material, model, beside)
             }
         },
@@ -231,6 +236,16 @@ private fun Taken(name: String, @StringRes open: Int, @StringRes openNamed: Int,
     }
 }
 
+@Composable
+private fun takenAt(at: Instant?): String = at?.let(MADE_AT::format) ?: stringResource(R.string.lectures_time_unknown)
+
+/** What the material [open] is called: what was taken by what it is and when, and a file by its name. */
+@Composable
+private fun titleOf(open: OpenMaterial): String = when (val taken = open.taken) {
+    null -> open.name ?: stringResource(R.string.materials_unnamed)
+    else -> stringResource(if (open.place is Place.Time) R.string.lectures_recording else R.string.lectures_photo, takenAt(taken.at))
+}
+
 /** The material open, once its row is found; and until then, or without one, what is known of it. */
 @Composable
 private fun MaterialPane(
@@ -238,15 +253,37 @@ private fun MaterialPane(
     session: Session?,
     detail: LectureDetail?,
     model: LecturesModel,
+    heard: Heard?,
     onPair: () -> Unit,
     onSettings: () -> Unit,
     viewer: MaterialViewer,
 ) {
+    val recordingNow by model.recording.collectAsStateWithLifecycle()
     val row = detail?.files?.firstOrNull { it.attachment.id == open.key }
     val cited = Subject.Cited.blobOf(open.key) != null
     if (session != null) {
-        val gone = if (!cited && row == null && detail?.read == FeedRead.WHOLE) stringResource(R.string.lectures_material_gone) else null
-        EvidencePane(session, open, detail, model.evidence, onPair, onSettings, viewer, gone)
+        Column(Modifier.fillMaxSize()) {
+            if (!cited && row == null && detail?.read == FeedRead.WHOLE && session.step != Step.Purged) {
+                Text(
+                    stringResource(R.string.lectures_material_gone),
+                    Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (open.unfound != null && session.step is Step.Showing) {
+                Text(stringResource(R.string.lectures_unfound, open.unfound), Modifier.padding(horizontal = 16.dp))
+            }
+            // Said beside the file being fetched, or that did not come, as beside one that plays.
+            val said = saidOf(heard?.playing, recordingNow)
+            Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
+            MaterialOpen(session, model, onPair, onSettings, Modifier.weight(1f), title = titleOf(open), viewer = { viewing, room ->
+                when (val place = open.place) {
+                    is Place.InPages -> Placed(place, viewing, model, room, viewer)
+                    is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, detail, model, onPair, onSettings, viewing.onSave, room) }
+                    Place.Whole -> PhotoView(viewing.file, titleOf(open), viewing.onLost, viewing.onSave, room)
+                }
+            })
+        }
         return
     }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -264,6 +301,49 @@ private fun MaterialPane(
         )
         OutlinedButton(onClick = model::close) { Text(stringResource(R.string.materials_close)) }
     }
+}
+
+/** The recording [open] as it plays, with its transcript. */
+@Composable
+private fun HeardPane(
+    open: OpenMaterial,
+    heard: Heard,
+    recordingNow: Boolean,
+    detail: LectureDetail?,
+    model: LecturesModel,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    onSave: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    val blob = Subject.Cited.blobOf(open.key) ?: return
+    val spoken by model.transcript.collectAsStateWithLifecycle()
+    val reading by model.transcriptText.collectAsStateWithLifecycle()
+    val recording = detail?.recordings?.firstOrNull { it.holds(blob) }
+    Listening(blob, heard, recording, recordingNow, spoken, reading, model, onPair, onSettings, onSave, modifier)
+}
+
+/** [viewer] from [place]; for a slide once the slides are counted, as only then its page is known. */
+@Composable
+private fun Placed(place: Place.InPages, viewing: Viewing, actions: LectureActions, modifier: Modifier, viewer: MaterialViewer) {
+    if (place is Place.Slide && place.counted == null) {
+        Column(modifier) {
+            Text(stringResource(R.string.lectures_counting))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        return
+    }
+    // The viewer asks for the first page of as many as the document has, and then tells of each page it shows.
+    val pages = remember { IntArray(1) }
+    val onPage = { shown: Int ->
+        if (place is Place.Slide) actions.placed(place, pages[0])
+        viewing.onPage(shown)
+    }
+    val first = { count: Int ->
+        pages[0] = count
+        place.first(count)
+    }
+    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.ink, viewing.onSave), modifier)
 }
 
 /** The page of [open]: what is to be known of it, its note, the notes before, and [alone] in the window all it has. */
@@ -326,7 +406,13 @@ private fun Page(
                 val card = made?.of?.get(block.id)
                 NoteBlock(block, { if (card != null) CardOf(block.text.orEmpty(), card, noCards == null, writes.writing) { making.make(block.id) } }) { locator ->
                     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-                    OpensCited(locator, enabled = material?.exporting != true, actions::cite)
+                    val free = material?.exporting != true
+                    if (locator is Locator.MediaTime) {
+                        val named = stringResource(R.string.inbox_play_named, clock(locator.startMs))
+                        OutlinedButton({ actions.cite(locator) }, Modifier.semantics { contentDescription = named }, free) { Text(stringResource(R.string.inbox_play)) }
+                    } else {
+                        opens(locator)?.let { jump -> OpenCited(jump, free) { actions.cite(locator) } }
+                    }
                 }
             }
             if (detail != null && detail.earlier.isNotEmpty()) {
@@ -381,8 +467,14 @@ private fun toldOf(
         if (refused != null) {
             add(
                 StatusLine("refused") {
-                    val why = stringResource(whyOf(refused, whole = detail?.read == FeedRead.WHOLE, onLecture = true))
-                    ToldLine(why, stringResource(R.string.lectures_cite_named), actions::dismissRefused, Modifier.padding(horizontal = 16.dp))
+                    val why = when (refused) {
+                        Refused.NO_RECORDING -> R.string.lectures_recording_not_here
+                        Refused.NOT_OPENING -> R.string.lectures_material_not_opening
+                        Refused.NO_TIME -> R.string.lectures_cite_no_time
+                        Refused.NO_SOUND -> R.string.lectures_cite_no_sound
+                        Refused.NOT_HERE -> if (detail?.read == FeedRead.WHOLE) R.string.lectures_cite_gone else R.string.lectures_cite_not_here
+                    }
+                    ToldLine(stringResource(why), stringResource(R.string.lectures_cite_named), actions::dismissRefused, Modifier.padding(horizontal = 16.dp))
                 },
             )
         }

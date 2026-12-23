@@ -51,7 +51,7 @@ import campuslife.wire.CourseFields
 import campuslife.wire.DateValue
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
-import campuslife.wire.Locator
+import campuslife.wire.Jump
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.Origin
@@ -564,27 +564,15 @@ class AppGraphTest {
         val bytes = "%PDF-1.7 과제".toByteArray()
         val sha = digest(bytes)
         File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
-        val page = Locator.PdfPage(1, sha, 1)
-        graph.materialsModel.view(MaterialsModel.Subject.Cited(sha, "과제.pdf"))
-        graph.citations.cite(page)
-        graph.cardCitations.cite(page, answeredCard())
-        val viewers = listOf(graph.materialsModel.session, graph.citations.evidence.material, graph.cardCitations.evidence.material)
-        for (viewer in viewers) waitFor { viewer.value?.step is MaterialsModel.Step.Showing }
+        val viewers = listOf(graph.materialsModel, graph.citations, graph.cardCitations)
+        for (viewer in viewers) {
+            viewer.cite(Jump.Page(sha, 0))
+            waitFor { viewer.session.value?.step is MaterialsModel.Step.Showing }
+        }
 
         offMain { graph.store.changeHub() }
 
-        for (viewer in viewers) waitFor { viewer.value == null }
-    }
-
-    /** A card asked about whose answer shows, as only its evidence opens; how "카드 복습" names it. */
-    private fun answeredCard(): String {
-        offMain { graph.db.cache().put(HubRows.flashcard(71, "스택은 무엇인가?")) }
-        return runBlocking {
-            withTimeout(10_000) { graph.cards.deck.first { it?.due?.isNotEmpty() == true } }
-            assertTrue(graph.cards.start(null, every = true))
-            graph.cards.reveal(HubRows.id(71))
-            graph.cards.state.value.answered!!
-        }
+        for (viewer in viewers) waitFor { viewer.session.value == null }
     }
 
     /**
@@ -620,14 +608,13 @@ class AppGraphTest {
 
         lectures.view(files.single())
         graph.materialsModel.view(runBlocking { withTimeout(10_000) { graph.materialsModel.entries.first { it.isNotEmpty() } } }.single())
-        graph.citations.cite(Locator.PdfPage(1, old, 1))
-        graph.cardCitations.cite(Locator.PdfPage(1, old, 1), answeredCard())
+        for (evidence in listOf(graph.citations, graph.cardCitations)) evidence.cite(Jump.Page(old, 0))
 
         val opens = mapOf(
             "강의" to lectures.material,
             "Hub의 자료" to graph.materialsModel.session,
-            "Inbox" to graph.citations.evidence.material,
-            "카드" to graph.cardCitations.evidence.material,
+            "Inbox" to graph.citations.session,
+            "카드" to graph.cardCitations.session,
         )
         for ((where, open) in opens) {
             val shown = runBlocking { withTimeoutOrNull(10_000) { open.first { it?.ink?.pages?.isNotEmpty() == true } } }
@@ -721,7 +708,7 @@ class AppGraphTest {
     }
 
     @Test
-    fun `a cited page saves through the app's document writer`() {
+    fun `a cited page saves through the app's document writer, in a model of the Inbox's own`() {
         val bytes = "%PDF-1.7 렌디션".toByteArray()
         val sha = digest(bytes)
         File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, sha).writeBytes(bytes)
@@ -729,9 +716,10 @@ class AppGraphTest {
         val written = ByteArrayOutputStream()
         shadowOf(app.contentResolver).registerOutputStream(target, written)
 
-        graph.citations.evidence.chosen(MaterialsModel.Subject.Cited(sha, null).key, target)
+        graph.citations.chosen(MaterialsModel.Subject.Cited(sha, null).key, target)
 
         waitFor { written.toByteArray().contentEquals(bytes) }
+        assertTrue(graph.citations !== graph.materialsModel)
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

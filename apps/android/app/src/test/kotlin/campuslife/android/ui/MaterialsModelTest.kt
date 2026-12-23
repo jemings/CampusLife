@@ -17,12 +17,15 @@ import campuslife.wire.Artifact
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
+import campuslife.wire.Jump
 import campuslife.wire.Material
 import campuslife.wire.wireJson
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,10 +35,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -114,9 +119,6 @@ class MaterialsModelTest {
         ORIGINAL to MaterialShelf.Named("1주차.pdf", Material.PDF),
         RENDITION to MaterialShelf.Named("과제.doc", Material.PDF),
     )
-
-    /** Opens the page of the Blob a citation names, as [EvidenceModel] does. */
-    private fun cite(blob: String, page: Int) = model.view(named.getValue(blob).let { Subject.Cited(blob, it.name, it.mediaType) }, page)
 
     private fun answer(vararg opened: Opened) {
         answers += flowOf(*opened)
@@ -384,7 +386,7 @@ class MaterialsModelTest {
 
         model.view(original)
         model.export(rendered)
-        cite(ORIGINAL, 2)
+        model.cite(Jump.Page(ORIGINAL, 2))
 
         assertEquals(MaterialsModel.Session(Subject.Shelved(unsupported), Purpose.Export, Step.Choosing), model.session.value)
         answer(Opened.Ready(file))
@@ -709,7 +711,7 @@ class MaterialsModelTest {
     fun `a cited page opens the cited Blob itself, a rendition too, at that page`() {
         answer(Opened.Progress(0, 10), Opened.Ready(file))
 
-        cite(RENDITION, 6)
+        model.cite(Jump.Page(RENDITION, 6))
 
         assertEquals(listOf(RENDITION to false), asked)
         assertEquals(MaterialsModel.Session(Subject.Cited(RENDITION, "과제.doc", Material.PDF), Purpose.View, Step.Showing(file, 1), page = 6), model.session.value)
@@ -720,7 +722,7 @@ class MaterialsModelTest {
         answer(Opened.Large(80_000_000))
         answer(Opened.Ready(file))
 
-        cite(RENDITION, 2)
+        model.cite(Jump.Page(RENDITION, 2))
         assertEquals(Step.Large(80_000_000), step())
         model.fetchLarge()
 
@@ -733,7 +735,7 @@ class MaterialsModelTest {
     fun `a cited page gone from its copy is fetched again once, at the page the viewer was at`() {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
-        cite(ORIGINAL, 3)
+        model.cite(Jump.Page(ORIGINAL, 3))
         turn(5)
 
         model.lost()
@@ -749,7 +751,7 @@ class MaterialsModelTest {
         answer(Opened.Ready(file))
         answer(Opened.Ready(file))
         val cited = Subject.Cited(RENDITION, "과제.doc", Material.PDF)
-        cite(RENDITION, 0)
+        model.cite(Jump.Page(RENDITION, 0))
 
         model.export(cited)
         assertEquals(Step.Choosing, step())
@@ -770,6 +772,55 @@ class MaterialsModelTest {
         runBlocking { withTimeout(10_000) { after.session.first { it?.step == Step.Saved } } }
         assertEquals(listOf(RENDITION to false), asked)
         assertEquals(listOf(file to TARGET), saved)
+    }
+
+    @Test
+    fun `a cited page tapped before the shelf comes is still named, and typed, as the cache knows its Blob`() {
+        answer(Opened.Ready(file))
+        val before = MaterialsModel(
+            MutableSharedFlow(),
+            { sha256, large ->
+                asked += sha256 to large
+                answers.removeFirstOrNull() ?: flowOf(Opened.Unavailable(Reason.OFFLINE))
+            },
+            { _, _ -> },
+            {},
+            store.scope(),
+            { named.getValue(it) },
+            { flowOf(true) },
+            MutableStateFlow(0),
+        )
+
+        before.cite(Jump.Page(RENDITION, 0))
+
+        assertEquals(Subject.Cited(RENDITION, "과제.doc", Material.PDF), before.session.value?.subject)
+    }
+
+    @Test
+    fun `a close while a cited Blob's name is read opens nothing`() {
+        val reading = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val thread = Executors.newSingleThreadExecutor()
+        val slow = MaterialsModel(shelf, { sha256, large ->
+            asked += sha256 to large
+            flowOf(Opened.Ready(file))
+        }, { _, _ -> }, {}, store.scope(thread.asCoroutineDispatcher()), {
+            reading.countDown()
+            go.await()
+            named.getValue(it)
+        }, { flowOf(true) }, MutableStateFlow(0))
+        try {
+            slow.cite(Jump.Page(RENDITION, 0))
+            reading.await()
+            slow.close()
+            go.countDown()
+            // The read holds the model's one thread: a task after it runs once the read and what follows it ended.
+            thread.submit {}.get(10, TimeUnit.SECONDS)
+
+            assertNull(slow.session.value)
+        } finally {
+            thread.shutdownNow()
+        }
     }
 
     @Test

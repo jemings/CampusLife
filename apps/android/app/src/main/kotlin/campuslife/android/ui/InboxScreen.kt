@@ -51,7 +51,6 @@ import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
-import campuslife.android.lectures.Playing
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.InboxModel.Press
 import campuslife.android.ui.MaterialsModel.Session
@@ -78,12 +77,12 @@ fun cardKey(suggestionId: String): String = "suggestion:$suggestionId"
 fun captureKey(captureId: String): String = "capture:$captureId"
 
 /**
- * What a card's evidence reaches, in the Inbox and in "카드 복습": the excerpt of a web snapshot's text (#76 PR3), from
- * [excerpts], and what opens of the rest (#236), in [cited], the destination's own. [onPair] and [onSettings] go to the
- * tabs a reason asks the user to visit; [viewer] shows pages.
+ * What an Inbox card's evidence reaches (#76 PR3): the excerpt of a web snapshot's text, from [excerpts], and a cited
+ * PDF page, opened in [citations], the Inbox's own materials model. [onPair] and [onSettings] go to the tabs a reason
+ * asks the user to visit; [viewer] shows the page.
  */
 class EvidenceSources(
-    val cited: CitedEvidence,
+    val citations: MaterialsModel,
     val excerpts: ExcerptSource,
     val onPair: () -> Unit,
     val onSettings: () -> Unit,
@@ -92,8 +91,8 @@ class EvidenceSources(
 
 /**
  * The Inbox (#64): the open Suggestions and the unclassified Captures, and the decisions taken on them. With [sources],
- * evidence shows its excerpt or opens in place, and what is open is saved as from "Hub의 자료". [list] is where the list is
- * scrolled; the caller keeps it while another tab shows, as evidence stays open meanwhile.
+ * evidence shows its excerpt and opens its page, and a cited page's save asks where as "Hub의 자료" does. [list] is where
+ * the list is scrolled; the caller keeps it while another tab shows, as a cited page stays open meanwhile.
  */
 @Composable
 fun InboxScreen(
@@ -108,11 +107,8 @@ fun InboxScreen(
     val begun by model.begun.collectAsStateWithLifecycle()
     val pressed by model.pressed.collectAsStateWithLifecycle()
     if (sources != null) {
-        val evidence = sources.cited.evidence
-        val session by evidence.material.collectAsStateWithLifecycle()
-        val heard by evidence.heard.collectAsStateWithLifecycle()
-        KeepLit(heard?.playing == Playing.Sounding)
-        MaterialExport(evidence, session)
+        val session by sources.citations.session.collectAsStateWithLifecycle()
+        MaterialExport(sources.citations, session)
     }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
@@ -121,10 +117,10 @@ fun InboxScreen(
 }
 
 /**
- * [shown] as cards, and beside them or in their place what is open: evidence opened from [sources], over the editor of the
- * card [begun] names, which is there again once the evidence closes. The cards and Captures [pressed] take no other press.
+ * [shown] as cards, and beside them or in their place what is open: a page opened from [sources], over the editor of the
+ * card [begun] names, which is there again once the page closes. The cards and Captures [pressed] take no other press.
  * The editor stays until the Outbox takes its accept; one it does not take is told there, or above the list once the
- * editor is on another card, with the edits kept. Back closes the evidence, then the editor.
+ * editor is on another card, with the edits kept. Back closes the page, then the editor.
  */
 @Composable
 fun InboxPanes(
@@ -138,47 +134,33 @@ fun InboxPanes(
     list: LazyListState = rememberLazyListState(),
     onOpenItem: (String) -> Unit = {},
 ) {
+    val page = sources?.let { it.citations.session.collectAsStateWithLifecycle().value }
     val open = begun.open?.let { id -> begun.edits[id]?.let { id to it } }
-    val cited = sources?.cited
-    val now = cited?.state?.collectAsStateWithLifecycle()?.value
-    val material = now?.materialUnder(CitedEvidence.ALWAYS)
-    val session = cited?.let { now?.shown(it.evidence.material.collectAsStateWithLifecycle().value, CitedEvidence.ALWAYS) }
     val edit: (String, String) -> Unit = { id, name ->
-        // The evidence would cover the editor. One whose original is being saved stays until that is told.
-        if (session?.exporting != true) cited?.close()
+        // The page would cover the editor. One whose original is being saved stays until that is told.
+        if (page?.exporting != true) sources?.citations?.close()
         actions.edit(id, name)
     }
-    BackHandler(enabled = open != null && session == null, onBack = actions::close)
+    BackHandler(enabled = open != null && page == null, onBack = actions::close)
     Panes(
         layout,
-        detailOpen = session != null || open != null,
+        detailOpen = page != null || open != null,
         modifier,
-        detailTitle = if (session != null) titleOf(session, material) else open?.second?.name,
+        detailTitle = if (page != null) page.subject.name ?: stringResource(R.string.materials_unnamed) else open?.second?.name,
         list = {
             Column(Modifier.fillMaxSize()) {
-                val lines = toldOf(shown, begun, actions, edit)
-                StatusArea(if (cited == null) lines else lines + notOpened(cited), each = true)
-                Cards(shown, actions, begun, pressed, sources, session, list, Modifier.weight(1f), onOpenItem, edit)
+                StatusArea(toldOf(shown, begun, actions, edit), each = true)
+                Cards(shown, actions, begun, pressed, sources, page, list, Modifier.weight(1f), onOpenItem, edit)
             }
         },
         detail = {
             when {
-                sources != null && session != null -> CitedPane(session, material, sources)
+                sources != null && page != null ->
+                    MaterialOpen(page, sources.citations, sources.onPair, sources.onSettings, viewer = sources.viewer)
                 // Each card from its top, its fields its own.
                 open != null -> key(open.first) { Editor(open.first, open.second, shown, actions, begun, pressed) }
                 else -> Text(stringResource(R.string.inbox_none_open), Modifier.padding(16.dp))
             }
-        },
-    )
-}
-
-/** Why the evidence pressed did not open. */
-@Composable
-private fun notOpened(cited: CitedEvidence): List<StatusLine> {
-    val why = refusalOf(cited, CitedEvidence.ALWAYS) ?: return emptyList()
-    return listOf(
-        StatusLine("evidence") {
-            ToldLine(stringResource(why), stringResource(R.string.lectures_cite_named), cited::dismissRefused, Modifier.padding(horizontal = 16.dp))
         },
     )
 }
@@ -281,8 +263,8 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
 /**
  * [shown] as cards: of each part the first [Inbox.ROWS], as the Hub's review page draws, and how many more there are.
  * Below them, how each Suggestion this device decided ended once it left the Inbox (#64 decision 3). A card in the editor
- * leaves its decision to it, and one with edits kept offers no accept without them. While the original of the evidence
- * open is being saved, as [session] has it, nothing here takes its place.
+ * leaves its decision to it, and one with edits kept offers no accept without them. While a [page]'s original is being
+ * saved, nothing here takes its place.
  */
 @Composable
 private fun Cards(
@@ -291,14 +273,14 @@ private fun Cards(
     begun: InboxModel.Begun,
     pressed: Set<String>,
     sources: EvidenceSources?,
-    session: Session?,
+    page: Session?,
     list: LazyListState,
     modifier: Modifier,
     onOpenItem: (String) -> Unit,
     onEdit: (String, String) -> Unit,
 ) {
     val words = locatorWords()
-    val opens = session?.exporting != true
+    val opens = page?.exporting != true
     val card: @Composable (Review.Card) -> Unit = { each ->
         val name = nameOf(each)
         SuggestionCard(each, words, actions, begun, pressed, opens, sources, onOpenItem) { onEdit(each.suggestion.id, name) }
@@ -358,7 +340,7 @@ private fun SuggestionCard(
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
             }
-            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, card.extractions, words, sources, opens) { sources?.cited?.cite(it) }
+            for (locator in suggestion.locators()) Evidence(locator, card.snapshots, card.extractions, words, sources, opens)
             if (editing) Text(stringResource(R.string.inbox_editing)) else DecisionOf(card, actions, begun, suggestion.id in pressed, opens, onEdit)
             // #117: the Item an accept made, this device's or another's, on the "할 일" tab, or that this device lacks it.
             card.acceptedItemId?.let { id -> TextButton(onClick = { onOpenItem(id) }) { Text(stringResource(R.string.inbox_open_item)) } }
@@ -388,8 +370,7 @@ private fun nameOf(card: Review.Card): String = when (val proposal = card.sugges
 
 /**
  * Where the evidence is; for a web page what its snapshot says of the fetch (#64 decision 1), and with [sources] the
- * excerpt of its text (#76 PR3 decision 2); for the rest, with [sources], a button that opens it in place ([onCite]). A web
- * page's text is that excerpt, and opens nothing (#236 decision 13).
+ * excerpt of its text (#76 PR3 decision 2); for a PDF page, with [sources], a button that opens it there.
  */
 @Composable
 internal fun Evidence(
@@ -399,11 +380,9 @@ internal fun Evidence(
     words: LocatorWords,
     sources: EvidenceSources?,
     opens: Boolean,
-    onCite: (Locator) -> Unit,
 ) {
     Text(locator.text(words), style = MaterialTheme.typography.bodySmall)
-    val page = Excerpts.pageOf(locator)?.let { snapshots[it] }
-    page?.let { snapshot ->
+    Excerpts.pageOf(locator)?.let { snapshots[it] }?.let { snapshot ->
         Text(
             stringResource(R.string.inbox_snapshot, snapshot.finalUrl, snapshot.mediaType, SHOWN_AT.format(snapshot.fetchedAt)),
             style = MaterialTheme.typography.bodySmall,
@@ -411,7 +390,7 @@ internal fun Evidence(
     }
     if (sources == null) return
     Excerpts.ask(locator, snapshots, extractions)?.let { ask -> ExcerptOf(ask, sources) }
-    if (page == null && locator !is Locator.WebSnapshot) OpensCited(locator, opens, onCite)
+    (Jump.of(locator) { null } as? Jump.Page)?.let { cited -> OpenCited(cited, opens) { sources.citations.cite(cited) } }
 }
 
 /**

@@ -39,18 +39,22 @@ import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Recalls
 import campuslife.android.data.TransferState
+import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.wire.CreateRecall
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Rating
 import campuslife.wire.RecallData
 import campuslife.wire.wireJson
+import java.io.File
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -812,9 +816,8 @@ class CardsScreenTest {
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
     private fun show(layout: AppLayout) {
-        val evidence = LecturesRig(store.db, folder.root)
-        evidence.here("ab".repeat(32), "%PDF-1.7")
-        val citations = evidence.cited(store.scope(), cites = { model.state.value.answered }, turns = model.answers)
+        val file: File = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
+        val citations = MaterialsModel(MutableStateFlow(emptyList()), { _, _ -> flowOf(Opened.Ready(file)) }, { _, _ -> }, {}, store.scope(), MaterialShelf(store.db)::named, { flowOf(true) }, MutableStateFlow(0))
         val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

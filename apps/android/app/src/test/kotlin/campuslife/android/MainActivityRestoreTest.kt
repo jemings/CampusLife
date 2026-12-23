@@ -14,14 +14,12 @@ import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.ui.CardsModel
-import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.lectureOf
 import campuslife.android.ui.toBundle
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
-import campuslife.wire.Locator
 import campuslife.wire.Priority
 import campuslife.wire.Progress
 import java.time.Instant
@@ -313,33 +311,6 @@ class MainActivityRestoreTest {
         val since = app.graph.cards.state.value
         Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).pause().stop().destroy()
         assertEquals(since, app.graph.cards.state.value)
-    }
-
-    /** #236 decision 8: the card and what was typed come back, and the evidence does not. */
-    @Test
-    fun `evidence open over a review is closed after the process is gone, and shows on no card not turned`() {
-        cached(HubRows.flashcard(1, "스택은?"))
-        cached(HubRows.attachment(31, 30, "a3".repeat(32), "file", "과제.pdf", "application/pdf"))
-        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        runBlocking { withTimeout(TIMEOUT) { app.graph.cards.deck.first { it?.due?.size == 1 } } }
-        app.graph.cards.start(null, every = false)
-        app.graph.cards.reveal(HubRows.id(1))
-        val answered = app.graph.cards.state.value.answered!!
-        val page = Locator.PdfPage(1, "a3".repeat(32), 7)
-        app.graph.cardCitations.cite(page, answered)
-        app.graph.citations.cite(page)
-        for (cited in listOf(app.graph.cardCitations, app.graph.citations)) runBlocking { withTimeout(TIMEOUT) { cited.state.first { it.material != null } } }
-        val saved = first.stopped()
-
-        startProcessAgain()
-        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
-
-        assertEquals(answered, app.graph.cards.state.value.answered)
-        for (cited in listOf(app.graph.cardCitations, app.graph.citations)) {
-            assertEquals(CitedEvidence.State(), cited.state.value)
-            assertNull(cited.evidence.material.value)
-        }
-        again.pause().stop().destroy()
     }
 
     /** #179 decision 8: the lecture, the version of the note, the material and its place, at rest. */

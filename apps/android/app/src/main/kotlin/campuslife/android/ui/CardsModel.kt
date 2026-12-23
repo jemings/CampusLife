@@ -11,7 +11,6 @@ import campuslife.wire.Rating
 import java.time.Clock
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -91,17 +90,11 @@ class CardsModel(
         val round: Round? = null,
         /** Whether [round] shows, rather than being set aside. */
         val open: Boolean = false,
-    ) {
-        /** The card whose answer shows, in its review: what may show the evidence it rests on (#236 decision 9). Null with none. */
-        val answered: String? get() = round?.takeIf { open && it.revealed && it.card != null }?.let { "${it.id}/${it.card}" }
-    }
+    )
 
     private val now = MutableStateFlow(State())
 
     val state: StateFlow<State> = now.asStateFlow()
-
-    /** [State.answered], as it changes. */
-    val answers: Flow<String?> = now.map { it.answered }.distinctUntilChanged()
 
     /** The cards for today; null until they are first read. Followed only while a screen shows it. */
     val deck: StateFlow<Deck?> = combine(data.observe(), today.days, now.map { it.course }.distinctUntilChanged()) { held, day, course ->

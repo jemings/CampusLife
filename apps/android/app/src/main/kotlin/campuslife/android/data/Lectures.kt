@@ -1,7 +1,6 @@
 package campuslife.android.data
 
 import android.util.Log
-import campuslife.android.lectures.CitedRows
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LectureList
@@ -18,8 +17,6 @@ import campuslife.wire.CaptureCommit
 import campuslife.wire.EntityName
 import campuslife.wire.ItemKind
 import campuslife.wire.LectureSessionFields
-import campuslife.wire.Locator
-import campuslife.wire.MediaAnchor
 import campuslife.wire.OriginType
 import campuslife.wire.Recording
 import campuslife.wire.RelationType
@@ -60,32 +57,6 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             ) { held, rows, unsent -> Triple(held, rows, unsent) },
         ) { (held, rows, unsent), read -> detailOf(session, held, rows, unsent, read) }
             .conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
-    }
-
-    /**
-     * What evidence at [locators], cited elsewhere than in a lecture's note, opens from (#236 decision 11): the files and
-     * photos that are the Blobs cited, and whole recordings, of the Captures cited or with a part that is cited.
-     */
-    fun observeCited(locators: Set<Locator>): Flow<CitedRows> {
-        val captures = locators.mapNotNull { ((it as? Locator.MediaTime)?.anchor as? MediaAnchor.Capture)?.id }
-        val cited = db.cache().observeAttachmentsOf(ids = emptyList(), captures, locators.mapNotNull { it.blob })
-        return feed.over(cited) { rows, read -> citedOf(locators, rows, read) }.conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
-    }
-
-    private fun citedOf(locators: Set<Locator>, rows: List<CachedRow>, read: FeedRead): CitedRows {
-        val cited = rows.mapNotNull { read(it, Attachment.serializer()) }
-        val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, cited.map { it.captureId }.distinct())
-        val captures = capturesIn(captureRows)
-        val artifactRows = artifactsOnFiles(cited)
-        val recorded = cited.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }.distinct()
-        val parts = db.cache().attachmentsOf(ids = emptyList(), recorded, blobs = emptyList()).mapNotNull { read(it, Attachment.serializer()) }
-        return CitedRows(
-            files = filesOf(rows, captureRows, artifactRows),
-            photos = photosOf(cited, captures),
-            recordings = recordingsOf(cited, parts, captures),
-            read = read,
-            of = locators,
-        )
     }
 
     /** The Hub the lectures are of, as it changes; null while none is known, as between a move and the first pass after it. */
@@ -131,9 +102,10 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
         val attachments = held.mapNotNull { read(it, Attachment.serializer()) }
             .filter { listOf("$ATTACHMENT${it.id}", "$CAPTURE${it.captureId}", "$BLOB${it.blobSha256}").any(tied::contains) }
         val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, attachments.map { it.captureId }.distinct())
-        val captures = capturesIn(captureRows)
-        val artifactRows = artifactsOnFiles(attachments, ref)
+        val captures = captureRows.mapNotNull { read(it, Capture.serializer()) }.associateBy { it.id }
+        val artifactRows = db.cache().artifactsOf(ref, attachments.filter { it.role == AttachmentRole.FILE }.map { "$BLOB${it.blobSha256}" })
         val artifacts = artifacts(artifactRows)
+        val renditions = artifacts.mapNotNull(::artifactOf).filter { it.artifactType == ArtifactType.RENDITION }.map { it.contentBlob }
 
         val inputs = attachments.filter { "$ATTACHMENT${it.id}" in about || "$CAPTURE${it.captureId}" in about }
         val kept = attachments.mapTo(HashSet()) { it.id }
@@ -142,38 +114,19 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
                 .sortedWith(compareByDescending<Artifact> { it.createdAt }.thenByDescending { it.id })
                 .map(::versionOf),
             current = currentArtifact(artifacts, ref, ArtifactType.LECTURE_NOTE.value)?.let(::artifactOf)?.let(::versionOf),
-            files = filesOf(held.filter { it.id in kept }, captureRows, artifactRows),
-            photos = photosOf(inputs, captures),
-            recordings = recordingsOf(inputs, attachments, captures),
+            files = shelf.shelfOf(held.filter { it.id in kept } + captureRows + artifactRows + db.cache().layersOn(renditions)),
+            photos = inputs.filter { it.role == AttachmentRole.PHOTO }
+                .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
+                .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id }),
+            recordings = inputs.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }.distinct()
+                .map { id ->
+                    val capture = captures[id]
+                    // Without its Capture's row nothing tells how its parts follow each other; the row may still come.
+                    LectureRecording(id, capture?.createdAt, capture?.let { Recording.of(it, attachments) } ?: Recording(null, emptyMap()))
+                }
+                .sortedWith(compareBy<LectureRecording, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.capture }),
         )
     }
-
-    private fun capturesIn(rows: List<CachedRow>): Map<String, Capture> = rows.mapNotNull { read(it, Capture.serializer()) }.associateBy { it.id }
-
-    /** The Artifacts of the files among [attachments], and those about the Item [ref] when one is given. */
-    private fun artifactsOnFiles(attachments: List<Attachment>, ref: String = ""): List<CachedRow> =
-        db.cache().artifactsOf(ref, attachments.filter { it.role == AttachmentRole.FILE }.map { "$BLOB${it.blobSha256}" })
-
-    /** The files among [attachments], as the shelf lists them. */
-    private fun filesOf(attachments: List<CachedRow>, captures: List<CachedRow>, artifacts: List<CachedRow>): List<MaterialShelf.Entry> {
-        val renditions = artifacts(artifacts).mapNotNull(::artifactOf).filter { it.artifactType == ArtifactType.RENDITION }.map { it.contentBlob }
-        return shelf.shelfOf(attachments + captures + artifacts + db.cache().layersOn(renditions))
-    }
-
-    private fun photosOf(attachments: List<Attachment>, captures: Map<String, Capture>): List<LecturePhoto> =
-        attachments.filter { it.role == AttachmentRole.PHOTO }
-            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
-            .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id })
-
-    /** The recordings that the audio among [attachments] is of, each with those of its parts that [held] has. */
-    private fun recordingsOf(attachments: List<Attachment>, held: List<Attachment>, captures: Map<String, Capture>): List<LectureRecording> =
-        attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }.distinct()
-            .map { id ->
-                val capture = captures[id]
-                // Without its Capture's row nothing tells how its parts follow each other; the row may still come.
-                LectureRecording(id, capture?.createdAt, capture?.let { Recording.of(it, held) } ?: Recording(null, emptyMap()))
-            }
-            .sortedWith(compareBy<LectureRecording, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.capture })
 
     private fun detailOf(session: String, held: UserData.Held, rows: Rows, unsent: Boolean, read: FeedRead): LectureDetail {
         val item = held.item?.takeIf { it.kind == ItemKind.LECTURE_SESSION }

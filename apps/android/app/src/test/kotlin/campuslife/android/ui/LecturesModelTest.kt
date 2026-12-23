@@ -472,8 +472,6 @@ class LecturesModelTest {
         val saved = model.open.value!!.toBundle()
         val unfound = OpenLecture(id(1), "3주차", material = OpenMaterial(id(11), "슬라이드.pptx", Place.Page(0), unfound = 7))
         assertEquals(unfound, lectureOf(unfound.toBundle()))
-        val past = OpenLecture(id(1), "3주차", material = OpenMaterial(id(11), "과제.pdf", Place.Page(11), pastEnd = 99))
-        assertEquals(past, lectureOf(past.toBundle()))
         put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
 
         val again = followed()

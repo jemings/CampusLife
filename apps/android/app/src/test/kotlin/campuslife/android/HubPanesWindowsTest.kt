@@ -72,8 +72,6 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
             compose.onNodeWithText(text(R.string.capture_photo)).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(text(R.string.capture_import)).performScrollTo().assertIsDisplayed()
             open(Destination.CAPTURE)
-            // The fetch ends on a thread of its own, which an idle screen does not wait for.
-            waitFor(text(R.string.materials_to_pairing))
             detail(text(R.string.materials_to_pairing)).performScrollTo().assertIsDisplayed()
             detail(text(R.string.materials_close)).performScrollTo().assertIsDisplayed()
 

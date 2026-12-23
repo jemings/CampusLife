@@ -104,8 +104,6 @@ class SyncStore(
     }
 
     private fun forgetHub() {
-        // While the delete that tells of it is here still.
-        db.outbox().removeRefusedCreatesOfDeleted()
         db.syncMeta().clear()
         db.cache().clear()
         db.outbox().forgetAnswers()
@@ -228,8 +226,6 @@ class SyncStore(
         }
         if (page.hasMore) return
         moveAll(TransferState.PULLING, OutboxEvent.PULL_DONE)
-        // No answer comes any more to a create and its delete that the build before #261 left here answered.
-        db.outbox().removeRefusedCreatesOfDeleted()
         sendAgainWhatFoundItsTargets()
     }
 
