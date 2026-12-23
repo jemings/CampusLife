@@ -299,16 +299,22 @@ class SimDevice:
             self.results[mutation["mutation_id"]] = outcome
             if outcome["result"] == "retry":
                 return await self._upload_or_give_up(mutation, outcome["missing_blobs"])
+            taken = kept_by_hub(outcome) or self._taken_before(mutation, outcome)
             self._answered(mutation)
             if result["result"] == "duplicate":
                 answered_at = self.answered_at.setdefault(mutation["mutation_id"], self.hub.clock())
             else:
                 answered_at = self.answered_at[mutation["mutation_id"]] = self.hub.clock()
-            if kept_by_hub(outcome):
+            if taken:
                 self.sent.append(Sent(mutation, answered_at))
             else:
                 self.rejected.append((mutation, outcome))
         return True
+
+    def _taken_before(self, mutation: dict, outcome: dict) -> bool:
+        """Whether an id_reuse says that the Hub has the Capture: from an earlier commit of this device, which named at
+        least the originals this one does (#218)."""
+        return mutation["op"] == "capture.commit" and outcome.get("reason") == "id_reuse" and mutation["mutation_id"] in self.answered_at
 
     def _answered(self, mutation: dict) -> None:
         self.outbox.remove(mutation)
