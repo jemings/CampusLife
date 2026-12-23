@@ -55,7 +55,7 @@ class CardMaker(
 
         /** One block of each question that is none of [made], in the note's order. */
         internal fun left(made: Set<String>): List<String> =
-            blocks.mapNotNull(::idOf).distinct().filter { it in firstOf && it !in made }
+            blocks.mapNotNull(::idOf).distinct().filter { firstOf[it] == it && it !in made }
 
         internal fun madeOf(cards: List<JsonObject>): Set<String> = NoteCards.madeOf(blocks, id, cards)
 
@@ -101,7 +101,7 @@ class CardMaker(
             val refused = refusals()
             (if (only == null) note.left(has) else listOf(only).filter { it !in has }).mapNotNull { block ->
                 val data = note.dataOf(block, course) ?: return@mapNotNull null
-                for (row in refused) if (block == "none") db.outbox().remove(row.seq)
+                for (row in refused) if (block in note.madeOf(listOf(row.card))) db.outbox().remove(row.seq)
                 val card = db.queueCreate(data)
                 Made(card, checkNotNull(items.item(card)).row)
             }
@@ -124,7 +124,7 @@ class CardMaker(
                 when {
                     last?.state == TransferState.REJECTED.column -> db.outbox().remove(last.seq)
                     shown == null -> Unit
-                    shown.row.asWritten() != card.row.asWritten() || false -> return@count true
+                    shown.row.asWritten() != card.row.asWritten() || db.cache().holding(RECALL, card.id).isNotEmpty() -> return@count true
                     else -> {
                         db.enqueue(Delete(UUID.randomUUID().toString(), MutableEntity.ITEM, card.id), TransferState.PENDING)
                         queued = true
@@ -151,6 +151,7 @@ class CardMaker(
 
     /** The session of [note], when a card may be made of it now; holding the transaction. */
     private fun sessionFor(note: Note): UserData.ItemView? {
+        if (feed.value != FeedRead.WHOLE) return null
         val ref = "$ITEM:${note.session}"
         val notes = db.cache().artifactsOf(ref, emptyList()).map { wireJson.parseToJsonElement(it.data).jsonObject }
         val current = currentArtifact(notes, ref, ArtifactType.LECTURE_NOTE.value)?.get("id") as? JsonPrimitive
@@ -159,6 +160,7 @@ class CardMaker(
 
     /** The Items this phone made that the Hub refused, but those taken back before it answered. */
     private fun refusals(): List<Refused> = creates(TransferState.REJECTED).mapNotNull { row ->
+        if (db.outbox().lastOf(ITEM, row.entityId)?.op == DELETE) return@mapNotNull null
         val create = wireJson.decodeFromString(MutationSerializer, row.body) as? CreateItem ?: return@mapNotNull null
         val reason = row.result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason }
         Refused(row.seq, rowOf(create.data), Refusal(reason))

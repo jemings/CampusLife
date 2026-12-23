@@ -428,7 +428,7 @@ private fun Asked(
  */
 @Composable
 private fun regionIsKnown(): Boolean {
-    var known by remember { mutableStateOf(true) }
+    var known by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(REGION_KNOWN_IN_MS)
         known = true
