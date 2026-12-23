@@ -1239,7 +1239,8 @@ async def policy_of(it, letters, to):
 
 
 async def test_a_note_held_back_whose_file_was_read_again_since_is_written_when_asked(tmp_path):
-    """The note of B and C, which rests, is not the one planning would write now: that reads B again and nothing planned it."""
+    """The note of B and C, which rests, is not the one planning would write now: that reads B again and nothing planned it.
+    There is no button while the policy holds both, nor while they are being read, when a press would be refused."""
     async with lecture(tmp_path) as it:
         await unlinked(it, "A")
         for letter in "BC":
@@ -1247,9 +1248,11 @@ async def test_a_note_held_back_whose_file_was_read_again_since_is_written_when_
         await it.plan()
         await policy_of(it, "BC", "local_only")
         await it.hub.settle()
+        assert "다시 만들기" not in said(await it.shown())
         await policy_of(it, "BC", "cloud_allowed")
         for letter in "BC":
             await read_once_more(it, letter)
+        assert "다시 만들기" not in said(await it.shown())
         while len(await reading_again(it)) > 1:
             assert await it.hub.runner.run_one() is not None
         await cancelled(it)
