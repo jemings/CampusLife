@@ -372,7 +372,7 @@ final class CaptureScreenTests {
         let (screen, parts) = try refused(["같은 메모", "같은 메모"])
         let ids = screen.rows.map(\.id)
         let before = try screen.rows.map { try #require($0.refused) }
-        #expect(before.allSatisfy(\.originals.isEmpty))
+        #expect(before.allSatisfy { $0.originals.isEmpty })
         screen.discard(before[1])
 
         screen.discard(before[0])
@@ -380,7 +380,7 @@ final class CaptureScreenTests {
         #expect(screen.notice == .notDropped(id: ids[0], why: nil))
         #expect(CaptureView.left(ids[0], screen.notice) == "그 사이 이 기록이 달라져 버리지 않았습니다.")
         #expect(CaptureView.left(ids[1], screen.notice) == nil)
-        #expect(screen.notice.flatMap { CaptureView.text($0) } == nil)
+        #expect(CaptureView.text(.notDropped(id: ids[0], why: nil)) == nil)
         let now = try #require(screen.rows.first?.refused)
         #expect(now.originals.count == 1)
 
