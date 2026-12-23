@@ -243,7 +243,7 @@ public final class AgendaModel: @unchecked Sendable {
                 state.lost.removeAll { $0.id == new.id }
             }
             // One the store cannot tell of may be saved again: it makes its Items once.
-            switch (try? result.get()) ?? nil {
+            switch try? result.get() {
             case true?: end(new, .stored, ended)
             // All that was typed went on in the other window.
             case false?: end(new, isOver ? .stored : .made, ended)
