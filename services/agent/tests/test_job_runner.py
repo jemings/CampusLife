@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from campuslife_hub import jobs
+from campuslife_hub import artifacts, jobs
 from campuslife_hub.clock import instant
 from campuslife_hub.job_runner import HANDLER_TIMEOUT, RETRY_DELAYS, STOP_GRACE, JobContext, JobRegistry, JobRunner, UnknownJobType
 from campuslife_hub.jobs import MAX_ATTEMPTS, Blocked, Failed, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
@@ -653,6 +653,28 @@ async def test_a_running_job_cancelled_through_the_runner_is_stopped_and_the_nex
     assert (cancelled.state, stopped) == (JobState.CANCELLED, [first.id])
     assert await asyncio.wait_for(running, 10) == 2
     assert (await job(db, second)).state is JobState.SUCCEEDED
+
+
+async def test_a_job_cancelled_after_its_result_was_recorded_ends_as_its_handler_says(db, blob_store, registry, runner):
+    """A cancelled job has recorded nothing, so one that has is over but for saying so."""
+    recorded, go = asyncio.Event(), asyncio.Event()
+
+    async def run(job, context):
+        await context.db.write(lambda tx: artifacts.record(tx, job, "extraction", job.inputs[0]))
+        recorded.set()
+        await go.wait()
+        return Succeeded()
+
+    handles(registry, run)
+    read = (await blob_store.put_bytes(b"a synthetic text")).sha256
+    [queued] = await enqueue(db, registry, JobSpec("extract.text", f"blob:{read}", (read,)))
+    running = asyncio.create_task(runner.run_due())
+    await asyncio.wait_for(recorded.wait(), 10)
+    left = await asyncio.wait_for(runner.cancel(queued.id), 10)
+    go.set()
+    await asyncio.wait_for(running, 10)
+
+    assert (left.state, (await job(db, queued)).state) == (JobState.RUNNING, JobState.SUCCEEDED)
 
 
 async def test_a_runner_stopped_mid_job_stops_the_handler_and_leaves_the_job_running_for_recovery(db, registry, runner):
