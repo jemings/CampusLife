@@ -800,6 +800,27 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, element(app, "item.title"), "the empty address still holds the window")
     }
 
+    /// Left cleared, with the focus still in it, the address holds no window as the user comes back and only taps it.
+    func testAnAddressClearedBeforeGoingElsewhereHoldsNoWindowAsItIsTappedAgain() {
+        let app = launch(later: "tap")
+        open(app, section: "link")
+        let address = element(app, "pairing.url")
+        expect(app, address, "no address to type")
+        address.tap()
+        address.typeText("hub")
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        open(app, section: "capture")
+        XCTAssertTrue(gone(address), "\"Hub 연결\" does not go")
+        open(app, section: "link")
+        expect(app, address, "\"Hub 연결\" does not come back")
+        address.tap()
+        expect(app, app.keyboards.firstMatch, "the address is not focused")
+
+        comes()
+
+        expect(app, element(app, "item.title"), "an empty address nobody types in holds the window")
+    }
+
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
     /// the user, who is told that they go nowhere.
     func testASuggestionDecidedElsewhereWhileItIsEditedKeepsTheEdits() {

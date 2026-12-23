@@ -48,7 +48,7 @@ struct AgendaView: View {
         .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
         }
-        .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
+        .onChange(of: phase == .active ? window.state.unreadableLine : nil, initial: true) { _, text in
             guard let text else { return }
             window.showedUnreadable()
             announcer.tell(AgendaRows.unreadable, once: text)
@@ -225,7 +225,7 @@ struct AgendaRows: View {
     /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
     static func text(_ lost: NewItem) -> String {
         let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
-        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal))" }
+        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal)) 앱이 끝나면 사라집니다." }
         return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
     }
 
