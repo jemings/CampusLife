@@ -529,7 +529,7 @@ class ItemScreenEditTest {
 
         editor.setProgress(drawn, Progress.IN_PROGRESS)
         editor.setProgress(drawn.copy(), Progress.BLOCKED)
-        held.runAll()
+        held.release()
 
         assertEquals(
             listOf(

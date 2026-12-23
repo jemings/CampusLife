@@ -98,8 +98,8 @@ class ItemEditor(
     }
 
     /**
-     * Whether the due time of [itemId] is being typed. Its reminders are then not edited: the save moves the array it
-     * drew, and an edit of it on the side would make this device's own save a conflict.
+     * Whether the due time of [itemId] is being typed. Its reminders are then not edited: the form shows where the save
+     * moves them ([ItemEdits.Refusal.DUE_OPEN]).
      */
     fun typingDue(itemId: String): Boolean = dueDraft.value?.itemId == itemId
 

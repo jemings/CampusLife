@@ -59,8 +59,8 @@ class WriteOrdersTest {
 
     /**
      * With this device alone writing, each write goes over the last choice that stands, whatever the screen drew and whichever
-     * answers came, and an 되돌리기 puts back the one before its check. The Hub answers with a conflict only for a write that
-     * waited behind one it refused, which was in the Outbox by then (D39).
+     * answers came, and an 되돌리기 puts back the one before its check. The account ends at a write that waited in the Outbox
+     * behind one the Hub refused: it went over what was never there (D39).
      */
     @Test
     fun `alone, each write goes over the last choice that stands`() {
@@ -75,11 +75,15 @@ class WriteOrdersTest {
         repeat(ORDERS) { seed -> Order(seed, steps).play(exact = false) }
     }
 
-    /** The Hub restored from before any of it (D24): every Mutation goes out again, and the last choice comes back. */
+    /**
+     * The Hub restored from before any of it (D24): every Mutation goes out again, and the last choice comes back. A conflict
+     * of this device's own is left to the few orders where the epoch changed between a drawing and the write made on it (D39).
+     */
     @Test
     fun `across a changed epoch the last choice is not lost`() {
         val steps = listOf("edit", "back", "check", "undo", "run", "run", "draw", "sync", "pull", "epoch")
-        repeat(ORDERS) { seed -> Order(seed, steps).play(exact = false) }
+        val conflicts = (0 until ORDERS).count { seed -> Order(seed, steps).also { it.play(exact = false) }.conflicts > 0 }
+        assertTrue("$conflicts of $ORDERS orders met a conflict", conflicts <= ORDERS / 500)
     }
 
     private enum class End { WAITS, TAKEN, REFUSED, LOST }
@@ -93,6 +97,9 @@ class WriteOrdersTest {
     private inner class Order(private val seed: Int, private val steps: List<String>) {
         private val random = Random(seed)
         private val log = ArrayList<String>()
+
+        var conflicts = 0
+            private set
 
         private var hub = FIRST
         private var rev = 0L
@@ -108,7 +115,7 @@ class WriteOrdersTest {
         private var checked: Array<UserData.Wrote?>? = null
         private var full = false
 
-        /** A write behind a refused one met a conflict of this device's own: the account ends there. */
+        /** A write behind a refused one was answered: the account ends there. */
         private var ended = false
 
         private lateinit var drawn: UserData.ItemView
@@ -212,8 +219,10 @@ class WriteOrdersTest {
                     hub == patch.from() || hub == patch.to() -> MutationOutcome.APPLIED
                     else -> MutationOutcome.CONFLICT
                 }
+                val behind = chosen.values.any { !it.stands && it.to == choice.from }
                 when (outcome) {
                     MutationOutcome.APPLIED -> {
+                        if (exact && behind && hub != patch.from()) ended = true
                         val unseen = hub.startsWith("o") && hub != patch.to() && hub !in choice.saw
                         assertTrue(told("$hub was not seen by ${patch.to()}"), !unseen)
                         hub = patch.to()
@@ -222,11 +231,11 @@ class WriteOrdersTest {
                     }
                     MutationOutcome.CONFLICT -> {
                         if (exact) {
-                            val behind = chosen.values.any { !it.stands && it.to == choice.from }
                             assertTrue(told("a conflict of its own"), behind)
                             ended = true
                         }
                         choice.end = End.LOST
+                        conflicts += 1
                     }
                     else -> choice.end = End.REFUSED
                 }

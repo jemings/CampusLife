@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.wire.CaptureCommit
 import campuslife.wire.Change
 import campuslife.wire.ChangesPage
+import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
 import campuslife.wire.Delete
@@ -19,10 +21,13 @@ import campuslife.wire.Mutation
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import campuslife.wire.Patch
 import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
+import campuslife.wire.textHash
 import campuslife.wire.wireJson
 import java.io.File
 import java.text.Normalizer
@@ -502,6 +507,45 @@ class UserDataTest {
 
         assertEquals(listOf(1, 2, 3, 4), queued)
     }
+
+    /**
+     * A capture.commit that waits can be put anew in its row under another id, once a Hub had taken it (#218). An edit reads
+     * the patches of its own Item alone (#239), so it goes over the same write before and after, were the ids the same.
+     */
+    @Test
+    fun `an edit goes over its Item's own writes, whatever becomes of a commit that waits among them`() {
+        val id = cached("A")
+        val drawn = drawn(id)
+        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("B")) }
+        val capture = CaptureCommit(id, Instant.parse("2026-03-02T01:00:00Z"), Origin(OriginType.CAMERA), links = emptyList(), attachments = emptyList())
+        val taken = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        db.enqueue(CommitCapture(taken, capture), TransferState.PENDING)
+        db.outbox().decided(db.outbox().byMutationId(taken)!!.seq, TransferState.PENDING.column, "{", 1)
+
+        db.replaceCommit(db.outbox().byMutationId(taken)!!, emptySet(), TransferState.PENDING)
+        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("C")) }
+
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("B")), JsonPrimitive("C")), (sent().last() as Patch).set["title"])
+        assertEquals(3, sent().size)
+        assertEquals(null, db.outbox().byMutationId(taken))
+    }
+
+    /** What an edit of an x-text column goes over is named by its hash (E11). */
+    @Test
+    fun `a second edit of a body made on one drawing goes over the first`() {
+        val id = cached("A", body = "abc")
+        val drawn = UserData.Drawn(mapOf("body" to JsonPrimitive("abc")), items.item(id)!!.mark)
+
+        items.patch(ref(id), drawn) { mapOf("body" to JsonPrimitive("abcd")) }
+        items.patch(ref(id), drawn) { mapOf("body" to JsonPrimitive("abcde")) }
+
+        assertEquals(
+            listOf("abc", "abcd").map { Seen.TextHash(textHash(it)) },
+            sent().map { (it as Patch).set.getValue("body").seen },
+        )
+    }
+
+    private fun drawn(id: String): UserData.Drawn = items.item(id)!!.let { UserData.Drawn(mapOf("title" to it.row.getValue("title")), it.mark) }
 
     private fun course(title: String) = ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap()))
 
