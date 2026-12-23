@@ -170,6 +170,7 @@ final class AlarmWiringTests {
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: directory.appending(path: "blobs", directoryHint: .isDirectory)),
             copies: HubCopies(directory: directory.appending(path: "hub-copies", directoryHint: .isDirectory), now: { 0 }),
+            deviceID: { nil },
             now: { Instant.current() }
         )
         try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)

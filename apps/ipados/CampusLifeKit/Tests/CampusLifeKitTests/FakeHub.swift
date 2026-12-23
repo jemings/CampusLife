@@ -72,6 +72,10 @@ final class FakeHub: HubTransport, @unchecked Sendable {
     var pendingToken: String?
     var minContractVersion: Int64 = 1
     var storageFull = false
+    /// GET /v1/hub's applied_ops; nil as an old Hub, which has none.
+    var appliedOps: [String]? = ["layer.adopt", "layer.resolve", "layer.save"]
+    /// The PDFs the user purged and nobody put back since: a layer.save on one is refused.
+    var purged: Set<String> = []
     /// Answers every authenticated request with 401 and this code while set.
     var refuseToken: String?
     /// The pairing secrets the Hub offered; each pairs once, and its second use revokes the Device it paired (D23).
@@ -215,10 +219,12 @@ final class FakeHub: HubTransport, @unchecked Sendable {
         let parts = asked.path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         switch (asked.method, asked.path) {
         case ("GET", "/v1/hub"):
-            return ok(200, [
+            var info: [String: JSONValue] = [
                 "hub_id": .string(hubID), "epoch": .string(epoch), "contract_version": .integer(1),
                 "min_contract_version": .integer(minContractVersion),
-            ])
+            ]
+            if let appliedOps { info["applied_ops"] = .array(appliedOps.map { .string($0) }) }
+            return ok(200, info)
         case ("POST", "/v1/blobs/uploads"):
             return openUpload(asked)
         case ("PUT", _) where parts.count == 6 && parts[4] == "chunks":
@@ -360,6 +366,25 @@ final class FakeHub: HubTransport, @unchecked Sendable {
                     write("attachment", attachmentID, attachment)
                 }
             }
+            decided = result(id, "applied")
+        case .string("layer.save")?:
+            guard case .object(let layer)? = mutation["layer"], case .string(let layerID)? = layer["id"] else { return result(id, "rejected") }
+            let named = ["target_blob_sha256", "drawing_blob", "strokes_blob"].compactMap { name -> String? in
+                if case .string(let sha256)? = layer[name] { return sha256 } else { return nil }
+            }
+            let missing = named.filter { stored[$0] == nil }
+            if let target = named.first, stored[target] == nil, purged.contains(target) {
+                var refused = result(id, "rejected")
+                refused["reason"] = .string("link_target_missing")
+                decided = refused
+                break
+            }
+            if !missing.isEmpty {
+                var retry = result(id, "retry")
+                retry["missing_blobs"] = .array(missing.map { .string($0) })
+                return retry
+            }
+            write("annotation_layer", layerID, layer.merging(["author_device_id": .string(Self.deviceID), "has_ink": .bool(true), "rev": .integer(1)]) { own, _ in own })
             decided = result(id, "applied")
         case .string("create")?:
             guard case .string(let entity)? = mutation["entity"], case .string(let itemID)? = mutation["id"],

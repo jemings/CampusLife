@@ -11,17 +11,13 @@ public enum Discarded: Sendable, Hashable {
 }
 
 /// The one refusal that the user is asked about, of a Capture as of any other row. A row sent again has another
-/// mutation_id; one that went to another Hub keeps it, and is answered at another time.
+/// mutation_id. One that went to another Hub keeps it, and may have no time of an answer at either.
 struct RefusalID: Sendable, Hashable {
     let mutationID: String
     let answeredAtMs: Int64?
-}
-
-extension OutboxRow {
-    /// How it is refused now; nil when it is not.
-    var refusalID: RefusalID? {
-        state == TransferState.rejected.column ? RefusalID(mutationID: mutationID, answeredAtMs: answeredAtMs) : nil
-    }
+    let hubID: String?
+    /// The refused saves that go with it, the latest first, as the list shows only the last of them.
+    var behind: [RefusalID] = []
 }
 
 /// The rejected list, "확인 필요" on screen (#16 PR8 decision 5): Mutations the Hub refused without a ConflictRecord, or
@@ -41,6 +37,7 @@ public final class Rejected: @unchecked Sendable {
         public let answeredAtMs: Int64?
         /// The Mutation as it was sent.
         public let body: String
+        let refusalID: RefusalID?
 
         public var id: Int64 { seq }
 
@@ -53,40 +50,62 @@ public final class Rejected: @unchecked Sendable {
     }
 
     private let db: StoreDatabase
+    private let files: BlobFiles
 
-    public init(db: StoreDatabase) {
+    public init(db: StoreDatabase, files: BlobFiles) {
         self.db = db
+        self.files = files
     }
 
     /// The rejected rows, the latest answer first; one never answered, set aside by this device, after every answered one.
+    /// Of refused handwriting made one from another only the last is told of (Handwriting.refused).
     public func shown() throws -> [Entry] {
-        try db.outboxRows(in: [.rejected])
+        let superseded = try db.supersededInk()
+        return try db.outboxRows(in: [.rejected]).filter { !superseded.contains($0.seq) }
             .sorted { ($0.answeredAtMs ?? Int64.min, $0.seq) > ($1.answeredAtMs ?? Int64.min, $1.seq) }
             .map { row in
                 Entry(
                     seq: row.seq, mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID,
-                    refusal: Rejection.of(result: row.result), waits: try db.waitsForTargets(row), answeredAtMs: row.answeredAtMs, body: row.body
+                    refusal: Rejection.of(result: row.result), waits: try db.waitsForTargets(row), answeredAtMs: row.answeredAtMs,
+                    body: row.body, refusalID: try db.refusalID(of: row)
                 )
             }
     }
 
-    /// Drops the row asked about from the Outbox, a conflict.resolve with the restore queued with it. One sent again since,
-    /// as its targets came back, stays, refused anew or not, and so does a capture.commit.
+    /// Drops the row asked about from the Outbox: a conflict.resolve with the restore queued with it, a layer.save with the
+    /// refused ones it was made from. One that is not refused as it was then stays, as one sent again since its targets came
+    /// back, and so does a capture.commit.
     public func discard(_ asked: Entry) throws -> Discarded {
         try db.inTransaction {
             guard let row = try db.outbox(seq: asked.seq) else { return .gone }
-            guard row.refusalID == RefusalID(mutationID: asked.mutationID, answeredAtMs: asked.answeredAtMs), row.op != captureCommit
-            else { return .changed }
+            guard try db.refusalID(of: row) == asked.refusalID, row.op != captureCommit else { return .changed }
             if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
                 try db.removeOutbox(seq: restore.seq)
             }
+            for behind in try db.refusedInk(behind: row) { try db.removeOutbox(seq: behind.seq) }
             try db.removeOutbox(seq: row.seq)
             return .dropped
         }
     }
+
+    /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or
+    /// dropped, and nothing deletes them: the user is told that they are there.
+    public func unreadableInk() throws -> Int {
+        try files.written.unreadable()
+    }
 }
 
 extension StoreDatabase {
+    /// How row is refused now; nil when it is not.
+    func refusalID(of row: OutboxRow) throws -> RefusalID? {
+        guard row.isIn([.rejected]) else { return nil }
+        let hubID = try meta()?.hubID
+        func id(_ row: OutboxRow) -> RefusalID { RefusalID(mutationID: row.mutationID, answeredAtMs: row.answeredAtMs, hubID: hubID) }
+        var refusal = id(row)
+        refusal.behind = try refusedInk(behind: row).map(id)
+        return refusal
+    }
+
     /// Whether the refused row goes again by itself once its targets are back: a capture.commit or a Relation that the Hub
     /// refused with link_target_missing, unless the user deleted its row since (SyncStore.sendAgainWhatFoundItsTargets) or
     /// dropped the Capture it names.
@@ -99,11 +118,33 @@ extension StoreDatabase {
 
     /// The Relations here to the Capture captureID that the Hub does not have and that would still go to it.
     func linksToGo(to captureID: String) throws -> [OutboxRow] {
-        try outboxRows(in: [.pending, .rejected]).filter { row in
-            guard row.op == "create", row.entity == EntityName.relation.rawValue, row.entityID.contains("capture:\(captureID)")
-            else { return false }
-            if row.refusalID != nil { return try waitsForTargets(row) }
+        try linksMade(in: [.pending, .rejected], to: "capture:\(captureID)").filter { row in
+            if row.isIn([.rejected]) { return try waitsForTargets(row) }
             return try lastOutbox(entity: row.entity, entityID: row.entityID)?.op != "delete"
+        }
+    }
+
+    /// The Relations made here, in states, whose id names target.
+    private func linksMade(in states: [TransferState], to target: String) throws -> [OutboxRow] {
+        try outboxRows(
+            """
+            WHERE entity = 'relation' AND op = 'create' AND state IN (\(placeholders(states.count))) AND instr(entity_id, ?) > 0
+            ORDER BY seq
+            """,
+            columns(states) + [.text(target)]
+        )
+    }
+
+    /// The refused Relations to a Capture that neither this device nor the feed has, as one the user dropped. No Hub gets it
+    /// from here.
+    func refusedLinksToNoCapture() throws -> [OutboxRow] {
+        try linksMade(in: [.rejected], to: "capture:").filter { row in
+            guard let mutation = try? jsonValue(Mutation.self, from: row.body) else { return false }
+            return try mutation.targets.contains { target in
+                guard target.hasPrefix("capture:") else { return false }
+                let id = String(target.dropFirst("capture:".count))
+                return try capture(id: id) == nil && cached(entity: EntityName.capture.rawValue, id: id) == nil
+            }
         }
     }
 

@@ -36,6 +36,14 @@ public struct LayerRevision: Sendable, Hashable, Codable {
     public var drawingBlob: String
     public var strokesBlob: String
 
+    public init(id: String, targetBlobSHA256: String, pageNumber: Int64, drawingBlob: String, strokesBlob: String) {
+        self.id = id
+        self.targetBlobSHA256 = targetBlobSHA256
+        self.pageNumber = pageNumber
+        self.drawingBlob = drawingBlob
+        self.strokesBlob = strokesBlob
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case targetBlobSHA256 = "target_blob_sha256"

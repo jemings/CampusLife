@@ -136,6 +136,13 @@ public final class DeviceLink: @unchecked Sendable {
         return try body()
     }
 
+    /// Runs body unless a pass runs or another holds the store, and never waits for one; nil then.
+    public func ifBetweenPasses<T>(_ body: () throws -> T) throws -> T? {
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        return try body()
+    }
+
     /// The user wrote something to send (a Mutation or a Capture): with a link, the passes run by themselves again.
     public func wrote() {
         if linked() != nil {

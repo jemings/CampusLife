@@ -186,7 +186,11 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 pass.link = parts.link
                 pass.schedule = parts.schedule
                 guard scenario == .seeded else { return }
-                _ = try? parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
+                do {
+                    _ = try parts.link.pair(hubURL: url, secret: secret, expectedHubID: nil, deviceName: "UI test iPad")
+                } catch {
+                    fatalError("the UI test Hub was not paired with: \(error)")
+                }
                 if trouble == .fullDisk { try? parts.link.betweenPasses { try fillTheDisk(in: directory) } }
             },
             took: { hub.tookEdits() },

@@ -304,10 +304,10 @@ final class CampusLifeUITests: XCTestCase {
     func testAcceptingASuggestionFromTheInboxMakesItsItem() {
         let app = launch("seeded")
         open(app, section: "inbox")
-        XCTAssertTrue(showing(app, "새 항목: 트리 순회 정리").waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(showing(app, "새 항목: 트리 순회 정리").waitForExistence(timeout: Self.wait), "no card: \(app.debugDescription)")
 
         let accept = element(app, "inbox.accept")
-        XCTAssertTrue(accept.waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(accept.waitForExistence(timeout: Self.wait), "no accept: \(app.debugDescription)")
         accept.tap()
 
         XCTAssertTrue(showing(app, "수락함: 트리 순회 정리").waitForExistence(timeout: Self.wait))
