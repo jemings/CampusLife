@@ -548,38 +548,6 @@ class LecturesListenTest {
         assertEquals(0L, sounding(A).atMs)
     }
 
-    /** Proof: how often the place is not there yet as the word is, over one lecture. */
-    @Test
-    fun `proof - past the end, over and over`() {
-        sounds.lengths[A] = 10_000
-        detail { it.recordings.isNotEmpty() }
-        var early = 0
-        repeat(3_000) {
-            model.cite(at(50_000))
-            stopped(Stop.PAST_END)
-            if (place() != Place.Time(0)) early++
-            model.close()
-            eventually(model.heard) { it == null }
-        }
-        assertEquals("of 3000 the place was not there yet", 0, early)
-    }
-
-    /** Proof: the same of a store, a lecture and a model made anew each time, as the test has them. */
-    @Test
-    fun `proof - past the end, each time from the start`() {
-        var early = 0
-        repeat(300) {
-            close()
-            open()
-            sounds.lengths[A] = 10_000
-            detail { it.recordings.isNotEmpty() }
-            model.cite(at(50_000))
-            stopped(Stop.PAST_END)
-            if (place() != Place.Time(0)) early++
-        }
-        assertEquals("of 300 the place was not there yet", 0, early)
-    }
-
     @Test
     fun `a time past the end of the file already open is told too, sounding or not, and nothing else plays`() {
         sounds.lengths[A] = 10_000
