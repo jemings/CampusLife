@@ -455,7 +455,7 @@ async def test_a_saved_answer_is_neither_one_of_a_sessions_notes_nor_a_card_alre
         artifact = await made.note_of(0)
         page = await made.client.get(f"/lectures/{made.sessions[0]}")
         forks = await made.lecture.core.db.read(lambda snap: purge.forks_of(snap, [artifact["id"]]))
-        already = await made.lecture.core.db.read(lambda snap: cards.already_made(snap, artifact["id"], {0: {"kind": "flashcard", "title": note["title"], "fields": {}}}))
+        already = await made.lecture.core.db.read(lambda snap: cards.already_made(snap, artifact["id"], {0: {"kind": "flashcard", "title": note["title"], "fields": {"forked_from_block": "ab" * 32}}}))
     assert note["id"] not in page.text and "My notes" not in page.text
     assert (forks, already) == ([], {})
 
