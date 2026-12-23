@@ -54,6 +54,7 @@ extension AgendaModelTests {
 
         #expect(window.state.new?.draft == draft)
         #expect(window.state.new?.saving == .failed)
+        #expect(window.state.new?.refusal == nil)
         #expect(window.state.new?.misses == 1)
         #expect(model.state.lost.isEmpty)
         #expect(try made().isEmpty)
@@ -441,6 +442,25 @@ extension AgendaModelTests {
         #expect(try creates() == first)
     }
 
+    /// Said to be made, and nothing here tells of it any more: the save goes out, and that it failed is what is said.
+    @Test func aSaveThatFailsOnceNothingTellsOfTheItemsSaysOnlyThat() throws {
+        typed()
+        let form = try keptAsItIsStored()
+        try hubTakes(try creates())
+        let again = model.window()
+        again.restore(form)
+        work.idle()
+        #expect(again.state.new?.refusal == .made)
+
+        let ids = try #require(again.state.new.map { derivedID($0.seed, "item", 0) })
+        try pull([Change(entity: .item, id: ids, rev: rev + 1, deleted: true)])
+        try fillTheDisk()
+        again.saveNew()
+        work.idle()
+        #expect(again.state.new?.saving == .failed)
+        #expect(again.state.new?.refusal == nil)
+    }
+
     /// Changed back it is as it was made, which is stored.
     @Test func aFormChangedBackToWhatItMadeClosesAsStored() throws {
         try repeating(weeks: 5)
@@ -577,9 +597,10 @@ extension AgendaModelTests {
         #expect(again.state.new?.refusal == nil)
     }
 
-    /// The app ended, and the first window's text is from before: the Item made from the other window is this form's. What it
-    /// says is stored or not, which it tells; it never comes back as one that failed.
-    @Test(arguments: [false, true]) func aLostOneStoredFromAnotherWindowIsMadeOnceTheAppStartsAgain(isChanged: Bool) throws {
+    /// The first window's text is from before: the Item made from the other window is this form's. While the app remembers that
+    /// it went on there it is over; after that what it says is stored or not, which it tells. It never comes back as failed.
+    @Test(arguments: [false, true], [false, true])
+    func aLostOneStoredFromAnotherWindowIsMade(isChanged: Bool, isRestarted: Bool) throws {
         try fillTheDisk()
         typed()
         gate.hold()
@@ -596,12 +617,13 @@ extension AgendaModelTests {
         work.idle()
         #expect(try creates().count == 1)
 
-        let again = try restarted().window()
+        let again = isRestarted ? try restarted().window() : model.window()
         again.restore(form)
         work.idle()
 
-        #expect(again.state.new?.draft.title == (isChanged ? "보고서" : nil))
-        #expect(again.state.new?.refusal == (isChanged ? .made : nil))
+        let isSaid = isChanged && isRestarted
+        #expect(again.state.new?.draft.title == (isSaid ? "보고서" : nil))
+        #expect(again.state.new?.refusal == (isSaid ? .made : nil))
         again.saveNew()
         work.idle()
         #expect(try creates().count == 1)

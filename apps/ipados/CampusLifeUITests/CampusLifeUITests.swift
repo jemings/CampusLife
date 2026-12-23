@@ -794,6 +794,10 @@ final class CampusLifeUITests: XCTestCase {
         comes()
         expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
         XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way took the window from the address")
+
+        // Left empty, it holds it no more, though the next field is entered.
+        element(app, "pairing.code").tap()
+        expect(app, element(app, "item.title"), "the empty address still holds the window")
     }
 
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
