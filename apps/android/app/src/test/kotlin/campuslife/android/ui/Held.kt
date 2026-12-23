@@ -1,12 +1,12 @@
 package campuslife.android.ui
 
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ConcurrentLinkedDeque
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 
 /** Runs what is dispatched to it only when told, as a store busy on another thread; a model's flows may dispatch to it from theirs. */
 class Held : CoroutineDispatcher() {
-    private val blocks = ConcurrentLinkedQueue<Runnable>()
+    private val blocks = ConcurrentLinkedDeque<Runnable>()
 
     @Volatile
     private var released = false
@@ -24,5 +24,11 @@ class Held : CoroutineDispatcher() {
 
     fun runAll() {
         while (true) (blocks.poll() ?: return).run()
+    }
+
+    /** Runs the one given last before those given earlier, as threads may; false when there is none. */
+    fun runLast(): Boolean {
+        (blocks.pollLast() ?: return false).run()
+        return true
     }
 }

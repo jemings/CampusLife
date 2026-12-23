@@ -4,9 +4,11 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.HubCopies
 import campuslife.android.data.SyncStoreTest.MovingClock
 import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Overlay
 import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -852,6 +854,99 @@ class MaterialFilesTest {
         val materials = MaterialFiles(originals, copies, { client() }, metered = { true }, largeBytes = slides.size - 1L)
 
         assertEquals(Opened.Unavailable(Reason.CLEARED), materials.opened().last())
+    }
+
+    private fun MaterialFiles.overlaid(ahead: Boolean, on: String = "33".repeat(32), sha256: String = sha): Overlay =
+        runBlocking { overlay(sha256, on, ahead) }
+
+    /** A copy of [bytes] bytes opened [minutes] after the test began. */
+    private fun kept(sha256: String, minutes: Long, bytes: Long = 10): File {
+        copiesDir.mkdirs()
+        val copy = copy(sha256)
+        RandomAccessFile(copy, "rw").use { it.setLength(bytes) }
+        copy.setLastModified(clock.now.plus(Duration.ofMinutes(minutes)).toEpochMilli())
+        return copy
+    }
+
+    @Test
+    fun `an overlay fetched ahead takes no other copy's place, and comes while there is one`() {
+        val other = kept("22".repeat(32), minutes = -60)
+
+        assertEquals(Overlay.Unavailable(Reason.NO_ROOM), materials(copies(mostBytes = slides.size + 9L)).overlaid(ahead = true))
+        assertTrue(other.exists())
+        assertFalse(copy().exists() || part().exists())
+
+        assertEquals(Overlay.Here(copy()), materials(copies(mostBytes = slides.size + 10L)).overlaid(ahead = true))
+        assertTrue(other.exists())
+    }
+
+    @Test
+    fun `an overlay fetched ahead drops no copy for room on the volume`() {
+        val other = kept("22".repeat(32), minutes = -60)
+        val capacity = used() + HubCopies.ROOM_MARGIN + slides.size - 1
+
+        assertEquals(Overlay.Unavailable(Reason.NO_ROOM), materials(HubCopies(copiesDir, clock) { capacity - used() }).overlaid(ahead = true))
+
+        assertTrue(other.exists())
+    }
+
+    @Test
+    fun `an overlay fetched ahead whose place another material took on the way is not kept, and drops nothing`() {
+        var other: File? = null
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { other = kept("22".repeat(32), minutes = 0) } }
+
+        assertEquals(Overlay.Unavailable(Reason.CLEARED), materials(copies(mostBytes = slides.size + 9L)).overlaid(ahead = true))
+
+        assertTrue(other!!.exists())
+        assertFalse(copy().exists() || part().exists())
+    }
+
+    @Test
+    fun `the overlay of the page on screen takes another copy's place, and never that of the PDF it lies on`() {
+        val pdf = "33".repeat(32)
+        val (open, other) = kept(pdf, minutes = -60) to kept("22".repeat(32), minutes = -30)
+
+        assertEquals(Overlay.Here(copy()), materials(copies(mostBytes = slides.size + 10L)).overlaid(ahead = false, on = pdf))
+
+        assertTrue(open.exists())
+        assertFalse(other.exists())
+    }
+
+    @Test
+    fun `room on the volume for the overlay of the page on screen is not made with the PDF it lies on`() {
+        val pdf = "33".repeat(32)
+        val (open, other) = kept(pdf, minutes = -60) to kept("22".repeat(32), minutes = -30)
+        val capacity = used() + HubCopies.ROOM_MARGIN + slides.size - 1
+
+        assertEquals(Overlay.Here(copy()), materials(HubCopies(copiesDir, clock) { capacity - used() }).overlaid(ahead = false, on = pdf))
+
+        assertTrue(open.exists())
+        assertFalse(other.exists())
+    }
+
+    @Test
+    fun `an overlay over the most this phone draws is not fetched`() {
+        val most = ByteArray(MaterialFiles.MOST_OVERLAY_BYTES.toInt())
+        val more = ByteArray(most.size + 1)
+        val (mostSha, moreSha) = FakeHub.digestOf(most) to FakeHub.digestOf(more)
+        hub.stored += mapOf(mostSha to most, moreSha to more)
+        val materials = materials()
+
+        assertEquals(Overlay.Here(copy(mostSha)), materials.overlaid(ahead = false, sha256 = mostSha))
+        assertEquals(Overlay.TooMuch, materials.overlaid(ahead = false, sha256 = moreSha))
+        assertFalse(copy(moreSha).exists() || part(moreSha).exists())
+    }
+
+    @Test
+    fun `an overlay over the most this phone draws is not given though it is here`() {
+        val more = kept(sha, minutes = 0, bytes = MaterialFiles.MOST_OVERLAY_BYTES + 1)
+
+        assertEquals(Overlay.TooMuch, materials().overlaid(ahead = false))
+        assertNull(materials().overlayHeld(sha))
+
+        RandomAccessFile(more, "rw").use { it.setLength(MaterialFiles.MOST_OVERLAY_BYTES) }
+        assertEquals(more, materials().overlayHeld(sha))
+        assertTrue(hub.requests.isEmpty())
     }
 
     private fun used() = copiesDir.listFiles().orEmpty().sumOf { it.length() }

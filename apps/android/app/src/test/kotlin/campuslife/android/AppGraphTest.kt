@@ -462,6 +462,26 @@ class AppGraphTest {
         assertEquals(MaterialFiles.Opened.Large(LARGE_BLOB_BYTES + 1), opened)
     }
 
+    /** Cut from either, a phone that only syncs or only opens material would not tell its clock is ahead (D41). */
+    @Test
+    fun `a pass tells the Hub's clock to the reviews, as the app wires it`() = tellsTheClock { graph.sync.run(false) }
+
+    @Test
+    fun `a material fetched tells the Hub's clock to the reviews, as the app wires it`() = tellsTheClock {
+        runBlocking { withTimeout(10_000) { graph.materials.open(LARGE).last() } }
+    }
+
+    private fun tellsTheClock(asks: () -> Unit) {
+        val hub = FakeHub(hubId = HUB_ID).apply { date = "Wed, 04 Mar 2026 01:00:00 GMT" }
+        graph = AppGraph(app, http = { OkHttpClient.Builder().addInterceptor(hub).build() }) { key }
+        linked("https://hub.example.invalid/")
+        assertNull(graph.hubClock.heard.value)
+
+        offMain(asks)
+
+        assertEquals(Instant.parse("2026-03-04T01:00:00Z"), graph.hubClock.heard.value?.at)
+    }
+
     @Test
     fun `clearing downloaded material in settings empties the app's copies`() {
         val copy = File(File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }, LARGE).apply { writeText("사본") }
@@ -553,6 +573,74 @@ class AppGraphTest {
         offMain { graph.store.changeHub() }
 
         for (viewer in viewers) waitFor { viewer.session.value == null }
+    }
+
+    /**
+     * #17 decision 14: a file opens the rendition with handwriting wherever it is opened from, and evidence the very PDF it
+     * cites; the handwriting on that PDF is there in all of them.
+     */
+    @Test
+    fun `every way a PDF opens shows its handwriting, and a file its rendition with handwriting`() {
+        val (deck, old, new, overlay) = listOf("c1", "c2", "c3", "c4").map { it.repeat(32) }
+        val strokes = "c5".repeat(32)
+        offMain {
+            for (row in listOf(
+                HubRows.lecture(1, "3주차", course = 5),
+                HubRows.course(5, "자료구조"),
+                HubRows.captured(30, "2026-03-01T00:00:00.000Z", origin = "import"),
+                HubRows.attachment(31, 30, deck, "file", "3주차.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+                HubRows.relation("attachment:${HubRows.id(31)}", "about", "item:${HubRows.id(1)}"),
+                HubRows.artifact(41, "rendition", "blob:$deck", old, "2026-03-02T05:00:00.000Z"),
+                HubRows.artifact(42, "rendition", "blob:$deck", new, "2026-03-03T05:00:00.000Z"),
+                HubRows.layer(51, old, 1, strokes),
+                HubRows.overlay(61, strokes, overlay),
+            )) graph.db.cache().put(row)
+            val copies = File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }
+            for (blob in listOf(old, new, overlay)) File(copies, blob).writeText("%PDF-1.7")
+        }
+        val lectures = graph.lectures
+        val files = runBlocking {
+            withTimeout(10_000) {
+                lectures.open(lectures.list.filterNotNull().first { it.courses.isNotEmpty() }.courses.single().lectures.single())
+                lectures.detail.filterNotNull().first { it.files.isNotEmpty() }.files
+            }
+        }
+
+        lectures.view(files.single())
+        graph.materialsModel.view(runBlocking { withTimeout(10_000) { graph.materialsModel.entries.first { it.isNotEmpty() } } }.single())
+        for (evidence in listOf(graph.citations, graph.cardCitations)) evidence.cite(Jump.Page(old, 0))
+
+        val opens = mapOf(
+            "강의" to lectures.material,
+            "Hub의 자료" to graph.materialsModel.session,
+            "Inbox" to graph.citations.session,
+            "카드" to graph.cardCitations.session,
+        )
+        for ((where, open) in opens) {
+            val shown = runBlocking { withTimeoutOrNull(10_000) { open.first { it?.ink?.pages?.isNotEmpty() == true } } }
+            assertEquals(where, old, (shown?.step as? MaterialsModel.Step.Showing)?.file?.name)
+            assertEquals(where, listOf(overlay), shown?.ink?.pages?.get(0)?.layers?.map { it.drawn?.file?.name })
+        }
+    }
+
+    /** The copies of overlays go the way of every other copy: with what named them. */
+    @Test
+    fun `a copy of an overlay stays while its Artifact is here, and goes with it`() {
+        val overlay = "c4".repeat(32)
+        val row = HubRows.overlay(61, "c5".repeat(32), overlay)
+        val copy = File(File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }, overlay).apply { writeText("%PDF-1.7") }
+        fun pulled(since: Long) = offMain { graph.store.applyPage(ChangesPage(HUB_ID, EPOCH, emptyList(), nextSince = since, hasMore = false)) }
+        offMain {
+            graph.store.knowHub(HUB_ID, EPOCH)
+            graph.db.cache().put(row)
+        }
+        pulled(1)
+        assertTrue(copy.exists())
+
+        offMain { graph.db.cache().remove(row.entity, row.id) }
+        pulled(2)
+
+        assertFalse(copy.exists())
     }
 
     /** A purge answers a request to delete: what "Hub의 자료" has open of it closes, once the whole feed says so. */

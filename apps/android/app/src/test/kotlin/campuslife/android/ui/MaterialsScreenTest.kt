@@ -119,6 +119,18 @@ class MaterialsScreenTest {
         override fun turned(attempt: Int, page: Int) {
             calls += "turned $attempt $page"
         }
+
+        override fun showInk(shown: Boolean) {
+            calls += "showInk $shown"
+        }
+
+        override fun fetchInk(page: Int) {
+            calls += "fetchInk $page"
+        }
+
+        override fun inkLost(overlay: File) {
+            calls += "inkLost ${overlay.name}"
+        }
     }
 
     @After
@@ -139,6 +151,24 @@ class MaterialsScreenTest {
             Button(onClick = { viewing.onPage(viewing.page + 1) }) { Text("next page") }
             Button(onClick = viewing.onSave) { Text("save from the viewer") }
         }
+    }
+
+    @Test
+    fun `the viewer is given the handwriting of the open, and what it tells of it goes to the model`() {
+        val ink = Ink(mapOf(2 to Ink.Page(emptyList(), conflict = false)))
+        var given: InkView? = null
+        val shown = session(Step.Showing(File("copy.pdf"), 1)).copy(ink = ink)
+        compose.setContent {
+            MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = { viewing, _ -> given = viewing.ink })
+        }
+
+        val view = compose.runOnIdle { given!! }
+        view.onShow(false)
+        view.onFetch(2)
+        view.onLost(File("overlay"))
+
+        assertEquals(ink, view.ink)
+        assertEquals(listOf("showInk false", "fetchInk 2", "inkLost overlay"), calls)
     }
 
     private fun list(vararg entries: MaterialShelf.Entry) = compose.setContent {

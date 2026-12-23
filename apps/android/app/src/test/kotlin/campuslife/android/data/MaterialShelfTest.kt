@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.ui.ModelStore
 import campuslife.wire.Material
 import java.time.Instant
@@ -126,6 +127,22 @@ class MaterialShelfTest {
 
         val later = runBlocking { withTimeout(10_000) { shelf.observe().first { it.single().material is Material.Rendition } } }
         assertEquals(PDF_2, (later.single().material as Material.Rendition).blob)
+    }
+
+    /** #17 decision 14: handwriting holds the rendition it is on open, until all of it was erased. */
+    @Test
+    fun `the rendition with handwriting opens in place of a newer one without, and the newer again once it is erased`() {
+        attachment(ATTACHMENT_1, CAPTURE_1, SHA_1, detected = DOCX)
+        rendition(ARTIFACT, of = SHA_1, pdf = PDF_1, at = "2026-03-02T01:00:00.000Z")
+        rendition(ARTIFACT_2, of = SHA_1, pdf = PDF_2, at = "2026-03-02T02:00:00.000Z")
+        assertEquals(PDF_2, (listed().single().material as Material.Opens).blob)
+
+        store.db.cache().put(HubRows.layer(1, PDF_1, 1, SHA_3))
+        val written = runBlocking { withTimeout(10_000) { shelf.observe().first { (it.single().material as Material.Opens).blob != PDF_2 } } }
+        assertEquals(PDF_1, (written.single().material as Material.Opens).blob)
+
+        store.db.cache().put(HubRows.layer(1, PDF_1, 1, SHA_4, ink = false))
+        assertEquals(PDF_2, (listed().single().material as Material.Opens).blob)
     }
 
     @Test

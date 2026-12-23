@@ -72,13 +72,13 @@ import kotlinx.coroutines.withContext
 /** A page's size in PDF points, as its document says it; a broken document may say 0. */
 data class PageSize(val width: Int, val height: Int)
 
-/** An open PDF the viewer reads. Not safe for two threads at once: [PdfView] calls it from one at a time. */
+/** An open PDF the viewer reads, a document or an overlay. Not safe for two threads at once: [PdfView] calls it from one at a time. */
 interface PdfDocument : Closeable {
     val pageCount: Int
 
     fun pageSize(index: Int): PageSize
 
-    /** Draws page [index] over [bitmap], scaled to the bitmap's size. */
+    /** Draws page [index] over what [bitmap] holds, scaled to the bitmap's size: the page fills no ground of its own. */
     fun render(index: Int, bitmap: Bitmap)
 }
 
@@ -157,6 +157,8 @@ internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
  * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, or [first] of as many pages as there are, and [onPage] hears each page the
  * column moves to. Pages draw one at a time on the document's own dispatcher, only those still on screen when their
  * turn comes, each within [MAX_PAGE_SIDE] and [MAX_PAGE_PIXELS]; a page that cannot be drawn says so and the rest show.
+ * The handwriting [ink] has for a page is drawn over it at the size the page has, so a zoom draws both anew, and what of it is
+ * not here is told under the page; its switch leaves the pages alone.
  * Another [file] is another document: it shows its own opening and starts at its [first], never the pages of the one before.
  */
 @Composable
@@ -168,9 +170,10 @@ fun PdfView(
     onPage: (Int) -> Unit = {},
     onSave: (() -> Unit)? = null,
     first: (pages: Int) -> Int = { page },
+    ink: InkView = InkView(),
     open: (File) -> PdfDocument = PlatformPdf::open,
 ) = key(file) {
-    DocumentView(file, modifier, first, onLost, onPage, onSave, open)
+    DocumentView(file, modifier, first, onLost, onPage, onSave, ink, open)
 }
 
 @Composable
@@ -181,6 +184,7 @@ private fun DocumentView(
     onLost: () -> Unit,
     onPage: (Int) -> Unit,
     onSave: (() -> Unit)?,
+    ink: InkView,
     open: (File) -> PdfDocument,
 ) {
     val lost by rememberUpdatedState(onLost)
@@ -202,7 +206,7 @@ private fun DocumentView(
         }
         Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
         Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
-        is Opening.Open -> PageColumn(now, first(now.count), onPage, modifier)
+        is Opening.Open -> PageColumn(now, first(now.count), onPage, ink, modifier)
     }
 }
 
@@ -217,7 +221,7 @@ private fun opening(file: File, open: (File) -> PdfDocument, held: AtomicReferen
     } catch (unreadable: IOException) {
         return Opening.Unreadable
     }
-    val pages = Pages(document)
+    val pages = Pages(document, open)
     held.set(pages)
     return try {
         Opening.Open(pages, document.pageCount)
@@ -243,7 +247,7 @@ internal fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
 }
 
 @Composable
-private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, modifier: Modifier) {
+private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, ink: InkView, modifier: Modifier) {
     val count = open.count
     val list = rememberLazyListState(initialFirstVisibleItemIndex = first.coerceIn(0, maxOf(0, count - 1)))
     val turned by rememberUpdatedState(onPage)
@@ -252,6 +256,8 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     Column(modifier) {
         Position(list, count)
+        if (ink.ink.again) Text(stringResource(R.string.pdf_ink_again), Modifier.padding(horizontal = 8.dp))
+        if (ink.ink.pages.isNotEmpty()) InkSwitch(ink)
         BoxWithConstraints(
             Modifier
                 .weight(1f)
@@ -264,7 +270,7 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, mo
             val width = with(LocalDensity.current) { zoomed.roundToPx() }
             Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
                 LazyColumn(Modifier.width(zoomed).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(count) { index -> PageImage(open.pages, index, width) }
+                    items(count) { index -> PageImage(open.pages, index, width, ink) }
                 }
             }
         }
@@ -316,10 +322,22 @@ private fun Position(list: LazyListState, count: Int) {
 }
 
 @Composable
-private fun PageImage(pages: Pages, index: Int, width: Int) {
-    val description = stringResource(R.string.pdf_page, index + 1)
-    val drawn by produceState<Drawn>(Drawn.Pending, pages, index, width) {
-        value = pages.render(index, width)
+private fun PageImage(pages: Pages, index: Int, width: Int, ink: InkView) {
+    val written = ink.ink.pages[index]
+    val description = stringResource(
+        when {
+            written == null -> R.string.pdf_page
+            ink.ink.shown -> R.string.pdf_page_ink
+            else -> R.string.pdf_page_ink_hidden
+        },
+        index + 1,
+    )
+    val copies = if (ink.ink.shown) written?.layers.orEmpty().mapNotNull { it.drawn } else emptyList()
+    val lost by rememberUpdatedState(ink.onLost)
+    val drawn by produceState<Drawn>(Drawn.Pending, pages, index, width, copies) {
+        val now = pages.render(index, width, copies.map { it.file })
+        value = now
+        (now as? Drawn.Page)?.gone?.forEach { lost(it) }
     }
     val bitmap = (drawn as? Drawn.Page)?.bitmap
     DisposableEffect(bitmap) {
@@ -332,12 +350,15 @@ private fun PageImage(pages: Pages, index: Int, width: Int) {
         Drawn.Failed -> Text(stringResource(R.string.pdf_page_unreadable, index + 1), Modifier.width(widthDp).padding(16.dp))
         is Drawn.Page -> {
             val shown = (width.toLong() * now.bitmap.height / now.bitmap.width).coerceIn(1L, MAX_SHOWN_HEIGHT).toInt()
-            Image(
-                now.bitmap.asImageBitmap(),
-                description,
-                Modifier.width(widthDp).height(with(density) { shown.toDp() }),
-                contentScale = ContentScale.Fit,
-            )
+            Column(Modifier.width(widthDp)) {
+                Image(
+                    now.bitmap.asImageBitmap(),
+                    description,
+                    Modifier.width(widthDp).height(with(density) { shown.toDp() }),
+                    contentScale = ContentScale.Fit,
+                )
+                if (written != null && ink.ink.shown) InkNotes(index, written, now.unread, ink.onFetch)
+            }
         }
     }
 }
@@ -359,22 +380,28 @@ private sealed interface Drawn {
 
     data object Failed : Drawn
 
-    class Page(val bitmap: Bitmap) : Drawn
+    /** A page with the handwriting there was for it, but for the files [gone] and those that could not be read ([unread]). */
+    class Page(val bitmap: Bitmap, val gone: List<File>, val unread: Set<File>) : Drawn
 }
 
 /**
  * An open document and the one dispatcher that uses it: renders and the close queue there one at a time, so no thread
  * waits on a lock, a render whose page left the screen is dropped when its turn comes, and [close] returns at once.
  */
-private class Pages(private val document: PdfDocument) {
+private class Pages(private val document: PdfDocument, private val open: (File) -> PdfDocument) {
     private val thread = Dispatchers.IO.limitedParallelism(1)
     private val closing = CoroutineScope(SupervisorJob() + thread)
 
     @Volatile
     private var closed = false
 
-    /** Page [index] drawn [width] pixels wide, within the bitmap bounds; failed when it has no size or cannot draw. */
-    suspend fun render(index: Int, width: Int): Drawn = withContext(thread) {
+    /**
+     * Page [index] drawn [width] pixels wide, within the bitmap bounds, and over it the first page of each of [overlays],
+     * the last on top; failed when the page has no size or cannot draw. An overlay is drawn on the page's own bitmap and
+     * never on one laid over it: PdfRenderer writes colors a transparent Bitmap reads as brighter than they are, and a
+     * highlight would hide the text under it.
+     */
+    suspend fun render(index: Int, width: Int, overlays: List<File>): Drawn = withContext(thread) {
         ensureActive()
         if (closed) return@withContext Drawn.Failed
         val size = try {
@@ -391,7 +418,17 @@ private class Pages(private val document: PdfDocument) {
         try {
             bitmap.eraseColor(Color.WHITE)
             document.render(index, bitmap)
-            Drawn.Page(bitmap)
+            val gone = mutableListOf<File>()
+            val unread = mutableSetOf<File>()
+            for (overlay in overlays) {
+                ensureActive()
+                when (over(overlay, bitmap)) {
+                    Over.DRAWN -> Unit
+                    Over.GONE -> gone += overlay
+                    Over.UNREAD -> unread += overlay
+                }
+            }
+            Drawn.Page(bitmap, gone, unread)
         } catch (unread: RuntimeException) {
             bitmap.recycle()
             Drawn.Failed
@@ -399,6 +436,21 @@ private class Pages(private val document: PdfDocument) {
             bitmap.recycle()
             Drawn.Failed
         }
+    }
+
+    private enum class Over { DRAWN, GONE, UNREAD }
+
+    private fun over(overlay: File, bitmap: Bitmap): Over = try {
+        open(overlay).use { it.render(0, bitmap) }
+        Over.DRAWN
+    } catch (gone: FileNotFoundException) {
+        Over.GONE
+    } catch (unread: IOException) {
+        Over.UNREAD
+    } catch (unread: RuntimeException) {
+        Over.UNREAD
+    } catch (full: OutOfMemoryError) {
+        Over.UNREAD
     }
 
     /** Closes the document after the render running now, off the caller's thread. */

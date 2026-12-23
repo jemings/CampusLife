@@ -39,6 +39,7 @@ import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.MediaAnchor
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -538,6 +539,12 @@ class LecturesModel(
 
     override fun lost() = opener.lost()
 
+    override fun showInk(shown: Boolean) = opener.showInk(shown)
+
+    override fun fetchInk(page: Int) = opener.fetchInk(page)
+
+    override fun inkLost(overlay: File) = opener.inkLost(overlay)
+
     override fun close() = synchronized(lock) {
         closing()
         on(LectureEvent.MaterialClosed)
@@ -550,6 +557,7 @@ class LecturesModel(
         synchronized(lock) {
             val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
             on(LectureEvent.Turned(shown.subject.key, page))
+            opener.turned(attempt, page)
         }
     }
 
@@ -619,7 +627,7 @@ class LecturesModel(
             on(LectureEvent.MaterialOpened(material))
             val place = material.place
             if (place is Place.Time) player.begin(place.ms, playing) else player.drop()
-            opener.view(subject)
+            opener.view(subject, (place as? Place.InPages)?.likely ?: 0)
             if (place is Place.Slide && place.counted == null) count(place.deck)
         }
     }

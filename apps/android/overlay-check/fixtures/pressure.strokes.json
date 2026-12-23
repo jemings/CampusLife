@@ -1,0 +1,4 @@
+{"v": 1, "page_box": {"w": 200, "h": 100, "rotation": 0}, "strokes": [
+  {"ink": "pen", "color": "#00800080", "width": 10, "points": [{"x": 0.1, "y": 0.5, "width": 4, "opacity": 0.2}, {"x": 0.9, "y": 0.5, "width": 24, "opacity": 1}]},
+  {"ink": "pen", "color": "#ff0000ff", "width": 6, "points": [{"x": 0.1, "y": 0.9}, {"x": 0.9, "y": 0.9}]}
+]}

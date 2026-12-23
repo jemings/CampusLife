@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
@@ -62,6 +63,30 @@ class CardsFoldTest {
             waitFor(app.getString(R.string.cards_rated, 2))
         }
         assertEquals(2, runBlocking(Dispatchers.IO) { app.graph.db.outbox().inState("pending") }.count { it.entity == "recall" })
+    }
+
+    @Test
+    fun `the question whether to quit a review stays asked, and its answer begins the other`() {
+        runBlocking(Dispatchers.IO) {
+            app.graph.db.cache().put(HubRows.flashcard(1, "스택은?"))
+            app.graph.db.cache().put(HubRows.flashcard(2, "큐는?"))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.CARDS)
+            press(app.getString(R.string.cards_start, 2))
+            press(app.getString(R.string.cards_skip))
+            inReview("큐는?").assertExists()
+            press(app.getString(R.string.item_back))
+            press(app.getString(R.string.cards_start, 2))
+            waitFor(app.getString(R.string.cards_quit))
+
+            scenario.becomes(UNFOLDED)
+            waitFor(app.getString(R.string.cards_quit))
+            compose.onNodeWithText(app.getString(R.string.cards_quit_yes)).performClick()
+
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(app.getString(R.string.cards_quit)).fetchSemanticsNodes().isEmpty() }
+            inReview("스택은?").assertExists()
+        }
     }
 
     private fun inReview(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag(CARDS_ROUND)))
