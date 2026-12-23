@@ -11,6 +11,7 @@ import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
@@ -20,6 +21,10 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.wire.Locator
 import campuslife.wire.MediaAnchor
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -30,8 +35,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -49,6 +56,7 @@ class CitedEvidenceTest {
     private lateinit var store: ModelStore
     private lateinit var rig: LecturesRig
     private val held = Held()
+    private val reads = Reads()
     private val sounds get() = rig.sounds
 
     /** The card whose answer shows; null before that. */
@@ -58,7 +66,7 @@ class CitedEvidenceTest {
     fun open() {
         store = ModelStore(
             Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java)
-                .allowMainThreadQueries().build(),
+                .allowMainThreadQueries().setQueryExecutor(reads).build(),
         )
         for (row in EvidenceRows.rows) store.db.cache().put(row)
         rig = LecturesRig(store.db, folder.root)
@@ -68,7 +76,9 @@ class CitedEvidenceTest {
     @After
     fun close() {
         held.release()
+        reads.release()
         store.close()
+        reads.close()
     }
 
     private fun list() = rig.cited(store.scope(Dispatchers.Default))
@@ -77,8 +87,43 @@ class CitedEvidenceTest {
 
     private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { flow.first(holds) } }
 
-    private fun CitedEvidence.shows(): Step.Showing =
-        eventually(evidence.material) { it?.step is Step.Showing }!!.step as Step.Showing
+    private fun CitedEvidence.shows(which: (Step.Showing) -> Boolean = { true }): Step.Showing =
+        eventually(evidence.material) { session -> (session?.step as? Step.Showing)?.let(which) == true }!!.step as Step.Showing
+
+    /** Once the rows here are those asked for, when they are not of [played]: they are always to be. */
+    private fun CitedEvidence.losesRows(played: Locator = PLAYED) {
+        if (played !in state.value.locators) eventually(found) { it != null && played !in it.of }
+    }
+
+    /** A list that has [played] sounding, and a page pressed whose file has no name until the latch is counted down. */
+    private fun naming(played: Locator = PLAYED, before: CitedEvidence.() -> Unit = {}): Pair<CitedEvidence, CountDownLatch> {
+        val named = CountDownLatch(1)
+        val list = rig.cited(
+            store.scope(Dispatchers.IO),
+            named = { sha256 ->
+                named.await(TIMEOUT, TimeUnit.MILLISECONDS)
+                MaterialShelf(store.db).named(sha256)
+            },
+        )
+        list.cite(played)
+        list.sounds()
+        list.before()
+        list.cite(EvidenceRows.page)
+        eventually(list.state) { it.asked == null && it.open?.locator == EvidenceRows.page }
+        return list to named
+    }
+
+    /** What is [pressed] on what plays as a page is being named stays, and is of [open]: the page does not open. */
+    private fun givesUpThePage(open: Locator = PLAYED, pressed: CitedEvidence.() -> Unit) {
+        val (list, named) = naming()
+        list.pressed()
+        val material = list.state.value.material?.key
+        named.countDown()
+        val opened = runBlocking { withTimeoutOrNull(1_000) { list.state.first { it.material?.key == "blob:${EvidenceRows.PDF}" } } }
+        assertNull("the page opened", opened)
+        assertEquals(open, list.state.value.open?.locator)
+        assertEquals(material, list.state.value.material?.key)
+    }
 
     private fun CitedEvidence.sounds() = eventually(evidence.heard) { it?.playing == Playing.Sounding }!!
 
@@ -121,6 +166,9 @@ class CitedEvidenceTest {
         list.cite(EvidenceRows.file)
         eventually(list.evidence.material) { (it?.step as? Step.Showing)?.file?.name == EvidenceRows.PDF }
         assertEquals(Place.Page(0), list.state.value.material?.place)
+
+        list.close()
+        assertEquals(CitedEvidence.State(), list.state.value)
     }
 
     @Test
@@ -398,6 +446,103 @@ class CitedEvidenceTest {
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
         list.sounds()
         assertEquals(timeOf(MediaAnchor.Capture(id(20)), 5_000), list.state.value.open?.locator)
+        // Nobody pressed anything since.
+        assertEquals(Refused.GONE, list.evidence.refused.value)
+    }
+
+    /**
+     * The same as above in the order that lost the rows (#267): as the evidence is refused, rows without the recording come
+     * if they are asked for, and the next ones only after its part ended.
+     */
+    @Test
+    fun `a recording goes on though its part ends right as other evidence is refused`() {
+        // Threads enough that the rows come, though one waits for them and holds the lock.
+        val list = rig.cited(store.scope(Dispatchers.IO))
+        list.cite(PLAYED)
+        list.sounds()
+        // Unconfined, so it runs within the refusal, before what follows it.
+        store.scope().launch {
+            list.evidence.refused.first { it != null }
+            list.losesRows()
+            reads.hold()
+        }
+
+        list.cite(Locator.Document(1, "ee".repeat(32)))
+        eventually(list.state) { it.refused != null }
+        sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
+
+        eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
+        reads.release()
+        list.sounds(EvidenceRows.SECOND)
+        assertEquals(PLAYED, list.state.value.open?.locator)
+    }
+
+    /** The page is taken for open before its file's name is read, and the recording sounds until then (#267). */
+    @Test
+    fun `a recording goes on while a page pressed is still being named, and the page opens then`() {
+        val (list, named) = naming()
+        list.losesRows()
+        sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
+
+        eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
+        list.sounds(EvidenceRows.SECOND)
+        named.countDown()
+        assertEquals(EvidenceRows.PDF, list.shows { it.file.name == EvidenceRows.PDF }.file.name)
+        assertNull(sounds.sounding())
+    }
+
+    /** What is pressed last wins (#267). */
+    @Test
+    fun `a part gone to as a page is being named stays`() = givesUpThePage {
+        evidence.goTo(70_000)
+        sounds(EvidenceRows.SECOND)
+    }
+
+    @Test
+    fun `a place gone to that no part has, as a page is being named, stays told of`() = givesUpThePage {
+        evidence.goTo(-1)
+        eventually(evidence.heard) { it?.playing == Playing.Paused(Stop.ABSENT) }
+    }
+
+    @Test
+    fun `a place in the part that sounds, gone to as a page is being named, stays`() = givesUpThePage { evidence.seek(9_000) }
+
+    @Test
+    fun `a line of the transcript pressed as a page is being named stays`() = givesUpThePage { evidence.playFrom(9_000) }
+
+    @Test
+    fun `a recording set to play again as a page is being named stays`() = givesUpThePage {
+        evidence.pause()
+        evidence.play()
+    }
+
+    @Test
+    fun `another time cited of what sounds as a page is being named stays`() = givesUpThePage(timeOf(MediaAnchor.Capture(id(20)), 9_000)) {
+        cite(timeOf(MediaAnchor.Capture(id(20)), 9_000))
+        eventually(state) { it.asked == null && it.open?.locator != EvidenceRows.page }
+    }
+
+    /** What was open before the page given up is open again, so that its rows are read from then on (#267). */
+    @Test
+    fun `a recording set to play again as a page is being named goes on after other evidence is refused`() {
+        val (list, named) = naming(EvidenceRows.time) {
+            rig.sounds.sounding()!!.end()
+            eventually(evidence.heard) { it?.playing == Playing.Paused(Stop.END) }
+        }
+        list.evidence.play()
+        list.sounds(EvidenceRows.FIRST)
+        named.countDown()
+
+        list.cite(Locator.Document(1, "ee".repeat(32)))
+        eventually(list.state) { it.refused != null }
+        list.losesRows(EvidenceRows.time)
+        sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
+
+        list.sounds(EvidenceRows.SECOND)
+        assertEquals(EvidenceRows.time, list.state.value.open?.locator)
     }
 
     /** Decision 10. */
@@ -487,10 +632,36 @@ class CitedEvidenceTest {
         assertTrue(steps.none { it is Step.Showing })
     }
 
+    /** Runs the store's queries, and those given while it holds only once released. */
+    private class Reads : Executor {
+        private val threads = Executors.newCachedThreadPool()
+        private val waiting = ArrayDeque<Runnable>()
+        private var holds = false
+
+        @Synchronized
+        override fun execute(query: Runnable) {
+            if (holds) waiting += query else threads.execute(query)
+        }
+
+        @Synchronized
+        fun hold() {
+            holds = true
+        }
+
+        @Synchronized
+        fun release() {
+            holds = false
+            while (waiting.isNotEmpty()) threads.execute(waiting.removeFirst())
+        }
+
+        fun close() = threads.shutdown()
+    }
+
     private companion object {
         const val TIMEOUT = 10_000L
         const val CARD = "round/card"
         const val OTHER = "round/other"
+        val PLAYED = timeOf(MediaAnchor.Capture(id(20)), 5_000)
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
         val EVERY = listOf(EvidenceRows.page, EvidenceRows.slide, EvidenceRows.time, EvidenceRows.photo, EvidenceRows.file)
     }
