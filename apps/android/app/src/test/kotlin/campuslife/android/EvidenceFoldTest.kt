@@ -150,6 +150,54 @@ class EvidenceFoldTest {
         }
     }
 
+    /** Why an excerpt did not come is not kept by what reads it, and takes more room than that it is coming (#265). */
+    @Test
+    fun `the place at the end of a card whose excerpts did not come is there again after another tab, and after evidence`() {
+        val blobs = (1..12).map { "%02x".format(0xc0 + it).repeat(32) }
+        val rows = blobs.flatMapIndexed { at, blob ->
+            listOf(
+                CachedRow(
+                    "artifact", id(200 + at), 1,
+                    """{"artifact_type":"web_snapshot","subject_ref":"capture:${id(90)}","id":"${id(200 + at)}","content_blob":"$blob","created_at":"2026-03-01T00:00:00.000Z","fetched":{"final_url":"https://example.invalid/$at","media_type":"text/html"}}""",
+                ),
+                HubRows.artifact(220 + at, "extraction", "blob:$blob", "%02x".format(0x40 + at).repeat(32)),
+            )
+        }
+        val refs = blobs.mapIndexed { at, blob -> """{"v":1,"kind":"web_snapshot","blob":"$blob","url":"https://example.invalid/$at"}""" }
+        val explanation = List(60) { "먼저 나온다." }.joinToString("\\n\\n")
+        runBlocking(Dispatchers.IO) {
+            rows.forEach(app.graph.db.cache()::put)
+            app.graph.db.cache().put(HubRows.flashcard(2, FRONT, explanation = explanation, refs = EvidenceRows.refs(*refs.toTypedArray())))
+        }
+        val failed = app.getString(R.string.inbox_excerpt_unavailable, "").trim()
+        fun allTold() {
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(failed, substring = true).fetchSemanticsNodes().size == blobs.size }
+            compose.waitForIdle()
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.CARDS)
+            press(app.getString(R.string.cards_start, 1))
+            press(app.getString(R.string.cards_reveal))
+            allTold()
+            compose.onNodeWithTag(CARDS_ROUND).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 100_000f) }
+            compose.waitForIdle()
+            val place = scrolled()
+            assertTrue("$place", place > 0f)
+
+            compose.goTo(Destination.HOME)
+            compose.goTo(Destination.CARDS)
+            allTold()
+            assertEquals(place, scrolled())
+
+            compose.runOnIdle { app.graph.cardCitations.cite(LISTENED, app.graph.cards.state.value.answered!!) }
+            compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(TIMEOUT) { app.graph.cardCitations.evidence.material.value == null }
+            allTold()
+            assertEquals(place, scrolled())
+        }
+    }
+
     /** What is pressed is looked up first, and by then the user may be gone. */
     @Test
     fun `a recording still looked up as the app is left does not sound after`() = leftAsLookedUp(LISTENED)

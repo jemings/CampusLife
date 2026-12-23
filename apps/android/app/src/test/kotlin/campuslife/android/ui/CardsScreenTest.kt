@@ -5,6 +5,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -42,6 +44,7 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Recalls
 import campuslife.android.data.TransferState
+import campuslife.android.whileBusy
 import campuslife.wire.CreateRecall
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Rating
@@ -50,8 +53,10 @@ import campuslife.wire.wireJson
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -732,6 +737,46 @@ class CardsScreenTest {
         waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
     }
 
+    /** A button that goes away again moves what is below it (#265). */
+    @Test
+    fun `nothing of what a card rests on shows until what is known of it is read`() {
+        put(snapshot(60, PAGE, "https://example.invalid/notice"))
+        put(HubRows.flashcard(1, STACK, refs = """[{"key":"1","locators":[{"v":1,"kind":"doc_path","blob":"$PAGE","heading_path":[],"block_index":0}]}]"""))
+        show(ONE_PANE)
+        val open = hasContentDescription(text(R.string.inbox_open_file_named))
+        // Held before the card is asked about, so that nothing of it can have been read.
+        store.db.whileBusy {
+            press(begin(1))
+            press(text(R.string.cards_reveal))
+            compose.onNodeWithText(text(R.string.cards_how)).assertExists()
+            compose.onNodeWithText(text(R.string.cards_evidence)).assertDoesNotExist()
+            compose.onNode(open).assertDoesNotExist()
+        }
+
+        waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
+        compose.onNode(open).assertDoesNotExist()
+    }
+
+    @Test
+    fun `nothing of what a card rests on is read before its answer shows`() {
+        put(snapshot(60, PAGE, "https://example.invalid/notice"))
+        put(HubRows.flashcard(1, STACK, refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""))
+        lateinit var place: CardPlace
+        show(ONE_PANE) { rememberCardPlace(model).also { place = it } }
+        fun read(): Recalls.Cited? = place.known
+        press(begin(1))
+        // Long enough for a read to have come.
+        repeat(10) {
+            runBlocking { delay(30) }
+            compose.waitForIdle()
+        }
+        assertTrue("${read()}", read()?.snapshots.orEmpty().isEmpty())
+
+        press(text(R.string.cards_reveal))
+
+        compose.waitUntil(TIMEOUT) { read()?.snapshots.orEmpty().isNotEmpty() }
+    }
+
     private fun refused(at: Int, reason: String, id: String = HubRows.id(900 + at)) {
         val recall = CreateRecall(HubRows.id(800 + at), id, RecallData(HubRows.id(1), Rating.GOOD, rig.now))
         store.db.outbox().add(
@@ -797,7 +842,7 @@ class CardsScreenTest {
 
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
-    private fun show(layout: AppLayout) {
+    private fun show(layout: AppLayout, place: @Composable () -> CardPlace = { rememberCardPlace(model) }) {
         put(HubRows.attachment(91, 90, "ab".repeat(32), "file", "과제.pdf", "application/pdf"))
         val evidence = LecturesRig(store.db, folder.root)
         evidence.here("ab".repeat(32), "%PDF-1.7")
@@ -805,7 +850,7 @@ class CardsScreenTest {
         val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            CardsScreen(layout, model, sources, onOpenItem = opened::add)
+            CardsScreen(layout, model, sources, place = place(), onOpenItem = opened::add)
         }
         compose.waitUntil(TIMEOUT) {
             busy.runAll()

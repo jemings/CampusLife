@@ -313,6 +313,17 @@ class SentAgainTest {
     }
 
     @Test
+    fun `a create refused stays beside its delete still to be sent as old answers are forgotten`() {
+        val refused = relation("item:$NOTE", "capture:$PHOTO")
+        refuse(refused.mutationId)
+        db.enqueue(Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, refused.id), TransferState.PENDING)
+
+        sync.forgetSent()
+
+        assertEquals(listOf(refused.mutationId), refusedRows().map { it.mutationId })
+    }
+
+    @Test
     fun `an Item made and deleted before the Hub refused it leaves the Outbox with the refusal`() {
         val id = items.create(ItemData(kind = ItemKind.COURSE, title = "만든 과목", fields = JsonObject(emptyMap())))
         items.delete(EntityRef(MutableEntity.ITEM, id))
