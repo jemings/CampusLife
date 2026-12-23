@@ -1,4 +1,5 @@
-"""Flashcards: what a note's block makes a card of, and which cards are due (#66 decisions 1, 4 and 5).
+"""Flashcards: what a note's block makes a card of, which blocks have one, and which cards are due (#66 decisions 1, 4
+and 5; #236 decision 2). data_of and made_of are the reference of the contract's cards vectors (HARNESS).
 
 A card's schedule is stored nowhere: it is computed from the card's recalls, by the contract's schedule, wherever it is
 asked for (D41).
@@ -8,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
 
@@ -43,7 +44,7 @@ def data_of(block: Mapping, artifact_id: str, course_id: str | None) -> dict | N
     mcq = _mcq(block.get("payload")) if kind == "quiz" else None
     if not front or not (kind == "question" or mcq):
         return None
-    fields: dict = {"forked_from_artifact": artifact_id}
+    fields: dict = {"forked_from_artifact": artifact_id, "forked_from_block": block["id"]}
     if course_id:
         fields["course_id"] = course_id
     if block.get("refs"):
@@ -54,22 +55,45 @@ def data_of(block: Mapping, artifact_id: str, course_id: str | None) -> dict | N
     return {"kind": KIND, "title": front, "fields": fields, **({"body": explanation} if explanation else {})}
 
 
-def _question(title: str, mcq: object) -> str:
+def _question(data: Mapping) -> str:
     """What makes two cards of one note the same: the question, with its choices and answer."""
-    return json.dumps([title, mcq], ensure_ascii=False, sort_keys=True)
+    mcq = data["fields"].get("mcq")
+    return json.dumps([data["title"], mcq and [mcq["choices"], mcq["answer"]]], ensure_ascii=False)
 
 
 def first_of_each(offered: Mapping[int, dict]) -> set[int]:
     """The first block of each question of offered (data_of by ordinal), which a note may hold more than once."""
     firsts: dict[str, int] = {}
     for ordinal, data in offered.items():
-        firsts.setdefault(_question(data["title"], data["fields"].get("mcq")), ordinal)
+        firsts.setdefault(_question(data), ordinal)
     return set(firsts.values())
 
 
-def _of_course(data: dict, course_id: str | None) -> dict:
-    fields = {name: value for name, value in data["fields"].items() if name != "course_id"}
-    return {**data, "fields": fields | ({"course_id": course_id} if course_id else {})}
+def made_of[Key](cards: Iterable[dict], artifact_id: str, offered: Mapping[Key, dict],
+                 made_as: Callable[[dict], dict | None] = lambda card: None) -> dict[Key, dict]:
+    """The first of cards out of the trash made of the same question of the note artifact_id, for each block of offered
+    (its data_of) that has one.
+
+    A card that names its block was made of that block's question, whatever it was edited into since. One that names none,
+    as those made before cards did, was made as the data made_as finds, or else is judged by the question it holds now."""
+    blocks = {data["fields"]["forked_from_block"]: data for data in offered.values()}
+    made: dict[str, dict] = {}
+    for card in cards:
+        fields = card["fields"]
+        if card["kind"] != KIND or "deleted_at" in card or fields.get("forked_from_artifact") != artifact_id:
+            continue
+        named = fields.get("forked_from_block")
+        source = (made_as(card) or card) if named is None else blocks.get(named)
+        if source is not None:
+            made.setdefault(_question(source), card)
+    found = {key: made.get(_question(data)) for key, data in offered.items()}
+    return {key: card for key, card in found.items() if card is not None}
+
+
+def _content_before_blocks(data: dict, course_id: str | None) -> str:
+    """The content_sha256 of the create of data's card, in course_id, as it was before a card named its block."""
+    fields = {name: value for name, value in data["fields"].items() if name not in ("course_id", "forked_from_block")}
+    return created.content_sha256({**data, "fields": fields | ({"course_id": course_id} if course_id else {})})
 
 
 def _courses(snap: Snapshot, card: dict, offered: Mapping[int, dict]) -> Iterator[str | None]:
@@ -81,31 +105,24 @@ def _courses(snap: Snapshot, card: dict, offered: Mapping[int, dict]) -> Iterato
 
 
 def already_made(snap: Snapshot, artifact_id: str, offered: Mapping[int, dict]) -> dict[int, dict]:
-    """The card out of the trash made of the same question of the note artifact_id, for each block of offered (data_of by
-    ordinal) that has one.
+    """made_of over the cards of the note artifact_id, for each block of offered (data_of by ordinal).
 
-    What a card was made of is told by the content it was created with, which no later edit changes. The session's
-    course is part of that content and may have changed since, so each course is tried. A card no block of offered
-    explains, as one another client made, is judged by the question it holds now. That also takes a card whose own course
-    the user changed after its first course left the trash for good."""
-    live = [item for item in purge.forks_of(snap, [artifact_id]) if item["kind"] == KIND and "deleted_at" not in item]
-    contents: dict[str | None, dict[str, str]] = {}
+    What a card that names no block was made of is told by the content it was created with, which no later edit changes.
+    The session's course is part of that content and may have changed since, so each course is tried. A card no block of
+    offered explains, as one another client made, is judged by the question it holds now. That also takes a card whose own
+    course the user changed after its first course left the trash for good."""
+    contents: dict[str | None, dict[str, dict]] = {}
 
-    def question_of(card: dict) -> str:
+    def made_as(card: dict) -> dict | None:
         first = created.first_content(snap, EntityRef(Entity.ITEM, card["id"]))
         for course in dict.fromkeys(_courses(snap, card, offered)):
             if course not in contents:
-                contents[course] = {created.content_sha256(_of_course(data, course)): _question(data["title"], data["fields"].get("mcq"))
-                                    for data in offered.values()}
+                contents[course] = {_content_before_blocks(data, course): data for data in offered.values()}
             if first in contents[course]:
                 return contents[course][first]
-        return _question(card["title"], card["fields"].get("mcq"))
+        return None
 
-    made: dict[str, dict] = {}
-    for card in live:
-        made.setdefault(question_of(card), card)
-    found = {ordinal: made.get(_question(data["title"], data["fields"].get("mcq"))) for ordinal, data in offered.items()}
-    return {ordinal: card for ordinal, card in found.items() if card is not None}
+    return made_of(purge.forks_of(snap, [artifact_id]), artifact_id, offered, made_as)
 
 
 @dataclass(frozen=True)

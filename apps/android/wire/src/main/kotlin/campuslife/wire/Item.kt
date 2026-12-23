@@ -226,6 +226,8 @@ data class OrganizationFields(
 data class FlashcardFields(
     @SerialName("course_id") val courseId: String? = null,
     @SerialName("forked_from_artifact") val forkedFromArtifact: String? = null,
+    /** The block of that note the card was made of (#236). */
+    @SerialName("forked_from_block") val forkedFromBlock: String? = null,
     /** The evidence the card rests on, kept as JSON like a note's. */
     val refs: JsonArray? = null,
     /** Absent on a card that asks a question without claiming an answer. */

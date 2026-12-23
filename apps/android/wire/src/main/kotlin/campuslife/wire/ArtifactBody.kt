@@ -127,5 +127,5 @@ private fun <T : Any> JsonObject.optional(name: String, read: (JsonElement) -> T
     get(name)?.let { read(it) ?: notABody("its $name is of another type") }
 
 /** The member [name] when it is a JSON integer of 64 bits: not text, a fraction or an exponent. */
-private fun JsonObject.integer(name: String): Long? =
+internal fun JsonObject.integer(name: String): Long? =
     (get(name) as? JsonPrimitive)?.takeIf { !it.isString && JSON_INTEGER.matches(it.content) }?.content?.toLongOrNull()

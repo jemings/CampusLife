@@ -45,9 +45,9 @@ REPEAT_LIMIT = 200
 LOCAL_DATE_HINT = escape(f'a date, as 2027-03-16 in {DISPLAY_ZONE.key}, or a local_date, as {{"date": "2027-03-16", "tz": "Asia/Seoul"}}')
 
 
-UNSHOWN_FIELDS = frozenset({"input_artifacts"})
-"""The fields no form draws and no page lists: ids a saved answer keeps for a purge to find it by (#226). A patch without
-the key leaves them as they are."""
+UNSHOWN_FIELDS = frozenset({"input_artifacts", "forked_from_block"})
+"""The fields no form draws and no page lists: the ids a saved answer keeps for a purge to find it by (#226), and the id
+of the block a card was made of (#236). A patch without the key leaves them as they are."""
 
 
 def form_fields(kind: str | None) -> list[str]:

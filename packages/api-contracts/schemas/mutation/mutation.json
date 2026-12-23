@@ -145,7 +145,7 @@
       "announcement": { "$ref": "../item/fields/announcement.json", "properties": { "category": true, "organization_id": true, "url": true, "reminders": true }, "additionalProperties": false },
       "opportunity": { "$ref": "../item/fields/opportunity.json", "properties": { "category": true, "eligibility_text": true, "due_text": true, "organization_id": true, "url": true, "documents_text": true, "progress": true, "priority": true, "reminders": true }, "additionalProperties": false },
       "organization": { "$ref": "../item/fields/organization.json", "properties": { "category": true, "url": true }, "additionalProperties": false },
-      "flashcard": { "$ref": "../item/fields/flashcard.json", "properties": { "course_id": true, "forked_from_artifact": true, "refs": { "items": { "$ref": "#/$defs/closed_ref" } }, "mcq": { "properties": { "choices": true, "answer": true }, "additionalProperties": false } }, "additionalProperties": false }
+      "flashcard": { "$ref": "../item/fields/flashcard.json", "properties": { "course_id": true, "forked_from_artifact": true, "forked_from_block": true, "refs": { "items": { "$ref": "#/$defs/closed_ref" } }, "mcq": { "properties": { "choices": true, "answer": true }, "additionalProperties": false } }, "additionalProperties": false }
     },
     "closed_ref": {
       "description": "An evidence ref as a client sends it (#8 decision 5): key and locators only, each Locator closed (closed_locator).",

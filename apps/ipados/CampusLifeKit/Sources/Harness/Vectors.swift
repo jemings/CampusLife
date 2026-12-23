@@ -168,6 +168,34 @@ private struct SrsVector: Decodable {
     let expected: ScheduleVector?
 }
 
+private struct CardsVector: Decodable {
+    struct Expected: Codable {
+        let data: [String: JSONValue]
+        let made: [String]
+    }
+
+    let artifactID: String
+    let courseID: String?
+    let blocks: [[String: JSONValue]]
+    let cards: [[String: JSONValue]]
+    let expected: Expected
+
+    enum CodingKeys: String, CodingKey {
+        case blocks, cards, expected
+        case artifactID = "artifact_id"
+        case courseID = "course_id"
+    }
+
+    func outcome() throws -> Expected {
+        var data: [String: JSONValue] = [:]
+        for block in blocks {
+            guard let id = identifier(block), let made = NoteCards.data(of: block, artifactID: artifactID, courseID: courseID) else { continue }
+            data[id] = try JSONValue(encoding: made)
+        }
+        return Expected(data: data, made: NoteCards.made(of: blocks, artifactID: artifactID, cards: cards))
+    }
+}
+
 /// A Material as the material vectors write it: its name, and the Blob it opens when it opens one.
 private func vectorMembers(_ material: Material) -> [String: JSONValue] {
     switch material {
@@ -201,6 +229,13 @@ private struct CodePoints: Equatable, CustomStringConvertible {
 
     static func == (lhs: CodePoints, rhs: CodePoints) -> Bool {
         lhs.text.unicodeScalars.elementsEqual(rhs.text.unicodeScalars)
+    }
+}
+
+extension CodePoints {
+    /// The JSON of value, its members in one order.
+    init(json value: some Encodable) throws {
+        self.init(text: String(decoding: try WireJSON.encode(value), as: UTF8.self))
     }
 }
 
@@ -267,6 +302,9 @@ func vectorChecks(fixtureRoot root: URL) -> [() -> String?] {
     }
     all += checks(root, "srs/schedule", SrsVector.self) { vector in
         (try Srs.schedule(vector.recalls).map(ScheduleVector.init), vector.expected)
+    }
+    all += checks(root, "cards", CardsVector.self) { vector in
+        (try CodePoints(json: vector.outcome()), try CodePoints(json: vector.expected))
     }
     return all
 }
