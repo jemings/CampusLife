@@ -94,7 +94,7 @@ class Campus(private val data: UserData) {
 
     /** Sends [changes], each checked at the Hub against what the user saw (D18), not what a pull showed since. */
     private fun patch(id: String, changes: Map<String, Change>) =
-        data.patch(EntityRef(MutableEntity.ITEM, id), changes.mapValues { it.value.to }, changes.mapValues { it.value.seen })
+        data.patch(EntityRef(MutableEntity.ITEM, id), UserData.Drawn(changes.mapValues { it.value.seen })) { changes.mapValues { it.value.to } }
 
     /**
      * The title and the members [serializer] names that differ from what was shown when the edit began (D10: a patch

@@ -806,7 +806,8 @@ class WriteEndsTest {
 
     private fun patchTwo(item: UserData.ItemView, to: Progress) {
         val changes = mapOf(PROGRESS to json("\"${wire(to)}\""), REMINDERS to json("[\"2026-03-04T12:00:00.000Z\"]"))
-        UserData(db).patch(EntityRef(MutableEntity.ITEM, item.id), changes, mapOf(PROGRESS to json("\"planned\""), REMINDERS to JsonNull))
+        val drawn = UserData.Drawn(mapOf(PROGRESS to json("\"planned\""), REMINDERS to JsonNull), item.mark)
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, item.id), drawn) { changes }
     }
 
     /** The Mutation [written], or the first that waits, ends so; [told] runs once it is answered. */

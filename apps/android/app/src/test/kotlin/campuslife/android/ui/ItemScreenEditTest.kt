@@ -497,14 +497,15 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `a due time saved twice on one drawing starts the second time from the first save, its reminders too`() {
+    fun `a due time saved twice on one drawing goes the second time over the first save, its reminders too`() {
         val drawn = view(TASK)
         model.editor.startDue(drawn)
         model.editor.typeDue("2026-03-05", "11:00")
         model.editor.saveDue(drawn)
 
+        // Typing starts at what the screen draws, as on the iPad (#239): the first save is not drawn yet.
         model.editor.startDue(drawn)
-        assertEquals("11:00", model.editor.due.value?.time)
+        assertEquals("10:00", model.editor.due.value?.time)
         model.editor.typeDue("2026-03-05", "12:00")
         model.editor.saveDue(drawn)
 
@@ -523,7 +524,7 @@ class ItemScreenEditTest {
     @Test
     fun `a press before the first write is stored goes over it, though drawn anew with the value it went over`() {
         val held = Held()
-        val editor = ItemEditor(UserData(store.db), store.scope(held))
+        val editor = ItemEditor(UserData(store.db), InOrder(store.scope(held)))
         val drawn = view(TASK)
 
         editor.setProgress(drawn, Progress.IN_PROGRESS)
@@ -622,7 +623,7 @@ class ItemScreenEditTest {
         val held = Held()
         val scope = CoroutineScope(SupervisorJob() + held)
         try {
-            val editor = ItemEditor(UserData(store.db), scope)
+            val editor = ItemEditor(UserData(store.db), InOrder(scope))
             val drawn = view(TASK)
             editor.startDue(drawn)
             editor.typeDue("2026-03-05", "12:00")
