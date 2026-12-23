@@ -262,6 +262,7 @@ class EvidenceModel(
             val session = opener.session.value
             val open = session?.step is Step.Showing && session.subject.key == subject.key && kept.material?.key == subject.key
             if (!open || seat.heard.value == null) return view(subject, material, Playing.Waiting())
+            giveUp()
             refusal.value = null
             seat.playFrom((material.place as Place.Time).ms)
         }
@@ -276,6 +277,7 @@ class EvidenceModel(
 
     override fun play() {
         synchronized(lock) {
+            giveUp()
             val blob = playedBlob() ?: return
             val why = (seat.heard.value?.playing as? Playing.Paused)?.why
             val of = recordingOf(blob)
@@ -294,18 +296,21 @@ class EvidenceModel(
 
     override fun seek(ms: Long) {
         synchronized(lock) {
+            giveUp()
             seat.seek(ms)
         }
     }
 
     override fun playFrom(ms: Long) {
         synchronized(lock) {
+            giveUp()
             seat.playFrom(ms)
         }
     }
 
     override fun goTo(ms: Long) {
         synchronized(lock) {
+            giveUp()
             val blob = playedBlob() ?: return
             val of = recordingOf(blob) ?: return
             val at = of.place(ms) ?: return seat.nowhere()
@@ -538,8 +543,10 @@ class EvidenceModel(
     private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused(), byItself: Boolean = false) {
         synchronized(lock) {
             if (saving() || !kept.takes) return
-            giveUp()
-            refusal.value = null
+            if (!byItself) {
+                giveUp()
+                refusal.value = null
+            }
             kept.on(LectureEvent.MaterialOpened(material))
             val place = material.place
             if (place is Place.Time) seat.begin(place.ms, playing) else seat.drop()
