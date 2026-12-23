@@ -201,8 +201,6 @@ final class HandwritingTests {
 
     // MARK: retry
 
-    // MARK: retry
-
     /// The Hub lost several saves of a page: they are asked for one by one, but go up together.
     @Test func aRestoredHubGetsEverySaveOfAPageInTwoRounds() throws {
         var canvas = try #require(try write([1], from: nil))
@@ -501,7 +499,118 @@ final class HandwritingTests {
         #expect(try store.batch().count == 3)
     }
 
-    // MARK: refused
+    // MARK: written while a pass runs, and not queued yet
+
+    /// The process died after the Outbox had the Mutation and before the folder went.
+    @Test(arguments: ["an adopt", "an undo"]) func whatWasQueuedBeforeTheAppDiedIsNotQueuedAgain(what: String) throws {
+        if what == "an adopt" {
+            try pull([layer("source", [1], by: Self.other)])
+            let files = try written([1])
+            let source = try #require(try ink.shown(on: page).layers.first)
+            try whileAPassRuns { _ = try ink.adopt(source, drawing: files.0, strokes: files.1) }
+        } else {
+            let first = try write([1], from: nil)
+            try upload(); try takeAll()
+            let second = try write([1, 2], from: first)
+            try whileAPassRuns { _ = try write([1], from: second) }
+        }
+        let aside = store.root.appending(path: "aside")
+        try FileManager.default.copyItem(at: waiting, to: aside)
+        try store.sync.queueWrittenInk()
+        let queued = try store.db.inkRows().map(\.mutationID)
+        #expect(try folders().isEmpty && !queued.isEmpty)
+
+        try FileManager.default.removeItem(at: waiting)
+        try FileManager.default.moveItem(at: aside, to: waiting)
+        try store.sync.queueWrittenInk()
+
+        #expect(try store.db.inkRows().map(\.mutationID) == queued && folders().isEmpty)
+    }
+
+    @Test func aDamagedFolderHoldsUpNothingAndStays() throws {
+        let second = InkPage(target: page.target, number: 2)
+        try whileAPassRuns {
+            _ = try write([1], from: nil)
+            _ = try write([2], on: second, from: nil)
+        }
+        let damaged = try #require(try folders().min())
+        try FileManager.default.removeItem(at: waiting.appending(path: damaged).appending(path: strokes([1])))
+
+        try store.sync.queueWrittenInk()
+
+        #expect(try rows().map(\.layer.pageNumber) == [2])
+        #expect(try folders() == [damaged])
+    }
+
+    @Test func whatWasHalfWrittenAsTheAppDiedGoesAsItStarts() throws {
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        let whole = try folders()
+        let half = waiting.appending(path: "7-half.part", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: half, withIntermediateDirectories: false)
+        try Data("half".utf8).write(to: half.appending(path: strokes([2])))
+
+        try store.files.dropParts()
+
+        #expect(try folders() == whole)
+    }
+
+    @Test func aChoiceComesAfterWhatWasWrittenBeforeIt() throws {
+        try pull([layer("root", [1]), layer("sibling", [2], conflictOf: "root")])
+        try whileAPassRuns { _ = try write([1, 3], from: Handwriting.Canvas(layerID: "root", strokes: strokes([1]))) }
+        let shown = try ink.shown(on: page).layers
+        let original = try #require(shown.first { $0.id == "root" }), sibling = try #require(shown.first { $0.id == "sibling" })
+        #expect(original.strokes == strokes([1, 3]))
+
+        try ink.resolve(sibling, original, keep: .both)
+
+        #expect(try store.db.inkRows().map(\.op) == [layerSave, layerResolve])
+    }
+
+    /// The Hub had put the strokes into a sibling; the open canvas still names the root.
+    @Test func whatIsWrittenOnGoesWhereTheWaitingSaveOfItsStrokesWent() throws {
+        try pull([layer("root", [9]), layer("sibling", [1, 2], conflictOf: "root")])
+        var canvas: Handwriting.Canvas?
+        try whileAPassRuns { canvas = try write([1, 2, 3], from: Handwriting.Canvas(layerID: "root", strokes: strokes([1, 2]))) }
+
+        let next = try write([1, 2, 3, 4], from: canvas)
+
+        #expect(next?.layerID == "sibling")
+        #expect(try only().layer.id == "sibling" && only().baseStrokes == strokes([1, 2]))
+    }
+
+    @Test func aRefusedSaveIsToldOfNoMoreOnceTheUserWroteOnInIt() throws {
+        let first = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .linkTargetMissing)
+        #expect(try ink.refused().count == 1)
+
+        try whileAPassRuns {
+            _ = try write([1, 2], from: first)
+            #expect(try ink.refused().isEmpty && ink.shown(on: page).refused.isEmpty)
+        }
+    }
+
+    @Test func thePDFJustWrittenOnIsNoneOfTheCopiesTheUserMayFree() throws {
+        let commit = try store.commitOf(store.sealedCapture(Self.slides))
+        try upload(); try take(commit); try pull([])
+        let cleanup = LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { self.store.clock.now }, retentionDays: { 7 })
+        #expect(try cleanup.plan().copies == [page.target])
+
+        try whileAPassRuns { _ = try write([1], from: nil) }
+
+        #expect(try cleanup.plan().copies.isEmpty)
+    }
+
+    @Test func aPDFIsNamedByTheHandwritingARestoredHubMayAskItWith() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        #expect(try store.db.attachmentNames(sha256: page.target))
+
+        try refuse(try only().mutationID, .linkTargetMissing)
+
+        #expect(try !store.db.attachmentNames(sha256: page.target))
+        #expect(try store.db.attachmentNames(sha256: strokes([1])))
+    }
 
     // MARK: refused
 
@@ -731,6 +840,21 @@ final class HandwritingTests {
     }
 
     // MARK: helpers
+
+    struct PassRuns: StoreGate {
+        func betweenPasses<T>(_ body: () throws -> T) throws -> T { try body() }
+    }
+
+    /// What ink writes in body is on the disk and not queued yet.
+    private func whileAPassRuns(_ body: () throws -> Void) throws {
+        let own = ink
+        defer { ink = own }
+        ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device })
+        try body()
+    }
+
+    private var waiting: URL { store.files.directory.appending(path: "written", directoryHint: .isDirectory) }
+    private func folders() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: waiting.path).sorted() }
 
     static func open(_ store: StoreFixture, _ wrote: Counted) -> Handwriting {
         Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { device }, wrote: { wrote.times += 1 })
