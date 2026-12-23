@@ -383,16 +383,17 @@ final class DiscardRefusedTests {
         이 iPad의 필기가 쓰는 원본은 그 필기에 필요한 동안만 남습니다. 그 뒤에는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.
         """
 
-    /// No original goes that the question did not name, whatever follows.
-    @Test(arguments: Later.all) func whatIsSaidOfAPDFWithHandwritingIsTrueWhateverFollows(_ later: Later) throws {
+    /// No original goes that the question did not name, whatever follows. writesOn: the user writes on the page while the pass
+    /// runs that sees it, so none goes that is here still.
+    @Test(arguments: Later.all, [false, true])
+    func whatIsSaidOfAPDFWithHandwritingIsTrueWhateverFollows(_ later: Later, writesOn: Bool) throws {
         struct PassRuns: StoreGate { func betweenPasses<T>(_ body: () throws -> T) throws -> T { try body() } }
         let id = try capture([F.abc])
         try refuse(id, .schema)
         let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
         let page = InkPage(target: F.abcSHA, number: 1)
-        let writes = later.ink == .waits
-            ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID }) : ink
-        var canvas = try writes.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        let inkInAPass = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
+        var canvas = try (later.ink == .waits ? inkInAPass : ink).save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
         func save() throws -> OutboxRow { try #require(try store.db.inkRows().last) }
         func upload() throws { for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) } }
         func take() throws {
@@ -452,11 +453,13 @@ final class DiscardRefusedTests {
             try store.sync.changeHub()
             try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
         }
+        let isHere = store.files.has(F.abcSHA)
+        if writesOn { _ = try inkInAPass.save(strokes(7), drawing: Data("h".utf8), on: page, from: nil) }
         try pull([])
         try LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
             .sweepUnnamed()
 
-        #expect(store.files.has(F.abcSHA) == later.stays)
+        #expect(store.files.has(F.abcSHA) == (writesOn ? isHere : later.stays))
     }
 
     /// One original goes at once, and handwriting holds the other: the question names both.
@@ -489,6 +492,51 @@ final class DiscardRefusedTests {
         #expect(try store.captures.discardRejected(asked(other)) == .dropped)
 
         #expect(try store.captures.discardRejected(before) == .changed)
+
+        #expect(try asked(id).warning == Self.inkHolds)
+    }
+
+    /// The other Capture of the file was taken, and the user purged the file since: it holds the file no more.
+    @Test(arguments: [false, true]) func aFileThatOnlyAPurgedRecordHasIsNotSaidToStay(hasHandwriting: Bool) throws {
+        let taken = try capture([F.abc])
+        try store.answer(store.commitOf(taken), .applied)
+        let id = try capture([F.abc], about: Self.lecture)
+        try refuse(id, .linkTargetMissing)
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
+        if hasHandwriting { _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: InkPage(target: F.abcSHA, number: 1), from: nil) }
+        let before = try asked(id)
+        #expect(before.warning.contains("다른 기록이 쓰고 있어 남습니다"))
+        try pull([Change(entity: .capture, id: taken, rev: 1, deleted: false, data: [:])])
+
+        let asked = try asked(id)
+
+        #expect(asked.originals == (hasHandwriting ? [] : [F.abcSHA]) && asked.inked == (hasHandwriting ? [F.abcSHA] : []))
+        #expect(!asked.warning.contains("다른 기록이 쓰고 있어 남습니다"))
+        #expect(try store.captures.discardRejected(before) == .changed)
+        #expect(try store.captures.discardRejected(asked) == .dropped)
+        let cleanup = LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+        try cleanup.auto()
+        try cleanup.sweepUnnamed()
+        #expect(store.files.has(F.abcSHA) == hasHandwriting)
+    }
+
+    /// What goes for good is said first, and what stays for the handwriting is said as well.
+    @Test func theQuestionNamesTheMemoAndTheOriginalUnderHandwriting() throws {
+        let id = try capture([F.abc], url: "https://example.com/a")
+        try refuse(id, .schema)
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: InkPage(target: F.abcSHA, number: 1), from: nil)
+
+        #expect(try asked(id).warning == "Hub가 받지 않은 기록입니다. 적어 둔 링크나 메모가 지워집니다.\n" + Self.inkHolds.split(separator: "\n")[1])
+    }
+
+    /// One file stays for another record and one for handwriting: that the files stay is not said of both.
+    @Test func aFileOfAnotherRecordBesideOneUnderHandwritingPromisesNothing() throws {
+        let id = try capture([F.abc, F.nist448])
+        try refuse(id, .schema)
+        _ = try capture([F.nist448])
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: InkPage(target: F.abcSHA, number: 1), from: nil)
 
         #expect(try asked(id).warning == Self.inkHolds)
     }

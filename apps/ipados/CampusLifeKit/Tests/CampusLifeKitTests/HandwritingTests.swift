@@ -19,6 +19,7 @@ final class HandwritingTests {
     var wrote = Counted()
 
     final class Counted: @unchecked Sendable { var times = 0 }
+    final class Vault: @unchecked Sendable { var deviceID: String? }
 
     init() throws {
         store = try StoreFixture()
@@ -1129,6 +1130,18 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 3, 4])])
     }
 
+    /// A sibling that a save of another layer made is none of this one's, though it holds the strokes the canvas went on from.
+    @Test func aSiblingOfAnotherLayerTakesNothingWrittenOnInThisOne() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID), layer("one", [5])])
+
+        let canvas = try write([1, 3, 4], from: Handwriting.Canvas(layerID: "one", strokes: strokes([1, 3])))
+
+        #expect(canvas?.layerID == "one")
+    }
+
     /// The same, and the layer the canvas names is still in the feed: both were kept, or another device had gone on in it.
     @Test(arguments: ["both kept", "adopted"]) func aCanvasGoesOnInTheSiblingItsSaveMadeThoughItsLayerIsThere(how: String) throws {
         let first = try #require(try write([1], from: nil))
@@ -1207,10 +1220,15 @@ final class HandwritingTests {
     @Test func nothingIsForgottenWhileTheDeviceIsNotKnown() throws {
         _ = try write([1], from: nil)
         try upload(); try takeAll()
-        try pull([gone(#require(try rows().first).layer.id)], as: nil)
+        let vault = Vault()
+        let sync = SyncStore(
+            db: store.db, files: store.files, copies: store.copies, deviceID: { vault.deviceID }, now: { [clock = store.clock] in clock.now }
+        )
+        try pull([gone(#require(try rows().first).layer.id)], with: sync)
         #expect(try rows().count == 1)
 
-        try pull([])
+        vault.deviceID = Self.device
+        try pull([], with: sync)
         #expect(try rows().isEmpty)
     }
 
@@ -1419,9 +1437,9 @@ final class HandwritingTests {
         try store.sync.onResults([MutationResult(mutationID: mutationID, result: .duplicate, original: first)])
     }
 
-    private func pull(_ changes: [Change], as device: String? = HandwritingTests.device) throws {
+    private func pull(_ changes: [Change], with other: SyncStore? = nil) throws {
         seq += 1
-        let sync = SyncStore(db: store.db, files: store.files, copies: store.copies, deviceID: { device }, now: { [clock = store.clock] in clock.now })
+        let sync = other ?? store.sync
         try sync.beginPull()
         try sync.applyPage(store.lastPage(cursor: seq, changes))
     }
