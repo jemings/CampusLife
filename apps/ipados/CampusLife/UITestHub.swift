@@ -18,13 +18,16 @@ import Wire
 /// holds, feeding back the Capture, its Attachments and the Relations of its links (#16 PR6 6b). With -UITestHubTrouble
 /// it makes one trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to
 /// the Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body
-/// 503; "refuses-captures" rejects every capture.commit; "takes-no-uploads" answers every upload request 404, as before
-/// it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
+/// 503; "refuses-captures" rejects every capture.commit; "misses-items" rejects the create of each Item, and with
+/// link_target_missing what names an Item it does not hold, as after a restore; "takes-no-uploads" answers every upload
+/// request 404, as before it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
 /// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
-/// its end, and "decide" another device's dismissal of the Suggestion and "classify" its Item of the memo, pulled at once.
+/// its end, "decide" another device's dismissal of the Suggestion and "classify" its Item of the memo, pulled at once, and
+/// "items" the Items of "misses-items", back as from another device, and a pass; "items-no-links" too, and from then on
+/// each Relation is rejected for another reason.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -35,6 +38,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case refusesDecisions = "refuses-decisions"
         case dropsFirstExcerpt = "drops-first-excerpt"
         case refusesCaptures = "refuses-captures"
+        case missesItems = "misses-items"
         case takesNoUploads = "takes-no-uploads"
         case conflictsOnTask = "conflicts-on-task"
         case fullDisk = "full-disk"
@@ -47,6 +51,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case pass
         case decide
         case classify
+        case items
+        case itemsNoLinks = "items-no-links"
     }
 
     /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
@@ -110,6 +116,9 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private var rows: [String: Row] = [:]
     private var seq: Int64 = 0
     private var results: [String: JSONValue] = [:]
+    /// The Items "misses-items" rejected, by id.
+    private var missed: [String: [String: JSONValue]] = [:]
+    private var takesNoLinks = false
     private var blobs: [String: Data] = [:]
     /// The upload sessions open, by sha256: the size and the chunks received.
     private var uploads: [String: (size: Int64, chunks: [Int64: Data])] = [:]
@@ -214,6 +223,13 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                         ])
                     }
                     pass.schedule?.requestSync()
+                case .items, .itemsNoLinks:
+                    hub.lock.withLock {
+                        hub.takesNoLinks = later == .itemsNoLinks
+                        for (id, item) in hub.missed { hub.write("item", id, item) }
+                        hub.missed = [:]
+                    }
+                    pass.schedule?.requestSync()
                 case .open:
                     let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)
                     try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -299,6 +315,14 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             if case .string(let entity)? = mutation["entity"], case .string(let rowID)? = mutation["id"], case .object(var data)? = mutation["data"] {
                 data["id"] = .string(rowID)
                 if entity == "item" { data["schema_version"] = .integer(1) }
+                if trouble == .missesItems {
+                    if entity == "item" {
+                        missed[rowID] = data
+                        return refused(id, "schema")
+                    }
+                    if entity == "relation", lacks(data["from"]) || lacks(data["to"]) { return refused(id, "link_target_missing") }
+                    if entity == "relation", takesNoLinks { return refused(id, "deleted") }
+                }
                 write(entity, rowID, data)
             }
         case .string("patch")?:
@@ -306,11 +330,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 written(entity, rowID, set)
             }
         case .string("suggestion.accept")?, .string("suggestion.dismiss")?:
-            if trouble == .refusesDecisions {
-                let refused: JSONValue = .object(["mutation_id": .string(id), "result": .string("rejected"), "reason": .string("schema")])
-                results[id] = refused
-                return refused
-            }
+            if trouble == .refusesDecisions { return refused(id, "schema") }
             if mutation["op"] == .string("suggestion.accept") {
                 took = mutation["edits"].flatMap { try? WireJSON.encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
             }
@@ -319,10 +339,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             }
         case .string("capture.commit")?:
             guard case .object(let capture)? = mutation["capture"] else { break }
-            if trouble == .refusesCaptures {
-                let refused: JSONValue = .object(["mutation_id": .string(id), "result": .string("rejected"), "reason": .string("schema")])
-                results[id] = refused
-                return refused
+            if trouble == .refusesCaptures { return refused(id, "schema") }
+            if trouble == .missesItems, case .array(let links)? = capture["links"],
+               links.contains(where: { if case .object(let link) = $0 { lacks(link["to"]) } else { false } }) {
+                return refused(id, "link_target_missing")
             }
             let missing = Self.attachments(of: capture).compactMap { attachment -> JSONValue? in
                 guard case .string(let sha)? = attachment["blob_sha256"], blobs[sha] == nil else { return nil }
@@ -349,6 +369,18 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("applied")])
         results[id] = result
         return result
+    }
+
+    private func refused(_ id: String, _ reason: String) -> JSONValue {
+        let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("rejected"), "reason": .string(reason)])
+        results[id] = result
+        return result
+    }
+
+    /// Whether ref names an Item that is not here.
+    private func lacks(_ ref: JSONValue?) -> Bool {
+        guard case .string(let ref)? = ref, ref.hasPrefix("item:") else { return false }
+        return rows["item/\(ref.dropFirst("item:".count))"] == nil
     }
 
     /// As the Hub's suggestions.py: an open Suggestion moves once, and accepting a create_item makes the Item with the

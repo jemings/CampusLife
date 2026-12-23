@@ -51,10 +51,9 @@ final class RejectedTests {
         try store.answer(refused, .rejected)
         let pending = try store.create("B")
         let entry = try #require(try rejected.shown().first)
-        let pendingSeq = try #require(try store.db.outbox(mutationID: pending)).seq
 
-        #expect(try rejected.discard(entry.seq))
-        #expect(try rejected.discard(pendingSeq) == false)
+        #expect(try rejected.discard(entry) == .dropped)
+        #expect(try rejected.discard(entry) == .gone)
 
         #expect(try rejected.shown().isEmpty)
         #expect(try store.db.outbox(mutationID: refused) == nil)
@@ -70,7 +69,7 @@ final class RejectedTests {
         #expect(entry.op == "capture.commit")
         #expect(entry.discardable == false)
 
-        #expect(try rejected.discard(entry.seq) == false)
+        #expect(try rejected.discard(entry) == .changed)
 
         #expect(try store.state(of: commit) == .rejected)
     }

@@ -47,8 +47,46 @@ public final class CaptureOutbox: @unchecked Sendable {
         case previousHub = "previous_hub"
     }
 
+    /// A Capture whose capture.commit the Hub refused, as "버리기" asks about it (#253 decision 4).
+    public struct Refused: Sendable, Hashable {
+        public let captureID: String
+        let refusal: RefusalID
+        /// It goes again by itself once the Items it is about are back.
+        public let waits: Bool
+        /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays.
+        public let originals: Set<String>
+        /// It holds a link or a memo of its own, not as a file. This and what follows is for the words alone.
+        let hasText: Bool
+        /// A file of it here stays, as another Capture holds it.
+        let isShared: Bool
+        /// How many Relations made here to it are still to go to the Hub.
+        let links: Int
+
+        /// Whether the user, asked about before, was told what goes now.
+        func isAs(_ before: Refused) -> Bool {
+            refusal == before.refusal && waits == before.waits && originals == before.originals
+        }
+
+        /// What the question says goes. It does not say that the Hub has a copy: the cache is old after a restore.
+        public var warning: String {
+            let goes = if !originals.isEmpty {
+                "이 iPad에 있는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다."
+            } else if hasText {
+                "적어 둔 링크나 메모가 지워집니다."
+            } else if isShared {
+                "이 기록만 지워집니다. 파일은 다른 기록이 쓰고 있어 남습니다."
+            } else {
+                "이 기록만 지워집니다. 이 iPad에 원본이 없습니다."
+            }
+            var lines = ["Hub가 받지 않은 기록입니다. \(goes)"]
+            if links > 0 { lines.append("이 기록에 이어 둔 연결 \(links)개도 보내지 못합니다.") }
+            if waits { lines.append(Rejection.unlessDropped) }
+            return lines.joined(separator: "\n")
+        }
+    }
+
     /// A Capture as the capture screen lists it: where it came from, when, its transfer state, the name of its first
-    /// file or its url, and how many files it holds.
+    /// file or its url, how many files it holds, and what "버리기" asks about when the Hub refused it.
     public struct Listed: Sendable, Hashable, Identifiable {
         public let id: String
         public let origin: Origin
@@ -56,14 +94,18 @@ public final class CaptureOutbox: @unchecked Sendable {
         public let transfer: CaptureTransfer
         public let name: String?
         public let files: Int
+        public let refused: Refused?
 
-        public init(id: String, origin: Origin, createdAt: Instant, transfer: CaptureTransfer, name: String?, files: Int) {
+        public init(
+            id: String, origin: Origin, createdAt: Instant, transfer: CaptureTransfer, name: String?, files: Int, refused: Refused? = nil
+        ) {
             self.id = id
             self.origin = origin
             self.createdAt = createdAt
             self.transfer = transfer
             self.name = name
             self.files = files
+            self.refused = refused
         }
     }
 
@@ -182,35 +224,37 @@ public final class CaptureOutbox: @unchecked Sendable {
         }
     }
 
-    /// Drops a Capture whose capture.commit the Hub refused (#16 PR6 P12): its Outbox rows, the Capture and every Blob
-    /// no other Capture holds go in one transaction, and the files of those Blobs after it (Android's LocalCleanup,
-    /// #136), so no row names a file that is gone. False when the Capture's commit is not refused. A file whose delete
-    /// fails stays, named by nothing, until LocalCleanup.sweepUnnamed deletes it.
-    @discardableResult
-    public func discardRejected(captureID: String) throws -> Bool {
-        try gate.betweenPasses {
-            let unnamed = try db.inTransaction { () throws -> [String]? in
-                guard try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID)?.state == TransferState.rejected.column
-                else { return nil }
+    /// Drops the Capture asked about, whose capture.commit the Hub refused (#16 PR6 P12): its Outbox rows, the Capture and
+    /// every Blob no other Capture holds go in one transaction, and the files of those Blobs after it (Android's
+    /// LocalCleanup, #136), so no row names a file that is gone. They may be the only originals, so that transaction judges
+    /// again whether the Capture is still refused as the user was asked: nothing goes when its commit went again, the Hub
+    /// took it, or another original would go. The Relations to it stay for the user. A file whose delete fails stays, named
+    /// by nothing, until LocalCleanup.sweepUnnamed deletes it.
+    public func discardRejected(_ asked: Refused) throws -> Discarded {
+        let captureID = asked.captureID
+        return try gate.betweenPasses {
+            var unnamed: [String] = []
+            let discarded = try db.inTransaction { () throws -> Discarded in
+                guard try db.capture(id: captureID) != nil else { return .gone }
+                guard try refused(captureID)?.isAs(asked) == true else { return .changed }
+                for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
                 let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
                 let rows = try db.outboxRows(in: TransferState.allCases)
                 for row in rows where row.entity == EntityName.capture.rawValue && row.entityID == captureID {
                     try db.removeOutbox(seq: row.seq)
                 }
                 try db.removeCapture(id: captureID)
-                var unnamed: [String] = []
                 for sha256 in shas.sorted() {
                     if try db.attachmentNames(sha256: sha256) { continue }
                     try db.removeBlob(sha256: sha256)
                     unnamed.append(sha256)
                 }
-                return unnamed
+                return .dropped
             }
-            guard let unnamed else { return false }
             for sha256 in unnamed {
                 try? files.drop(sha256)
             }
-            return true
+            return discarded
         }
     }
 
@@ -311,7 +355,22 @@ public final class CaptureOutbox: @unchecked Sendable {
         let first = try row.firstFile.map { try jsonValue(CommitAttachment.self, from: $0) }
         return Listed(
             id: row.id, origin: draft.origin, createdAt: draft.createdAt, transfer: Self.transferOf(row),
-            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files)
+            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files), refused: try refused(row.id)
+        )
+    }
+
+    /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit.
+    private func refused(_ captureID: String) throws -> Refused? {
+        guard let commit = try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID),
+              commit.op == captureCommit, let refusal = commit.refusalID, let capture = try db.capture(id: captureID)
+        else { return nil }
+        let draft = try jsonValue(CaptureCommit.self, from: capture.draft)
+        let here = try Set(db.attachments(captureID: captureID).map(\.sha256)).filter(files.has)
+        let shared = try here.filter { try db.attachmentNames(sha256: $0, besides: captureID) }
+        return Refused(
+            captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit), originals: here.subtracting(shared),
+            hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty, isShared: !shared.isEmpty,
+            links: try db.linksToGo(to: captureID).count
         )
     }
 

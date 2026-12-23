@@ -17,6 +17,9 @@ final class CaptureScreen: ObservableObject {
         /// A folder was picked; only files are taken.
         case folder
         case failed(String)
+        /// "버리기" left the Capture id: it was not as the user was asked any more, or the store could not do it (why). Until
+        /// its row changes, another is dropped, or the screen is left.
+        case notDropped(id: String, why: String?)
     }
 
     /// A folder among the files picked.
@@ -36,13 +39,14 @@ final class CaptureScreen: ObservableObject {
     private let gate: any StoreGate
     private let inbox: URL
     private let time: any BackgroundTime
+    private let announcer: Announcer
     /// CaptureOutbox holds the gate itself, for its record alone; so the work here does not.
     private let work: StoreWork
 
     /// inbox: where the system puts a file another app opens in this one (Documents/Inbox).
     init(
         parts: Parts, inbox: URL, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.capture"), picks: [URL]? = nil,
-        firstDay: Date? = nil, run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
+        firstDay: Date? = nil, announcer: Announcer, run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
     ) {
         captures = parts.captures
         shares = parts.shares
@@ -52,10 +56,11 @@ final class CaptureScreen: ObservableObject {
         self.time = time
         self.picks = picks
         self.firstDay = firstDay
+        self.announcer = announcer
         work = StoreWork(gate: Ungated(), run: run)
     }
 
-    func reload() {
+    func reload(then: (@MainActor () -> Void)? = nil) {
         let captures = captures
         let campus = campus
         let gate = gate
@@ -64,11 +69,16 @@ final class CaptureScreen: ObservableObject {
         }, then: { result in
             switch result {
             case .success(let shown):
+                if case .notDropped(let id, _) = self.notice {
+                    let before = self.rows.first { $0.id == id }
+                    if shown.rows.first(where: { $0.id == id }) != before { self.notice = nil }
+                }
                 self.rows = shown.rows
                 self.courses = shown.courses
             case .failure(let error):
                 self.notice = .failed("\(error)")
             }
+            then?()
         })
     }
 
@@ -97,13 +107,29 @@ final class CaptureScreen: ObservableObject {
         keep(quietWhenNothing: false) { try shares.keep(origin: Origin(type: .manual), text: text, files: []) }
     }
 
-    /// Drops a Capture whose capture.commit the Hub refused, with its files no other Capture holds (P12).
-    func discard(_ id: String) {
+    /// The user agreed to drop the refused Capture asked about, with its files no other Capture holds (P12).
+    func discard(_ asked: CaptureOutbox.Refused) {
         let captures = captures
-        work.perform({ try captures.discardRejected(captureID: id) }, then: { result in
-            if case .failure(let error) = result { self.notice = .failed("\(error)") }
-            self.reload()
+        seen()
+        work.perform({ try captures.discardRejected(asked) }, then: { result in
+            // Said of the row as it is by then.
+            switch result {
+            case .success(.changed): self.reload { self.left(asked.captureID) }
+            case .success: self.reload()
+            case .failure(let error): self.reload { self.left(asked.captureID, why: "\(error)") }
+            }
         })
+    }
+
+    /// The user leaves the screen: what a row said there and was seen is not said again on return.
+    func seen() {
+        if case .notDropped = notice { notice = nil }
+    }
+
+    private func left(_ id: String, why: String? = nil) {
+        let left = Notice.notDropped(id: id, why: why)
+        notice = left
+        if let text = CaptureView.left(id, left) { announcer.tell(text, once: UUID()) }
     }
 
     /// A day picked in the import sheet, as the date of that day in Asia/Seoul.

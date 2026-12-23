@@ -348,7 +348,7 @@ final class CaptureImportTests {
         try store.answer(try store.commitOf(refused), .rejected)
         #expect(try captures.recent().first { $0.id == refused }?.transfer == .needsAttention)
 
-        #expect(try captures.discardRejected(captureID: refused))
+        #expect(try captures.discardRejected(asked(refused)) == .dropped)
 
         #expect(try captures.recent().map(\.id) == [keeping])
         #expect(try store.db.outboxRows(in: TransferState.allCases).allSatisfy { $0.entityID != refused })
@@ -366,13 +366,26 @@ final class CaptureImportTests {
         let refused = try captures.capture(origin: Origin(type: .import), files: [], url: "https://example.invalid/b")
         try store.answer(try store.commitOf(refused), .rejected)
 
-        #expect(try !captures.discardRejected(captureID: waiting))
-        #expect(try !captures.discardRejected(captureID: sent))
-        #expect(try captures.discardRejected(captureID: refused))
-        #expect(try !captures.discardRejected(captureID: refused))
+        let asked = try asked(refused)
+
+        for id in [waiting, sent] {
+            let commit = try store.commitOf(id)
+            let never = CaptureOutbox.Refused(
+                captureID: id, refusal: RefusalID(mutationID: commit, answeredAtMs: nil), waits: false, originals: [],
+                hasText: false, isShared: false, links: 0
+            )
+            #expect(try captures.discardRejected(never) == .changed)
+        }
+        #expect(try captures.discardRejected(asked) == .dropped)
+        #expect(try captures.discardRejected(asked) == .gone)
 
         #expect(try captures.recent().map(\.id) == [sent, waiting])
         #expect(store.files.has(F.abcSHA))
+    }
+
+    /// What "버리기" asks about the refused Capture.
+    private func asked(_ captureID: String) throws -> CaptureOutbox.Refused {
+        try #require(try captures.recent().first { $0.id == captureID }?.refused)
     }
 
     private func sha(_ captureID: String) throws -> String {
