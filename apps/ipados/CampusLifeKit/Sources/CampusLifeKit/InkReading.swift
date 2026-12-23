@@ -55,6 +55,8 @@ extension StoreDatabase {
             }
         }
         for note in written where note.page == page {
+            // queued already, as when the process died before it removed the folder
+            if try outbox(mutationID: note.mutationID) != nil { continue }
             if let adopt = note.adopt {
                 lay(adopt, note.save.layer)
             } else {
