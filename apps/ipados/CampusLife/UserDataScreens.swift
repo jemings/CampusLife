@@ -146,7 +146,7 @@ final class RejectedScreen: ObservableObject {
         let seq = entry.seq
         work.perform({ try model.discard(seq) }, then: { [weak self] result in
             switch result {
-            case .success(.changed): self?.failure = ProcessInfo.processInfo.arguments.contains("-UITestHub") ? "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다." : nil
+            case .success(.changed): self?.failure = "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
             case .success: self?.failure = nil
             case .failure(let error): self?.failure = "\(error)"
             }

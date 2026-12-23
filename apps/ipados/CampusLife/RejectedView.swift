@@ -18,7 +18,7 @@ struct RejectedView: View {
 
     var body: some View {
         List {
-            if let failure = screen.failure, failure.isEmpty {
+            if let failure = screen.failure {
                 Text(failure).font(.caption).foregroundStyle(.red)
             }
             if screen.entries.isEmpty {
@@ -81,8 +81,8 @@ struct RejectedView: View {
                         }
                         if entry.discardable {
                             Button("버리기", role: .destructive) {
+                                next = entry
                                 viewing = nil
-                                discarding = entry
                             }
                             .accessibilityIdentifier("rejected.discard")
                         }
@@ -95,7 +95,7 @@ struct RejectedView: View {
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
         } message: { entry in
-            if entry.waits { Text("") }
+            if entry.waits { Text(Rejection.waiting) }
         }
         .onAppear { screen.reload() }
         // What was said here and seen is not said again on return; what fails after that is.
