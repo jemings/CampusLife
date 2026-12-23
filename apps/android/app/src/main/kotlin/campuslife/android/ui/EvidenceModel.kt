@@ -170,7 +170,7 @@ class EvidenceModel(
         scope.launch { opener.session.collect { hand() } }
         scope.launch { followTranscript() }
         // Only while one is told of: the rows of "강의" are read as long as someone follows them.
-        scope.launch { refusal.map { it != null }.distinctUntilChanged().collectLatest { told ->  } }
+        scope.launch { refusal.map { it != null }.distinctUntilChanged().collectLatest { told -> if (told) found.collect { judgeAgain() } } }
     }
 
     override fun cite(locator: Locator) {
@@ -188,7 +188,7 @@ class EvidenceModel(
 
     /** Why [locator] opens nothing from what is [here]; null when it opens. */
     private fun refusalOf(locator: Locator, here: Citable?): Refused? {
-        val absent = if (here?.read == FeedRead.WHOLE) Refused.GONE else Refused.NOT_HERE
+        val absent = Refused.GONE
         if (locator is Locator.MediaTime) {
             val time = TimeIn(locator, here)
             return when {
@@ -457,6 +457,7 @@ class EvidenceModel(
 
     /** Holding [lock]. */
     private fun closing() {
+        naming?.cancel()
         counting?.cancel()
         seat.drop()
         opener.close()

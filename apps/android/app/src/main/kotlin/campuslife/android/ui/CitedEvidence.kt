@@ -148,7 +148,6 @@ class CitedEvidence(
 
     /** Another destination is shown, or another app: what plays here stops, and stays open. A time still looked up does not play. */
     fun hush() = synchronized(lock) {
-        now.update { it.copy(asked = null) }
         evidence.hush()
     }
 
