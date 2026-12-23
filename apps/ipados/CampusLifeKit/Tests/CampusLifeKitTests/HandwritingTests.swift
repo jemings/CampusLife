@@ -1215,11 +1215,12 @@ final class HandwritingTests {
     }
 
     /// Handwriting wholly erased on the way holds the strokes that every erased page holds: it leads to no other.
-    @Test func aPurgeTakesErasedHandwritingThoughThisDeviceErasedSomeOnThePageSince() throws {
+    @Test(arguments: [false, true])
+    func aPurgeTakesErasedHandwritingThoughThisDeviceErasedSomeOnThePageSince(isErasedNow: Bool) throws {
         for ink in [1, 2] {
             var canvas = try write([ink], from: nil)
             try upload(); try takeAll()
-            for strokes in [[], [ink, 3]] {
+            for strokes in isErasedNow ? [[ink, 3], []] : [[], [ink, 3]] {
                 canvas = try write(strokes, from: canvas)
                 try upload(); try takeAll()
             }
@@ -1227,7 +1228,7 @@ final class HandwritingTests {
         let new = try #require(try rows().last).layer.id
         #expect(try rows().count == 6)
 
-        try pull([layer(new, [2, 3])])
+        try pull([layer(new, isErasedNow ? [] : [2, 3])])
 
         #expect(try rows().map(\.layer.id) == [new, new, new])
     }
