@@ -4,7 +4,7 @@ A SimDevice keeps what a client keeps (D24 decisions 4 to 6, MULTI-DEVICE-ARCHIT
 - `cache`: the rows the changes feed sent, by (entity, id), with the `cursor` and the base epoch they belong to;
 - `outbox`: the Mutations not answered yet, sent first in, first out;
 - `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after its answer, a capture.commit as long as
-  the device keeps its originals, to send again to a restored Hub;
+  the device keeps any of its originals, to send again to a restored Hub;
 - `originals`: the bytes of its Captures, by sha256;
 - `rejected`: the rejected list, Mutations moved aside for the user.
 It merges nothing (D18): what its user sees is the cache with the Outbox laid over it, and the Hub's rows replace the
@@ -309,8 +309,15 @@ class SimDevice:
         self.retries.pop(mutation["mutation_id"], None)
 
     async def _upload_or_give_up(self, commit: dict, missing: list[str]) -> bool:
-        """Upload what a commit waits for. One whose originals are gone, or that got RETRIES retry answers in a row,
+        """Upload what a commit waits for. One that a Hub took before goes on without the originals that are gone, while
+        any is left (#218 decision 7). Any other whose originals are gone, or that got RETRIES retry answers in a row,
         goes to the rejected list (D24 decision 5c)."""
+        if commit["op"] == "capture.commit" and commit["mutation_id"] in self.answered_at:
+            capture = commit["capture"]
+            left = [attachment for attachment in capture["attachments"] if attachment["blob_sha256"] in self.originals]
+            if 0 < len(left) < len(capture["attachments"]):
+                commit = self._replaced(commit, {**capture, "attachments": left})
+                missing = [sha for sha in missing if sha in self.originals]
         tries = self.retries[commit["mutation_id"]] = self.retries.get(commit["mutation_id"], 0) + 1
         if tries >= RETRIES or not all(sha in self.originals for sha in missing):
             self._answered(commit)
@@ -319,6 +326,17 @@ class SimDevice:
         for sha in missing:
             await self._upload(sha, self.originals[sha])
         return True
+
+    def _replaced(self, commit: dict, capture: dict) -> dict:
+        """A commit of capture under a new mutation_id in the place of commit, which is sent no more."""
+        new = {**commit, "mutation_id": self.hub.new_id(), "capture": capture}
+        self.retries.pop(commit["mutation_id"], None)
+        self.outbox[self.outbox.index(commit)] = new
+        self.submitted[self.submitted.index(commit)] = new
+        self.hub.submitted[self.hub.submitted.index((self.name, commit))] = (self.name, new)
+        self.answered_at[new["mutation_id"]] = self.answered_at.pop(commit["mutation_id"])
+        self.owed = {new["mutation_id"] if owed == commit["mutation_id"] else owed for owed in self.owed}
+        return new
 
     async def _upload(self, sha: str, data: bytes) -> None:
         opened = await self._send("POST", "/v1/blobs/uploads", json={"sha256": sha, "size": len(data)})
@@ -335,14 +353,15 @@ class SimDevice:
         """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after its answer, which came no
         earlier than the Hub applied it, so a restore from a backup younger than that loses nothing kept here; and
         within 30 days of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still
-        remembers it (D24 decision 5); and a capture.commit once its originals are gone."""
+        remembers it (D24 decision 5); and a capture.commit once all its originals are gone."""
         now = self.hub.clock()
         self.forgotten |= {kept.mutation["mutation_id"] for kept in self.sent if not self._still_kept(kept, now)}
         self.sent = [kept for kept in self.sent if self._still_kept(kept, now)]
 
     def _still_kept(self, kept: Sent, now: datetime) -> bool:
         if kept.mutation["op"] == "capture.commit":
-            return all(attachment["blob_sha256"] in self.originals for attachment in kept.mutation["capture"]["attachments"])
+            attachments = kept.mutation["capture"]["attachments"]
+            return not attachments or any(attachment["blob_sha256"] in self.originals for attachment in attachments)
         return now - kept.answered_at <= SENT_RETENTION
 
     async def sync(self, *, rounds: int = 4) -> bool:
