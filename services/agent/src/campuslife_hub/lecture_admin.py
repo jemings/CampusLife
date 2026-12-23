@@ -244,11 +244,6 @@ def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.No
     return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
-def _may_be_written(admin: Admin, snap: Snapshot, session_id: str) -> bool:
-    """Whether a note can be written now of what the session has, as 다시 만들기 would."""
-    return admin.gateway is not None and _why_unplanned(admin, snap, session_id) in (None, lectures.NoNote.UNPLANNED)
-
-
 def _named(inputs: Iterable[lectures.Input]) -> str:
     """The inputs by their names, linked; one without a name, as phones send photos and recordings, by what it is
     (CALLED). Escaped."""
@@ -311,7 +306,8 @@ def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *,
 def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None, lacks: str = "", unwritten: bool = False,
               first: Sequence[lectures.Input] = ()) -> str:
     """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, why there is none
-    (why_none), with 다시 만들기 too when nothing holds the note back any more. What the note there is lacks (lacks,
+    (why_none), with 다시 만들기 too when nothing holds the note back any more. With nothing left that holds text it says
+    so and offers none, whatever job is over (#263 decision 5). What the note there is lacks (lacks,
     _lacking) comes before 다시 만들기, which is offered beside a job its policy held back too when there is any, or when
     there is no note though one can be written now (unwritten). Its cost then counts the inputs it has read first
     (first)."""
@@ -322,6 +318,11 @@ def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectu
     if job is None and why_none is lectures.NoNote.HELD_BY_POLICY:
         return ("<p>No note is planned: what the session has read is held back from the note's provider by its policy, "
                 "as Held back below says.</p>")
+    failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
+              if job is not None and job.state not in (JobState.SUCCEEDED, *lectures.WRITING) else "")
+    if why_none is lectures.NoNote.NO_TEXT and (job is None or job.state not in lectures.WRITING):
+        return failed + ("<p>No note is planned: every recording, photo and file the Hub could read has been read, and none holds any text "
+                         "to write a note from.</p>")
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
@@ -342,8 +343,6 @@ def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectu
                 + (again if (lacks or unwritten) and jobs.waits(job, {OutcomeCode.POLICY_BLOCKED}) else lacks))
     if job.state in lectures.WRITING:
         return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
-    failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
-              if job.state is not JobState.SUCCEEDED else "")
     return failed + again
 
 
@@ -544,8 +543,8 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
         parts.append(_cards_form(snap, session.id, seen.shown, body))
-    why_none = _why_unplanned(admin, snap, session.id) if seen.job is None else None
-    unwritten = seen.current is None and _may_be_written(admin, snap, session.id)
+    why_none = _why_unplanned(admin, snap, session.id)
+    unwritten = seen.current is None and admin.gateway is not None and why_none in (None, lectures.NoNote.UNPLANNED)
     left: Sequence[lectures.NotRead] = ()
     if admin.gateway is not None:
         takes = admin.gateway.takes_in(snap, Capability.GENERATE)

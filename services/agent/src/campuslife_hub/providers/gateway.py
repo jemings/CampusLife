@@ -249,9 +249,9 @@ class ProviderGateway:
         caller that picks its inputs filters them by before a call (#11 decision 8); the call judges them again."""
         return await self.db.read(lambda snap: self.takes_in(snap, capability))
 
-    def takes_in(self, runner: Tx | Snapshot, capability: Capability) -> frozenset[str]:
-        """takes, read in a transaction the caller holds, such as a planner's."""
-        route = provider_settings.read(runner).routes.get(Capability(capability))
+    def takes_in(self, runner: Tx | Snapshot, capability: Capability, route: Route | None = None) -> frozenset[str]:
+        """takes, read in a transaction the caller holds, such as a planner's; by route, for a job that goes by its own."""
+        route = route or provider_settings.read(runner).routes.get(Capability(capability))
         provider = None if route is None else self._adapters.get(route.provider)
         return frozenset({LOCAL, CLOUD}) if provider is not None and provider.local else frozenset({CLOUD})
 

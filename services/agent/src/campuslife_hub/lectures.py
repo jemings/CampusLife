@@ -65,7 +65,7 @@ from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .db import Snapshot, Tx
 from .extract import formats, png
-from .extract.framework import IDENTIFY, attachment_source, identify_spec
+from .extract.framework import IDENTIFY, Source, attachment_source, identify_spec
 from .extract.framework import PLANNER as FILES_PLANNER
 from .extract.limits import Limits
 from .extract.protocol import Op
@@ -343,10 +343,24 @@ def _textless(path: Path) -> tuple[int, ...]:
     return tuple(dict.fromkeys(pages))
 
 
+def sendable(block: Mapping) -> bool:
+    """Whether a note and a classification read the block."""
+    return bool((block.get("text") or "").strip()) and block.get("block_type") not in UNREAD_BLOCK_TYPES
+
+
 @functools.lru_cache(maxsize=1024)
 def _holds_text(path: Path) -> bool:
-    """Whether any block of an extraction body holds text. A body is a Blob and never changes."""
-    return any(_text(block.get("text")) for block in json.loads(path.read_bytes())["blocks"])
+    """Whether a body holds a block that is sendable. A body is a Blob and never changes."""
+    return any(sendable(block) for block in json.loads(path.read_bytes())["blocks"])
+
+
+def holds_text(blobs: BlobStore, artifact: Mapping) -> bool:
+    """Whether the Artifact is an input of a note or a classification at all (#263 decision 5). One whose Blob is
+    missing is: the job that reads it says so."""
+    try:
+        return _holds_text(blobs.path_of(artifact["content_blob"]))
+    except FileNotFoundError:
+        return True
 
 
 READ_SINCE = "another reading of the PDF holds these pages since, or its reading is gone; nothing is added"
@@ -468,34 +482,21 @@ def _overtaken(runner: Tx | Snapshot, job: Job) -> bool:
     return any(artifacts.made_by(runner, each.job_key, OCR_TEXT) is not None for each in later)
 
 
-def _readers(runner: Tx | Snapshot, spec: JobSpec) -> list[Mapping]:
-    """The params of the jobs on spec's subject, of its kind, that count as having read (_was_read)."""
-    return [job.params for job in jobs.of_subject(runner, spec.subject_ref) if job.job_type == spec.job_type and _was_read(runner, job)]
-
-
 def _unread(runner: Tx | Snapshot, spec: JobSpec, reads: Callable[[Mapping], Iterable[str]]) -> bool:
-    """Whether no job that counts as having read (_readers) reads, by reads of its params, all that spec does."""
+    """Whether no job of spec's kind and subject that counts as having read (_was_read) reads, by reads of its params, all
+    that spec does. The one place that says whether a note or a classification nobody asked for is sent (#263 decision
+    1): the order of its inputs, what it leaves out and its model bring nothing to read."""
     wanted = set(reads(spec.params))
-    return not any(wanted.issubset(reads(params)) for params in _readers(runner, spec))
+    return not any(job.job_type == spec.job_type and wanted.issubset(reads(job.params)) and _was_read(runner, job)
+                   for job in jobs.of_subject(runner, spec.subject_ref))
 
 
-def _asked_for(runner: Tx | Snapshot, spec: JobSpec) -> bool:
-    """Whether the user had just what spec would make made already, under a nonce (다시 만들기)."""
-    return spec.params in [{name: value for name, value in params.items() if name != REPROCESS} for params in _readers(runner, spec)]
-
-
-def follows(runner: Tx | Snapshot, ended: Job, spec: JobSpec, reads: Callable[[Mapping], Iterable[str]]) -> bool:
-    """Whether spec, planned as ended ended, is to be sent. After a reading of a whole file it is, unless the user had
-    it made already (_asked_for). Anything else may have brought nothing new: a job that read pages again, a reading
-    another took the place of, a job a purge took, a note. Then it is only when it is _unread: the text just added, or
-    what came while that reading held it back. A setting changed since makes no other send (#233 decision 2); nor does
-    a note that came to rest, of what it read itself."""
-    whole = ended.job_type != NOTE and READS_AGAIN not in ended.params and not jobs.is_released(ended)
-    if whole and not (ended.job_type == OCR and _overtaken(runner, ended)):
-        return not _asked_for(runner, spec)
-    if ended.job_type == spec.job_type and set(reads(spec.params)) == set(reads(ended.params)):
+def follows(runner: Tx | Snapshot, blobs: BlobStore, ended: Job, note: JobSpec) -> bool:
+    """Whether the note, planned as ended ended, is to be sent: when it is _unread, unless ended is a note that came to
+    rest (_rests) and read the same itself."""
+    if ended.job_type == NOTE and _texts(runner, blobs, ended) == set(note.params["inputs"]):
         return False
-    return _unread(runner, spec, reads)
+    return _unread(runner, note, _note_reads)
 
 
 def read_again(tx: Tx, registry: JobRegistry, blobs: BlobStore, sha256: str, stamp: str, *, now: datetime) -> Job | None:
@@ -652,6 +653,8 @@ class NoNote(enum.Enum):
     """An input has yet to be read: its job has yet to end or to be planned, or a file is still being read."""
     HELD_BY_POLICY = "held_by_policy"
     """Every input is read, and what was read is held back from the note's provider by its policy (decision 7)."""
+    NO_TEXT = "no_text"
+    """Every input is read, and nothing that was read of them holds any text (holds_text)."""
     NOTHING_READ = "nothing_read"
     """Every input is read and none of them made anything the note reads, or the session has none."""
     UNPLANNED = "unplanned"
@@ -683,13 +686,15 @@ class _Survey:
     settled: bool
     """Whether every input's job has ended (holds_note) and every file is read."""
     read: tuple[str, ...]
-    """The Artifacts the note reads, the recordings' and photos' first and then the files'."""
+    """The Artifacts the note reads, those that hold text, the recordings' and photos' first and then the files'."""
     made_of: tuple[str, ...]
     """The Blobs those Artifacts are about."""
     excluded: int
     """The inputs the note's provider may not take."""
     unprocessed: int
     """The inputs whose job ended without an Artifact."""
+    blank: bool
+    """Whether an input was read and holds no text."""
     unmade: tuple[_Unmade, ...]
     """Those, and the inputs with no job yet, or whose file is still being read (not_read)."""
     busy: bool
@@ -702,10 +707,12 @@ class _Survey:
             return NoNote.READING
         if self.read:
             return None
-        return NoNote.HELD_BY_POLICY if self.excluded > 0 else NoNote.NOTHING_READ
+        if self.excluded > 0:
+            return NoNote.HELD_BY_POLICY
+        return NoNote.NO_TEXT if self.blank else NoNote.NOTHING_READ
 
 
-_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, (), False)
+_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, False, (), False)
 """What planning finds of a session not in the Hub or in the trash."""
 
 
@@ -717,9 +724,8 @@ def plan_session(
     of captures, a file's page reading among them once it is read (ocr_spec, PR6b decision 6, from its extraction in
     blobs), and the SEE job of a file identify reads as a JPEG or a PNG, a photo's own (PR6c decision 7), or the
     transcription of one it reads as audio, a recording segment's own (PR6d decision 2); and once every input's job has ended and every file is read (PR6a decision 3), the note of what they made
-    that the note's provider takes (its policies are takes), the recordings' and photos' Artifacts first and then each
-    file's extraction and the pages read off it in session order, counting in its params the inputs it may not take
-    (decision 7) and those whose job ended without an Artifact, which the note warns of rather than passing over. An
+    that the note's provider takes (its policies are takes) and that holds text, the recordings' and photos' Artifacts
+    first and then each file's extraction and the pages read off it in session order. An
     input's job is planned whatever its policy, so one the policy blocks says so and can be retried when the policy
     changes (decision 10). Blocked is an end, but for a job awaiting the user's approval (jobs.awaiting_approval): the
     note waits for that input, which ends once approved and run or skipped, so each approval does not plan another note
@@ -747,6 +753,7 @@ def _survey(
     files_read: list[str] = []
     files_of: list[str] = []
     excluded = unprocessed = 0
+    blank = False
     unmade: list[_Unmade] = []
     busy = False
     for each in session_inputs(runner, session_id):
@@ -782,15 +789,16 @@ def _survey(
                 unprocessed += 1
                 unmade.append(_Unmade(each))
                 continue
-            files_read.append(made["id"])
-            files_of.append(each.sha256)
-            if reading is not None:
-                pages_read = text_reading(runner, blobs, subject)
-                if pages_read is None:
-                    unprocessed += 1
-                    unmade.append(_Unmade(each, scanned=True))
-                else:
-                    files_read.append(pages_read["id"])
+            pages_read = None if reading is None else text_reading(runner, blobs, subject)
+            holding = [part["id"] for part in (made, pages_read) if part is not None and holds_text(blobs, part)]
+            if holding:
+                files_read += holding
+                files_of.append(each.sha256)
+            if reading is not None and pages_read is None:
+                unprocessed += 1
+                unmade.append(_Unmade(each, scanned=True))
+            elif not holding:
+                blank = True
             continue
         job = _latest(runner, job_type, subject) if nonce is None else None
         if job is None:
@@ -813,25 +821,26 @@ def _survey(
             unprocessed += 1
             unmade.append(_Unmade(each))
             continue
+        if not holds_text(blobs, made):
+            blank = True
+            continue
         (files_read if each.is_file else read).append(made["id"])
         (files_of if each.is_file else made_of).append(each.sha256)
-    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, tuple(unmade), busy)
+    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, blank, tuple(unmade), busy)
 
 
 def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
     """The note of what the survey found, or why there is none. One whose job ended for a later note's (jobs.supersede)
-    is another job, under that job's id as its nonce, unless a note that stands reads the same (#233 decision 12)."""
+    is another job, under that job's id as its nonce (#233 decision 12)."""
     if (unwritten := survey.unwritten) is not None:
         return unwritten
     params = {
-        "session": session_id, "inputs": list(survey.read), "excluded": survey.excluded, "unprocessed": survey.unprocessed,
+        "session": session_id, "inputs": list(survey.read),
         "route": _route(provider_settings.read(runner).routes, Capability.GENERATE), **({REPROCESS: regenerate} if regenerate is not None else {}),
     }
     subject = f"{Entity.ITEM}:{session_id}"
     note = JobSpec(NOTE, subject, survey.made_of, params)
     while (ended := _keyed(runner, jobs.job_key(note, NOTE_PIPELINE))) is not None and jobs.is_superseded(ended):
-        if any(job.job_type == NOTE and job.params["inputs"] == params["inputs"] and _was_read(runner, job) for job in jobs.of_subject(runner, subject)):
-            break
         note = JobSpec(NOTE, subject, survey.made_of, {**params, REPROCESS: ended.id})
     return note
 
@@ -918,7 +927,7 @@ def note_writing(runner: Tx | Snapshot, session_id: str, takes: Collection[str])
     return job is not None and job.state in WRITING
 
 
-def _settle(tx: Tx, note: JobSpec, *, sends: bool, now: datetime | None = None) -> Job | None:
+def _settle(tx: Tx, blobs: BlobStore, note: JobSpec, *, sends: bool, now: datetime | None = None) -> Job | None:
     """Make note, the one planning would write of the session now, the one that stands (#233 decision 16), and say which
     job that started. When it is to be sent (sends) its job is queued, or run again when it rests (_rests). The other
     note jobs give way to it (_give_way) once it is there or coming (_standing). Every path that plans a note ends here."""
@@ -928,11 +937,18 @@ def _settle(tx: Tx, note: JobSpec, *, sends: bool, now: datetime | None = None) 
     elif sends and _rests(tx, job):
         started = jobs.retry(tx, job.id, now=now or datetime.now(UTC))
     if (stands := _standing(tx, note)) is not None:
-        _give_way(tx, note, stands)
+        _give_way(tx, blobs, note, stands)
     return started
 
 
-def _give_way(tx: Tx, note: JobSpec, stands: Job) -> None:
+def _texts(runner: Tx | Snapshot, blobs: BlobStore, job: Job) -> set[str]:
+    """The Artifacts the note job reads that hold text: a note planned before #263 names the others too. One the Hub has
+    no more counts."""
+    named = {each: store.get(runner, EntityRef(Entity.ARTIFACT, each)) for each in job.params["inputs"]}
+    return {each for each, artifact in named.items() if artifact is None or holds_text(blobs, artifact)}
+
+
+def _give_way(tx: Tx, blobs: BlobStore, note: JobSpec, stands: Job) -> None:
     """End the session's other note jobs for stands, the job by which note is there or coming (_standing). Each other
     that would send ends: beside one that will send it is a second, and after one that is written it lacks something
     that note reads, and would put a note without it in its place. When stands will send, so does each blocked one it
@@ -943,7 +959,7 @@ def _give_way(tx: Tx, note: JobSpec, stands: Job) -> None:
         if job.id == stands.id:
             continue
         if _will_send(job) or _will_send(stands) and job.state is JobState.BLOCKED and (
-                set(job.params["inputs"]).issubset(note.params["inputs"]) or _outdated(tx, job, note)):
+                _texts(tx, blobs, job).issubset(note.params["inputs"]) or _outdated(tx, job, note)):
             jobs.supersede(tx, job.id)
 
 
@@ -966,7 +982,7 @@ def _takes_turn(tx: Tx, context: JobContext, job: Job) -> bool:
     (#245). One whose inputs a later job wrote a note of, or will, ends too: _standing is not asked there, as it would
     name this job itself, or an older note, over which the user may have run this one again. One that reads more than the
     session's note may now is sent on to the gateway, which says why not."""
-    session_id, mine = job.params["session"], set(job.params["inputs"])
+    session_id, mine = job.params["session"], _texts(tx, context.blobs, job)
     survey = _survey(tx, context.registry, session_id, takes=_gateway(context).takes_in(tx, Capability.GENERATE), blobs=context.blobs)
     note = _note_of(tx, session_id, survey, None)
     if isinstance(note, NoNote):
@@ -975,14 +991,14 @@ def _takes_turn(tx: Tx, context: JobContext, job: Job) -> bool:
     if wanted <= mine:
         notes = _notes_of(tx, session_id)
         later = notes[[each.id for each in notes].index(job.id) + 1:]
-        ends = any(set(each.params["inputs"]) == mine and (_will_send(each) or each.state is JobState.SUCCEEDED) for each in later)
+        ends = any((_will_send(each) or each.state is JobState.SUCCEEDED) and _texts(tx, context.blobs, each) == mine for each in later)
     else:
-        ends = _standing(tx, note) is not None or follows(tx, job, note, _note_reads)
+        ends = _standing(tx, note) is not None or follows(tx, context.blobs, job, note)
     if ends:
         jobs.supersede(tx, job.id, itself=True)
         _plan_again(tx, [session_id], job, context)
     elif wanted == mine:
-        _give_way(tx, note, job)
+        _give_way(tx, context.blobs, note, job)
     return not ends
 
 
@@ -1063,7 +1079,7 @@ def _not_read(runner: Tx | Snapshot, registry: JobRegistry, blobs: BlobStore, un
     else:
         why = f"you skipped {reading}" if stopped.error == jobs.SKIPPED else f"{reading} was cancelled"
     text = artifacts.current(runner, subject, EXTRACTION) if unmade.scanned else None
-    return NotRead(each, why, stopped, unmade.holds, unmade.planned, text is not None and _holds_text(blobs.path_of(text["content_blob"])))
+    return NotRead(each, why, stopped, unmade.holds, unmade.planned, text is not None and holds_text(blobs, text))
 
 
 def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
@@ -1098,24 +1114,21 @@ class Lacking:
 def lacking(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> Lacking | None:
     """What the session's current note lacks of the one planning would write now, when that one is not coming (_standing)
     and so only 다시 만들기 brings it (#245 decision 4): a purge took the note that read it all, a Mutation let a file go,
-    or the user turned the note away. None when it lacks nothing, and while there is no note. A scan none of whose pages
-    was read is not lacking: another note would hold nothing of it (not_read)."""
+    or the user turned the note away. None when it lacks nothing, and while there is no note."""
     current = artifacts.current(runner, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
     writer = None if current is None else _keyed(runner, current["job_key"])
     if writer is None:
         return None
-    survey = _survey(runner, registry, session_id, takes=takes, blobs=blobs)
-    note = _note_of(runner, session_id, survey, None)
+    note = _note_of(runner, session_id, _survey(runner, registry, session_id, takes=takes, blobs=blobs), None)
     if isinstance(note, NoNote) or (stands := _standing(runner, note)) is not None and _will_send(stands):
         return None
     lacks = set(note.params["inputs"]).difference(writer.params["inputs"])
     if not lacks:
         return None
     unread, read = {_about(runner, each) for each in lacks}, {_about(runner, each) for each in writer.params["inputs"]}
-    empty = {left.input.sha256 for each in survey.unmade if each.scanned and (left := _not_read(runner, registry, blobs, each)) is not None and not left.partly}
     found = [each for each in session_inputs(runner, session_id) if each.sha256 in unread]
-    files, read_again = tuple(each for each in found if each.sha256 not in read | empty), tuple(each for each in found if each.sha256 in read)
-    return Lacking(files, read_again) if files or read_again else None
+    files, read_again = tuple(each for each in found if each.sha256 not in read), tuple(each for each in found if each.sha256 in read)
+    return Lacking(files, read_again)
 
 
 def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, takes: Collection[str], blobs: BlobStore) -> Regenerated | NotRegenerated:
@@ -1138,6 +1151,8 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
         if not survey.busy and None not in held:
             return NotRegenerated("it waits for what nothing reads", tuple(held))
         return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
+    if note is NoNote.NO_TEXT:
+        return NotRegenerated("none of its recordings, photos and files holds any text to write a note from")
     if isinstance(note, NoNote):
         return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
     started = _keyed(tx, jobs.job_key(note, NOTE_PIPELINE))
@@ -1145,7 +1160,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
         return Regenerated(started)
     if standing is not None and standing.state in WRITING and not _rests(tx, standing):
         return NotRegenerated(f"its note job is {standing.state}")
-    return Regenerated(_settle(tx, note, sends=True))
+    return Regenerated(_settle(tx, blobs, note, sends=True))
 
 
 CLOUD = "cloud_allowed"
@@ -1357,7 +1372,7 @@ def _note_let_go(tx: Tx, registry: JobRegistry, session_id: str, takes: Collecti
     if isinstance(note, NoNote):
         return None
     if nonce is None:
-        return _settle(tx, note, sends=_unread(tx, note, _note_reads), now=at)
+        return _settle(tx, blobs, note, sends=_unread(tx, note, _note_reads), now=at)
     current = artifacts.current(tx, note.subject_ref, LECTURE_NOTE)
     written = [each for each in _notes_of(tx, session_id) if each.state is JobState.RUNNING or current is not None and each.job_key == current["job_key"]]
     sends = not any(set(note.params["inputs"]) <= set(each.params["inputs"]) for each in written)
@@ -1366,7 +1381,7 @@ def _note_let_go(tx: Tx, registry: JobRegistry, session_id: str, takes: Collecti
         again = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=nonce)
         assert isinstance(again, JobSpec)
         note = again
-    return _settle(tx, note, sends=sends, now=at)
+    return _settle(tx, blobs, note, sends=sends, now=at)
 
 
 @dataclass(frozen=True)
@@ -1944,7 +1959,16 @@ def _plan_again(tx: Tx, session_ids: Iterable[str], ended: Job, context: JobCont
     for session_id in session_ids:
         note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
         if isinstance(note, JobSpec):
-            _settle(tx, note, sends=follows(tx, ended, note, _note_reads))
+            _settle(tx, context.blobs, note, sends=follows(tx, context.blobs, ended, note))
+
+
+def rereads(tx: Tx | Snapshot, files: Files, view: CaptureView, source: Source) -> bool:
+    """Whether this ingest, a Reprocess, queues the identify of the Source. The end of that, or of the reading it picks,
+    plans the sessions the Blob is about and its classification, so that one Reprocess sends one of each, of what was
+    read again; a Cancel of it plans nothing, and a session's page says what its note lacks (lacking, why_unplanned). No
+    such end comes for a photo or a segment whose job stands, being in an earlier Capture too, nor for a file that
+    another Capture had this Reprocess read before."""
+    return view.reprocess is not None and _keyed(tx, jobs.job_key(identify_spec(source.sha256, view.reprocess), files.identify_pipeline)) is None
 
 
 class Lectures:
@@ -1968,9 +1992,9 @@ class Lectures:
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
         """What the sessions the Capture is about need, but for the note: one that waits for nothing, every input being
-        read already, is made the one that stands here (_settle, #245 decision 3), sent unless the user had it made
-        already (_asked_for) or a file of its session is to be read again (_reads_again), whose end plans it then. Nothing
-        on a Hub without a provider gateway."""
+        read already, is made the one that stands here (_settle, #245 decision 3), sent when it is _unread, unless a file
+        of its session is to be read again (rereads), whose end plans it then. Nothing on a Hub without a provider
+        gateway."""
         gateway = context.gateway
         if gateway is None:
             return []
@@ -1980,22 +2004,14 @@ class Lectures:
             for session_id in sessions_about(tx, view.attachments):
                 for spec in plan_session(tx, context.registry, session_id, takes=takes, blobs=context.blobs, reprocess=view.reprocess, captures={view.capture["id"]}):
                     if spec.job_type == NOTE:
-                        _settle(tx, spec, sends=not self._reads_again(tx, view, session_id) and not _asked_for(tx, spec))
+                        again = any(rereads(tx, self.files, view, source) for each in view.attachments
+                                    if (source := attachment_source(each)) is not None and session_id in sessions_about(tx, [each]))
+                        _settle(tx, context.blobs, spec, sends=not again and _unread(tx, spec, _note_reads))
                     else:
                         needed.append(spec)
             return needed
 
         return await context.db.write(planned)
-
-    def _reads_again(self, tx: Tx, view: CaptureView, session_id: str) -> bool:
-        """Whether this ingest, a Reprocess, queues the identify of one of the Capture's files about the session. The end of
-        that, or of the reading it picks, plans the session (ended), so that one Reprocess sends one note, of what was read
-        again; a Cancel of it plans nothing, and the page says what the note lacks (lacking, why_unplanned). No such end
-        comes for a photo or a segment whose job stands, being in an earlier Capture too, nor for a file that another
-        Capture had this Reprocess read before."""
-        return view.reprocess is not None and any(
-            _keyed(tx, jobs.job_key(identify_spec(source.sha256, view.reprocess), self.files.identify_pipeline)) is None
-            for each in view.attachments if (source := attachment_source(each)) is not None and session_id in sessions_about(tx, [each]))
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended, or a file's identify, reading or page reading, a restart's failure among those (its hook
@@ -2282,6 +2298,8 @@ class Lectures:
         session = await context.db.read(lambda snap: _note_sources(snap, job))
         if isinstance(session, str):
             return Failed(session)
+        left_out = await context.db.read(lambda snap: _survey(
+            snap, context.registry, job.params["session"], takes=gateway.takes_in(snap, Capability.GENERATE, _route_of(job)), blobs=context.blobs))
 
         def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]], int]:
             held, cut, unread = [], set(), 0
@@ -2293,7 +2311,7 @@ class Lectures:
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
                     places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
                 held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block, source.artifact["artifact_type"] == TRANSCRIPT)) for block in body["blocks"]
-                         if block.get("text") and block.get("block_type") not in UNREAD_BLOCK_TYPES]
+                         if sendable(block)]
             return held, cut, unread
 
         blocks, cut, unread = await asyncio.to_thread(read_blocks)
@@ -2350,7 +2368,7 @@ class Lectures:
             if proposed is not None:
                 proposals.append((proposed, evidence))
         counted = [
-            ("inputs_excluded", job.params.get("excluded", 0)), ("inputs_unprocessed", job.params.get("unprocessed", 0)),
+            ("inputs_excluded", left_out.excluded), ("inputs_unprocessed", left_out.unprocessed),
             ("citations_refused", refused_citations), ("blocks_refused", refused_blocks), ("inputs_truncated", truncated),
             (answers.INPUTS_CUT, unread + sum((artifact_id, block["id"]) in cut for artifact_id, block, _ in blocks)),
         ]

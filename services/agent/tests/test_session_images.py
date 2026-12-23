@@ -207,8 +207,9 @@ async def test_a_heic_file_is_not_seen_and_is_counted_as_unread(tmp_path):
         await hub.settle()
         seen = await hub.jobs(SEE)
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
 
-    assert seen == [] and note_job.params["unprocessed"] == 1
+    assert seen == [] and left_out == (0, 1)
 
 
 async def test_a_file_with_an_image_name_that_is_not_an_image_is_not_seen(tmp_path):
@@ -240,11 +241,12 @@ async def test_a_blocked_image_is_never_sent_and_the_note_leaves_it_out(tmp_path
         await hub.settle()
         [seen] = await hub.jobs(SEE)
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
         sends = await hub.sends(Capability.SEE)
 
     assert (seen.state, seen.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
     assert hub.sent(Capability.SEE) == [] and sends == []
-    assert note_job.params["excluded"] == 1
+    assert left_out == (1, 0)
 
 
 async def test_a_local_only_image_let_go_from_the_session_page_is_seen_and_the_note_written_again(tmp_path):

@@ -220,5 +220,5 @@ async def test_a_note_already_made_is_not_made_again_when_the_names_stop_going(t
         await lecture.settle()
         note, prompts = await note_and_prompts(lecture)
     assert note.id == made.id and len(prompts) == 1
-    assert sorted(made.params) == ["excluded", "inputs", "route", "session", "unprocessed"]
+    assert sorted(made.params) == ["inputs", "route", "session"]
     assert lectures.NOTE_PIPELINE == Pipeline("lecture.note-2", prompt_version="lecture.note-2")

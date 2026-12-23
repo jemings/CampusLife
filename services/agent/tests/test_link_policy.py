@@ -1222,9 +1222,10 @@ async def test_a_link_holding_back_a_sessions_file_beside_a_recording_leaves_it_
                 await hub.settle()
                 let_go_page = await client.get(f"/lectures/{session}")
             [after] = await hub.jobs(NOTE)
+            left_out = await hub.left_out(before)
             sent = hub.sent(Capability.GENERATE)
 
-    assert (before.state, before.params["excluded"], len(before.params["inputs"])) == (JobState.SUCCEEDED, 1, 1)
+    assert (before.state, left_out, len(before.params["inputs"])) == (JobState.SUCCEEDED, (1, 0), 1)
     assert not any("장학금" in str(payload) for payload in sent)
     assert "another Capture holds the same file as local_only" in held_page.text
     assert posted.status_code == 303 and (after.id, after.state) == (before.id, JobState.SUCCEEDED)

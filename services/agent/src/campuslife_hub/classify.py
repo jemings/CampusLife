@@ -23,11 +23,9 @@ an accepted Item) apply as they do to a lecture's note; this module only propose
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 import logging
 from collections.abc import Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import answers, artifacts, citations, inbox, jobs, lectures, store, suggestions
@@ -36,7 +34,7 @@ from .db import Snapshot, Tx
 from .extract.framework import IDENTIFY, Source, attachment_source, snapshot_source
 from .ingest import CaptureView
 from .jobs import Failed, Finished, Job, JobSpec, JobState, Pipeline, Succeeded
-from .lectures import EXTRACTION, OCR, OCR_PIPELINE, SETTLED, UNREAD_BLOCK_TYPES
+from .lectures import EXTRACTION, OCR, OCR_PIPELINE, SETTLED
 from .providers import Capability, Prompt
 from .providers import settings as provider_settings
 from .providers.gateway import AlreadyMade, Denied
@@ -95,16 +93,6 @@ SCHEMA = {
 }
 
 
-@functools.lru_cache(maxsize=1024)
-def _readable(path: Path) -> bool:
-    """Whether an extraction body holds a block of text a classification reads. A body is a Blob and never changes."""
-    return any(_read_off(block) for block in json.loads(path.read_bytes())["blocks"])
-
-
-def _read_off(block: Mapping) -> bool:
-    return bool(block.get("text")) and block.get("block_type") not in UNREAD_BLOCK_TYPES
-
-
 def _holders(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, Source]]:
     """Each Capture holding the Blob as a file the pipeline reads, or as its current snapshot, with that Source."""
     held = []
@@ -122,9 +110,10 @@ def _holders(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, Source]]:
 
 
 def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: Source) -> list[JobSpec]:
-    """What classifying the Source's Blob needs now: nothing while it is being read or when nothing readable was read
-    off it; the page reading of its scanned pages first (lectures.ocr_spec), and once that has ended, succeeded or
-    failed, the classification of its current extraction and of the pages read (lectures.text_reading). A page reading
+    """What classifying the Source's Blob needs now: nothing while it is being read or when nothing that was read off it
+    holds any text (lectures.holds_text); the page reading of its scanned pages first (lectures.ocr_spec), and once that
+    has ended, succeeded or failed, the classification of its current extraction and of the text of the pages read
+    (lectures.text_reading), when a job has yet to read them (lectures._unread, #263 decision 1). A page reading
     held back (BLOCKED) has not ended, whatever holds it back: a retry runs it, and its end plans the classification
     then, once (#185 review); one the user skipped (cancelled) has, and one that reads pages again (READS_AGAIN) holds
     nothing back, since the pages read before it are there to classify (#233 decision 4). This is stricter than a lecture note, which waits only for a page
@@ -146,11 +135,13 @@ def plan_source(runner: Tx | Snapshot, files: Files, blobs: BlobStore, source: S
         if job.state not in SETTLED or (job.state is JobState.BLOCKED and not jobs.is_released(job) and lectures.READS_AGAIN not in job.params):
             return []
         pages = lectures.text_reading(runner, blobs, subject)
-    if pages is None and not _readable(blobs.path_of(made["content_blob"])):
+        pages = pages if pages is not None and lectures.holds_text(blobs, pages) else None
+    if pages is None and not lectures.holds_text(blobs, made):
         return []
     routes = provider_settings.read(runner).routes
     params = {"extraction": made["id"], **({"ocr": pages["id"]} if pages is not None else {}), "route": lectures._route(routes, Capability.GENERATE)}
-    return [JobSpec(CLASSIFY, subject, (source.sha256,), params)]
+    spec = JobSpec(CLASSIFY, subject, (source.sha256,), params)
+    return [spec] if lectures._unread(runner, spec, _reads) else []
 
 
 def _reads(params: Mapping) -> list[str]:
@@ -165,11 +156,10 @@ def _stale(runner: Tx | Snapshot, blobs: BlobStore, job: Job) -> str | None:
     sha256 = job.subject_ref.removeprefix("blob:")
     if not any(inbox.unclassified(runner, capture_id) for capture_id, _ in _holders(runner, sha256)):
         return f"no Capture holding blob {sha256} is unclassified any more: it was filed, so the Inbox does not classify it"
-    made = artifacts.current(runner, job.subject_ref, EXTRACTION)
-    pages = lectures.text_reading(runner, blobs, job.subject_ref)
-    current = (None if made is None else made["id"], None if pages is None else pages["id"])
-    if (job.params["extraction"], job.params.get("ocr")) != current:
-        return f"the classification reads {job.params['extraction']}, {job.params.get('ocr')}, not the current reading {current}"
+    readings = (artifacts.current(runner, job.subject_ref, EXTRACTION), lectures.text_reading(runner, blobs, job.subject_ref))
+    current = {each["id"]: lectures.holds_text(blobs, each) for each in readings if each is not None}
+    if not {each for each, text in current.items() if text} <= set(_reads(job.params)) <= current.keys():
+        return f"the classification reads {', '.join(_reads(job.params))}, not the current reading {', '.join(current)}"
     return None
 
 
@@ -204,7 +194,8 @@ class Classify:
             registry.on_end(job_type, self.ended)
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
-        """The classifications an unclassified Capture's Blobs read before need; nothing on a Hub without a gateway."""
+        """The classifications an unclassified Capture's Blobs read before need, but for those this ingest has read again
+        (lectures.rereads), whose end plans theirs; nothing on a Hub without a gateway."""
         if context.gateway is None:
             return []
 
@@ -214,7 +205,8 @@ class Classify:
             snapshot = artifacts.current(snap, f"capture:{view.capture['id']}", WEB_SNAPSHOT)
             sources = [source for source in map(attachment_source, view.attachments) if source is not None]
             sources += [snapshot_source(snapshot)] if snapshot is not None else []
-            return [spec for source in sources for spec in plan_source(snap, self.files, context.blobs, source)]
+            return [spec for source in sources if not lectures.rereads(snap, self.files, view, source)
+                    for spec in plan_source(snap, self.files, context.blobs, source)]
 
         return await context.db.read(planned)
 
@@ -228,8 +220,7 @@ class Classify:
         if source is None:
             return
         for spec in plan_source(tx, self.files, context.blobs, source):
-            if spec.job_type != CLASSIFY or lectures.follows(tx, job, spec, _reads):
-                context.registry.enqueue(tx, spec)
+            context.registry.enqueue(tx, spec)
 
     async def classify(self, job: Job, context: JobContext) -> Finished:
         if await context.db.read(lambda snap: artifacts.made_by(snap, job.job_key, CLASSIFICATION)) is not None:
@@ -251,7 +242,7 @@ class Classify:
                 body = json.loads(context.blobs.path_of(artifact["content_blob"]).read_bytes())
                 cut |= {(artifact["id"], each) for each in answers.cut_blocks(body)}
                 unread += answers.warned(body, answers.PAGES_UNREAD)
-                held += [(artifact["id"], block, lectures.shown(block, (artifact["id"], block["id"]) in cut)) for block in body["blocks"] if _read_off(block)]
+                held += [(artifact["id"], block, lectures.shown(block, (artifact["id"], block["id"]) in cut)) for block in body["blocks"] if lectures.sendable(block)]
             return held, cut, unread
 
         blocks, cut, unread = await asyncio.to_thread(read_blocks)
