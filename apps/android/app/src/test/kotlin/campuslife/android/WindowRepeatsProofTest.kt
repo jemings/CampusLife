@@ -86,6 +86,7 @@ class WindowRepeatsProofTest(@Suppress("unused") private val at: Int) {
             compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(MATERIAL).fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(app.getString(R.string.materials_open_named, MATERIAL)).performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(app.getString(R.string.materials_to_pairing)).fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             val toPairing = compose.onNode(hasText(app.getString(R.string.materials_to_pairing)) and hasClickAction() and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
             try {
