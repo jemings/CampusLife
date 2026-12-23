@@ -73,13 +73,13 @@ final class WriteHookTests {
     @Test func itemsCreatedTogetherAgainQueueNothingAndStartNoPass() throws {
         let made = (1...3).map { ItemData(kind: .event, title: "스터디 \($0)", fields: [:]) }
         let seed = UUID().uuidString.lowercased()
-        #expect(try !items.hasMade(from: seed))
+        #expect(try items.hasMade(made, from: seed) == nil)
 
         try items.createAll(made, from: seed)
         try items.createAll(made, from: seed)
         try items.createAll([], from: UUID().uuidString.lowercased())
 
-        #expect(try items.hasMade(from: seed))
+        #expect(try items.hasMade(made, from: seed) == true)
         #expect(counter.count == 1)
         #expect(try store.sync.nextBatch().count == 3)
 

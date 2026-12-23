@@ -402,6 +402,32 @@ extension AgendaModelTests {
         }
     }
 
+    /// The app ends over it, said to be made or changed once more since: what was typed comes back, and why it is not stored.
+    @Test(arguments: Edit.allCases, [false, true])
+    func aFormChangedSinceItMadeItsItemsComesBackWithItsWindow(edit: Edit, isTypedOn: Bool) throws {
+        if edit == .title { typed() } else { try repeating(weeks: 5) }
+        let form = try kept()
+        window.saveNew()
+        work.idle()
+        let first = try creates()
+        gate.hold()
+        let changed = model.window()
+        changed.restore(form)
+        changed.fill(edit.make)
+        gate.release()
+        work.idle()
+        if isTypedOn { changed.fill { $0.title += " 2" } }
+
+        let again = try restarted().window()
+        again.restore(try #require(changed.state.kept))
+        work.idle()
+
+        #expect(again.state.new?.draft == changed.state.new?.draft)
+        #expect(again.state.new?.refusal == .made)
+        #expect(again.state.new?.saving == .notYet)
+        #expect(try creates() == first)
+    }
+
     /// Changed back it is as it was made, which is stored.
     @Test func aFormChangedBackToWhatItMadeClosesAsStored() throws {
         try repeating(weeks: 5)
@@ -481,15 +507,13 @@ extension AgendaModelTests {
     /// The first of its Items was deleted for good since, and the others are here.
     @Test func aRepeatWhoseFirstItemIsGoneIsMadeStill() throws {
         try repeating(weeks: 5)
-        let form = try kept()
-        window.saveNew()
-        work.idle()
+        let form = try kept(), storing = try keptAsItIsStored()
         let first = try #require(try creates().first)
         try hubTakes(try creates())
         try pull([Change(entity: .item, id: first.id, rev: rev + 1, deleted: true)])
         let again = model.window(), changed = model.window()
         gate.hold()
-        again.restore(form)
+        again.restore(storing)
         changed.restore(form)
         changed.fill(Edit.longer.make)
         changed.saveNew()
@@ -542,17 +566,24 @@ extension AgendaModelTests {
 
     /// The app ended, and the first window's text is from before: the Item made from the other window is this form's.
     @Test func aLostOneStoredFromAnotherWindowDoesNotComeBackOnceTheAppStartsAgain() throws {
-        let first = try lose()
+        try fillTheDisk()
+        typed()
+        gate.hold()
+        window.saveNew()
+        let form = try kept()
+        window.closeNew()
+        gate.release()
+        work.idle()
         try emptyTheDisk()
         let other = model.window()
-        other.reopen(first)
+        other.reopen(try #require(model.state.lost.first))
         other.fill { $0.title = "보고서 2" }
         other.saveNew()
         work.idle()
         #expect(try creates().count == 1)
 
         let again = try restarted().window()
-        again.restore(try #require(first.text))
+        again.restore(form)
         work.idle()
 
         #expect(again.state.new == nil)
