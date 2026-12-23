@@ -165,6 +165,18 @@ class SentAgainTest {
         assertEquals(TransferState.PENDING.column, only(EntityName.CAPTURE, id).state)
     }
 
+    @Test
+    fun `every row whose targets came goes with the same pull`() {
+        val first = relation("item:$NOTE", "capture:$PHOTO")
+        val second = relation("item:$NOTE", "item:$COURSE")
+        refuse(first.mutationId)
+        refuse(second.mutationId)
+
+        pull(item(NOTE), item(COURSE), row(EntityName.CAPTURE, PHOTO))
+
+        assertEquals(listOf(first.id, second.id).map { only(EntityName.RELATION, it).mutationId }, batch())
+    }
+
     /** The Hub takes a link to an Item in the trash and none to what a purge took, whose tombstone leaves no cached row. */
     @Test
     fun `a target in the trash is there and a purged one is not`() {
@@ -433,6 +445,24 @@ class SentAgainTest {
         val rest = commit(id)
         assertEquals(listOf(NIST_448_SHA), rest.capture.attachments.map { it.blobSha256 })
         assertEquals(TransferState.HELD.column, stateOf(rest.mutationId))
+    }
+
+    /** The answer that refused it was lost, and the Hub tells it again as a duplicate's original. */
+    @Test
+    fun `a refusal heard as a duplicate still says that a Hub took the commit before`() {
+        val id = recording(LECTURE)
+        answer(commit(id).mutationId, MutationOutcome.APPLIED)
+        pull(row(EntityName.CAPTURE, id), item(LECTURE))
+        assertTrue(files.file(ABC_SHA).delete())
+        sync.epochChanged(RESTORED_EPOCH)
+        val sent = commit(id).mutationId
+        val first = MutationResult(sent, MutationOutcome.REJECTED, reason = RejectReason.LINK_TARGET_MISSING)
+        sync.onResults(listOf(MutationResult(sent, MutationOutcome.DUPLICATE, original = first)))
+        pull(item(LECTURE))
+
+        lacks(commit(id).mutationId, ABC_SHA, NIST_448_SHA)
+
+        assertEquals(listOf(NIST_448_SHA), commit(id).capture.attachments.map { it.blobSha256 })
     }
 
     @Test
