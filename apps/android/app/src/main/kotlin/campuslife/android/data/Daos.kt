@@ -42,6 +42,15 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET state = :state, retries = :retries WHERE seq = :seq")
     fun retried(seq: Long, state: String, retries: Int)
 
+    /** Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms). */
+    @Query(
+        """
+        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL, retries = 0
+        WHERE seq = :seq
+        """,
+    )
+    fun replace(seq: Long, mutationId: String, body: String, state: String)
+
     @Query(
         """
         SELECT * FROM mutation_outbox WHERE state = 'held' AND NOT EXISTS (
@@ -79,8 +88,16 @@ interface OutboxDao {
     @Query("DELETE FROM mutation_outbox WHERE seq = :seq")
     fun remove(seq: Long)
 
-    /** Forgets what every row learned from the Hub's answers: when the first came, and the retry answers in a row. */
-    @Query("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
+    /**
+     * Forgets what the rows learned from the Hub's answers, when the first came and the retry answers in a row, but for
+     * a capture.commit still to send that a Hub took it before (#218 decision 7).
+     */
+    @Query(
+        """
+        UPDATE mutation_outbox SET retries = 0, answered_at_ms =
+            CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
+        """,
+    )
     fun forgetAnswers()
 
     /** Removes the Mutations in [states] but a capture.commit, which stays as long as its originals (D24). */
@@ -425,6 +442,9 @@ interface CaptureDao {
 
     @Query("SELECT * FROM local_attachment WHERE capture_id = :captureId ORDER BY position")
     fun attachments(captureId: String): List<LocalAttachment>
+
+    @Query("DELETE FROM local_attachment WHERE capture_id = :captureId AND sha256 = :sha256")
+    fun removeAttachments(captureId: String, sha256: String)
 
     @Query("SELECT COUNT(*) FROM local_attachment WHERE capture_id = :captureId")
     fun attachmentCount(captureId: String): Int

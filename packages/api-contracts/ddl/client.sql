@@ -51,14 +51,16 @@ CREATE TABLE entity_cache (
 -- list does not, as sending it again is the user's call (MULTI-DEVICE §3.2, §3.3). Pairing with
 -- another Hub drops the acked, pulling and settled rows but a capture.commit, which goes to
 -- previous_hub, and sends the rejected to the new Hub (#3 decision B, PR8 decision Q1). A
--- capture.commit goes with its originals when the local copies are cleaned up (D14).
+-- capture.commit goes with its originals when the local copies are cleaned up (D14). One a Hub took
+-- before, answered retry when some of its originals are gone from this device and others are left,
+-- gives its row to a new capture.commit of those left, with a mutation_id of its own (#218).
 -- result is the mutation/result that ended the sending. answered_at_ms is where the
 -- retention of a Mutation kept as sent starts (D24 decision 5, MULTI-DEVICE §3.3): an answer the
 -- Hub decided (applied, conflict, rejected) sets it to its time, after a 409 too; a duplicate sets
 -- it only when it is empty, so a resend the restored Hub still had moves nothing; a retry leaves
--- it. Pairing with another Hub clears it. retries counts the retry
--- answers a capture.commit got in a row, its Blobs uploaded after each; sending the row again, or
--- to another Hub, starts it at 0.
+-- it. Pairing with another Hub clears it, but on a capture.commit still to send, held or pending:
+-- there it says that a Hub took it before. retries counts the retry answers a capture.commit got in
+-- a row, its Blobs uploaded after each; sending the row again, or to another Hub, starts it at 0.
 CREATE TABLE mutation_outbox (
     seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     mutation_id TEXT NOT NULL,

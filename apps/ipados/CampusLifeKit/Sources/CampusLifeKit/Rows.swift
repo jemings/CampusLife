@@ -31,7 +31,8 @@ public struct CachedRow: Sendable, Hashable {
 }
 
 /// mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
-/// Mutation kept as sent starts at answeredAtMs (D24); retries counts the retry answers a capture.commit got in a row.
+/// Mutation kept as sent starts at answeredAtMs (D24), which on a capture.commit still to send says that a Hub took it
+/// before (#218); retries counts the retry answers a capture.commit got in a row.
 public struct OutboxRow: Sendable, Hashable {
     public var seq: Int64
     public var mutationID: String
@@ -312,6 +313,14 @@ extension StoreDatabase {
         )
     }
 
+    /// Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms).
+    func replaceOutbox(seq: Int64, mutationID: String, body: String, state: TransferState) throws {
+        try connection.run(
+            "UPDATE mutation_outbox SET mutation_id = ?, body = ?, state = ?, result = NULL, retries = 0 WHERE seq = ?",
+            [.text(mutationID), .text(body), .text(state.column), .integer(seq)]
+        )
+    }
+
     func heldWithEveryBlobStored() throws -> [OutboxRow] {
         try connection.rows(
             """
@@ -367,8 +376,15 @@ extension StoreDatabase {
         )
     }
 
+    /// Forgets what the rows learned from a Hub's answers, but for a capture.commit still to send that a Hub took it
+    /// before (#218 decision 7).
     func forgetAnswers() throws {
-        try connection.run("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
+        try connection.run(
+            """
+            UPDATE mutation_outbox SET retries = 0, answered_at_ms =
+                CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
+            """
+        )
     }
 
     func removeExceptCommits(in states: [TransferState]) throws {
@@ -500,6 +516,12 @@ extension StoreDatabase {
                 body: try row.required("body")
             )
         }
+    }
+
+    func removeAttachments(captureID: String, sha256: String) throws {
+        try connection.run(
+            "DELETE FROM local_attachment WHERE capture_id = ? AND sha256 = ?", [.text(captureID), .text(sha256)]
+        )
     }
 
     func attachmentCount(captureID: String) throws -> Int64 {

@@ -9,7 +9,7 @@ struct TransferTableTests {
     let outboxStates: [TransferState] = [.held, .pending, .acked, .pulling, .settled, .rejected, .previousHub]
 
     /// Android's TRANSITIONS as written in apps/android/app/src/main/kotlin/campuslife/android/data/Transfer.kt:99-127
-    /// (main dabe3e0), one entry per line there.
+    /// (main dabe3e0), one entry per line there, and the one #218 added.
     static let android: [(TransferState, TransferEvent, TransferState)] = [
         (.waiting, .blob(.sessionOpened), .uploading),  // Transfer.kt:99
         (.retryWait, .blob(.sessionOpened), .uploading),  // :100
@@ -27,6 +27,7 @@ struct TransferTableTests {
         (.pending, .outbox(.refused), .rejected),  // :112
         (.pending, .outbox(.blobsMissing), .held),  // :113
         (.pending, .outbox(.blobsGone), .rejected),  // :114
+        (.pending, .outbox(.blobsPartlyGone), .held),  // #218 decision 7
         (.pending, .outbox(.retriesSpent), .rejected),  // :115
         (.held, .outbox(.blobsStored), .pending),  // :116
         (.held, .outbox(.blobLost), .rejected),  // :117
@@ -43,7 +44,7 @@ struct TransferTableTests {
     ]
 
     @Test func everyStateAndEventMovesAsAndroidsTableSaysAndAPairItDoesNotListStays() {
-        #expect(Self.android.count == 29)
+        #expect(Self.android.count == 30)
         for state in TransferState.allCases {
             for event in events {
                 let listed = Self.android.first { $0.0 == state && $0.1 == event }?.2
@@ -125,7 +126,7 @@ struct TransferTableTests {
 
     @Test func anAnswerToAMutationMovesOnlyAPendingRow() {
         let answers: [OutboxEvent] = [
-            .applied, .conflicted, .recorded, .partlyApplied, .refused, .blobsMissing, .blobsGone, .retriesSpent,
+            .applied, .conflicted, .recorded, .partlyApplied, .refused, .blobsMissing, .blobsGone, .blobsPartlyGone, .retriesSpent,
             .unsendable,
         ]
         for state in outboxStates where state != .pending {
