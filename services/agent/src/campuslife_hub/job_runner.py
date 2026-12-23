@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import jobs
+from . import artifacts, jobs
 from .blobs import BlobStore
 from .db import Database, Tx
 from .ingest import INGEST, INGEST_PIPELINE, CaptureView, FileStatusOf, enqueue_held, run_ingest
@@ -375,14 +375,24 @@ class JobRunner:
         return ran
 
     async def cancel(self, job_id: str) -> Job:
-        """Stop the job if it runs here, within stop_grace, and end it cancelled, as a job that waits; a finished
-        job is left as it is."""
+        """End the job cancelled, then stop its handler if it runs here, within stop_grace: whatever the handler does until
+        then, artifacts.record refuses what it made. A finished job is left as it is, and so is a running one that has its
+        result recorded, which ends as its handler says."""
+        now = self._clock()
+
+        def ended(tx: Tx) -> Job:
+            job = jobs.get(tx, job_id)
+            return job if job.state is JobState.RUNNING and artifacts.recorded(tx, job.job_key) else jobs.cancel(tx, job_id, now=now)
+
+        job = await self.context.db.write(ended)
+        if job.state is JobState.RUNNING:
+            return job
         running = self._running.get(job_id)
         if running is not None:
             if not running.cancel_requested.done():
                 running.cancel_requested.set_result(None)
             await running.settled.wait()
-        return await self._record(lambda tx: jobs.cancel(tx, job_id, now=self._clock()))
+        return await self._record(lambda tx: jobs.get(tx, job_id))
 
     async def skip(self, job_id: str, skipping: Callable[[Job], bool] = lambda job: True) -> Job | None:
         """End the job cancelled without sending (jobs.skip, which moves only a job awaiting approval) when skipping,

@@ -121,7 +121,7 @@ async def test_a_purge_takes_the_overlay_and_the_same_ink_on_the_pdf_added_again
         [row] = (await one.drawn()).values()
         done = await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
         assert done.finished and row["id"] in done.target.artifacts and not one.core.blobs.path_of(row["content_blob"]).exists()
-        assert await one.draw() == 0 and not await one.core.db.write(lambda tx: overlays.draw_again(tx, strokes))
+        assert await one.draw() == 0 and not await one.core.db.write(lambda tx: overlays.draw_again(tx, one.core.blobs, strokes))
 
         await imported(one.core, tmp_path, PDF, "local_only")
         await one.write(new_id(), 1)

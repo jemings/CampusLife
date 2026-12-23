@@ -5,8 +5,8 @@ Its subject and only input are the strokes, so it cannot go stale: another revis
 looks for drawn layers with ink whose strokes no overlay job of this pipeline read, after a batch that changed a layer or
 brought a Capture, at every maintenance and when the runner starts. That covers a resend after a restore or a purge, and
 the layers there are when the Hub gains or changes its renderer. An earlier revision gets no job of its own. Maintenance
-and the start also ask again for an overlay whose file is gone (replace_lost): the same strokes give the same bytes, so
-the file comes back under every Artifact that names it.
+and the start also ask again for an overlay whose file is gone (replace_lost), while that of its strokes is there: the same
+strokes give the same bytes, so the file comes back under every Artifact that names it.
 
 A purge of the strokes takes the overlay as it takes all that was made of a Blob, and releases the job, so the same strokes
 saved again are drawn again. Its policy is that of the strokes, and so of the PDFs they are on (policy).
@@ -71,14 +71,17 @@ def _spec(strokes: str, **params: str) -> JobSpec:
     return JobSpec(OVERLAY, f"blob:{strokes}", (strokes,), params)
 
 
-def draw_again(tx: Tx, strokes: str) -> bool:
-    """Have the strokes drawn once more, whatever became of the last job for them; False while one has yet to end, and when
-    there is none: plan makes the first, and a purge took those of the strokes it took."""
-    last = _last_job(tx, strokes)
-    if last is None or last.state in UNFINISHED:
+def draw_again(tx: Tx, blobs: BlobStore, strokes: str) -> bool:
+    """Have the strokes drawn once more, whatever became of the last job for them, one that waits to be tried again at
+    once. False while one waits its turn or runs, when the strokes' own file is gone, which leaves nothing to draw, and when
+    there is no job: plan makes the first, and a purge took those of the strokes it took."""
+    last, now = _last_job(tx, strokes), datetime.now(UTC)
+    if last is None or not blobs.path_of(strokes).is_file():
         return False
+    if last.state in UNFINISHED:
+        return jobs.try_now(tx, last.id, now=now)
     if last.state in jobs.TRANSITIONS[JobState.PENDING]:
-        jobs.retry(tx, last.id, now=datetime.now(UTC))
+        jobs.retry(tx, last.id, now=now)
     else:
         jobs.enqueue(tx, _spec(strokes, **{_AGAIN: str(uuid.uuid4())}), PIPELINE)
     return True
@@ -98,7 +101,7 @@ async def replace_lost(db: Database, blobs: BlobStore) -> int:
     def ask(tx: Tx) -> int:
         lost = [strokes for strokes, overlay in of_strokes(tx, {strokes for strokes, pdf in drawn if pdf in gone}).items()
                 if overlay.pdf in gone and overlay.job is not None and overlay.job.state is JobState.SUCCEEDED]
-        return sum(draw_again(tx, strokes) for strokes in lost)
+        return sum(draw_again(tx, blobs, strokes) for strokes in lost)
 
     return await db.write(ask)
 

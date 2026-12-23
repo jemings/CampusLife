@@ -449,6 +449,12 @@ def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     return get(tx, job_id)
 
 
+def try_now(tx: Tx, job_id: str, *, now: datetime) -> bool:
+    """A job that waits to be tried again is due now, its attempts kept; False, and nothing done, for any other."""
+    due = tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE id = ? AND state = ?", (instant(now), job_id, JobState.RETRY_WAIT.value))
+    return due.rowcount == 1
+
+
 def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
     """The jobs whose end hooks no runner has run yet, oldest first: those a restart failed, and those awaiting
     approval a purge released (owe_end_hooks)."""
@@ -466,10 +472,8 @@ def end_hooks_run(tx: Tx, job_id: str) -> None:
 
 
 def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
-    """A job not yet finished ends cancelled; a finished one, one awaiting approval among them, stays as it is.
-
-    A running job is cancelled through its runner, which stops it before calling this.
-    """
+    """A job not yet finished ends cancelled; a finished one, one awaiting approval among them, stays as it is. The
+    handler of a running one is then stopped by its runner (JobRunner.cancel)."""
     _change(tx, job_id, JobState.CANCELLED, now, sources=UNFINISHED, next_attempt_at=None)
     return get(tx, job_id)
 

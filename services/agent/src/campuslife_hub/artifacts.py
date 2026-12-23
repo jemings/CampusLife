@@ -39,6 +39,11 @@ class BreaksContract(InvalidArtifact):
     """The Artifact's members break the contract: recording the same again fails the same way."""
 
 
+def recorded(runner: Tx | Snapshot, job_key: str) -> bool:
+    """Whether the job has an Artifact of any type."""
+    return runner.execute("SELECT 1 FROM artifacts WHERE job_key = ? LIMIT 1", (job_key,)).fetchone() is not None
+
+
 def made_by(runner: Tx | Snapshot, job_key: str, artifact_type: str) -> dict | None:
     row = runner.execute("SELECT data FROM artifacts WHERE job_key = ? AND artifact_type = ?", (job_key, artifact_type)).fetchone()
     return None if row is None else json.loads(row[0])
