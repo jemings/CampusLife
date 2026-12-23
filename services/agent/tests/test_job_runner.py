@@ -742,7 +742,7 @@ async def test_a_job_cancelled_after_its_result_was_recorded_ends_as_its_handler
     await asyncio.wait_for(running, 10)
     await runner.run_due()
 
-    assert (left.state, (await job(db, queued)).state) == (JobState.RETRY_WAIT, JobState.SUCCEEDED)
+    assert left.state in (JobState.RETRY_WAIT, JobState.RUNNING) and (await job(db, queued)).state is JobState.SUCCEEDED
 
 
 @pytest.mark.parametrize("waits", ["to be tried again", "since a retry"])

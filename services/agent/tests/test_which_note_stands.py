@@ -19,10 +19,11 @@ from test_pages_read_again import REFUSED, another_model, confirm_sends, patched
 
 from campuslife_hub import artifacts, ingest, jobs, lectures, mutations, purge
 from campuslife_hub.ingest import INGEST
-from campuslife_hub.jobs import JobState
+from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR
 from campuslife_hub.providers import Capability, Reply
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.providers.keys import KeyStore
 
 DOWN, NOT_JSON = "down", "not JSON"
 
@@ -1105,6 +1106,38 @@ async def test_a_reprocess_of_a_file_it_has_read_again_already_sends_the_note_it
         assert it.sent == ["A C", "A C2", "A B C2"] and await it.current() == "A B C2"
 
 
+async def test_cancelling_all_that_reads_a_scan_again_sends_nothing(tmp_path):
+    """Neither its pages, whose job the user said no to as well, nor the note, which is written of what there is."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        calls = len(it.hub.provider.calls)
+        await read_once_more(it, "A")
+        await it.hub.runner.run_one()
+        reading = await reading_again(it)
+        for job in reading:
+            assert (await it.client.post(f"/jobs/{job.id}/cancel", headers=ORIGIN)).status_code == 303
+        await it.hub.settle(retries=2)
+        assert sorted(job.job_type for job in reading) == ["extract.pdf", "ocr.pdf"]
+        assert len(it.hub.provider.calls) == calls and it.sent == ["A"] and await reading_again(it) == []
+
+
+async def test_cancelling_the_last_of_what_is_read_again_sends_no_other_note_of_the_same_files(tmp_path):
+    """B was read again before it; a note of B and C was written, so the page says it and sends nothing."""
+    async with lecture(tmp_path) as it:
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        for letter in "BC":
+            await read_once_more(it, letter)
+        while len(await reading_again(it)) > 1:
+            assert await it.hub.runner.run_one() is not None
+        await cancelled(it)
+        await it.hub.settle(retries=2)
+        shown = said(await it.shown())
+        assert it.sent == ["A B C"] and await it.current() == "A B C"
+    assert "The note was written without what was read of B.txt since. 다시 만들기" in shown
+
+
 async def test_cancelling_the_first_reading_of_a_file_plans_nothing(tmp_path, monkeypatch):
     """Only a Reprocess leaves a note to the reading's end; the user says with the button what is to be written."""
     async with lecture(tmp_path) as it:
@@ -1133,6 +1166,23 @@ async def test_purging_a_file_as_it_is_read_again_plans_nothing(tmp_path):
     assert LEFT.removeprefix("No note yet. ") in shown
 
 
+async def test_the_page_says_what_the_note_lacks_when_the_file_read_again_was_purged(tmp_path):
+    """The Reprocess had left the note of B to the end of D's reading, which does not come."""
+    async with lecture(tmp_path) as it:
+        for letter in "BD":
+            await it.add(letter)
+            await patched(it.hub, it.files[letter]["id"], "cloud_allowed", "local_only")
+        await it.add("C")
+        await it.hub.settle()
+        for letter in "BD":
+            await patched(it.hub, it.files[letter]["id"], "local_only", "cloud_allowed")
+        await read_once_more(it, "D")
+        await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.files["D"]["blob_sha256"], hooks=it.hub.core.purge_hooks)
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C"] and await it.current() == "A C"
+        assert "The note was written without B.txt, which the session has now. 다시 만들기" in said(await it.shown())
+
+
 async def test_the_page_names_each_input_the_note_lacks_and_one_without_a_name_by_what_it_is(tmp_path):
     """The user turned the note of it all away. Phones give no name to a photo or a recording."""
     async with lecture(tmp_path) as it:
@@ -1154,4 +1204,103 @@ async def test_the_page_names_each_input_the_note_lacks_and_one_without_a_name_b
         shown = said(await it.shown())
         assert it.sent == ["A"] and await it.current() == "A"
     assert "The note was written without B.txt, C.txt, a recording, a photo, a file, which the session has now. 다시 만들기" in shown
+
+
+# What a wider note read, and what the page says beside a blocked one.
+
+async def test_a_failed_note_run_again_gives_way_to_a_wider_one_that_is_written(tmp_path):
+    """C has left the session since, so the note of now is that of A and B, and the current one reads all of it."""
+    async with lecture(tmp_path) as it:
+        it.writes = NOT_JSON
+        await it.hub.settle()
+        it.writes = NOTE_JSON
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        await unlinked(it, "C")
+        await retried(it)
+        await it.hub.settle(retries=2)
+        first, _ = await it.notes()
+        assert it.sent == ["A not JSON", "A B C"] and await it.current() == "A B C" and jobs.is_superseded(first)
+
+
+async def test_what_a_wider_note_read_is_not_sent_again_when_another_note_comes_to_rest(tmp_path):
+    """The note of A, B and C is written and C has left; that of A, B and D is held back over D as it is to go."""
+    async with lecture(tmp_path) as it:
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        await unlinked(it, "C")
+        await it.add("D")
+        await it.plan()
+        await patched(it.hub, it.files["D"]["id"], "cloud_allowed", "local_only")
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A B C"] and await it.current() == "A B C"
+
+
+async def test_a_note_held_by_a_file_waits_on_as_one_without_that_file_goes(tmp_path, monkeypatch):
+    """It is the note to write once B is allowed, under the approval the user gave it."""
+    async with lecture(tmp_path) as it:
+        await awaiting(it, monkeypatch)
+        await tightened(it)
+        await approved(it)
+        await confirm_sends(it.hub, False)
+        await it.add("C")
+        await it.hub.settle(retries=2)
+        held, *_ = await it.notes()
+        assert it.sent == ["A C"] and held.state is JobState.BLOCKED and await it.reads(held.params["inputs"]) == "A B"
+        await unlinked(it, "C")
+        await confirm_sends(it.hub)
+        await it.post(it.page, f"{it.page}/allow-cloud")
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C", "A B"] and await it.current() == "A B" and await it.awaiting() == []
+
+
+async def test_allowing_a_file_sends_nothing_in_a_session_where_a_wider_note_read_it(tmp_path):
+    """In the other session the note of B, C and D is written, and D has left it."""
+    async with lecture(tmp_path) as it:
+        other = await it.hub.session(title="4주차", date="2026-03-09")
+        for letter in "CD":
+            it.files[letter] = await text_file(it.hub, other, f"{letter}의 글", f"{letter}.txt")
+        await text_file(it.hub, other, "B의 글", "B.txt")
+        await it.add("B")
+        await it.hub.settle()
+        assert sorted(it.sent) == ["A B", "B C D"]
+        [done] = await mutations.apply(it.hub.core.db, [
+            {"mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"attachment:{it.files['D']['id']}|about|item:{other}"}], it.hub.core.hub_device)
+        assert done["result"] == "applied"
+        await tightened(it)
+        await it.post(it.page, f"{it.page}/allow-cloud")
+        await it.hub.settle(retries=2)
+        assert sorted(it.sent) == ["A B", "B C D"]
+
+
+async def test_the_page_says_both_what_the_note_lacks_and_what_was_read_again(tmp_path):
+    """The user turned away the note of A read again and of C."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await confirm_sends(it.hub)
+        await read_again_with_text(it)
+        await it.add("C")
+        await it.hub.settle()
+        [reading] = await it.awaiting()
+        await it.decide(reading)
+        await it.hub.settle()
+        await refused(it)
+        shown = said(await it.shown())
+        assert it.sent == ["A"] and await it.current() == "A"
+    assert ("The note was written without C.txt, which the session has now, and without what was read of a.pdf since. 다시 만들기") in shown
+
+
+async def test_beside_a_note_that_waits_for_a_setting_the_page_says_what_the_note_lacks_and_offers_no_other(tmp_path, monkeypatch):
+    """The provider's key was taken away: Retry sends that note once there is one, and another would wait for it as well."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await planned(it, monkeypatch)
+        KeyStore(it.hub.core.layout.provider_keys).remove(FAKE)
+        await it.hub.settle()
+        shown, page = said(await it.shown()), await it.client.get(it.page)
+        assert it.sent == ["A"] and jobs.waits(latest(await it.notes()), {OutcomeCode.NOT_SET_UP})
+    assert "The note job is blocked (not_set_up)" in shown and "The note was written without B.txt, which the session has now." in shown
+    assert f"{it.page}/regenerate" not in page.text
 
