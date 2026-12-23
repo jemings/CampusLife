@@ -99,7 +99,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
 - **저장한 답:** Ask의 답이나 기간 요약을 "Note로 저장"한 `note` Item. 사용자의 것입니다. **입력 Artifact**(`fields.input_artifacts`)는 그 답을 쓸 때 모델에 보낸 것 전부이고, **근거**(`fields.refs`)는 그 가운데 글이 인용한 자리입니다. purge는 둘 다로 이 Note를 찾습니다(D41).
-- **카드:** `flashcard` Item. 앞면은 `title`, 해설은 `body`이고 사용자의 것입니다. AI 노트의 문제로 만든 카드는 내 노트처럼 `fields.forked_from_artifact`를 가집니다(#66, D41).
+- **카드:** `flashcard` Item. 앞면은 `title`, 해설은 `body`이고 사용자의 것입니다. AI 노트의 문제로 만든 카드는 내 노트처럼 `fields.forked_from_artifact`를 가지고, 그 노트의 어느 블록인지 `fields.forked_from_block`에 적습니다(#66, #236, D41).
 - **객관식 카드:** `fields.mcq`(선택지와 정답 번호)가 있는 카드. 따로 kind를 두지 않습니다(#66 결정 5).
 - **복습 기록(recall):** 카드를 한 번 복습하고 고른 평가(다시·어려움·보통·쉬움)와 그 시각. 시험의 재현율(recall)과는 관계가 없습니다.
 - **다음 복습일:** 카드의 복습 기록 전부에서 계산한 날짜. 저장하지 않으므로 Item의 날짜 열이나 agenda에 없습니다(#66 결정 4).
@@ -124,7 +124,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | announcement | category?, organization_id?, url?, reminders[]? | 본문은 `body`, 공지가 정한 기한은 `due_at` |
 | opportunity | category?, eligibility_text?, due_text?, documents_text?, organization_id?, url?, progress?, priority?, reminders[]? | 접수 시작 `starts_at`, 마감 `due_at`. `progress`는 사용자의 지원 진행 상태, `documents_text`는 제출 서류의 원문 |
 | organization | category?, url? | 다른 kind가 `organization_id`로 가리킴 |
-| flashcard | course_id?, forked_from_artifact?, refs[]?(note와 같음), mcq?{choices[], answer} | 앞면은 `title`, 해설은 `body`. `mcq`가 있으면 객관식 카드이고 patch는 `mcq`를 통째로 바꿈. 다음 복습일은 field가 아니라 Recall에서 계산(#66 결정 4, 계약의 srs vector) |
+| flashcard | course_id?, forked_from_artifact?, forked_from_block?(그 노트의 block id), refs[]?(note와 같음), mcq?{choices[], answer} | 앞면은 `title`, 해설은 `body`. `mcq`가 있으면 객관식 카드이고 patch는 `mcq`를 통째로 바꿈. 다음 복습일은 field가 아니라 Recall에서 계산(#66 결정 4, 계약의 srs vector) |
 | place, person | — | 미룸: place는 소비자가 없고, person은 민감정보 |
 
 - 일정 로직에 필요한 날짜(`starts_at`, `ends_at`, `due_at`, `all_day`)는 공통 열입니다. `all_day`가 true면 날짜는 `local_date`, 아니면 `instant`입니다. 상태 공통 열은 없습니다(U4).

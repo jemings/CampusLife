@@ -1,0 +1,217 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "0101010101010101010101010101010101010101010101010101010101010101",
+      "block_type": "paragraph",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "refs": []
+    },
+    {
+      "id": "0202020202020202020202020202020202020202020202020202020202020202",
+      "block_type": "hologram",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "0303030303030303030303030303030303030303030303030303030303030303",
+      "block_type": "question",
+      "text": "",
+      "refs": []
+    },
+    {
+      "id": "0404040404040404040404040404040404040404040404040404040404040404",
+      "block_type": "question",
+      "text": " \u0085",
+      "refs": []
+    },
+    {
+      "id": "0505050505050505050505050505050505050505050505050505050505050505",
+      "block_type": "question",
+      "text": "[^1]",
+      "refs": []
+    },
+    {
+      "id": "0606060606060606060606060606060606060606060606060606060606060606",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "refs": []
+    },
+    {
+      "id": "0707070707070707070707070707070707070707070707070707070707070707",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "0808080808080808080808080808080808080808080808080808080808080808",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "하나"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "0909090909090909090909090909090909090909090909090909090909090909",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "[^1]"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 2
+      },
+      "refs": []
+    },
+    {
+      "id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": -1
+      },
+      "refs": []
+    },
+    {
+      "id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": true
+      },
+      "refs": []
+    },
+    {
+      "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": "0"
+      },
+      "refs": []
+    },
+    {
+      "id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ]
+      },
+      "refs": []
+    },
+    {
+      "id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "block_type": "quiz",
+      "text": " ",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "1010101010101010101010101010101010101010101010101010101010101010",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": "가나",
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "1111111111111111111111111111111111111111111111111111111111111111",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": null
+      },
+      "refs": []
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000002",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "rev": 2
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000003",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "forked_from_block": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "mcq": {
+          "choices": [
+            "가",
+            "나"
+          ],
+          "answer": 0
+        }
+      },
+      "rev": 3
+    }
+  ],
+  "expected": {
+    "data": {},
+    "made": []
+  }
+}

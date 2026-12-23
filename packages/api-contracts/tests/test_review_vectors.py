@@ -1,5 +1,5 @@
-"""The locator_text and inbox vectors (#64 decision 6) and the agenda and reminder vectors (#117 decision 2):
-well-formed, contract-valid inputs. The Hub's tests run its implementation, the Python reference, over the same files."""
+"""The locator_text and inbox vectors (#64 decision 6), the agenda and reminder vectors (#117 decision 2) and the cards
+vectors (#236 decision 4): well-formed, contract-valid inputs. The Hub's tests run its implementation, the Python reference, over the same files."""
 
 import json
 
@@ -8,6 +8,8 @@ import pytest
 from campuslife_contracts import Contract, bundled_contract, contract_root
 from campuslife_contracts.fixtures import layout_problems
 from campuslife_contracts.review_vectors import (
+    cards_vector_problems,
+    discover_cards_vectors,
     discover_done_vectors,
     discover_entries_vectors,
     discover_inbox_vectors,
@@ -359,3 +361,55 @@ def test_the_done_progress_is_one_vector():
 def test_a_malformed_done_vector_has_a_problem(tmp_path, value, problem):
     vector = vector_at(tmp_path, "done", value, discover_done_vectors)
     assert done_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])
+
+
+CARDS = discover_cards_vectors(contract_root())
+
+
+@pytest.mark.parametrize("vector", CARDS, ids=[f"cards/{v.name}" for v in CARDS])
+def test_cards_vector(vector):
+    assert cards_vector_problems(vector, bundled_contract()) == []
+
+
+def test_the_cards_vectors_cover_what_each_language_must_agree_on():
+    assert {vector.name for vector in CARDS} >= {
+        "a_question_and_a_quiz", "no_course_no_evidence_and_no_explanation", "white_space_at_the_ends", "what_is_no_white_space_stays",
+        "carriage_returns", "footnotes_are_taken_out", "footnotes_beside_combining_marks", "text_is_nfc", "long_text",
+        "blocks_that_make_no_card", "choices_that_are_not_text", "two_blocks_of_one_question",
+        "one_text_with_other_choices_or_another_answer", "an_edited_card_is_known_by_its_block",
+        "a_card_without_its_block_is_known_by_what_it_asks_now", "a_card_in_the_trash_is_none", "a_card_of_another_note_is_none",
+        "a_card_of_a_block_the_note_does_not_offer_is_none", "an_item_of_another_kind_is_none", "a_purged_note_keeps_its_cards_blocks",
+    }
+
+
+NOTE, BLOCK = "0f8fad5b-d9cb-469f-a165-70867728950e", "ab" * 32
+CARD_DATA = {"kind": "flashcard", "title": "스택은?", "fields": {"forked_from_artifact": NOTE, "forked_from_block": BLOCK}}
+CARD = {"id": CAPTURE, "schema_version": 1, "rev": 1, **CARD_DATA}
+GOOD_CARDS = {
+    "artifact_id": NOTE, "course_id": None, "blocks": [{"id": BLOCK, "block_type": "question", "text": "스택은?", "refs": []}],
+    "cards": [CARD], "expected": {"data": {BLOCK: CARD_DATA}, "made": [BLOCK]},
+}
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (GOOD_CARDS, None),
+        ({key: value for key, value in GOOD_CARDS.items() if key != "course_id"}, "members must be exactly artifact_id, blocks, cards, course_id, expected"),
+        ({**GOOD_CARDS, "artifact_id": None}, "artifact_id is not an id: type"),
+        ({**GOOD_CARDS, "course_id": "x"}, "course_id is not an id: pattern"),
+        ({**GOOD_CARDS, "blocks": [{"id": BLOCK, "block_type": "question", "refs": []}]}, "blocks are not an Artifact body's: /blocks/0/text required"),
+        ({**GOOD_CARDS, "cards": {}}, "cards must be a list"),
+        ({**GOOD_CARDS, "cards": [CARD, CARD]}, f"cards: items 1 repeats {CAPTURE}"),
+        ({**GOOD_CARDS, "expected": {"data": {}}}, "expected members must be exactly data, made"),
+        ({**GOOD_CARDS, "expected": {"data": {BLOCK: {**CARD_DATA, "title": ""}}, "made": []}},
+         f"expected data of {BLOCK} is not a create's: /data/title minLength"),
+        ({**GOOD_CARDS, "expected": {"data": {"cd" * 32: CARD_DATA}, "made": []}}, "expected data must be of the blocks, each once"),
+        ({**GOOD_CARDS, "expected": {"data": {BLOCK: CARD_DATA}, "made": [BLOCK, BLOCK]}},
+         "made must name blocks that make a card, in the order of the blocks"),
+    ],
+    ids=["good", "a-member-missing", "no-note", "no-course-id", "no-text", "no-list", "a-card-twice", "made-missing", "no-create", "no-block", "made-twice"],
+)
+def test_a_malformed_cards_vector_has_a_problem(tmp_path, value, problem):
+    vector = vector_at(tmp_path, "cards", value, discover_cards_vectors)
+    assert cards_vector_problems(vector, bundled_contract()) == ([] if problem is None else [problem])

@@ -1,0 +1,26 @@
+{
+  "course_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "forked_from_block": "7c2312c428b07ff48fc97f1f5741638c9974ab732c4c13348aec3870cf13691f",
+  "refs": [
+    {
+      "key": "1",
+      "locators": [
+        {
+          "v": 1,
+          "kind": "slide",
+          "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+          "slide": 3
+        }
+      ]
+    }
+  ],
+  "mcq": {
+    "choices": [
+      "O(1)",
+      "O(log n)",
+      "O(n)"
+    ],
+    "answer": 0
+  }
+}

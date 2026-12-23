@@ -1,0 +1,69 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "\u1100\u1161\u1102\u1161",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "\u212b은 무엇인가?",
+      "payload": {
+        "choices": [
+          "\u1100\u1161\u11a8",
+          "\u0958"
+        ],
+        "answer": 0,
+        "explanation": "e\u0301 ﬁ"
+      },
+      "refs": []
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000001",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "가나",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "rev": 1
+    }
+  ],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "가나",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "Å은 무엇인가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mcq": {
+            "choices": [
+              "각",
+              "क\u093c"
+            ],
+            "answer": 0
+          }
+        },
+        "body": "é ﬁ"
+      }
+    },
+    "made": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  }
+}

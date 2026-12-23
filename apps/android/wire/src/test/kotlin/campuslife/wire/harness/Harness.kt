@@ -13,10 +13,12 @@ import campuslife.wire.DateValue
 import campuslife.wire.Inbox
 import campuslife.wire.InstantSerializer
 import campuslife.wire.Item
+import campuslife.wire.ItemData
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.Locator
 import campuslife.wire.LocatorWords
 import campuslife.wire.Material
+import campuslife.wire.NoteCards
 import campuslife.wire.Occurrence
 import campuslife.wire.Progress
 import campuslife.wire.Recall
@@ -207,6 +209,23 @@ private data class ScheduleVector(
 @Serializable
 private class SrsVector(val recalls: List<Recall>, val expected: ScheduleVector?)
 
+@Serializable
+private data class ExpectedCards(val data: Map<String, ItemData>, val made: List<String>)
+
+@Serializable
+private class CardsVector(
+    @SerialName("artifact_id") val artifactId: String,
+    @SerialName("course_id") val courseId: String?,
+    val blocks: List<JsonObject>,
+    val cards: List<JsonObject>,
+    val expected: ExpectedCards,
+) {
+    fun outcome(): ExpectedCards {
+        val data = blocks.mapNotNull { block -> NoteCards.dataOf(block, artifactId, courseId)?.let { block.getValue("id").jsonPrimitive.content to it } }
+        return ExpectedCards(data.toMap(), NoteCards.madeOf(blocks, artifactId, cards).toList())
+    }
+}
+
 private fun Srs.Schedule.toVector() = ScheduleVector(ease, reps, lapses, interval, nextOn)
 
 private fun Agenda.Entry.toVector() = EntryVector(item.id, role.wire, days.first, days.last.takeIf { end != null })
@@ -284,6 +303,8 @@ private fun vectorChecks(root: Path): List<() -> String?> =
         agrees(root, path, DoneVector.serializer()) { Agenda.DONE to it.progress.toSet() }
     } + jsonFiles(root.resolve("srs").resolve("schedule")).map { path ->
         agrees(root, path, SrsVector.serializer()) { Srs.schedule(it.recalls)?.toVector() to it.expected }
+    } + jsonFiles(root.resolve("cards")).map { path ->
+        agrees(root, path, CardsVector.serializer()) { it.outcome() to it.expected }
     }
 
 private fun <V> agrees(root: Path, path: Path, serializer: KSerializer<V>, compute: (V) -> Pair<Any?, Any?>): () -> String? = {

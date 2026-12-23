@@ -271,6 +271,20 @@ async def test_a_purge_takes_the_cards_the_user_chose_with_their_recalls_and_mar
     assert (purged.target.items, set(purged.target.recalls), purged.marked) == ((chosen,), ids, (lecture_.note, kept))
 
 
+async def test_a_purge_leaves_a_kept_card_the_block_it_names_as_it_leaves_the_note(db, device, blob_store, tmp_path):
+    """#236: forked_from_block goes and stays with forked_from_artifact."""
+    lecture_ = await lecture(db, device, blob_store, tmp_path)
+    kept, create = card(lecture_.summary["id"])
+    create["data"]["fields"]["forked_from_block"] = "ab" * 32
+    await apply(db, device, create)
+
+    await purge.purge_blob(db, blob_store, lecture_.pdf, delete_items=[], hooks=PurgeHooks())
+
+    item = live(await feed(db), "item")[kept]
+    assert "evidence_purged_at" in item
+    assert item["fields"] == {"forked_from_artifact": lecture_.summary["id"], "forked_from_block": "ab" * 32}
+
+
 async def test_a_card_a_purge_took_takes_no_more_recalls_and_its_old_ones_do_not_come_back(db, device, blob_store, tmp_path):
     lecture_ = await lecture(db, device, blob_store, tmp_path)
     card_id, create = card(lecture_.summary["id"])
