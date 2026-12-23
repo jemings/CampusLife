@@ -747,14 +747,15 @@ class WriteEndsTest {
      * stored, says nothing of the press, and its next edit goes over what it draws.
      */
     @Test
-    fun `presses that wait as the process dies are lost, and the next edit goes over what is stored`() {
+    fun `a press that waits as the process dies is lost, and the next edit goes over what is stored`() {
         pull(task("planned"))
         val process = store.scope(held)
-        val live = AgendaModel(UserData(db, wrote = ::next), clock, process)
-        after(1) { process.cancel() }
+        val live = AgendaModel(UserData(db), clock, process)
         val item = drawn()
         live.editor.setProgress(item, Progress.IN_PROGRESS)
+        idle()
         live.editor.setProgress(item, Progress.BLOCKED)
+        process.cancel()
         idle()
 
         val restarted = window()
