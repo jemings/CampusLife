@@ -257,11 +257,11 @@ final class DiscardRefusedTests {
         let id = try capture([F.abc])
         try refuse(id, .schema)
         let asked = try asked(id)
-        let folder = store.files.file(F.abcSHA).deletingLastPathComponent().path
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        let stuck = BlobFiles(directory: store.files.directory) { _ in throw StoreError.refused("the file cannot be deleted") }
+        let clock = store.clock
+        let captures = CaptureOutbox(db: store.db, files: stuck, now: { clock.now })
 
-        #expect(try store.captures.discardRejected(asked) == .dropped)
+        #expect(try captures.discardRejected(asked) == .dropped)
 
         #expect(store.files.has(F.abcSHA))
         #expect(try store.captures.recent().isEmpty)
