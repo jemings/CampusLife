@@ -110,7 +110,7 @@ interface OutboxDao {
      */
     @Query(
         """
-        DELETE FROM mutation_outbox WHERE state = 'rejected' AND op = 'create' AND 'delete' = (
+        DELETE FROM mutation_outbox WHERE state = 'rejected' AND 'delete' = (
             SELECT since.op FROM mutation_outbox since
             WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
             ORDER BY since.seq DESC LIMIT 1

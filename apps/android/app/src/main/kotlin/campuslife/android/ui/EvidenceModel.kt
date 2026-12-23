@@ -99,7 +99,7 @@ class EvidenceModel(
     private val fetch: (sha256: String, large: Boolean) -> Flow<Opened>,
     private val named: (sha256: String) -> MaterialShelf.Named,
     private val opener: MaterialsModel,
-    private val playing: Player,
+    player: Player,
     private val scope: CoroutineScope,
 ) : EvidenceActions {
     /** Where a destination keeps the material open. */
@@ -262,7 +262,7 @@ class EvidenceModel(
     }
 
     /** The destination is left for another (#179 decision 4): what plays here stops, and another's sound does not. */
-    fun hush() = playing.hush()
+    fun hush() = seat.stop(Stop.AWAY)
 
     /** What sounds as the window folds is kept where it is, though it does not rest there. */
     fun keepPlace() = synchronized(lock) { seat.heard.value?.let { rested(it.ms) } }

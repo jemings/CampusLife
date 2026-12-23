@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
     /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.lectures.hush()
+        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.player.hush()
     }
 
     /**
