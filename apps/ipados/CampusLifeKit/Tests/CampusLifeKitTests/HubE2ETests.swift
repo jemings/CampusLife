@@ -87,6 +87,39 @@ struct HubE2ETests {
         try theSeededSuggestionIsAcceptedWithAnEdit(store, hub: renewed)
         try aCaptureSentByShuffledChunkTasksAcrossAForceQuitIsApplied(store, hub: renewed)
         try aFileImportedIntoALectureIsAboutItsSessionAtTheHub(store, hub: renewed, course: course)
+        try aRelationThatReachedTheHubBeforeItsCaptureIsMadeOnceTheCaptureIsThere(store, hub: renewed)
+    }
+
+    /// #253: the Capture waits for an unmetered network and the evidence Relation to it does not, so the Hub refuses the
+    /// Relation. Once the Capture went and the feed has it, the Relation goes again without the user, and once.
+    func aRelationThatReachedTheHubBeforeItsCaptureIsMadeOnceTheCaptureIsThere(_ store: StoreFixture, hub: HubClient) throws {
+        let clock = store.clock
+        let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion, largeBlobBytes: 1) { clock.now }
+        let capture = try store.captures.open(origin: Origin(type: .camera))
+        _ = try store.captures.addFile(captureID: capture, source: InputStream(data: Data("e2e 늦게 가는 사진".utf8)), file: StoreFixture.photo)
+        try store.captures.seal(captureID: capture)
+        let note = try store.items.create(ItemData(kind: .note, title: "먼저 간 노트", fields: [:]))
+        let relation = "item:\(note)|evidence|capture:\(capture)"
+        let data = RelationData(from: "item:\(note)", type: .evidence, to: "capture:\(capture)")
+        try store.db.enqueue(.createRelation(CreateRelation(mutationID: newID(), id: relation, data: data)), state: .pending)
+        func row() throws -> OutboxRow {
+            let rows = try store.db.outboxRows(in: TransferState.allCases).filter { $0.entityID == relation }
+            return try #require(rows.count == 1 ? rows.first : nil)
+        }
+
+        #expect(try engine.run(allowLarge: false) == .synced(largeWaiting: true))
+        #expect(try store.db.cached(entity: "item", id: note) != nil)
+        #expect(try MutationResult.decoded(row().result)?.reason == .linkTargetMissing)
+
+        #expect(try engine.run(allowLarge: true) == .synced())
+        #expect(try store.db.cached(entity: "capture", id: capture) != nil)
+        #expect(try engine.run(allowLarge: true) == .synced())
+
+        #expect(try store.db.cached(entity: "relation", id: relation) != nil)
+        #expect(try row().state == TransferState.settled.column)
+        let made = try row()
+        #expect(try engine.run(allowLarge: true) == .synced())
+        #expect(try row() == made)
     }
 
     /// #16 PR6 6b P11: a synthetic PDF imported into the course's lecture of a day makes that day's session, and the
