@@ -650,7 +650,8 @@ class NoNote(enum.Enum):
     """Every input is read and none of them made anything the note reads, or the session has none."""
     UNPLANNED = "unplanned"
     """The note would be planned now, but nothing planned it: an input left the session's note (a policy tightened or a
-    move to another session, which the Mutation applier plans nothing on, or a purge of what a written note read)."""
+    move to another session, which the Mutation applier plans nothing on, or a purge of what a written note read), or a
+    Cancel ended the reading that would have."""
 
 
 @dataclass(frozen=True)
@@ -1862,8 +1863,6 @@ class Lectures:
         registry.plan(PLANNER, self.plan)
         for job_type in (TRANSCRIBE, SEE, OCR, IDENTIFY, *self.files.extractors):
             registry.on_end(job_type, self.ended)
-        for job_type in (IDENTIFY, *self.files.extractors):
-            registry.on_cancel(job_type, self.cancelled)
         registry.on_end(NOTE, self.note_ended)
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
@@ -1889,9 +1888,10 @@ class Lectures:
 
     def _reads_again(self, tx: Tx, view: CaptureView, session_id: str) -> bool:
         """Whether this ingest, a Reprocess, queues the identify of one of the Capture's files about the session. The end of
-        that, or of the reading it picks, plans the session (ended, and cancelled for a Cancel), so that one Reprocess
-        sends one note, of what was read again. No such end comes for a photo or a segment whose job stands, being in an
-        earlier Capture too, nor for a file that another Capture had this Reprocess read before."""
+        that, or of the reading it picks, plans the session (ended), so that one Reprocess sends one note, of what was read
+        again; a Cancel of it plans nothing, and the page says what the note lacks (lacking, why_unplanned). No such end
+        comes for a photo or a segment whose job stands, being in an earlier Capture too, nor for a file that another
+        Capture had this Reprocess read before."""
         return view.reprocess is not None and any(
             _keyed(tx, jobs.job_key(identify_spec(source.sha256, view.reprocess), self.files.identify_pipeline)) is None
             for each in view.attachments if (source := attachment_source(each)) is not None and session_id in sessions_about(tx, [each]))
@@ -1902,19 +1902,6 @@ class Lectures:
         approval (#189) ended with its Blob's Attachments and their links gone, so which sessions it was about is not
         known any more: every session is planned again, which plans nothing new where nothing changed (decision 3)."""
         _plan_again(tx, _all_sessions(tx) if jobs.is_released(job) else _sessions_of(tx, [job.subject_ref.removeprefix("blob:")]), job, context)
-
-    def cancelled(self, tx: Tx, job: Job, context: JobContext) -> None:
-        """A Cancel ended a file's identify or reading. When a Reprocess had it read again, the session's note was left to its
-        end (_reads_again), so it is planned here as there, but sent only when no note of the same files was read
-        (_was_read): what was read of them since is not worth another send to a user who says no, and the page says it
-        (lacking). A first reading left none: the user says with 다시 만들기 when it is to be written without the file."""
-        if REPROCESS not in job.params or context.gateway is None:
-            return
-        takes = context.gateway.takes_in(tx, Capability.GENERATE)
-        for session_id in _sessions_of(tx, [job.subject_ref.removeprefix("blob:")]):
-            note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
-            if isinstance(note, JobSpec):
-                _settle(tx, note, sends=not any(set(note.inputs) == set(each.inputs) and _was_read(tx, each) for each in _notes_of(tx, session_id)))
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note came to rest without sending anything (_rests), as when an input's policy became stricter after it was

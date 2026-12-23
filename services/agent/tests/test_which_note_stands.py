@@ -1290,15 +1290,35 @@ async def test_cancelling_the_last_of_what_is_read_again_leaves_what_was_read_to
         assert it.sent == ["A B C", "A B2 C"]
 
 
+async def added_and_cancelled(it, letter):
+    """Its first identify."""
+    await it.add(letter)
+    blob = f"blob:{it.files[letter]['blob_sha256']}"
+    while not (reading := [job for job in await it.hub.jobs() if job.job_type == "identify" and job.subject_ref == blob and job.state is JobState.PENDING]):
+        assert await it.hub.runner.run_one() is not None
+    assert (await it.client.post(f"/jobs/{reading[0].id}/cancel", headers=ORIGIN)).status_code == 303
+
+
 async def test_cancelling_the_first_reading_of_a_file_sends_nothing(tmp_path, monkeypatch):
     async with lecture(tmp_path) as it:
         await never_planned(it, monkeypatch)
-        await it.add("D")
-        while not (reading := [job for job in await it.hub.jobs() if job.job_type == "identify" and job.state is JobState.PENDING]):
-            assert await it.hub.runner.run_one() is not None
-        assert (await it.client.post(f"/jobs/{reading[0].id}/cancel", headers=ORIGIN)).status_code == 303
+        await added_and_cancelled(it, "D")
         await it.hub.settle(retries=2)
         assert it.sent == ["A C"] and await it.standing() == [] and WITHOUT_B in said(await it.shown())
+
+
+async def test_a_session_of_which_nothing_is_read_says_how_what_was_cancelled_is_read(tmp_path):
+    """There is nothing to write a note from, so 다시 만들기 is not there until the Reprocess has read it."""
+    async with lecture(tmp_path) as it:
+        await unlinked(it, "A")
+        await added_and_cancelled(it, "B")
+        await it.hub.settle(retries=2)
+        shown = said(await it.shown())
+        assert it.sent == [] and "다시 만들기" not in shown
+        assert "One whose reading was cancelled is read by a Reprocess of its Capture on the Captures page" in shown
+        await read_once_more(it, "B")
+        await it.hub.settle(retries=2)
+        assert it.sent == ["B"]
 
 
 async def test_purging_a_file_as_it_is_read_again_plans_nothing(tmp_path):

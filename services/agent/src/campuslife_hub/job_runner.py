@@ -87,7 +87,6 @@ class JobRegistry:
         self._catch_ups: dict[str, CatchUp] = {}
         self._tools: dict[str, ToolStatus] = {}
         self._end_hooks: dict[str, list[EndHook]] = {}
-        self._cancel_hooks: dict[str, list[EndHook]] = {}
         self.handle(INGEST, INGEST_PIPELINE, run_ingest)
 
     def handle(self, job_type: str, pipeline: Pipeline, handler: Handler, *, timeout: timedelta = HANDLER_TIMEOUT) -> None:
@@ -170,15 +169,6 @@ class JobRegistry:
     def end_hooks(self, job_type: str) -> tuple[EndHook, ...]:
         """In the order they were given."""
         return tuple(self._end_hooks.get(job_type, ()))
-
-    def on_cancel(self, job_type: str, hook: EndHook) -> None:
-        """Run hook when a Cancel (JobRunner.cancel) ends a job of job_type, in the transaction that ends it, as on_end's
-        hooks run, which do not run then."""
-        self._cancel_hooks.setdefault(job_type, []).append(hook)
-
-    def cancel_hooks(self, job_type: str) -> tuple[EndHook, ...]:
-        """In the order they were given."""
-        return tuple(self._cancel_hooks.get(job_type, ()))
 
     def tool(self, name: str, status: ToolStatus) -> None:
         """Record what the composition root found of a converter's program: the converter is registered only when
@@ -328,10 +318,7 @@ class JobRunner:
         return ended
 
     def _end_hooks(self, tx: Tx, ended: Job) -> None:
-        self._run(tx, ended, self.context.registry.end_hooks(ended.job_type))
-
-    def _run(self, tx: Tx, ended: Job, hooks: Iterable[EndHook]) -> None:
-        for hook in hooks:
+        for hook in self.context.registry.end_hooks(ended.job_type):
             tx.execute("SAVEPOINT job_ended")
             try:
                 hook(tx, ended, self.context)
@@ -391,10 +378,10 @@ class JobRunner:
 
     async def cancel(self, job_id: str) -> Job:
         """Have the job's handler stopped if it runs here, before any wait for the database, so that it sends nothing more,
-        and end the job cancelled, running its type's cancel hooks: whatever the handler does until it stops, within
-        stop_grace, artifacts.record refuses what it made. A finished job is left as it is. One that has its result
-        recorded, in whatever state it is, is not cancelled: its handler, stopped here, runs again at once, finds the result
-        and says how the job ends, as after a restart."""
+        and end the job cancelled: whatever the handler does until it stops, within stop_grace, artifacts.record refuses
+        what it made. No end hook runs, so nothing is planned, and nothing sent, by a Cancel. A finished job is left as it
+        is. One that has its result recorded, in whatever state it is, is not cancelled: its handler, stopped here, runs
+        again at once, finds the result and says how the job ends, as after a restart."""
         running = self._running.get(job_id)
         if running is not None and not running.cancel_requested.done():
             running.cancel_requested.set_result(None)
@@ -403,8 +390,8 @@ class JobRunner:
             now, job = self._clock(), jobs.get(tx, job_id)
             if artifacts.recorded(tx, job.job_key):
                 jobs.defer(tx, job_id, RECORDED_BEFORE_CANCEL, at=now, now=now)
-            elif (cancelled := jobs.cancel(tx, job_id, now=now)).state is not job.state:
-                self._run(tx, cancelled, self.context.registry.cancel_hooks(job.job_type))
+            else:
+                jobs.cancel(tx, job_id, now=now)
 
         await self.context.db.write(ended)
         if running is not None:
