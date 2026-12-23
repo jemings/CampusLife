@@ -417,7 +417,6 @@ final class Playback: ObservableObject {
     /// Goes to ms, playing or not as before; the transcript marks the line there at once.
     private func seek(_ ms: Int64) {
         let move = playhead.move(to: ms)
-        playhead.ended(move)
         player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in self?.playhead.ended(move) }
         }

@@ -150,8 +150,10 @@ final class RejectedScreen: ObservableObject {
             switch result {
             case .success(let entries):
                 if let seq = notDropped?.seq, entries.first(where: { $0.seq == seq }) != self.entries.first(where: { $0.seq == seq }) {
+                    notDropped = nil
                 }
                 self.entries = entries
+                failure = nil
             case .failure(let error): failure = "\(error)"
             }
             then?()
@@ -160,12 +162,13 @@ final class RejectedScreen: ObservableObject {
 
     func discard(_ entry: Rejected.Entry) {
         let model = model
+        notDropped = nil
         work.perform({ try model.discard(entry) }, then: { [weak self] result in
             // Said over the list as it is by then.
             switch result {
             case .success(.changed): self?.reload { self?.left(entry.seq) }
             case .success: self?.reload()
-            case .failure(let error): self?.reload { _ = error; self?.left(entry.seq) }
+            case .failure(let error): self?.reload { self?.left(entry.seq, why: "\(error)") }
             }
         })
     }
@@ -178,7 +181,7 @@ final class RejectedScreen: ObservableObject {
         let changed = hasRow ? "그 사이 이 변경이 달라져 버리지 않았습니다." : "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
         let text = why.map { "버리지 못했습니다. \($0)" } ?? changed
         notDropped = NotDropped(seq: seq, text: text, hasRow: hasRow)
-        announcer.tell(text, once: 0)
+        announcer.tell(text, once: UUID())
     }
 }
 
