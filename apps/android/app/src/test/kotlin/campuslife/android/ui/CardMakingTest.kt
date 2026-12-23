@@ -11,6 +11,7 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CardMaker
 import campuslife.android.data.CardMaker.Card
 import campuslife.android.data.UserData
+import campuslife.android.lectures.NoteVersion
 import campuslife.android.ui.CardMaking.Told
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
@@ -189,6 +190,16 @@ class CardMakingTest {
 
         assertNull(making.state.value.told)
         assertEquals(2, creates().size)
+    }
+
+    @Test
+    fun `the cards of a version of the note are none of another version's`() {
+        val shown = making.shown.value!!
+        fun version(at: Int) = NoteVersion(id(at), NOTE, Instant.parse("2026-03-04T01:00:00Z"))
+
+        assertSame(shown.cards, shown.of(version(41)))
+        assertNull(shown.of(version(42)))
+        assertNull(shown.of(null))
     }
 
     @Test
