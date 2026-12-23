@@ -491,6 +491,22 @@ async def test_a_note_the_allow_list_held_ends_as_the_note_of_what_came_since_go
     assert (held.state, held.error) == (JobState.CANCELLED, jobs.SUPERSEDED)
 
 
+async def test_a_note_asked_for_again_that_the_allow_list_held_is_there_to_retry_when_a_reading_brings_nothing(tmp_path, monkeypatch):
+    async with lecture(tmp_path) as it:
+        await done(it, monkeypatch)
+        await it.hub.core.db.write(lambda tx: provider_settings.allow(tx, FAKE, False))
+        await written_again(it)
+        await it.hub.settle()
+        await it.hub.core.db.write(lambda tx: provider_settings.allow(tx, FAKE, True))
+        await read_again_without_text(it)
+        await it.hub.settle()
+        _, asked = await it.notes()
+        assert (asked.state, it.sent) == (JobState.BLOCKED, ["A B"])
+        await retried(it)
+        await it.hub.settle()
+        assert it.sent == ["A B", "A B"]
+
+
 @pytest.mark.parametrize("since", [file_added, written_again])
 async def test_a_failed_note_retried_after_another_took_its_place_sends_nothing(tmp_path, monkeypatch, since):
     """The Jobs page runs any failed job again; what it was to write is written, or lacks a file."""
@@ -686,6 +702,21 @@ async def test_a_note_run_again_gives_its_place_to_none_that_is_over(tmp_path, h
     assert "The note was written without B.txt, which the session has now. 다시 만들기" in shown
 
 
+async def test_two_notes_run_again_leave_the_one_planning_would_write(tmp_path):
+    """The user runs the failed note of A again, and while it waits for his approval that of A and B too."""
+    async with lecture(tmp_path) as it:
+        await turned_away(it, "failed")
+        await confirm_sends(it.hub)
+        for note in await it.notes():
+            assert (await it.client.post(f"/jobs/{note.id}/retry", headers=ORIGIN)).status_code == 303
+            await it.hub.settle()
+            [asked] = await it.awaiting()
+            assert asked.id == note.id
+        await it.decide(asked)
+        await it.hub.settle()
+        assert it.sent == ["A B"] and await it.current() == "A B"
+
+
 async def test_a_note_run_again_gives_its_place_to_the_one_a_purge_left_to_write(tmp_path):
     """The note of A failed, that of A, B and C was written, and B was purged: that of A and C comes with the Retry."""
     async with lecture(tmp_path) as it:
@@ -815,7 +846,7 @@ async def test_a_note_narrower_than_the_session_since_a_purge_is_said_and_writte
         after = said(await it.shown())
     assert (sent, current) == ((["A", "A B C"], "A") if older else (["A B C"], ""))
     assert ("The note was written without C.txt, which the session has now. 다시 만들기" if older else LEFT.removeprefix("No note yet. ")) in shown
-    assert "written without" not in after and "nothing it waits for is left" not in after
+    assert "The note was written" not in after and "nothing it waits for is left" not in after
 
 
 async def test_the_page_says_a_file_was_read_again_since_the_note(tmp_path):
