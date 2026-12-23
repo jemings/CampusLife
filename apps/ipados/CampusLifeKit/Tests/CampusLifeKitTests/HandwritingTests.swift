@@ -542,6 +542,33 @@ final class HandwritingTests {
         #expect(try rows().isEmpty && stored().isEmpty)
     }
 
+    @Test func aSaveOfAnotherPageMadeFromTheSameStrokesHidesNoRefusedHandwriting() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .deleted)
+        let second = InkPage(target: page.target, number: 2)
+        let same = try #require(try write([1], on: second, from: nil))
+        #expect(try same.strokes == strokes([1]))
+
+        _ = try write([1, 2], on: second, from: same)
+
+        #expect(try ink.refused().map(\.page) == [page])
+    }
+
+    @Test func whatIsSavedAgainStartsANewLayerFromNothing() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        _ = try write([1, 2], from: first)
+        try upload()
+        try refuse(try #require(try store.batch().first), .deleted)
+
+        let told = try #require(try ink.refused().first)
+        let again = try #require(try ink.saveAgain(told.seq))
+
+        let sent = try save(try #require(try store.batch().first))
+        #expect(sent.layer.id == again.layerID && sent.layer.id != first.layerID && sent.baseStrokes == nil)
+    }
+
     @Test(arguments: [false, true]) func droppingRefusedHandwritingDropsAllItWasMadeFrom(fromTheGeneralList: Bool) throws {
         var canvas: Handwriting.Canvas?
         for strokes in [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4]] {
