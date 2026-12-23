@@ -13,8 +13,7 @@ struct ItemDetailView: View {
     let toConflict: (String) -> Void
 
     var body: some View {
-        // A container, not a Group: the sheet is of the screen, and stays as the Item under it goes.
-        ZStack {
+        Group {
             switch screen.state.shown(itemID) {
             case .reading:
                 Text(screen.state.unread.map { "할 일을 읽지 못했습니다: \($0)" } ?? "불러오는 중…").foregroundStyle(.secondary)
@@ -24,12 +23,6 @@ struct ItemDetailView: View {
         }
         .navigationTitle("항목")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: edit) { ItemEditSheet(screen: screen, window: window, edit: $0) }
-    }
-
-    /// The sheet over the Item is open while the window holds a draft; a pull that closes it ends the draft.
-    private var edit: Binding<ItemEdit?> {
-        Binding(get: { ItemEdit(window.state) }, set: { if $0 == nil { window.cancelEdit() } })
     }
 
     private func details(_ drawn: AgendaModel.ItemDrawn) -> some View {
@@ -256,7 +249,8 @@ private struct DueForm: View {
 
     var body: some View {
         Section {
-            MinutePicker(name: "마감", allDay: draft.allDay, picked: draft.picked) { window.pickDue($0) }
+            MinutePicker(name: "마감", shows: draft.allDay ? [.date] : [.date, .hourAndMinute], picked: draft.picked) { window.pickDue($0) }
+                .datePickerStyle(.graphical)
                 .disabled(draft.saving == .storing)
             if draft.isMove, draft.hasReminders {
                 Toggle("리마인더도 함께 옮기기", isOn: Binding(get: { draft.movesReminders }, set: { window.moveReminders($0) }))
@@ -285,15 +279,16 @@ private struct ReminderForm: View {
     let draft: AgendaWindow.ReminderDraft
 
     var body: some View {
-        MinutePicker(name: "리마인더", allDay: false, picked: draft.picked) { window.pickReminder($0) }
+        MinutePicker(name: "리마인더", shows: [.date, .hourAndMinute], picked: draft.picked) { window.pickReminder($0) }
+            .datePickerStyle(.graphical)
             .disabled(draft.saving == .storing)
     }
 }
 
-/// A day, and a time unless it is all of it, on Seoul's clock whatever the iPad's is (D11).
-private struct MinutePicker: View {
+/// A day, a time or both, on Seoul's clock whatever the iPad's is (D11).
+struct MinutePicker: View {
     let name: String
-    let allDay: Bool
+    let shows: DatePickerComponents
     let picked: DisplayedMinute
     let pick: (DisplayedMinute) -> Void
 
@@ -306,10 +301,8 @@ private struct MinutePicker: View {
                     if let minute = try? DisplayedMinute(millisecondsSinceEpoch: milliseconds) { pick(minute) }
                 }
             ),
-            displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]
+            displayedComponents: shows
         )
-        .datePickerStyle(.graphical)
         .environment(\.timeZone, AcceptSheet.zone)
-        .accessibilityIdentifier("edit.picker")
     }
 }

@@ -220,16 +220,7 @@ final class AgendaAppTests {
         let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
         let window = services.agenda.window()
         window.enter()
-        let link = parts.link
-        let taken = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            try? link.betweenPasses {
-                taken.signal()
-                release.wait()
-            }
-        }
-        #expect(await Task.detached { Self.wait(for: taken) }.value)
+        let release = await holdTheStore()
         #expect(checkTime.steps.isEmpty)
 
         window.check(row)
@@ -243,6 +234,21 @@ final class AgendaAppTests {
         release.signal()
         #expect(try await eventually { checkTime.steps == ["begin", "end 7", "begin", "end 7"] })
         #expect(try await eventually { says(window) == "'트리 복습' 끝냄으로 표시했습니다." })
+    }
+
+    /// The store as a pass holds it, until what this gives is signalled.
+    func holdTheStore() async -> DispatchSemaphore {
+        let link = parts.link
+        let taken = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? link.betweenPasses {
+                taken.signal()
+                release.wait()
+            }
+        }
+        #expect(await Task.detached { Self.wait(for: taken) }.value)
+        return release
     }
 
     /// The Item task as the screen draws it.
@@ -313,13 +319,192 @@ final class AgendaAppTests {
         window.startDue(of: try drawn())
         window.pickDue(try Self.minute("2026-03-07", "10:00"))
         #expect(try await eventually { host.presentedViewController != nil })
+        let sheet = host.presentedViewController
 
         try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: true))
         services.agenda.reload()
         #expect(try await eventually { services.agenda.state.shown(Self.task) == .missing })
 
         #expect(try await !eventually(times: 20) { window.state.due == nil })
+        // The same one, not closed and presented again.
+        #expect(host.presentedViewController === sheet)
+        #expect(sheet?.isBeingDismissed == false)
+    }
+
+    // MARK: a new Item
+
+    /// Whether the list has an Item of that title.
+    func lists(_ title: String) -> Bool {
+        services.agenda.state.list?.rows.contains { $0.title == title } == true
+    }
+
+    /// What is typed is of its window; what is stored shows in every one. The time asked for ends with the save.
+    @Test func aNewItemIsTypedInOneWindowAndHoldsBackgroundTimeUntilEveryWindowShowsIt() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        first.startNew()
+        first.fill {
+            $0.title = "보고서"
+            $0.isDated = true
+        }
+        #expect(second.state.new == nil)
+        let release = await holdTheStore()
+
+        first.saveNew()
+        #expect(first.state.new?.saving == .storing)
+        #expect(try await eventually { checkTime.steps == ["begin"] })
+
+        release.signal()
+        #expect(try await eventually { first.state.new == nil && lists("보고서") })
+        #expect(try await eventually { checkTime.steps == ["begin", "end 7"] })
+    }
+
+    /// #205: the form stays open as it was typed, the way that comes waits for it, and VoiceOver is told each time.
+    @Test func aNewItemNotStoredStaysInItsFormAndHoldsTheWindowAndIsToldEachTime() async throws {
+        let window = services.agenda.window()
+        window.enter()
+        let text = WindowText(routes: services.routes, announcer: services.announcer)
+        let (shown, host) = try show(draw(window, in: .active, keeping: text))
+        defer { shown.isHidden = true }
+        window.startNew()
+        #expect(try await eventually { host.presentedViewController != nil })
+        #expect(text.unsaved.isEmpty)
+        window.fill { $0.title = "보고서" }
+        #expect(try await eventually { !text.unsaved.isEmpty })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+
+        for times in 1...2 {
+            window.saveNew()
+            #expect(try await eventually { window.state.new?.saving == .failed && told.texts.count == times })
+        }
+
+        #expect(told.texts.last == "저장하지 못했습니다. 입력은 그대로 있으니 다시 누르세요.")
+        #expect(window.state.new?.draft.title == "보고서")
         #expect(host.presentedViewController != nil)
+        window.closeNew()
+        #expect(try await eventually { text.unsaved.isEmpty && host.presentedViewController == nil })
+        #expect(services.agenda.state.lost.isEmpty)
+    }
+
+    /// Its form closed before the save failed, so each window's list says it, and VoiceOver once.
+    @Test func aNewItemNotStoredWhoseFormHasClosedIsToldOnceAndOpensAgainInEitherWindow() async throws {
+        let first = services.agenda.window()
+        let second = services.agenda.window()
+        let shown = [try show(draw(first, in: .active)), try show(draw(second, in: .active))]
+        defer { shown.forEach { $0.0.isHidden = true } }
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let release = await holdTheStore()
+        first.startNew()
+        first.fill { $0.title = "보고서" }
+        first.saveNew()
+        first.closeNew()
+        release.signal()
+
+        #expect(try await eventually { !services.agenda.state.lost.isEmpty })
+        let lost = try #require(services.agenda.state.lost.first)
+        #expect(try await eventually { !told.texts.isEmpty })
+        #expect(try await !eventually(times: 20) { told.texts.count > 1 })
+        #expect(told.texts == ["새 항목 '보고서' 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."])
+
+        second.reopen(lost)
+        #expect(second.state.new?.draft.title == "보고서")
+        #expect(first.state.new == nil)
+        #expect(try await eventually { services.agenda.state.lost.isEmpty && shown[1].1.presentedViewController != nil })
+    }
+
+    /// Its window came back with it and it was typed on: the form stays open with what was typed, says why each save makes
+    /// nothing, and the list keeps the one Item (#176, D39).
+    @Test func aFormChangedSinceItMadeItsItemStaysOpenAndSaysSoEachTime() async throws {
+        let first = services.agenda.window()
+        first.startNew()
+        first.fill { $0.title = "보고서" }
+        let kept = first.state.kept
+        first.saveNew()
+        #expect(try await eventually { first.state.new == nil && lists("보고서") })
+
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        let release = await holdTheStore()
+        window.restore(new: kept)
+        window.fill { $0.title = "발표" }
+        #expect(try await eventually { host.presentedViewController != nil })
+        release.signal()
+
+        let why = "이미 저장한 항목입니다. 고친 내용은 저장하지 않았습니다. 목록이나 \"확인 필요\"에서 고치세요."
+        #expect(try await eventually { told.texts == [why] })
+        window.saveNew()
+        #expect(try await eventually { told.texts == [why, why] })
+        #expect(try NewItemSheet.trouble(#require(window.state.new)) == why)
+        #expect(window.state.new?.draft.title == "발표")
+        #expect(host.presentedViewController != nil)
+        #expect(lists("보고서"))
+        #expect(!lists("발표"))
+
+        // Closed as it is saved, the list says the same of it.
+        let again = await holdTheStore()
+        window.saveNew()
+        window.closeNew()
+        again.signal()
+        #expect(try await eventually { told.texts == [why, why, "새 항목 '발표': \(why)"] })
+    }
+
+    @Test func aFormKeptAsTextOpensAgainInAWindowMadeAgain() async throws {
+        let window = services.agenda.window()
+        window.startNew()
+        window.fill { $0.title = "보고서" }
+        let kept = window.state.new?.text
+        let again = services.agenda.window()
+        again.restore(new: nil)
+        #expect(again.state.new == nil)
+        #expect(again.state.unreadable == nil)
+
+        again.restore(new: kept)
+        #expect(again.state.new == window.state.new)
+    }
+
+    /// As one another build kept: the list says so until it is left, and VoiceOver once.
+    @Test func aKeptFormThatCannotBeReadIsSaidOverTheListAndToldOnce() async throws {
+        let window = services.agenda.window()
+        window.restore(new: "{}")
+        let (shown, host) = try show(draw(window, in: .background))
+        defer { shown.isHidden = true }
+        window.enter()
+        host.view.layoutIfNeeded()
+        #expect(try await !eventually(times: 20) { !told.texts.isEmpty })
+        host.rootView = draw(window, in: .active)
+        #expect(try await eventually { told.texts == ["적던 새 항목을 읽지 못했습니다."] })
+        host.rootView = draw(window, in: .background)
+        try await Task.sleep(for: .milliseconds(200))
+        host.rootView = draw(window, in: .active)
+        #expect(try await !eventually(times: 20) { told.texts.count > 1 })
+        // Said here until the list is left, and no more in a window made again.
+        #expect(window.state.unreadable == "{}")
+        #expect(window.state.kept == nil)
+
+        window.leave()
+        #expect(window.state.unreadable == nil)
+        #expect(window.state.kept == nil)
+    }
+
+    @Test func theFormSaysWhyItMakesNothingAndTheListHowManyWereNotStored() throws {
+        #expect(Set(ItemCreate.Refusal.allCases.map(NewItemSheet.why)).count == ItemCreate.Refusal.allCases.count)
+        let window = services.agenda.window()
+        window.startNew()
+        #expect(try NewItemSheet.trouble(#require(window.state.new)) == nil)
+        window.saveNew()
+        #expect(try NewItemSheet.trouble(#require(window.state.new)) == "제목을 적으세요.")
+        window.fill {
+            $0.title = "동아리"
+            $0.repeats = true
+            $0.weekdays = Set(1...7)
+        }
+        let club = try #require(window.state.new)
+        #expect(NewItemSheet.trouble(club) == nil)
+        #expect(AgendaRows.text(club) == "새 항목 '동아리' 1개를 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요.")
     }
 
     static func press(_ title: String) -> AgendaModel.Press { AgendaModel.Press(title: title, number: 1) }
@@ -337,12 +522,12 @@ final class AgendaAppTests {
     }
 
     /// "할 일" of window drawn on the simulator's screen, as in a window of the app in phase.
-    func draw(_ window: AgendaWindowScreen, in phase: ScenePhase) -> AnyView {
+    func draw(_ window: AgendaWindowScreen, in phase: ScenePhase, keeping text: WindowText? = nil) -> AnyView {
         AnyView(
             AgendaView(
                 screen: services.agenda, window: window, conflicts: services.conflicts, announcer: services.announcer, toConflict: { _ in }
             )
-            .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
+            .environmentObject(text ?? WindowText(routes: services.routes, announcer: services.announcer))
             .environment(\.scenePhase, phase)
         )
     }
@@ -383,6 +568,64 @@ final class AgendaAppTests {
         first.enter()
         #expect(try await eventually { says(first) == nil })
         #expect(says(second) == failed)
+    }
+
+    /// The list says what it drew as it draws. Taking a newer state in there changed the line again within the frame, and
+    /// SwiftUI then left the last change out: a failure drawn was neither told nor seen.
+    @Test func whatTheListDrewReachesTheWindowInALaterTurn() async throws {
+        let window = services.agenda.window()
+        window.enter()
+        let before = window.state
+
+        window.showed(Self.line(.failed(Self.press("트리 복습"))))
+        #expect(window.state == before)
+
+        #expect(try await eventually { window.state != before })
+    }
+
+    /// A line that only leaves out fewer than before says nothing new.
+    @Test func aFailureIsToldOnceThoughAnotherBesideItEndsMeanwhile() async throws {
+        let talk = "3b5d7f9a-1c2e-4d4f-8a6b-7c8d9e0f1a2b"
+        try pull(Self.change(of: talk, "발표 준비", "planned", rev: 1_000))
+        services.agenda.reload()
+        #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == talk } == true })
+        let rows = try #require(services.agenda.state.list?.rows)
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        for (count, id) in [Self.task, talk].enumerated() {
+            window.check(try #require(rows.first { $0.itemID == id }))
+            #expect(try await eventually { told.texts.count == count + 1 })
+        }
+        #expect(told.texts.last == "'발표 준비' 외 1개 저장하지 못했습니다. 다시 누르세요.")
+
+        try pull(Self.change(of: Self.task, "트리 복습", "completed", rev: 1_001))
+        services.agenda.reload()
+        #expect(try await eventually { says(window) == "'발표 준비' 저장하지 못했습니다. 다시 누르세요." })
+
+        #expect(try await !eventually(times: 20) { told.texts.count > 2 })
+    }
+
+    /// The screen of the Item says the failure, not the list under it: seen there, it is said no more once left.
+    @Test func aFailureDrawnOnTheItemsScreenIsSeenAsTheWindowGoesElsewhere() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let window = services.agenda.window()
+        window.enter()
+        window.open(Self.task)
+        let (shown, _) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+
+        window.setProgress(.blocked, of: try drawn())
+        #expect(try await eventually { told.texts.count == 1 })
+        #expect(window.state.itemLine(over: services.agenda.state) != nil)
+        window.leave()
+        window.enter()
+
+        #expect(try await eventually { window.state.itemLine(over: services.agenda.state) == nil })
     }
 
     /// Nobody hears what is said while the app is behind: it is told as the window comes to the front.
@@ -539,14 +782,19 @@ final class AgendaAppTests {
 
         #expect(AgendaRows.line(row) == "마감 · 2026-03-05 10:00")
 
-        try pull(Change(entity: .item, id: Self.task, rev: 1_000, deleted: false, data: [
-            "id": .string(Self.task), "kind": .string("task"), "schema_version": .integer(1), "title": .string("트리 복습"),
-            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string("cancelled")]), "rev": .integer(1_000),
-        ]))
+        try pull(Self.change(of: Self.task, "트리 복습", "cancelled", rev: 1_000))
         services.agenda.reload()
         #expect(try await eventually { services.agenda.state.list?.rows.contains { $0.itemID == Self.task && $0.cancelled } == true })
         let cancelled = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
         #expect(AgendaRows.line(cancelled) == "마감 · 2026-03-05 10:00 · 취소됨")
+    }
+
+    /// The task id as the Hub has it at rev, due on the day the seeded one is.
+    private static func change(of id: String, _ title: String, _ progress: String, rev: Int64) -> Change {
+        Change(entity: .item, id: id, rev: rev, deleted: false, data: [
+            "id": .string(id), "kind": .string("task"), "schema_version": .integer(1), "title": .string(title),
+            "due_at": .string("2026-03-05T01:00:00.000Z"), "fields": .object(["progress": .string(progress)]), "rev": .integer(rev),
+        ])
     }
 
     /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.

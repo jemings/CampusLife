@@ -53,6 +53,47 @@ public final class UserData: @unchecked Sendable {
         return id
     }
 
+    /// Creates the Items of list in one transaction, all or none, and tells of it once: a repeat's are queued together, and
+    /// the alarms planned once (#117 decision 7). Each has its id from seed and its place, so made again however much later it
+    /// is the same Item. Where seed made some already, the same list queues nothing and another is refused whole: the Hub
+    /// would refuse the Items it has one by one (id_reuse), and make the others. The Mutation's id is from what it says as
+    /// well, which tells one list from another here, and the Hub answers one that it knows without a look at the rest.
+    func createAll(_ list: [ItemData], from seed: String) throws {
+        let queued = try db.inTransaction {
+            if let isSame = try hasMade(list, from: seed) {
+                guard isSame else { throw ItemCreate.Refusal.made }
+                return false
+            }
+            for (index, data) in list.enumerated() {
+                _ = try queueCreate(data, id: Self.itemID(seed, index), mutationID: try Self.mutationID(seed, index, data))
+            }
+            return !list.isEmpty
+        }
+        if queued { wrote() }
+    }
+
+    /// Whether seed made its Items, in the Outbox whatever the Hub answered, or here, from list; false too once the Outbox
+    /// forgot from what, and nil while it made none. Any of them may be gone, as one deleted for good.
+    func hasMade(_ list: [ItemData], from seed: String) throws -> Bool? {
+        try db.inTransaction {
+            let item = EntityName.item.rawValue
+            let last = try (0..<ItemCreate.repeatLimit).last { index in
+                let id = Self.itemID(seed, index)
+                return try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil
+            }
+            guard let last else { return nil }
+            return try last < list.count && list.enumerated().allSatisfy { index, data in
+                try db.outbox(mutationID: Self.mutationID(seed, index, data)) != nil
+            }
+        }
+    }
+
+    private static func mutationID(_ seed: String, _ index: Int, _ data: ItemData) throws -> String {
+        derivedID(seed, "mutation/\(textHash(try jsonText(data)))", index)
+    }
+
+    private static func itemID(_ seed: String, _ index: Int) -> String { derivedID(seed, "item", index) }
+
     /// The id of an Item shown that is same as the one data describes, or of one created from data when none is, in
     /// one transaction: two calls at once find one Item (D10's LectureSession find-or-create).
     public func findOrCreate(_ data: ItemData, same: (ItemView) -> Bool) throws -> String {
@@ -116,12 +157,27 @@ public final class UserData: @unchecked Sendable {
         return queued
     }
 
-    /// What the Hub answered to those of mutations it decided, by id.
-    func answers(to mutations: Set<String>) throws -> [String: FirstResult] {
-        var answers: [String: FirstResult] = [:]
+    /// What the Hub made of a Mutation.
+    enum Answer {
+        /// None yet, or none any more: it goes out again, as after an epoch change.
+        case waits
+        /// The Hub never had its values: it refused the Mutation, or any batch with it, which leaves no answer.
+        case refused
+        /// It took the keys applied, and kept another device's value of the others.
+        case decided(FirstResult)
+    }
+
+    /// The answers to those of mutations the Outbox still holds, by id.
+    func answers(to mutations: Set<String>) throws -> [String: Answer] {
+        var answers: [String: Answer] = [:]
         for id in mutations {
-            guard let result = try db.outbox(mutationID: id)?.result else { continue }
-            answers[id] = try jsonValue(MutationResult.self, from: result).decided()
+            guard let row = try db.outbox(mutationID: id) else { continue }
+            guard row.state != TransferState.rejected.column else {
+                answers[id] = .refused
+                continue
+            }
+            let result = try row.result.map { try jsonValue(MutationResult.self, from: $0).decided() }
+            answers[id] = result.map { $0.result == .rejected ? .refused : .decided($0) } ?? .waits
         }
         return answers
     }

@@ -114,8 +114,10 @@ struct RootView: View {
     @StateObject private var agenda: AgendaWindowScreen
     /// This window's own phase: two windows on screen may both be active.
     @Environment(\.scenePhase) private var phase
-    /// The Item open in "할 일", kept for when the system makes this window again; a draft is not (#176 decision 9).
+    /// The Item open in "할 일", kept for when the system makes this window again; an edit of it is not (#176 decision 9).
     @SceneStorage("agenda.item") private var keptItem: String?
+    /// So is the form of a new Item once something is typed in it, as text.
+    @SceneStorage("agenda.new") private var keptNew: String?
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
@@ -241,8 +243,10 @@ struct RootView: View {
         }
         .onAppear {
             agenda.restore(keptItem)
+            agenda.restore(new: keptNew)
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
+        .onChange(of: agenda.state.kept) { _, kept in keptNew = kept }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }

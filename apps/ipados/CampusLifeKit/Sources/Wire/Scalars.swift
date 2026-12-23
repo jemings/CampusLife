@@ -189,6 +189,15 @@ public struct LocalTimeRule: Sendable, Hashable, Codable {
     public var fromDate: CalendarDate
     public var untilDate: CalendarDate
 
+    public init(weekdays: [Int], start: WallTime, end: WallTime, tz: String, fromDate: CalendarDate, untilDate: CalendarDate) {
+        self.weekdays = weekdays
+        self.start = start
+        self.end = end
+        self.tz = tz
+        self.fromDate = fromDate
+        self.untilDate = untilDate
+    }
+
     enum CodingKeys: String, CodingKey {
         case weekdays, start, end, tz
         case fromDate = "from_date"

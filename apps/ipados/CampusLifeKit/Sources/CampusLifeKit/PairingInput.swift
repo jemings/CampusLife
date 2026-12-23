@@ -70,3 +70,29 @@ public enum PairingInput {
     private static let offLine: [ClosedRange<UInt32>] = [0x00...0x1f, 0x7f...0x9f, 0x2028...0x202e, 0x2066...0x2069]
     private static let nameLength = 64
 }
+
+/// The address and the code typed in one window, kept there while it shows another section and gone once they paired.
+public struct PairingDraft: Sendable, Equatable {
+    public var hubURL = "" { didSet { if hubURL != oldValue { changed() } } }
+    public var code = "" { didSet { if code != oldValue { changed() } } }
+    /// "연결" was pressed on them as they are.
+    public var sent = false
+    /// Something was typed, cleared again or not, since the focus last left one of them. Kept here, not in the view, which is
+    /// made again as the window comes back to it.
+    private var wasTyped = false
+
+    public init() {}
+
+    public var isEmpty: Bool { hubURL.isEmpty && code.isEmpty }
+
+    /// Whether the window stays with it, given whether one of its fields is focused: cleared, it is being typed again there.
+    public func isTyped(focused: Bool) -> Bool { !isEmpty || wasTyped && focused }
+
+    /// The focus left one of its fields: nothing is being typed there.
+    public mutating func left() { wasTyped = false }
+
+    private mutating func changed() {
+        sent = false
+        wasTyped = true
+    }
+}

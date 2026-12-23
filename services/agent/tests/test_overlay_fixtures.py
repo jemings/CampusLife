@@ -1,6 +1,7 @@
 """The overlays Android's overlay-check draws are what the Hub draws of their strokes today (#17).
 
-A change of the renderer turns this red. `uv run python tests/test_overlay_fixtures.py` draws them anew, and the pull
+A renderer that writes other bytes for these strokes turns this red; what they do not have, such as ink past the page's
+edge, is for test_overlay_drawing.py. `uv run python tests/test_overlay_fixtures.py` draws them anew, and the pull
 request that has them runs overlay-check on real Android.
 """
 

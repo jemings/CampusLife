@@ -2,7 +2,7 @@ import CampusLifeKit
 import SwiftUI
 import Wire
 
-/// "할 일" (#117, D39): the list, and over it the Item this window has open.
+/// "할 일" (#117, D39): the list, and over it the Item this window has open or the form of a new one.
 struct AgendaView: View {
     @ObservedObject var screen: AgendaScreen
     @ObservedObject var window: AgendaWindowScreen
@@ -17,12 +17,26 @@ struct AgendaView: View {
         NavigationStack(path: path) {
             AgendaRows(
                 list: screen.state.list, storing: screen.state.storing, conflicted: Set(conflicts.records.map(\.entityID)),
-                line: line, unread: screen.state.unread,
-                onOpen: { window.open($0) }, onCheck: { window.check($0) }, onUncheck: { window.uncheck($0) }, onUndo: { window.undoCheck() }
+                line: line, lost: screen.state.lost, isFormUnreadable: window.state.unreadable != nil, unread: screen.state.unread,
+                onOpen: { window.open($0) }, onCheck: { window.check($0) }, onUncheck: { window.uncheck($0) }, onUndo: { window.undoCheck() },
+                onReopen: { window.reopen($0) }, onDrop: { window.drop($0) }
             )
             .navigationTitle("할 일")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("새 항목", systemImage: "plus") { window.startNew() }
+                        .accessibilityIdentifier("agenda.new")
+                }
+            }
             .navigationDestination(for: String.self) { id in
                 ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
+            }
+        }
+        // On the stack, not on the Item's screen: it stays as the Item under it goes.
+        .sheet(item: sheet) { sheet in
+            switch sheet {
+            case .edit(let edit): ItemEditSheet(screen: screen, window: window, edit: edit)
+            case .new(let new): NewItemSheet(window: window, new: new, announcer: announcer)
             }
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
@@ -31,6 +45,22 @@ struct AgendaView: View {
             window.showed(line)
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
+        .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
+            for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
+        }
+        .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
+            guard let text else { return }
+            window.showedUnreadable()
+            announcer.tell(AgendaRows.unreadable, once: text)
+        }
+    }
+
+    /// The sheet is open while the window holds a draft or a form; a pull that closes it ends that one.
+    private var sheet: Binding<AgendaSheet?> {
+        Binding(
+            get: { ItemEdit(window.state).map(AgendaSheet.edit) ?? window.state.new.map(AgendaSheet.new) },
+            set: { if $0 == nil { window.closeSheet() } }
+        )
     }
 
     /// The stack holds the one Item open; its back button closes it.
@@ -38,6 +68,19 @@ struct AgendaView: View {
         Binding(get: { window.state.openItem.map { [$0] } ?? [] }, set: { path in
             if let id = path.last { window.open(id) } else { window.close() }
         })
+    }
+}
+
+/// What is open over "할 일": one sheet, so one waits for the other.
+private enum AgendaSheet: Identifiable {
+    case edit(ItemEdit)
+    case new(NewItem)
+
+    var id: String {
+        switch self {
+        case .edit(let edit): edit.id
+        case .new(let new): "new:\(new.id)"
+        }
     }
 }
 
@@ -51,14 +94,35 @@ struct AgendaRows: View {
     let conflicted: Set<String>
     /// How the last check went, and how many failures it leaves out.
     let line: AgendaWindow.Line?
+    /// The new Items not stored whose form has closed.
+    let lost: [NewItem]
+    /// The form this window kept cannot be read.
+    let isFormUnreadable: Bool
     let unread: String?
     let onOpen: (String) -> Void
     let onCheck: (AgendaList.Row) -> Void
     let onUncheck: (AgendaList.Row) -> Void
     let onUndo: () -> Void
+    let onReopen: (NewItem) -> Void
+    let onDrop: (NewItem) -> Void
+    /// The lost one being thrown away, while that is asked.
+    @State private var dropping: NewItem?
 
     var body: some View {
         List {
+            if isFormUnreadable {
+                Text(Self.unreadable).foregroundStyle(.red).accessibilityIdentifier("agenda.unreadable")
+            }
+            ForEach(lost) { new in
+                VStack(alignment: .leading) {
+                    Text(Self.text(new)).foregroundStyle(.red).accessibilityIdentifier("agenda.lost")
+                    HStack {
+                        Button("다시 열기") { onReopen(new) }.accessibilityIdentifier("agenda.lost.open")
+                        Button("버리기", role: .destructive) { dropping = new }.accessibilityIdentifier("agenda.lost.drop")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
             if let unread {
                 Text("할 일을 읽지 못했습니다: \(unread)").foregroundStyle(.red)
             }
@@ -79,6 +143,13 @@ struct AgendaRows: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let line { answer(line) }
+        }
+        .confirmationDialog(
+            "적은 내용을 버릴까요?", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
+            titleVisibility: .visible, presenting: dropping
+        ) { new in
+            Button("버리기", role: .destructive) { onDrop(new) }
+            Button("취소", role: .cancel) {}
         }
     }
 
@@ -146,6 +217,16 @@ struct AgendaRows: View {
         case .failed(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 저장하지 못했습니다. 다시 누르세요."
         case .unsaved(let press): "'\(press.title)'" + (more ? " 외 \(line.others)개" : "") + " 고친 것을 저장하지 못했습니다. 다시 고치세요."
         }
+    }
+
+    /// Of a form kept as the system closed its window, by another build as a rule.
+    static let unreadable = "적던 새 항목을 읽지 못했습니다."
+
+    /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
+    static func text(_ lost: NewItem) -> String {
+        let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
+        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal))" }
+        return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
     }
 
     /// What VoiceOver says as line comes; nil for one that only waits.

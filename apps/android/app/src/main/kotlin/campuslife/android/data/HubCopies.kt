@@ -33,10 +33,12 @@ open class HubCopies(
 ) {
     /**
      * What every operation of a taken [Fetch] throws: a [clear], or a [prune] that dropped its part, came, and the
-     * fetch writes and keeps nothing more. So does [Fetch.keep] of a fetch ahead whose place other files took meanwhile.
-     * Its caller ends the open on that one judgement, as [Fetch] makes it.
+     * fetch writes and keeps nothing more. Its caller ends the open on that one judgement, as [Fetch] makes it.
      */
-    class Taken internal constructor() : RuntimeException("a clear, a prune or other files took the fetch")
+    class Taken internal constructor() : RuntimeException("a clear or a prune took the fetch")
+
+    /** [Fetch.keep] of a fetch ahead throws it when other files took the place it had found. */
+    class NoPlace internal constructor() : RuntimeException("other files took the place of the fetch")
 
     /** What the folder knows of a [Fetch] while it runs. */
     private class Writing {
@@ -61,7 +63,8 @@ open class HubCopies(
      * One fetch of a Blob into its part, from [fetching] to its end; its caller lets no other fetch of the same Blob run
      * meanwhile. A [clear], or a [prune] that drops its part, takes it: from then on it holds no room, and [check],
      * [makeRoom], [writePart] and [keep] throw [Taken], so a writer that calls [check] as it goes writes nothing more.
-     * One [ahead] of its need takes only room that is free, and [beside] is the Blob whose copy never goes for this one.
+     * One [ahead] of its need takes only room that is free and is the first to go, until its copy is opened. [beside] is
+     * the Blob whose copy never goes for this one.
      */
     inner class Fetch internal constructor(val sha256: String, private val ahead: Boolean, internal val beside: String?) {
         /** Throws [Taken] once the fetch is taken. */
@@ -147,12 +150,12 @@ open class HubCopies(
                 if (state().taken || !part.isFile) throw Taken()
                 if (ahead && heldWith(0) > mostBytes) {
                     part.delete()
-                    throw Taken()
+                    throw NoPlace()
                 }
                 val copy = copyFile(sha256)
                 Files.move(part.toPath(), copy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 forceDirectory()
-                copy.setLastModified(clock.millis())
+                copy.setLastModified(if (ahead) unseen() else clock.millis())
                 trim(this)
                 copy
             }
@@ -162,23 +165,34 @@ open class HubCopies(
     }
 
     /**
-     * Runs [fetch] on a [Fetch] of [sha256], [ahead] and [beside] as it has them: the folder counts its part as being
-     * written until [fetch] returns.
+     * Runs [fetch] on a [Fetch] of [sha256], [beside] as it has it: the folder counts its part as being written until
+     * [fetch] returns. One ahead of its need has [aheadSince], the [clears] there were when it was thought of, and is
+     * [Taken] when there was another since.
      */
-    fun <T> fetching(sha256: String, ahead: Boolean = false, beside: String? = null, fetch: (Fetch) -> T): T {
+    fun <T> fetching(sha256: String, aheadSince: Long? = null, beside: String? = null, fetch: (Fetch) -> T): T {
         require(isSha256(sha256)) { "not a sha256: $sha256" }
-        synchronized(lock) { check(writing.putIfAbsent(sha256, Writing()) == null) { "two fetches of $sha256 at once" } }
+        synchronized(lock) {
+            if (aheadSince != null && aheadSince != clears) throw Taken()
+            check(writing.putIfAbsent(sha256, Writing()) == null) { "two fetches of $sha256 at once" }
+        }
         try {
-            return fetch(Fetch(sha256, ahead, beside))
+            return fetch(Fetch(sha256, ahead = aheadSince != null, beside))
         } finally {
-            synchronized(lock) { writing.remove(sha256) }
+            synchronized(lock) {
+                writing.remove(sha256)
+                if (aheadSince != null) partFile(sha256).let { if (it.isFile) it.setLastModified(unseen()) }
+            }
         }
     }
 
     /** The copy of [sha256], marked as opened now; null when there is none. */
-    fun copy(sha256: String): File? = synchronized(lock) {
-        copyFile(sha256).takeIf { it.isFile }?.also { it.setLastModified(clock.millis()) }
-    }
+    fun copy(sha256: String): File? = synchronized(lock) { look(sha256)?.also { it.setLastModified(clock.millis()) } }
+
+    /** The copy of [sha256], as it is; null when there is none. */
+    fun look(sha256: String): File? = copyFile(sha256).takeIf { it.isFile }
+
+    /** The time of a file fetched ahead: before that of every file opened, and among its like the first fetched goes first. */
+    private fun unseen(): Long = clock.millis() - UNSEEN_MS
 
     /**
      * Drops each copy and part of a Blob not in [named], and anything else in the folder; a fetch whose part goes is
@@ -289,6 +303,9 @@ open class HubCopies(
          * volume is nearly full is for #53.
          */
         const val ROOM_MARGIN = 200_000_000L
+
+        /** Ten years, longer than any copy opened lies here. */
+        private const val UNSEEN_MS = 10L * 365 * 24 * 60 * 60 * 1000
 
         private const val PART = ".part"
         private const val BUFFER_BYTES = 64 * 1024
