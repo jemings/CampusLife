@@ -50,11 +50,11 @@ data class EntityRef(val entity: MutableEntity, val id: String)
  */
 class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit = {}) {
     /**
-     * What this device had written of an Item as it was read: the place in the Outbox [upto] which it had come, and at
-     * each key that shows a write of its own laid over the Hub's value the Mutation that wrote it. An id stays when a
-     * changed epoch gives the Mutation another place (D24).
+     * What this device had written of an Item as it was read: the [newest] Mutation it kept of it, null for none, and at
+     * each key that shows a write of its own laid over the Hub's value the Mutation that wrote it. They are ids and no
+     * places in the Outbox, as a changed epoch gives a Mutation another place (D24).
      */
-    data class Mark(val upto: Long = 0, val by: Map<String, String> = emptyMap())
+    data class Mark(val newest: String? = null, val by: Map<String, String> = emptyMap())
 
     /** The values a screen drew at the keys an edit reads or sets, JsonNull for absent, and the [mark] of what it drew them from. */
     data class Drawn(val values: Map<String, JsonElement>, val mark: Mark = Mark())
@@ -227,7 +227,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         return id
     }
 
-    private fun ownWrites(ref: EntityRef) = OwnWrites(ref.entity, db.outbox().patchesOf(ref.entity.wireName(), ref.id))
+    private fun ownWrites(ref: EntityRef) = OwnWrites(ref.entity, db.outbox().keptOf(ref.entity.wireName(), ref.id))
 
     private fun shownItems(layers: List<ItemLayer>): List<ItemView> =
         layers.groupBy { it.id }.mapNotNull { (id, rows) -> heldOf(id, rows).item }
@@ -237,7 +237,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         val base = rows.firstOrNull { it.state == null }?.json
         val shown = fold(base, rows.mapNotNull { row -> row.state?.takeIf { it != NEWEST_OF_ITEM }?.let { Layer(row.json, it, row.result) } })
         val item = shown?.takeUnless { it.deleted }?.let {
-            val mark = Mark(rows.maxOf(ItemLayer::seq), it.by)
+            val mark = Mark(rows.firstOrNull { row -> row.state == NEWEST_OF_ITEM }?.json, it.by)
             ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending, mark)
         }
         return Held(item, trashed = shown?.deleted == true)

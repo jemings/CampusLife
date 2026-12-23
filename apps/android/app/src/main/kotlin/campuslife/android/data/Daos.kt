@@ -128,7 +128,7 @@ interface OutboxDao {
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND state IN ('held', 'pending', 'acked', 'pulling')
         UNION ALL
-        SELECT entity_id AS id, '' AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
             WHERE entity = 'item' GROUP BY entity_id
         ORDER BY seq, id
         """,
@@ -142,7 +142,7 @@ interface OutboxDao {
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND state IN ('held', 'pending', 'acked', 'pulling')
         UNION ALL
-        SELECT entity_id AS id, '' AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
             WHERE entity = 'item' GROUP BY entity_id
         ORDER BY seq, id
         """,
@@ -163,9 +163,9 @@ interface OutboxDao {
     )
     fun lastOf(entity: String, entityId: String): OutboxRow?
 
-    /** The patches this device keeps of one row, whatever became of them, in the order queued. */
-    @Query("SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId AND op = 'patch' ORDER BY seq")
-    fun patchesOf(entity: String, entityId: String): List<OutboxRow>
+    /** The Mutations this device keeps of one row, whatever became of them, in the order queued. */
+    @Query("SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId ORDER BY seq")
+    fun keptOf(entity: String, entityId: String): List<OutboxRow>
 
     /** The Mutation [mutationId] as it is sent and answered; null once this device forgot it. */
     @Query("SELECT * FROM mutation_outbox WHERE mutation_id = :mutationId")
@@ -216,7 +216,7 @@ private const val ITEM_LAYERS_OF = """
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND entity_id = :id AND state IN ('held', 'pending', 'acked', 'pulling')
         UNION ALL
-        SELECT entity_id AS id, '' AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
             WHERE entity = 'item' AND entity_id = :id GROUP BY entity_id
         ORDER BY seq
         """
@@ -257,7 +257,7 @@ data class RecallRow(val id: String, val json: String)
 
 /**
  * A cached item row (state null) or one of the outbox rows laid over it, in the order they apply; or, its state
- * [NEWEST_OF_ITEM], only the seq of the last Mutation this device keeps of the Item, whatever became of it.
+ * [NEWEST_OF_ITEM], the last Mutation this device keeps of the Item, whatever became of it, its id in [json].
  */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)
 

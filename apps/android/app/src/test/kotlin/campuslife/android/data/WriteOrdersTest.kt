@@ -64,7 +64,7 @@ class WriteOrdersTest {
      */
     @Test
     fun `alone, each write goes over the last choice that stands`() {
-        val steps = listOf("edit", "edit", "back", "check", "undo", "run", "run", "draw", "draw", "sync", "pull", "refuse", "disk")
+        val steps = listOf("edit", "edit", "check", "undo", "run", "run", "run", "draw", "refuse", "refuse", "sync", "pull", "disk")
         repeat(ORDERS) { seed -> Order(seed, steps).play(exact = true) }
     }
 
@@ -75,15 +75,11 @@ class WriteOrdersTest {
         repeat(ORDERS) { seed -> Order(seed, steps).play(exact = false) }
     }
 
-    /**
-     * The Hub restored from before any of it (D24): every Mutation goes out again, and the last choice comes back. A conflict
-     * of this device's own is left to the few orders where the epoch changed between a drawing and the write made on it (D39).
-     */
+    /** The Hub restored from before any of it (D24): every Mutation goes out again, and none meets another of this device. */
     @Test
-    fun `across a changed epoch the last choice is not lost`() {
-        val steps = listOf("edit", "back", "check", "undo", "run", "run", "draw", "sync", "pull", "epoch")
-        val conflicts = (0 until ORDERS).count { seed -> Order(seed, steps).also { it.play(exact = false) }.conflicts > 0 }
-        assertTrue("$conflicts of $ORDERS orders met a conflict", conflicts <= ORDERS / 500)
+    fun `across a changed epoch the last choice comes back, with no conflict`() {
+        val steps = listOf("edit", "edit", "run", "run", "draw", "sync", "pull", "epoch")
+        repeat(ORDERS) { seed -> assertEquals("order $seed", 0, Order(seed, steps).also { it.play(exact = false) }.conflicts) }
     }
 
     private enum class End { WAITS, TAKEN, REFUSED, LOST }
@@ -130,7 +126,7 @@ class WriteOrdersTest {
             db.syncMeta().put(SyncMeta(hubId = HUB, epoch = epochId(), cursor = 0))
             pull()
             draw()
-            repeat(random.nextInt(4, 24)) {
+            repeat(random.nextInt(10, 40)) {
                 if (!ended) step(steps.random(random), exact)
             }
             disk(false)
@@ -182,7 +178,8 @@ class WriteOrdersTest {
             lastPressed = null
             val seen = saw.toSet()
             presses += {
-                made[0]?.let { wrote ->
+                // A check that wrote nothing is taken back as the one before it is, which WriteEndsTest asks.
+                made[0]?.takeIf { it.over != null }?.let { wrote ->
                     val check = chosen.getValue(wrote.mutationId)
                     val to = there(before = check)
                     store(DONE.takeIf { check.stands && to != DONE }, to, seen, exact) { items.takeBack(REF, wrote, KEY) }
@@ -211,11 +208,12 @@ class WriteOrdersTest {
             assertEquals(told(), from != null && full, failed)
         }
 
+        /** The Hub answers all that wait, or to [refuse] the first alone. */
         private fun send(refuse: Boolean, exact: Boolean) {
-            waiting().forEachIndexed { at, patch ->
+            for (patch in waiting().let { if (refuse) it.take(1) else it }) {
                 val choice = chosen.getValue(patch.mutationId)
                 val outcome = when {
-                    refuse && at == 0 -> MutationOutcome.REJECTED
+                    refuse -> MutationOutcome.REJECTED
                     hub == patch.from() || hub == patch.to() -> MutationOutcome.APPLIED
                     else -> MutationOutcome.CONFLICT
                 }

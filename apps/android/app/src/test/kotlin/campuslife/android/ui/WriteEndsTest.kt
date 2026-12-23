@@ -911,6 +911,7 @@ class WriteEndsTest {
         const val EPOCH_2 = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f71"
         const val TASK = "00000000-0000-4000-8000-0000000000a1"
         const val RECORD = "00000000-0000-4000-8000-0000000000f1"
-        const val TIMEOUT_NS = 10_000_000_000L
+        /** Shorter than AgendaModel.UNDO_FOR, which ends 되돌리기 too. */
+        const val TIMEOUT_NS = 5_000_000_000L
     }
 }

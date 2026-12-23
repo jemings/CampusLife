@@ -14,7 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * The patches this device keeps of one row, and from them what an edit goes over: its `seen` (D18, D39). An edit begins at
+ * The Mutations this device keeps of one row, in [rows], and from its patches what an edit goes over: its `seen` (D18, D39). An edit begins at
  * the value the screen drew and follows this device's own writes queued since, as nobody else's value is in between; a
  * value of another device is never followed, so the Hub answers with a conflict. A write the Hub refused, or kept another
  * device's value over, is not followed either, and one the screen drew is gone back over. An answer that cannot be read
@@ -33,7 +33,7 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
     }
 
     private val patches: List<Pair<OutboxRow, Patch>> by lazy(LazyThreadSafetyMode.NONE) {
-        rows.map { it to read(it.mutationId) { wireJson.decodeFromString(MutationSerializer, it.body) as Patch } }
+        rows.mapNotNull { row -> (read(row.mutationId) { wireJson.decodeFromString(MutationSerializer, row.body) } as? Patch)?.let { row to it } }
     }
 
     private val byKey = HashMap<String, List<Write>>()
@@ -62,16 +62,19 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
     /** What an edit of [key] goes over that was made on a screen that drew [drawn] there, with [mark]. */
     fun over(key: String, drawn: Seen, mark: UserData.Mark): Over {
         val writes = writes(key)
+        val upto = rows.find { it.mutationId == mark.newest }?.seq ?: 0
         val shown = writes.find { it.id == mark.by[key] }
         var over = if (shown == null || shown.stands) Over(drawn, shown?.id) else Over(under(key, shown), null)
         // Queued since the drawing, or sent again since: a changed epoch lays over the cache again what was settled (D24).
-        val since = writes.filter { it.seq > (shown?.seq ?: 0) && (it.seq > mark.upto || it.laidOver) }
+        val since = writes.filter { it.seq > (shown?.seq ?: 0) && (it.seq > upto || it.laidOver) }
         since.forEachIndexed { at, write ->
             if (!write.stands) return@forEachIndexed
             // The write that put there what this one went over is the one stood on, or it is another way to an equal value.
-            val writer = since.take(at).lastOrNull { it.stands && it.seq > mark.upto && it.to == write.from }
-            if (writer != null && writer.id != over.by) return@forEachIndexed
-            if (write.from == over.value || (write.end == End.WAITS && under(key, write) == over.value)) over = Over(write.to, write.id)
+            val writer = since.take(at).lastOrNull { it.stands && it.seq > upto && it.to == write.from }
+            val goesOver = write.from == over.value && (writer == null || writer.id == over.by)
+            // One that waits behind writes the Hub refused goes over what those did.
+            val without = if (write.end == End.WAITS) under(key, write) else write.from
+            if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
         }
         return over
     }
