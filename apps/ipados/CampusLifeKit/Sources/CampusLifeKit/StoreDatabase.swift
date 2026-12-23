@@ -12,7 +12,7 @@ public final class StoreDatabase {
     private let path: String
     private let reading = NSLock()
     /// Only reads; guarded by reading.
-    private var reader: StoreDatabase?
+    private(set) var reader: StoreDatabase?
 
     /// Opens the store at path, creating its tables when the file is new; ":memory:" opens a private one. creating runs
     /// before the tables are made, and one that throws leaves the store unmade: the next open is as new, and runs it again.

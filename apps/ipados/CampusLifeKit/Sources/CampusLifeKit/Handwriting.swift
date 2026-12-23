@@ -154,10 +154,16 @@ public final class Handwriting: @unchecked Sendable {
         let seen = asSeen(source, id: newID())
         let adopt = AdoptLayer(mutationID: newID(), sourceID: source.id, id: seen.layer.id)
         try files.written.locked {
-            guard try shown(on: source.page).layers.contains(source), !source.isOwn else {
+            let written = try files.written.entries().map(\.note)
+            let device = deviceID()
+            // The epoch of the very page the look is taken from: a pass may learn of a restore at any moment.
+            let (isShown, epoch) = try db.snapshot { store in
+                (try store.shownInk(on: source.page, device: device, written: written).layers.contains(source), try store.meta()?.epoch)
+            }
+            guard isShown, !source.isOwn else {
                 throw StoreError.gone("the layer \(source.id) is not shown as another Device's")
             }
-            try keep(note(seen, copy, adopt: adopt, epoch: try db.snapshot { try $0.meta()?.epoch }), copy)
+            try keep(note(seen, copy, adopt: adopt, epoch: epoch), copy)
         }
         return queued(seen, as: adopt.mutationID)
     }

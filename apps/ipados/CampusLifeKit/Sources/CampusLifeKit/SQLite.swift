@@ -41,6 +41,8 @@ public struct SQLiteError: Error, CustomStringConvertible, Sendable {
 public final class SQLiteConnection {
     private var handle: OpaquePointer?
     private var savepoints = 0
+    /// Runs when a transaction has ended: what another connection waits to commit can land there, and nowhere inside one.
+    var ended: (() -> Void)?
 
     /// Opens or creates the database at path; ":memory:" is a private in-memory one.
     public init(path: String) throws {
@@ -112,6 +114,7 @@ public final class SQLiteConnection {
         do {
             let result = try body()
             try execute(script: "RELEASE \(name)")
+            if savepoints == 1 { ended?() }
             return result
         } catch {
             try? execute(script: "ROLLBACK TO \(name); RELEASE \(name)")
