@@ -1588,7 +1588,8 @@ async def test_a_photo_the_allow_list_holds_back_is_not_named_as_not_read(tmp_pa
 
 
 async def test_making_the_note_again_says_what_it_waits_for_when_nothing_is_read(tmp_path):
-    """C came after B, whose ingest was cancelled. It answers that B is still being read only while something is."""
+    """C and a photo came after B, whose ingest was cancelled. It answers that something is still being read only while
+    something is."""
     async with lecture(tmp_path) as it:
         await note_there(it, True)
         await a_text(it)
@@ -1601,6 +1602,11 @@ async def test_making_the_note_again_says_what_it_waits_for_when_nothing_is_read
             assert reply.status_code == 409
             return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", reply.text))).replace(" .", ".")
 
+        assert "still being read" in await answer()
+        await it.hub.settle()
+        photo = (await it.hub.photos(it.session, camera_photo()))["attachments"][0]["blob_sha256"]
+        while not [job for job in await it.hub.jobs(SEE) if photo in job.inputs]:
+            assert await it.hub.runner.run_one() is not None
         assert "still being read" in await answer()
         await it.hub.settle()
         told = await answer()
@@ -1664,6 +1670,15 @@ async def test_what_comes_after_a_recorded_reading_is_cancelled_sends_the_note_o
         await then(it)
         await it.hub.settle(retries=9)
         assert len(it.sent) == (then is not restarted) and await reads_b(it) is (then is not restarted)
+
+
+async def test_a_file_whose_next_step_fails_after_a_recorded_one_was_cancelled_is_said_to_have_failed(tmp_path, monkeypatch):
+    """Its reader was queued with what identify recorded, so it runs all the same."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await recorded_and_cancelled(it, monkeypatch, a_broken_pdf, "identify")
+        await it.hub.settle(retries=9)
+        assert not_read(a_broken_pdf, "its reading failed") + REPROCESS_IT in said(await it.shown())
 
 
 async def test_a_note_the_user_had_made_that_failed_is_not_sent_by_the_same_file_coming_again(tmp_path):
