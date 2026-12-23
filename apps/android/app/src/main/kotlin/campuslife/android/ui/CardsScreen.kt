@@ -421,7 +421,7 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
-    if (answered != null) RestsOn(card, known, sources, enabled = !round.storing) { sources.cited.cite(it, answered) }
+    RestsOn(card, known, sources, enabled = !round.storing) { sources.cited.cite(it, answered.orEmpty()) }
     val notOpened = refusalOf(sources.cited, answered)
     // A card a process before this one asked about is drawn with its refusal known already.
     val region = regionIsKnown()

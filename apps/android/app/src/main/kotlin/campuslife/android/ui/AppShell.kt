@@ -120,6 +120,7 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val heights = remember { mutableStateMapOf<String, Int>() }
     LaunchedEffect(keys) {
         val begins = (if (each) keys else keys.take(1)).firstOrNull { it !in had }
+        had = keys
         heights.keys.retainAll(keys.toSet())
         if (begins != null) {
             val above = keys.takeWhile { it != begins }

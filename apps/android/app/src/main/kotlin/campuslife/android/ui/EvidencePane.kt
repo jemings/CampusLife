@@ -90,7 +90,7 @@ internal fun refusalOf(cited: CitedEvidence, under: String?): Int? {
     val found by cited.found.collectAsStateWithLifecycle()
     val refused by cited.evidence.refused.collectAsStateWithLifecycle()
     val of = state.refused ?: state.open
-    return refused?.takeIf { under != null && of?.under == under }?.let { whyOf(it, whole = found?.read == FeedRead.WHOLE, onLecture = false) }
+    return refused?.takeIf { under != null && of?.under == under }?.let { whyOf(it, whole = true, onLecture = false) }
 }
 
 /** What [sources] have open of what a card cites. */

@@ -136,7 +136,7 @@ fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (e
         material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null })
     } ?: this
     is LectureEvent.PagePlaced -> this?.takeIf { it.place == event.page && event.page.page >= event.pages }
-        ?.copy(place = Place.Page(event.pages - 1), pastEnd = event.page.page + 1L) ?: this
+        ?.copy(place = Place.Page(event.pages - 1), pastEnd = null) ?: this
     is LectureEvent.Rested -> if (this?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
     is LectureEvent.Turned -> if (this?.key == event.key) placed { Place.Page(event.page) } else this
 }

@@ -132,8 +132,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
 
         /** Holding [lock]: whether the player is this one's, or would be without another's sound, had or awaited, ending. */
         private fun free(): Boolean = when (holder?.takeIf { it !== this }?.now?.value?.playing) {
-            null, is Playing.Paused, is Playing.Unplayable -> true
-            is Playing.Undecided, is Playing.Waiting, Playing.Sounding -> false
+            null, is Playing.Paused -> true
+            is Playing.Unplayable, is Playing.Undecided, is Playing.Waiting, Playing.Sounding -> false
         }
 
         /** Holding [lock]: the player is this one's from now on. The one that had it stops where it is, and opens its file anew to go on. */
@@ -249,7 +249,6 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             val past = length != null && ms > length + SLACK_MS
             val at = if (past) 0 else ms.coerceIn(0, length ?: Long.MAX_VALUE)
             sound?.seek(at)
-            owner.rests(at)
             now.value = was.copy(ms = at, placed = if (asked) was.placed + 1 else was.placed)
             if (past) happened(PlayEvent.PastEnd)
             return !past
