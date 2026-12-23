@@ -89,6 +89,27 @@ data class LectureDetail(
     fun latestAfter(version: NoteVersion, purged: Boolean): NoteVersion? = current?.takeIf {
         if (purged) read == FeedRead.WHOLE && it != version else read != FeedRead.AGAIN && it > version
     }
+
+    /** Why no card is made of the note [version] now (#236 decision 7); null when one can be. */
+    fun noCardsOf(version: NoteVersion?): NoCards? = when {
+        trashed -> NoCards.SESSION
+        read != FeedRead.WHOLE -> NoCards.FEED
+        lecture == null -> NoCards.SESSION
+        current != version -> NoCards.EARLIER
+        else -> null
+    }
+}
+
+/** Why the questions of a note make no card now. */
+enum class NoCards {
+    /** The feed was not read to its end, so the Hub may have a card this phone does not. */
+    FEED,
+
+    /** Its session is in the trash or gone. */
+    SESSION,
+
+    /** It is not the session's current note. */
+    EARLIER,
 }
 
 /** The note the page shows: the one read, and until there is one the current. */

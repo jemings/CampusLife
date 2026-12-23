@@ -246,7 +246,9 @@ public final class AgendaModel: @unchecked Sendable {
             switch try? result.get() {
             case true?: end(new, .stored, ended)
             // All that was typed went on in the other window.
-            case false?: end(new, isOver ? .stored : .made, ended)
+            case false? where isOver: end(new, .stored, ended)
+            // Closed meanwhile, one that was not being stored was thrown away.
+            case false?: if new.saving == .storing { end(new, .made, ended) } else { _ = ended(.made) }
             case nil: if isOver { end(new, .gone, ended) } else if new.saving == .storing { end(new, .failed, ended) }
             }
         })

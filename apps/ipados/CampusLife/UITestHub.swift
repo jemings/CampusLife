@@ -23,8 +23,8 @@ import Wire
 /// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
-/// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time, its end, and "decide"
-/// another device's dismissal of the Suggestion, pulled at once.
+/// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
+/// its end, and "decide" another device's dismissal of the Suggestion and "classify" its Item of the memo, pulled at once.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -46,6 +46,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case open
         case pass
         case decide
+        case classify
     }
 
     /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
@@ -204,6 +205,14 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 case .pass: pass.toggle()
                 case .decide:
                     hub.lock.withLock { hub.decide(suggestion, accepting: false, edits: nil) }
+                    pass.schedule?.requestSync()
+                case .classify:
+                    let evidence = "item:\(task)|evidence|capture:\(memo)"
+                    hub.lock.withLock {
+                        hub.write("relation", evidence, [
+                            "id": .string(evidence), "from": .string("item:\(task)"), "type": .string("evidence"), "to": .string("capture:\(memo)"),
+                        ])
+                    }
                     pass.schedule?.requestSync()
                 case .open:
                     let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)

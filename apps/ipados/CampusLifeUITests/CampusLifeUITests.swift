@@ -6,8 +6,9 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row, and the
-/// original of a sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, and
-/// a check that fails while the user is elsewhere.
+/// original of a sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, a
+/// check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a title whose record
+/// another device classified.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -47,6 +48,11 @@ final class CampusLifeUITests: XCTestCase {
     /// The button itself: one in a bar sits in an element of the same identifier, which counts as enabled whatever it is.
     func button(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
         app.buttons.matching(identifier: identifier).firstMatch
+    }
+
+    /// The "버리기" that answers a question, not the one of the row that asked it.
+    func dropping(_ app: XCUIApplication, besides asked: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "버리기", asked)).firstMatch
     }
 
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
@@ -121,8 +127,9 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertEqual(page.label, "2 / 3쪽")
     }
 
-    /// #16 PR8d: 강의 → the session → its AI note, the model's text as written → a citation of the recording plays it
-    /// beside its transcript, the line heard there marked, and a tap on another line plays from it.
+    /// #16 PR8d, #239 decision 9: 강의 → the session → its AI note, the model's text as written → a citation of the
+    /// recording opens it there, silent, beside its transcript, the line there marked; a tap on a line plays from it, and
+    /// the mark goes on with what is heard.
     func testALectureNotesEvidencePlaysTheRecordingBesideItsTranscript() {
         let app = launch("seeded")
         open(app, section: "lectures")
@@ -147,10 +154,16 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { cited.value as? String == "지금" }, "the line heard at 0:01 is not marked: \(String(describing: cited.value))")
         XCTAssertNotEqual(first.value as? String, "지금", "the recording opened at its start, not at the citation")
 
+        // Were it playing, the third line (from 0:02) would be marked by now.
         let third = element(app, "transcript.line.2")
+        XCTAssertFalse(eventually(within: 4) { cited.value as? String != "지금" }, "the recording played as it opened")
+
         third.tap()
-        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on a line did not play from it")
+        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on a line did not go to it")
         XCTAssertNotEqual(cited.value as? String, "지금")
+        first.tap()
+        XCTAssertTrue(eventually { third.value as? String != "지금" }, "a tap on the first line did not go to it")
+        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on the first line did not play on to the third")
     }
 
     /// Opens 강의, its session, and waits for the session's AI note.
@@ -798,6 +811,134 @@ final class CampusLifeUITests: XCTestCase {
         // Left empty, it holds it no more, though the next field is entered.
         element(app, "pairing.code").tap()
         expect(app, element(app, "item.title"), "the empty address still holds the window")
+    }
+
+    /// Left cleared, with the focus still in it, the address holds no window as the user comes back and only taps it.
+    func testAnAddressClearedBeforeGoingElsewhereHoldsNoWindowAsItIsTappedAgain() {
+        let app = launch(later: "tap")
+        open(app, section: "link")
+        let address = element(app, "pairing.url")
+        expect(app, address, "no address to type")
+        address.tap()
+        address.typeText("hub")
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        open(app, section: "capture")
+        XCTAssertTrue(gone(address), "\"Hub 연결\" does not go")
+        open(app, section: "link")
+        expect(app, address, "\"Hub 연결\" does not come back")
+        address.tap()
+        expect(app, app.keyboards.firstMatch, "the address is not focused")
+
+        comes()
+
+        expect(app, element(app, "item.title"), "an empty address nobody types in holds the window")
+    }
+
+    /// #239 decisions 6 and 7: while its accept is being stored the editor takes nothing and closes without a question; the
+    /// failure is a line over the list, which opens it again as it was changed or throws it away.
+    func testAnAcceptThatFailsAfterItsEditorWasClosedIsOpenedAgainFromTheInbox() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        XCTAssertFalse(title.isEnabled, "the title can be changed while it is being stored")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+
+        let lost = element(app, "inbox.lost")
+        expect(app, lost, "the accept that failed was never said")
+        XCTAssertTrue(lost.label.contains("트리 순회 정리"), lost.label)
+        button(app, "inbox.lost.open").tap()
+        expect(app, title, "the editor does not open again")
+        XCTAssertTrue((title.value as? String ?? "").contains(" 2"), "the edits are gone")
+        XCTAssertTrue(title.isEnabled)
+        XCTAssertTrue(gone(lost), "it is still said to be lost")
+
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+        expect(app, lost, "the accept that failed again was never said")
+        button(app, "inbox.lost.drop").tap()
+        let discard = dropping(app, besides: "inbox.lost.drop")
+        expect(app, discard, "the edits go without asking")
+        XCTAssertTrue(lost.exists)
+        discard.tap()
+        XCTAssertTrue(gone(lost), "what was thrown away is still said")
+        XCTAssertTrue(edit.exists, "the Suggestion is gone")
+    }
+
+    /// An accept with nothing changed fails while "버릴까요?" is asked of a line: its notice comes once the question is
+    /// answered.
+    func testAFailureThatComesUnderAQuestionIsSaidAfterIt() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+        let lost = element(app, "inbox.lost")
+        expect(app, lost, "the accept that failed was never said")
+
+        comes()
+        let accept = button(app, "inbox.accept")
+        accept.tap()
+        XCTAssertTrue(gone(accept), "the accept does not wait for the pass")
+        button(app, "inbox.lost.drop").tap()
+        let discard = dropping(app, besides: "inbox.lost.drop")
+        expect(app, discard, "the edits go without asking")
+        comes()
+        _ = accept.waitForExistence(timeout: 5)
+        discard.tap()
+
+        let notice = app.alerts.firstMatch
+        expect(app, notice, "the failure was never said")
+        notice.buttons["확인"].tap()
+        XCTAssertTrue(gone(notice), "the notice does not go")
+        XCTAssertFalse(lost.exists, "what was thrown away is still said")
+    }
+
+    /// #239 decision 8: another device classifies the record a title is typed for: the title is a line over the list until
+    /// the user throws it away.
+    func testATitleWhoseRecordWasClassifiedElsewhereIsSaidOverTheInbox() {
+        let app = launch(later: "classify")
+        open(app, section: "inbox")
+        let title = element(app, "inbox.making.title")
+        expect(app, title, "the memo is not in the Inbox")
+        title.tap()
+        title.typeText("room")
+
+        comes()
+
+        let stray = element(app, "inbox.stray")
+        expect(app, stray, "the title went without a word")
+        XCTAssertTrue(stray.label.contains("room"), stray.label)
+        XCTAssertTrue(gone(title), "the record is still there to classify")
+        button(app, "inbox.stray.drop").tap()
+        let discard = dropping(app, besides: "inbox.stray.drop")
+        expect(app, discard, "the title goes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(stray), "what was thrown away is still said")
     }
 
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of

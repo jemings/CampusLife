@@ -19,7 +19,7 @@ public final class AgendaWindow: @unchecked Sendable {
         public fileprivate(set) var reminder: ReminderDraft?
         /// The form of a new Item open over the list; nil when none is.
         public fileprivate(set) var new: NewItem?
-        /// The text of a form kept here that this build cannot read, until "할 일", which says so, was left.
+        /// The text of a form kept here that this build cannot read, until "할 일" was left after it said so.
         public fileprivate(set) var unreadable: String?
         /// Why the last edit here was not queued, until the next.
         public fileprivate(set) var refusal: ItemEdits.Refusal?
@@ -30,6 +30,8 @@ public final class AgendaWindow: @unchecked Sendable {
 
         /// "할 일" said so, and a window made again does not.
         fileprivate var isUnreadableSaid = false
+        /// unreadable as the list says it: nil while an Item covers the list, or another section is on screen.
+        public var unreadableLine: String? { isEntered && openItem == nil ? unreadable : nil }
         /// The text to keep for this window made again.
         public var kept: String? {
             if let new, new.isTyped { new.text } else if isUnreadableSaid { nil } else { unreadable }
@@ -211,7 +213,7 @@ public final class AgendaWindow: @unchecked Sendable {
 
     /// The list of this window drew that the form it kept cannot be read.
     public func showedUnreadable() {
-        update { $0.isUnreadableSaid = true }
+        update { if $0.unreadableLine != nil { $0.isUnreadableSaid = true } }
     }
 
     /// "할 일" is no longer on screen in this window: the check is no longer "right after", and the failures its line said
@@ -220,7 +222,7 @@ public final class AgendaWindow: @unchecked Sendable {
         var seen: Set<Int> = []
         update { state in
             seen = state.shown
-            if state.isEntered { state.unreadable = nil }
+            if state.isUnreadableSaid { state.unreadable = nil }
             state.isEntered = false
             state.shown = []
             state.lastCheck = nil

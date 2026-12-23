@@ -789,6 +789,86 @@ extension AgendaModelTests {
         }
     }
 
+    /// The Item of a tapped reminder covers the list that says so, so nobody saw it yet: not as the app ends there, nor as the
+    /// user goes elsewhere from there.
+    @Test func aFormThatCannotBeReadIsNotTakenAsToldUnderAnItem() throws {
+        try pull(task(Self.task, "보고서", "planned"))
+        window.restore("{}")
+        window.open(Self.task)
+        #expect(window.state.unreadableLine == nil)
+        window.showedUnreadable()
+        #expect(window.state.kept == "{}")
+        window.leave()
+        #expect(window.state.kept == "{}")
+        #expect(window.state.unreadableLine == nil)
+
+        window.enter()
+        window.close()
+        #expect(window.state.unreadableLine == "{}")
+        window.showedUnreadable()
+        #expect(window.state.kept == nil)
+        window.leave()
+        #expect(window.state.unreadable == nil)
+    }
+
+    /// Said to be made as it comes back, and thrown away before the store told of it: it stays away.
+    @Test(arguments: [false, true]) func aFormThrownAwayBeforeTheStoreToldOfItIsNotLost(isForgotten: Bool) throws {
+        typed()
+        var text = try kept()
+        window.saveNew()
+        work.idle()
+        if isForgotten {
+            try hubTakes(try creates())
+        } else {
+            let changed = model.window()
+            changed.restore(text)
+            changed.fill { $0.title = "발표" }
+            work.idle()
+            #expect(changed.state.new?.refusal == .made)
+            text = try #require(changed.state.kept)
+        }
+
+        let app = try restarted()
+        let back = app.window()
+        gate.hold()
+        back.restore(text)
+        back.closeNew()
+        gate.release()
+        work.idle()
+        #expect(back.state.new == nil)
+        #expect(app.state.lost.isEmpty)
+    }
+
+    /// The text of the first window, closed there before the store told: what it said went on in another.
+    @Test func aFormThatWentOnElsewhereAndIsClosedHereIsNotLost() throws {
+        try fillTheDisk()
+        typed()
+        gate.hold()
+        window.saveNew()
+        let text = try kept()
+        window.closeNew()
+        gate.release()
+        work.idle()
+        model.window().reopen(try #require(model.state.lost.first))
+
+        let back = model.window()
+        gate.hold()
+        back.restore(text)
+        back.closeNew()
+        gate.release()
+        work.idle()
+        #expect(model.state.lost.isEmpty)
+    }
+
+    /// One fewer than a repeat's most is another list, told by its last Item alone.
+    @Test func theLastOfTheMostItemsARepeatMakesCounts() throws {
+        let data = UserData(db: store.db)
+        let list = (1...ItemCreate.repeatLimit).map { ItemData(kind: .event, title: "\($0)", fields: [:]) }
+        let seed = newID()
+        try data.createAll(list, from: seed)
+        #expect(throws: ItemCreate.Refusal.made) { try data.createAll(list.dropLast(), from: seed) }
+    }
+
     /// A form open there by then is not said to be the one that cannot be read.
     @Test func aFormThatCannotBeReadIsNotToldOverOneOpen() throws {
         typed()

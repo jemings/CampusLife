@@ -19,7 +19,7 @@ from test_lecture_admin import EVIL
 from test_planner_admin import at
 from test_review_admin import an_item, row
 
-from campuslife_hub import cards, mutations, store
+from campuslife_hub import cards, created, mutations, store
 from campuslife_hub.clock import instant
 from campuslife_hub.devices import DeviceSettings
 from campuslife_hub.host import Hosted
@@ -404,6 +404,50 @@ async def test_the_cards_made_before_a_card_named_its_block_are_still_already_ma
 
     assert all("forked_from_block" in data["fields"] for data in offered.values())
     assert {offered[ordinal]["title"]: item["title"] for ordinal, item in made.items()} == {QUESTION: QUESTION, QUIZ: "탐색 시간은?"}
+
+
+NOTE, OTHER_COURSE = "0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+ASKED = {"id": "ab" * 32, "block_type": "question", "text": QUESTION, "refs": []}
+
+
+def unnamed(title=QUESTION, *, created_in=None, now_in=None, first=QUESTION):
+    """A card of ASKED from before a card named its block, created in one course and edited since: its row and what it was
+    created as."""
+    course = {"course_id": created_in} if created_in else {}
+    item = {"id": new_id(), "kind": "flashcard", "schema_version": 1, "title": title, "rev": 1,
+            "fields": {"forked_from_artifact": NOTE, **({"course_id": now_in} if now_in else {})}}
+    return item, {"kind": "flashcard", "title": first, "fields": {"forked_from_artifact": NOTE, **course}}
+
+
+async def already_made_of(db, *made, course_id):
+    """The cards of made the block ASKED has, with the session in course_id."""
+    def stored(tx):
+        for item, first in made:
+            ref = EntityRef(Entity.ITEM, item["id"])
+            store.write(tx, ref, item)
+            created.remember_create(tx, ref, first)
+
+    await db.write(stored)
+    return await db.read(lambda snap: cards.already_made(snap, NOTE, {0: cards.data_of(ASKED, NOTE, course_id)}))
+
+
+async def test_an_edited_card_made_in_no_course_is_already_made_after_it_and_its_session_got_one(db):
+    item, first = unnamed("고친 질문", now_in=OTHER_COURSE)
+
+    assert await already_made_of(db, (item, first), course_id=new_id()) == {0: item}
+
+
+async def test_an_edited_card_is_already_made_though_the_course_it_was_made_in_is_gone(db):
+    """Neither the session nor any row of a course names it any more: the card alone does."""
+    item, first = unnamed("고친 질문", created_in=OTHER_COURSE, now_in=OTHER_COURSE)
+
+    assert await already_made_of(db, (item, first), course_id=None) == {0: item}
+
+
+async def test_of_two_cards_of_one_question_the_one_made_first_is_named(db):
+    made = [unnamed(), unnamed(), unnamed()]
+
+    assert await already_made_of(db, *made, course_id=None) == {0: made[0][0]}
 
 
 CARDS_VECTORS = discover_cards_vectors(contract_root())

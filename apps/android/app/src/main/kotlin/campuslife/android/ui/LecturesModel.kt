@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.net.Uri
 import android.os.Bundle
+import campuslife.android.data.CardMaker
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
@@ -40,6 +41,7 @@ import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.MediaAnchor
 import java.io.File
+import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -124,7 +126,7 @@ internal fun opens(locator: Locator): Jump? = Jump.of(locator) { null }
  * ([moves], as SyncStore counts them) closes all. [fetch] is MaterialFiles.open; [materials] makes the model
  * that opens this session's files, given the shelf to find them on, and holds how far each came; which one is open and
  * where in it is [open]'s. A recording open is one of its parts at a time, played with [speaker]. [named] is
- * MaterialShelf.named. The work runs in [scope], off the main thread in the app.
+ * MaterialShelf.named; [cards] makes cards of the note read. The work runs in [scope], off the main thread in the app.
  */
 class LecturesModel(
     private val data: Lectures,
@@ -133,6 +135,8 @@ class LecturesModel(
     private val speaker: Speaker,
     materials: (Flow<List<MaterialShelf.Entry>>) -> MaterialsModel,
     moves: StateFlow<Int>,
+    cards: CardMaker,
+    clock: Clock,
     private val scope: CoroutineScope,
 ) : LectureActions {
     /** The text of [version], as far as it came. */
@@ -198,6 +202,9 @@ class LecturesModel(
     /** The note of the session open; null while there is none to read. */
     val note: StateFlow<Reading?> get() = reader.reading
 
+    /** The cards of the note read. */
+    val making: CardMaking = CardMaking(cards, notes(), clock, scope)
+
     private val refusal = MutableStateFlow<Refused?>(null)
 
     val refused: StateFlow<Refused?> = refusal.asStateFlow()
@@ -257,6 +264,12 @@ class LecturesModel(
             if (session == null) flowOf(null) else ours.filter { it }.take(1).flatMapLatest { data.observe(session) }
         }
 
+    /** The note read, once its text is here. */
+    private fun notes(): Flow<CardMaker.Note?> = combine(now, reader.reading) { open, read ->
+        val body = (read?.step as? Text.Shown)?.body
+        if (open == null || body == null) null else Triple(read.version.id, open.session, body)
+    }.distinctUntilChanged().map { note -> note?.let { (id, session, body) -> CardMaker.Note(id, session, body.blocks.map { it.json }) } }
+
     /** What is open, for the process after this one ([restore]). */
     fun saved(): Bundle? = synchronized(lock) {
         // What sounds as the window folds is saved where it is, though it does not rest there.
@@ -291,6 +304,8 @@ class LecturesModel(
             if (saving()) return
             leave()
             on(LectureEvent.Opened(lecture.id, lecture.title))
+            // Opened again before what follows it saw it left, it is no change there, and its rows do not come again.
+            detail.value?.takeIf { it.id == lecture.id }?.let(::settle)
         }
     }
 
@@ -304,6 +319,7 @@ class LecturesModel(
     private fun forget() = synchronized(lock) {
         closing()
         reader.drop()
+        making.forgetUndo()
         refusal.value = null
         on(LectureEvent.Left)
     }

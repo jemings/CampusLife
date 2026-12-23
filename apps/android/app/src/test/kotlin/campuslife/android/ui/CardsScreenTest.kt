@@ -51,6 +51,8 @@ import campuslife.wire.RecallData
 import campuslife.wire.wireJson
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -192,6 +194,36 @@ class CardsScreenTest {
         put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-04T00:00:00.000Z"))
 
         waitFor(format(R.string.cards_none_due, tomorrow()))
+    }
+
+    @Test
+    fun `of a course chosen nothing is said of the cards of the others`() {
+        put(HubRows.course(10, COURSE), HubRows.course(11, "선형대수"), HubRows.course(12, "이산수학"))
+        put(HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "2026-03-04T00:30:00.000Z"))
+        put(HubRows.flashcard(2, "기저는?", course = 11), HubRows.exam(20, "중간고사", course = 12))
+        rig.feed.value = FeedRead.UNKNOWN
+        show(TWO_PANES)
+        sees(begin(1))
+
+        choose(COURSE)
+        waitFor(format(R.string.cards_start_every, 1))
+        sees(text(R.string.cards_none_due_here_of_course))
+        compose.onNodeWithText(text(R.string.cards_none_due_here)).assertDoesNotExist()
+        choose("이산수학")
+        sees(text(R.string.cards_exam_none_here))
+        compose.onNodeWithText(text(R.string.cards_none_here)).assertDoesNotExist()
+
+        rig.feed.value = FeedRead.WHOLE
+        sees(text(R.string.cards_exam_none))
+        compose.onNodeWithText(text(R.string.cards_none)).assertDoesNotExist()
+        choose(COURSE)
+        sees(format(R.string.cards_none_due_of_course, tomorrow()))
+        compose.onNodeWithText(format(R.string.cards_none_due, tomorrow())).assertDoesNotExist()
+    }
+
+    private fun choose(course: String) {
+        compose.onNode(hasText(course) and hasClickAction()).performClick()
+        compose.waitForIdle()
     }
 
     /** A process that ended as the cards were read again leaves a cache that does not tell what the Hub has (D40). */
@@ -556,6 +588,92 @@ class CardsScreenTest {
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(NOT_STORED, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
         compose.onNodeWithText(NOT_STORED, substring = true).assertIsDisplayed()
+    }
+
+    /**
+     * As a process after the one that rated has it, in which the evidence is read last: the words are there first, and what
+     * comes above them is not to push them out of sight.
+     */
+    @Test
+    @Config(qualifiers = "w412dp-h600dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a refused answer found by the next process stays in sight as the evidence above it comes`() {
+        val pages = (1..12).map { "%02x".format(it).repeat(32) }
+        pages.forEachIndexed { at, blob -> put(snapshot(60 + at, blob, "https://example.invalid/$at")) }
+        val locators = pages.withIndex().joinToString(",") { (at, blob) -> """{"v":1,"kind":"web_snapshot","blob":"$blob","url":"https://example.invalid/$at"}""" }
+        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(40), refs = """[{"key":"1","locators":[$locators]}]"""))
+        restoreRefused()
+        show(ONE_PANE)
+        val busy = CountDownLatch(1)
+        val free = CountDownLatch(1)
+        val writer = thread {
+            store.db.runInTransaction {
+                busy.countDown()
+                free.await()
+            }
+        }
+        val read = format(R.string.inbox_snapshot, "https://example.invalid/11", "text/html", "2026-03-01 09:00")
+        try {
+            busy.await()
+            compose.runOnIdle { model.resume() }
+            waitForPart(NOT_STORED)
+            compose.onNodeWithText(NOT_STORED, substring = true).assertIsDisplayed()
+            compose.onNodeWithText(read).assertDoesNotExist()
+        } finally {
+            free.countDown()
+            writer.join()
+        }
+
+        waitFor(read)
+
+        compose.onNodeWithText(NOT_STORED, substring = true).assertIsDisplayed()
+    }
+
+    /** A screen reader is told of what changes in a live region it knows, not of the words one is drawn with. */
+    @Test
+    fun `a refusal known as the card is first drawn comes into a live region that is there before it`() {
+        put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다."))
+        restoreRefused()
+        show(ONE_PANE)
+        val drawn = { compose.onAllNodesWithText(text(R.string.cards_how)).fetchSemanticsNodes().isNotEmpty() }
+        val words = { compose.onAllNodes(hasText(NOT_STORED, substring = true) and hasAnyAncestor(TOLD)).fetchSemanticsNodes().size }
+        val regions = { compose.onAllNodes(TOLD).fetchSemanticsNodes().size }
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { model.resume() }
+        var frames = 0
+        while (!drawn() && frames++ < 100) compose.mainClock.advanceTimeByFrame()
+        assertTrue("the card is drawn", drawn())
+
+        assertEquals(0, words())
+        val before = regions()
+        // Android looks for changes every 100 ms.
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(0, words())
+
+        compose.mainClock.autoAdvance = true
+        waitForPart(NOT_STORED)
+        assertEquals(1, words())
+        assertEquals(before, regions())
+    }
+
+    /** A review a process before this one had open at the first card, whose answer the Hub refused, set aside. */
+    private fun restoreRefused() {
+        val round = "00000000-0000-4000-8000-000000000777"
+        refused(1, "schema", Recalls.recallId(round, HubRows.id(1)))
+        model.restore(CardsModel.State(round = CardsModel.Round(round, null, false, HubRows.id(1), STACK, revealed = true), open = false))
+    }
+
+    private fun snapshot(at: Int, blob: String, url: String) = CachedRow(
+        "artifact",
+        HubRows.id(at),
+        1,
+        """{"artifact_type":"web_snapshot","subject_ref":"capture:${HubRows.id(90)}","id":"${HubRows.id(at)}","content_blob":"$blob",
+            "created_at":"2026-03-01T00:00:00.000Z","fetched":{"final_url":"$url","media_type":"text/html"}}""",
+    )
+
+    private fun waitForPart(text: String) {
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
     }
 
     /** The answer given to the first card in the review going on was refused for [reason]. */
