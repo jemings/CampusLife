@@ -55,18 +55,18 @@ public final class CaptureOutbox: @unchecked Sendable {
         public let waits: Bool
         /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays.
         public let originals: Set<String>
+        /// Those that handwriting alone holds: each goes as soon as no handwriting on this iPad needs it, and nothing asks then.
+        public let inked: Set<String>
         /// It holds a link or a memo of its own, not as a file. This and what follows is for the words alone.
         let hasText: Bool
         /// A file of it here stays, as another Capture holds it.
         let isShared: Bool
-        /// A file of it here stays, as handwriting on this iPad needs it.
-        let isInked: Bool
         /// How many Relations made here to it are still to go to the Hub.
         let links: Int
 
         /// Whether the user, asked about before, was told what goes now.
         func isAs(_ before: Refused) -> Bool {
-            refusal == before.refusal && waits == before.waits && originals == before.originals
+            refusal == before.refusal && waits == before.waits && originals == before.originals && inked == before.inked
         }
 
         /// What the question says goes. It does not say that the Hub has a copy: the cache is old after a restore.
@@ -75,14 +75,17 @@ public final class CaptureOutbox: @unchecked Sendable {
                 "이 iPad에 있는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다."
             } else if hasText {
                 "적어 둔 링크나 메모가 지워집니다."
-            } else if isInked {
-                "이 기록만 지워집니다. 파일은 이 iPad의 필기가 쓰고 있어 남습니다."
+            } else if !inked.isEmpty {
+                "이 기록만 지워집니다."
             } else if isShared {
                 "이 기록만 지워집니다. 파일은 다른 기록이 쓰고 있어 남습니다."
             } else {
                 "이 기록만 지워집니다. 이 iPad에 원본이 없습니다."
             }
             var lines = ["Hub가 받지 않은 기록입니다. \(goes)"]
+            if !inked.isEmpty {
+                lines.append("이 iPad의 필기가 쓰는 원본은 그 필기에 필요한 동안만 남습니다. 그 뒤에는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.")
+            }
             if links > 0 { lines.append("이 기록에 이어 둔 연결 \(links)개도 보내지 못합니다.") }
             if waits { lines.append(Rejection.unlessDropped) }
             return lines.joined(separator: "\n")
@@ -370,11 +373,11 @@ public final class CaptureOutbox: @unchecked Sendable {
         let draft = try jsonValue(CaptureCommit.self, from: capture.draft)
         let here = try Set(db.attachments(captureID: captureID).map(\.sha256)).filter(files.has)
         let shared = try here.filter { try db.attachmentNames(sha256: $0, besides: captureID) }
-        let inked = try here.filter(inkNames)
+        let inked = try here.subtracting(shared).filter(inkNames)
         return Refused(
             captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit),
-            originals: here.subtracting(shared).subtracting(inked), hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty,
-            isShared: !shared.isEmpty, isInked: !inked.isEmpty,
+            originals: here.subtracting(shared).subtracting(inked), inked: inked, hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty,
+            isShared: !shared.isEmpty,
             links: try db.linksToGo(to: captureID).count
         )
     }

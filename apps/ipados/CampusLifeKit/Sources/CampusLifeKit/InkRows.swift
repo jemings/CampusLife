@@ -96,6 +96,15 @@ private func ofLayer(_ member: String, of row: String = "mutation_outbox") -> St
     "CASE WHEN json_valid(\(row).body) THEN json_extract(\(row).body, '$.layer.\(member)') END"
 }
 
+/// Whether a layer.save needs the PDF it is on, in SQL: one on its way or kept as sent, as a restored Hub may ask for it, and
+/// a refused one, which is drawn on it until the user saves it again or drops it. Not one refused because the PDF was
+/// purged: what the user purged does not stay for its sake. A duplicate's reason is its original's (decidedResult).
+private let needsPDF = """
+    (state <> 'rejected' OR COALESCE(CASE WHEN json_valid(result) THEN CASE json_extract(result, '$.result')
+        WHEN 'duplicate' THEN json_extract(result, '$.original.reason') ELSE json_extract(result, '$.reason') END END, '')
+        NOT IN ('deleted', 'link_target_missing'))
+    """
+
 extension StoreDatabase {
     /// The Blobs the Hub needs before it can take the Mutation of row: a capture.commit's files, and a layer.save's
     /// drawing and strokes, with the PDF once the Hub asked for it, which is when it has a transfer row.
@@ -110,13 +119,13 @@ extension StoreDatabase {
     }
 
     /// Every Blob the handwriting on this device is made of: the drawing and strokes of each layer.save in the Outbox, a
-    /// refused one too, and of each cached layer, and the PDF of each save on its way or kept as sent.
+    /// refused one too, and of each cached layer, and the PDF of each save that needs it.
     func inkBlobs() throws -> Set<String> {
         var named: Set<String> = []
         let rows = try connection.rows(
             """
             SELECT \(ofLayer("drawing_blob")) AS drawing, \(ofLayer("strokes_blob")) AS strokes,
-                CASE WHEN state <> 'rejected' THEN \(ofLayer("target_blob_sha256")) END AS target
+                CASE WHEN \(needsPDF) THEN \(ofLayer("target_blob_sha256")) END AS target
             FROM mutation_outbox WHERE \(isSave)
             """
         )
@@ -132,7 +141,7 @@ extension StoreDatabase {
         let saved = try connection.rows(
             """
             SELECT EXISTS (SELECT 1 FROM mutation_outbox WHERE \(isSave) AND instr(body, ?1) > 0
-                AND (state <> 'rejected' OR \(ofLayer("drawing_blob")) = ?1 OR \(ofLayer("strokes_blob")) = ?1)) AS named
+                AND (\(needsPDF) OR \(ofLayer("drawing_blob")) = ?1 OR \(ofLayer("strokes_blob")) = ?1)) AS named
             """,
             [.text(sha256)]
         ).first?.integer("named") == 1
@@ -145,10 +154,10 @@ extension StoreDatabase {
         (try? jsonValue(AnnotationLayer.self, from: row.data)).map { InkBlobs($0).payload } ?? SyncStore.sha256s(in: row.data)
     }
 
-    /// The PDFs a restored Hub may ask this device for: those of the saves on their way or kept as sent.
+    /// The PDFs that the saves here need.
     func inkTargets() throws -> Set<String> {
         let rows = try connection.rows(
-            "SELECT DISTINCT \(ofLayer("target_blob_sha256")) AS target FROM mutation_outbox WHERE \(isSave) AND state <> 'rejected'"
+            "SELECT DISTINCT \(ofLayer("target_blob_sha256")) AS target FROM mutation_outbox WHERE \(isSave) AND \(needsPDF)"
         )
         return Set(rows.compactMap { $0.text("target") })
     }

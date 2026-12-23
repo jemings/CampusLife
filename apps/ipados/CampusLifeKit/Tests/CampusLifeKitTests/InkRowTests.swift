@@ -125,12 +125,12 @@ final class InkRowTests {
         #expect(store.copies.copy(sha(Self.slides)) == nil, "its retention over")
     }
 
-    @Test func thePDFOfARefusedSaveIsKeptByNoRule() throws {
+    @Test(arguments: [RejectReason.deleted, .schema]) func thePDFOfARefusedSaveIsKeptUnlessItWasPurged(reason: RejectReason) throws {
         let save = try save(storing: [Self.drawing, Self.strokes])
         try fetch(Self.slides)
-        try store.answer(save, .rejected)
+        try store.sync.onResults([MutationResult(mutationID: save, result: .rejected, reason: reason)])
         try store.sync.applyPage(store.lastPage(cursor: 1))
-        #expect(store.copies.copy(sha(Self.slides)) == nil)
+        #expect((store.copies.copy(sha(Self.slides)) == nil) == (reason == .deleted))
     }
 
     // MARK: held
@@ -170,7 +170,7 @@ final class InkRowTests {
         #expect(store.files.has(sha(Self.drawing)) && store.files.has(sha(Self.strokes)))
     }
 
-    @Test func thePDFOfACaptureStaysWhileASaveWrittenOnItIsKept() throws {
+    @Test(arguments: [RejectReason.deleted, .schema]) func thePDFOfACaptureStaysWhileASaveOnItNeedsIt(reason: RejectReason) throws {
         let capture = try store.sealedCapture(Self.slides)
         try store.storeBlob(sha(Self.slides))
         try store.answer(try store.commitOf(capture), .applied)
@@ -178,8 +178,8 @@ final class InkRowTests {
         let cleanup = LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { self.store.clock.now }, retentionDays: { 7 })
 
         #expect(try cleanup.plan().copies.isEmpty)
-        try store.answer(save, .rejected)
-        #expect(try cleanup.plan().copies == [sha(Self.slides)])
+        try store.sync.onResults([MutationResult(mutationID: save, result: .rejected, reason: reason)])
+        #expect(try cleanup.plan().copies == (reason == .deleted ? [sha(Self.slides)] : []))
     }
 
     // MARK: helpers
