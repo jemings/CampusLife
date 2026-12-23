@@ -87,7 +87,7 @@ SKIPPED = "the user skipped this send instead of approving it"
 SUPERSEDED = "a later request took its place, so this one sends nothing"
 """The error of a job ended by `supersede`."""
 
-KEPT = "cancelled after its result was recorded: the result is kept, nothing more is planned from it, and a job queued along with it still runs"
+KEPT = "cancelled after its result was recorded: the result is kept, nothing more is planned from it, and any job queued along with it still runs"
 """The error of a job ended by `keep`, which succeeded all the same."""
 
 

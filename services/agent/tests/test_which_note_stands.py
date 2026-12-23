@@ -1869,7 +1869,7 @@ async def test_a_cancelled_identify_says_that_what_it_queued_still_runs(tmp_path
         [reader] = [job for job in await it.hub.jobs("extract.text") if it.files["B"]["blob_sha256"] in job.inputs]
         assert reader.state is JobState.PENDING
         listed = html.unescape((await it.client.get("/jobs")).text)
-        assert job.error in listed and "nothing more is planned from it, and a job queued along with it still runs" in job.error
+        assert job.error in listed and "nothing more is planned from it, and any job queued along with it still runs" in job.error
         await it.hub.settle()
         assert await reads_b(it)
 
