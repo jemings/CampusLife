@@ -529,6 +529,19 @@ final class AgendaAppTests {
         #expect(says(second) == failed)
     }
 
+    /// The list says what it drew as it draws. Taking a newer state in there changed the line again within the frame, and
+    /// SwiftUI then left the last change out: a failure drawn was neither told nor seen.
+    @Test func whatTheListDrewReachesTheWindowInALaterTurn() async throws {
+        let window = services.agenda.window()
+        window.enter()
+        let before = window.state
+
+        window.showed(Self.line(.failed(Self.press("트리 복습"))))
+        #expect(window.state == before)
+
+        #expect(try await eventually { window.state != before })
+    }
+
     /// A line that only leaves out fewer than before says nothing new.
     @Test func aFailureIsToldOnceThoughAnotherBesideItEndsMeanwhile() async throws {
         let talk = "3b5d7f9a-1c2e-4d4f-8a6b-7c8d9e0f1a2b"
