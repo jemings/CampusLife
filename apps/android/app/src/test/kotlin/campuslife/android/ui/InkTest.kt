@@ -43,6 +43,8 @@ class InkTest {
     fun `of several reasons the one the user can act on is told, and one that passes by itself last`() = check(
         listOf(old(Missing.Coming), old(offline)) to Said(Extent.BEFORE, offline),
         listOf(out(Missing.TooMuch), out(offline)) to Said(Extent.NONE, offline),
+        listOf(out(Missing.NotAhead(Ink.Stop.METERED)), out(offline)) to Said(Extent.NONE, offline),
+        listOf(out(Missing.TooMuch), out(Missing.NotAhead(Ink.Stop.METERED))) to Said(Extent.NONE, Missing.NotAhead(Ink.Stop.METERED)),
         listOf(broken, out(Missing.TooMuch)) to Said(Extent.NONE, Missing.TooMuch),
         listOf(out(Missing.NotDrawn), broken) to Said(Extent.NONE, Missing.Unreadable),
         listOf(out(Missing.Coming), out(Missing.NotDrawn)) to Said(Extent.NONE, Missing.NotDrawn),
