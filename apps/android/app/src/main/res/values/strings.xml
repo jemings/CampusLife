@@ -229,9 +229,11 @@
     <string name="pdf_ink_before_unavailable">이 쪽의 필기가 바뀌었습니다. 새 필기가 아직 이 휴대폰에 없어 바뀌기 전 필기를 보입니다. %1$s</string>
     <string name="pdf_ink_before_too_much">이 쪽의 필기가 바뀌었습니다. 새 필기는 이 휴대폰에서 보기에 너무 많아 받지 않았고, 여기서는 바뀌기 전 필기를 보입니다. 새 필기는 노트북에서 볼 수 있습니다.</string>
     <string name="pdf_ink_cleared">내려받은 사본이 정리되었습니다. 아래 단추를 누르면 다시 받습니다.</string>
-    <string name="pdf_ink_metered">데이터 요금제 네트워크에서는 보고 있는 쪽의 필기만 받습니다.</string>
+    <string name="pdf_ink_metered">데이터 요금제 네트워크에서는 화면의 첫 쪽과 그 뒤 세 쪽의 필기만 받습니다.</string>
+    <string name="pdf_ink_no_network">이 휴대폰이 네트워크에 연결되어 있지 않습니다.</string>
     <string name="pdf_ink_no_place">미리 받을 자리가 없어 받지 않았습니다.</string>
     <string name="pdf_ink_none_here">이 자료의 필기가 지금 이 휴대폰에 없습니다. 아직 다 받지 못했을 수 있습니다.</string>
+    <string name="pdf_ink_some_here">이 자료의 필기가 더 있을 수 있습니다. 아직 다 받지 못했을 수 있습니다.</string>
     <string name="pdf_ink_again">필기를 Hub에서 다시 받는 중입니다. 아직 안 보이는 필기가 있을 수 있습니다.</string>
     <string name="pdf_ink_fetch">%1$d쪽 필기 받기</string>
     <string name="pdf_opening">PDF를 여는 중…</string>

@@ -976,6 +976,31 @@ class MaterialFilesTest {
         assertFalse(part().exists())
     }
 
+    /** The pages are fetched ahead in the order they are read, so what came last is the furthest off. */
+    @Test
+    fun `of the overlays fetched ahead the one of the page read next is not the first to go`() {
+        val next = ByteArray(slides.size) { 3 }
+        val far = ByteArray(slides.size) { 4 }
+        for (bytes in listOf(next, far)) hub.stored[FakeHub.digestOf(bytes)] = bytes
+        val files = materials(copies(mostBytes = slides.size * 2 + 5L))
+        files.overlaid(ahead = true, sha256 = FakeHub.digestOf(next))
+        clock.now = clock.now.plus(Duration.ofMinutes(1))
+        files.overlaid(ahead = true, sha256 = FakeHub.digestOf(far))
+
+        openAnother(files)
+
+        assertTrue(copy(FakeHub.digestOf(next)).exists())
+        assertFalse(copy(FakeHub.digestOf(far)).exists())
+    }
+
+    @Test
+    fun `an overlay of the page on screen that the user cleared as it came is cleared, not gone from the Hub`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { copies.clear() } }
+
+        assertEquals(Overlay.Unavailable(Reason.CLEARED), materials(copies).overlaid(ahead = false))
+    }
+
     @Test
     fun `an overlay thought of before a clear is not fetched ahead after it`() {
         val files = materials()

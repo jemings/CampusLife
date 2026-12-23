@@ -22,6 +22,7 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.WrittenLayer
 import campuslife.android.data.WrittenPage
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.sync.Route
 import java.io.File
 
 /**
@@ -29,14 +30,14 @@ import java.io.File
  * [shown] is false while the user reads the pages under it. A layer that changed shows as it was until what the Hub drew
  * of it anew is here, so handwriting never blinks away while the iPad writes. [read] is how much of the Hub's feed the
  * pages are from: before it is whole there may be more handwriting than is told here. The pages off the screen are fetched
- * too, ahead of their need, unless the network is [metered] or that [ended] for this open of the document; [clears] is how
- * many times the copies were cleared before it.
+ * too, ahead of their need, unless the way to the Hub keeps them from it ([unreached]) or that [ended] for this open of the
+ * document; [clears] is how many times the copies were cleared before it.
  */
 data class Ink(
     val pages: Map<Int, Page> = emptyMap(),
     val shown: Boolean = true,
     val read: FeedRead = FeedRead.WHOLE,
-    val metered: Boolean = false,
+    val unreached: Stop? = null,
     val ended: Stop? = null,
     val clears: Long = 0,
 ) {
@@ -63,7 +64,7 @@ data class Ink(
     }
 
     /** Why nothing is fetched ahead. */
-    enum class Stop { METERED, NO_ROOM, CLEARED }
+    enum class Stop { METERED, NO_NETWORK, NO_ROOM, CLEARED }
 
     /** How much of a page's handwriting shows: none, all but a part, or all of it with some as it was before it changed. */
     enum class Extent { NONE, PART, BEFORE }
@@ -154,7 +155,7 @@ data class Ink(
         return Want(pages.getValue(page).layers.first(::waits).overlay!!, clears.takeUnless { onScreen(page, at) })
     }
 
-    private val stop: Stop? get() = ended ?: Stop.METERED.takeIf { metered }
+    private val stop: Stop? get() = ended ?: unreached
 
     /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
     fun told(index: Int, at: Int): Page? {
@@ -213,9 +214,15 @@ data class Ink(
         return again.copy(pages = again.pages.mapValues { (index, of) -> if (index == page) of.copy(asked = true) else of })
     }
 
-    /** The way to the Hub is another now, [metered] or not: what found none over the one before is tried again. */
-    fun rerouted(metered: Boolean): Ink =
-        each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
+    /** The way to the Hub is [route] now: what found none over the one before is tried again. */
+    fun rerouted(route: Route): Ink =
+        each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(
+            unreached = when {
+                route.network == null -> Stop.NO_NETWORK
+                route.metered -> Stop.METERED
+                else -> null
+            },
+        )
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())
@@ -303,6 +310,7 @@ private fun textOf(said: Ink.Said): String {
         is Ink.Missing.Unavailable -> if (why.reason == Reason.CLEARED) R.string.pdf_ink_cleared else reasonText(why.reason)
         is Ink.Missing.NotAhead -> when (why.stop) {
             Ink.Stop.METERED -> R.string.pdf_ink_metered
+            Ink.Stop.NO_NETWORK -> R.string.pdf_ink_no_network
             Ink.Stop.NO_ROOM -> R.string.pdf_ink_no_place
             Ink.Stop.CLEARED -> R.string.pdf_ink_cleared
         }
@@ -314,6 +322,6 @@ private fun textOf(said: Ink.Said): String {
 /** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
 internal fun unknownText(ink: Ink): Int? = when (ink.read) {
     FeedRead.AGAIN -> R.string.pdf_ink_again
-    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here.takeIf { ink.pages.isEmpty() }
+    FeedRead.UNKNOWN -> if (ink.pages.isEmpty()) R.string.pdf_ink_none_here else R.string.pdf_ink_some_here
     FeedRead.WHOLE -> null
 }

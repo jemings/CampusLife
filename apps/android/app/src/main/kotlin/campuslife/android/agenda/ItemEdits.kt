@@ -127,7 +127,8 @@ object ItemEdits {
      * Saving [date] and [time] typed over [drawn], the Item's due time, in its own shape: as drawn, nothing (a due time
      * with seconds stays as it is); what does not read, or falls outside the years the contract writes, is refused before
      * the Outbox; anything else moves the due time, and with [move] its reminders [held] by Wire's rule. Reminders this
-     * build cannot read ([held] null) stay, and [readable] are the ones the late warning reads.
+     * build cannot read ([held] null) stay, and [readable] are the ones the late warning reads. The typing began at [began],
+     * which is what its own text says, to the seconds.
      */
     fun dueChange(
         drawn: DateValue?,
@@ -137,11 +138,12 @@ object ItemEdits {
         date: String,
         time: String,
         move: Boolean,
+        began: DateValue? = drawn,
     ): DueChange {
-        val (drawnDate, drawnTime) = dueText(drawn)
-        if (date.trim() == drawnDate && (allDay || time.trim() == drawnTime)) return DueChange.Unchanged
+        fun says(due: DateValue?) = dueText(due).let { (day, at) -> date.trim() == day && (allDay || time.trim() == at) }
+        if (says(drawn)) return DueChange.Unchanged
         val tz = (drawn as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
-        val to = typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
+        val to = began?.takeIf(::says) ?: typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
         val written = when (to) {
             is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { it.instant.atOffset(ZoneOffset.UTC).year in YEARS }
             is DateValue.On -> to.takeIf { it.day.date.year in YEARS }
