@@ -157,7 +157,7 @@ class MaterialsScreenTest {
     fun `the viewer is given the handwriting of the open, and what it tells of it goes to the model`() {
         val ink = Ink(mapOf(2 to Ink.Page(emptyList(), conflict = false)))
         var given: InkView? = null
-        val shown = session(Step.Showing(File("copy.pdf"), 1)).copy(ink = ink)
+        val shown = session(Step.Showing(File("copy.pdf"), 1), page = 5).copy(ink = ink)
         compose.setContent {
             MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = { viewing, _ -> given = viewing.ink })
         }
@@ -168,6 +168,7 @@ class MaterialsScreenTest {
         view.onLost(File("overlay"))
 
         assertEquals(ink, view.ink)
+        assertEquals(5, view.at)
         assertEquals(listOf("showInk false", "fetchInk 2", "inkLost overlay"), calls)
     }
 

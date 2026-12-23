@@ -48,6 +48,20 @@ class InkTest {
         listOf(out(Missing.Coming), out(Missing.NotDrawn)) to Said(Extent.NONE, Missing.NotDrawn),
     )
 
+    /** What is fetched ahead may never come: its page says so, but for one on the screen, which is fetched. */
+    @Test
+    fun `while nothing is fetched ahead, a page off the screen says why its handwriting is not here`() {
+        val ink = Ink((0..4).associateWith { Ink.Page(listOf(out(Missing.Coming)), conflict = false) })
+        fun says(ink: Ink, page: Int) = ink.told(page, at = 0)?.said()?.why
+
+        assertEquals(Missing.Coming, says(ink, 4))
+        assertEquals(Missing.NotAhead(Ink.Stop.METERED), says(ink.copy(metered = true), 4))
+        assertEquals(Missing.NotAhead(Ink.Stop.NO_ROOM), says(ink.copy(ended = Ink.Stop.NO_ROOM), 4))
+        assertEquals(Missing.NotAhead(Ink.Stop.CLEARED), says(ink.copy(metered = true, ended = Ink.Stop.CLEARED), 4))
+        assertEquals(Missing.Coming, says(ink.copy(metered = true), 3))
+        assertEquals(null, says(ink, 5))
+    }
+
     private companion object {
         val BROKEN = File("broken")
     }

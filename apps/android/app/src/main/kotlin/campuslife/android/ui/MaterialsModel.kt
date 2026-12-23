@@ -10,6 +10,7 @@ import campuslife.android.data.purged
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Overlay
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.sync.Route
 import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
@@ -29,18 +30,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -89,16 +88,17 @@ interface MaterialActions {
 }
 
 /**
- * Where the handwriting of an open document comes from (#17): [pages] is Handwriting.observe, [held], [fetch] and [clears]
- * are MaterialFiles' overlayHeld, overlay and clears, and [metered] tells at once and at each change whether only the pages
- * on screen are to be fetched.
+ * Where the handwriting of an open document comes from (#17): [pages] is Handwriting.observe, [held], [seen], [fetch] and
+ * [clears] are MaterialFiles' overlayHeld, overlaySeen, overlay and clears, and [routes] tells at once and at each change
+ * how the Hub is reached: over a metered network only the pages on screen are fetched.
  */
 class InkSource(
     val pages: (pdf: String) -> Flow<List<WrittenPage>>,
     val held: (sha256: String) -> File?,
-    val fetch: suspend (sha256: String, pdf: String, ahead: Boolean) -> Overlay,
+    val seen: (sha256: String) -> Unit,
+    val fetch: suspend (sha256: String, pdf: String, aheadSince: Long?) -> Overlay,
     val clears: () -> Long,
-    val metered: Flow<Boolean>,
+    val routes: Flow<Route>,
 )
 
 /**
@@ -253,36 +253,58 @@ class MaterialsModel(
         return (session.step as? Step.Showing)?.let { Document(blobOf(session), it.attempt) }
     }
 
-    private suspend fun followInk(from: InkSource) =
-        current.map(::documentOf).distinctUntilChanged().collectLatest { document ->
-            if (document == null) return@collectLatest
+    /**
+     * What is here shows apart from what is fetched: a request to a Hub asleep ends only with its timeout, also when its
+     * document was closed, and the next fetch waits for that, so no two run at once.
+     */
+    private suspend fun followInk(from: InkSource) = coroutineScope {
+        val documents = current.map(::documentOf).distinctUntilChanged()
+        documents.collectLatest {
+            if (it == null) return@collectLatest
             coroutineScope {
-                launch { feed.over(from.pages(document.pdf)) { pages, read -> pages to read }.collect { (pages, read) -> rewrite(document, from, pages, read) } }
-                val metered = from.metered.distinctUntilChanged().stateIn(this)
-                launch { metered.drop(1).collect { if (!it) change(document) { ink, _ -> ink.unmetered() } } }
-                while (true) {
-                    val want = combine(current, metered) { now, costs ->
-                        now?.takeIf { documentOf(it) == document }?.run { ink.wanted(page, costs, from.clears()) }
-                    }.filterNotNull().first()
-                    bring(document, from, want)
-                }
+                launch { followWritten(it, from) }
+                followWanted(it, from)
             }
         }
+    }
+
+    private suspend fun followWritten(document: Document, from: InkSource) = coroutineScope {
+        launch { of(document) { ink.seen(page) }.distinctUntilChanged().collect { it.forEach(from.seen) } }
+        feed.over(from.pages(document.pdf)) { pages, read -> pages to read }.collect { (pages, read) -> rewrite(document, from, pages, read) }
+    }
+
+    private suspend fun followWanted(document: Document, from: InkSource) = coroutineScope {
+        val route = from.routes.distinctUntilChanged().stateIn(this)
+        // Undispatched, so the first want already knows whether the network is metered.
+        launch(start = CoroutineStart.UNDISPATCHED) { route.collect { now -> change(document) { ink, _ -> ink.rerouted(now.metered) } } }
+        while (true) bring(document, from, route, of(document) { ink.wanted(page) }.first())
+    }
+
+    /** What [read] finds in the session while it shows [document]. */
+    private fun <T : Any> of(document: Document, read: Session.() -> T?): Flow<T> =
+        current.mapNotNull { now -> now?.takeIf { documentOf(it) == document }?.read() }
 
     private fun rewrite(document: Document, from: InkSource, pages: List<WrittenPage>, read: FeedRead) {
         val here = HashMap<String, File>()
         for (layer in pages.flatMap { it.layers }) layer.overlay?.let { sha256 -> from.held(sha256)?.let { here[sha256] = it } }
-        change(document) { ink, _ -> ink.rewritten(pages, here, again = read == FeedRead.AGAIN) }
+        change(document) { ink, _ -> ink.rewritten(pages, here, read) }
     }
 
-    /** Fetches the overlay [want] names; whatever comes of it, it is not wanted again by itself. */
-    private suspend fun bring(document: Document, from: InkSource, want: Ink.Want) {
-        val came = from.fetch(want.overlay, document.pdf, want.ahead)
+    /**
+     * Fetches the overlay [want] names; whatever comes of it, it is not wanted again by itself, unless the way to the Hub
+     * became another while none was found.
+     */
+    private suspend fun bring(document: Document, from: InkSource, route: StateFlow<Route>, want: Ink.Want) {
+        val over = route.value
+        val came = from.fetch(want.overlay, document.pdf, want.aheadSince)
         change(document) { ink, page ->
             when (came) {
                 is Overlay.Here -> ink.came(want.overlay, came.file)
                 Overlay.TooMuch -> ink.tooMuch(want.overlay)
-                is Overlay.Unavailable -> ink.unavailable(want, came.reason, page)
+                is Overlay.Unavailable -> {
+                    val now = route.value
+                    if (came.reason == Reason.OFFLINE && now != over && false) ink.rerouted(now.metered) else ink.unavailable(want, came.reason, page)
+                }
             }
         }
     }
@@ -354,10 +376,18 @@ class MaterialsModel(
         }
     }
 
-    /** The handwriting [session] begins with: a document open already, as another page of it is cited, keeps what was chosen for it. */
+    /**
+     * The handwriting [session] begins with: a document open already, as another page of it is cited, keeps what was chosen
+     * for it. One that did not open keeps the switch alone, and one the Hub purged was closed.
+     */
     private fun inkOf(session: Session): Ink {
+        val anew = Ink(clears = ink?.clears?.invoke() ?: 0L)
         val same = current.value?.takeIf { it.purpose == Purpose.View && session.purpose == Purpose.View && blobOf(it) == blobOf(session) }
-        return same?.ink?.reopened() ?: Ink(clears = ink?.clears?.invoke() ?: 0L)
+            ?: return anew
+        return when (same.step) {
+            is Step.Choosing -> anew
+            else -> same.ink.reopened()
+        }
     }
 
     private fun exporting(): Boolean = current.value?.exporting == true

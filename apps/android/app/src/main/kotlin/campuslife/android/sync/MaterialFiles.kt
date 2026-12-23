@@ -99,9 +99,9 @@ class MaterialFiles(
 
     /**
      * How far an open goes for its Blob: [large] is the yes to a large one over a metered network, [most] the most bytes it
-     * may have, and [ahead] and [beside] are as [HubCopies.Fetch] has them.
+     * may have, and [aheadSince] and [beside] are as [HubCopies.fetching] has them.
      */
-    private data class Terms(val large: Boolean, val most: Long = Long.MAX_VALUE, val ahead: Boolean = false, val beside: String? = null)
+    private data class Terms(val large: Boolean, val most: Long = Long.MAX_VALUE, val aheadSince: Long? = null, val beside: String? = null)
 
     /** The Blob has more bytes than the open's [Terms.most]. */
     private class TooMuch : RuntimeException("the Blob is larger than the open takes")
@@ -138,36 +138,51 @@ class MaterialFiles(
             return@channelFlow
         }
         val job = coroutineContext.job
-        send(here(sha256) ?: locked(sha256) { opened(sha256, Terms(large), job) { trySend(it) } })
+        val terms = Terms(large)
+        send(here(sha256, terms) ?: locked(sha256) { opened(sha256, terms, job) { trySend(it) } })
     }.conflate().flowOn(io)
 
     /**
      * Fetches [sha256], what the Hub drew of handwriting on the PDF [pdf], which never goes to make room for it. One fetched
-     * [ahead], for a page not on the screen, makes nothing else go either: with no room for it, it is unavailable. An
-     * overlay is never large enough to ask of over a metered network, as [MOST_OVERLAY_BYTES] is less than that.
+     * ahead, for a page not on the screen, has [aheadSince], the [clears] as its document was opened. It makes nothing else
+     * go either, and with no room for it, or once the copies were cleared since, it is unavailable. An overlay is never
+     * large enough to ask of over a metered network, as [MOST_OVERLAY_BYTES] is less than that.
      */
-    suspend fun overlay(sha256: String, pdf: String, ahead: Boolean): Overlay = withContext(io) {
+    suspend fun overlay(sha256: String, pdf: String, aheadSince: Long?): Overlay = withContext(io) {
         if (!isSha256(sha256)) return@withContext Overlay.Unavailable(Reason.DAMAGED)
         val job = coroutineContext.job
-        val terms = Terms(large = true, most = MOST_OVERLAY_BYTES, ahead = ahead, beside = pdf)
+        val since = aheadSince ?: clears()
+        val terms = Terms(large = true, most = MOST_OVERLAY_BYTES, aheadSince, beside = pdf)
         val opened = try {
-            here(sha256) ?: locked(sha256) { opened(sha256, terms, job) {} }
+            here(sha256, terms) ?: locked(sha256) { opened(sha256, terms, job) {} }
         } catch (more: TooMuch) {
             return@withContext Overlay.TooMuch
         }
         when (opened) {
             is Opened.Ready -> if (opened.file.length() > MOST_OVERLAY_BYTES) Overlay.TooMuch else Overlay.Here(opened.file)
-            is Opened.Unavailable -> Overlay.Unavailable(opened.reason)
+            is Opened.Unavailable -> {
+                // Without a clear it was a prune: the sync dropped the last row that named the overlay.
+                val pruned = opened.reason == Reason.CLEARED && clears() == since
+                Overlay.Unavailable(opened.reason)
+            }
             is Opened.Large, is Opened.Progress -> error("an overlay ended as $opened")
         }
     }
 
     /**
-     * The file of the overlay [sha256] when it is on this phone and not more than it draws; nothing is fetched. It may go
-     * before it is read, as [Opened.Ready] tells.
+     * The file of the overlay [sha256] when it is on this phone and not more than it draws; nothing is fetched, and one
+     * fetched ahead is still the first to go. It may go before it is read, as [Opened.Ready] tells.
      */
-    fun overlayHeld(sha256: String): File? =
-        if (isSha256(sha256)) here(sha256)?.file?.takeIf { it.length() <= MOST_OVERLAY_BYTES } else null
+    fun overlayHeld(sha256: String): File? = when {
+        !isSha256(sha256) -> null
+        originals.has(sha256) -> originals.file(sha256)
+        else -> copies.copy(sha256)
+    }?.takeIf { it.length() <= MOST_OVERLAY_BYTES }
+
+    /** The page the overlay [sha256] lies on is on the screen: from now on its copy stays as long as another opened now. */
+    fun overlaySeen(sha256: String) {
+        copies.copy(sha256)
+    }
 
     /** How many times the copies were cleared. */
     fun clears(): Long = copies.clears
@@ -175,26 +190,31 @@ class MaterialFiles(
     /** The user's "clear downloaded material": the originals kept here stay. */
     fun clear() = copies.clear()
 
-    private fun here(sha256: String): Opened.Ready? =
-        if (originals.has(sha256)) Opened.Ready(originals.file(sha256)) else copies.copy(sha256)?.let(Opened::Ready)
+    /** The file of [sha256] here, opened now unless the [terms] are of one ahead of its need. */
+    private fun here(sha256: String, terms: Terms): Opened.Ready? = when {
+        originals.has(sha256) -> originals.file(sha256)
+        else -> copies.copy(sha256)
+    }?.let(Opened::Ready)
 
     /**
      * Fetches with the Hub [hub] names now, unless an open of the same Blob did meanwhile. A fetch a clear or a prune
      * took ([HubCopies.Taken]) is not fetched again: what is here opens, else why nothing does.
      */
     private fun opened(sha256: String, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Opened {
-        here(sha256)?.let { return it }
+        here(sha256, terms)?.let { return it }
         val client = hub() ?: return Opened.Unavailable(Reason.NOT_PAIRED)
         return fetched(client, sha256, terms, job, progress)
-            ?: here(sha256)
+            ?: here(sha256, terms)
             ?: Opened.Unavailable(if (hub() == null) Reason.NOT_PAIRED else Reason.CLEARED)
     }
 
     /** Null when a clear or prune took the fetch on the way. */
     private fun fetched(client: HubClient, sha256: String, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
-        copies.fetching(sha256, terms.ahead, terms.beside) { fetch(client, it, terms, job, progress) }
+        copies.fetching(sha256, terms.aheadSince, terms.beside) { fetch(client, it, terms, job, progress) }
     } catch (taken: HubCopies.Taken) {
         null
+    } catch (full: HubCopies.NoPlace) {
+        Opened.Unavailable(Reason.NO_ROOM)
     } catch (trouble: HubTrouble) {
         Opened.Unavailable(
             when (trouble) {
@@ -299,9 +319,10 @@ class MaterialFiles(
     companion object {
         /**
          * The most bytes of an overlay this phone fetches and draws, 8 MiB. The app draws it in its own process, where a
-         * recording may run, and cannot stop midway. Measured with the Hub's renderer and PDFium on a PC, on synthetic
-         * handwriting: 8 MiB is about 6,900 strokes on one page, 0.8 s and 175 MiB; 29 MiB took 2.5 s and 582 MiB. A phone
-         * was not measured (#53).
+         * recording may run, and cannot stop midway. It bounds the memory: with the Hub's renderer and PDFium on a PC, on
+         * synthetic handwriting, 8 MiB (about 6,900 strokes of small writing on one page) took 175 MiB and 29 MiB took
+         * 582 MiB. It does not bound the time, which goes by the area strokes of changing opacity cover: that page took
+         * 0.8 s, and 1,000 such strokes across a page, 4.2 MiB, took 43 s. A phone was not measured (#53).
          */
         const val MOST_OVERLAY_BYTES = 8L * 1024 * 1024
 
