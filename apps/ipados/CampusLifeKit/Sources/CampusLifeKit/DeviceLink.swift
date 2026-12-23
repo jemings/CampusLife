@@ -128,6 +128,13 @@ public final class DeviceLink: @unchecked Sendable {
         return try store.cached(entities)
     }
 
+    /// The rows the shelf is read from (SyncStore.shelfRows), read between passes as cached is.
+    public func shelfRows() throws -> [CachedRow] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try store.shelfRows()
+    }
+
     /// Runs body while no pass runs, as a screen's reads and writes of the store do: the store's connection is the
     /// pass's while one runs.
     public func betweenPasses<T>(_ body: () throws -> T) throws -> T {

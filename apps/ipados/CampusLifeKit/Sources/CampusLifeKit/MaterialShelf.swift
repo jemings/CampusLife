@@ -59,7 +59,7 @@ public struct MaterialShelf {
     }
 
     /// The cache rows the shelf is read from.
-    public static let entities: [String] = ["attachment", "capture", "artifact", "item", "relation"]
+    public static let entities: [String] = ["attachment", "capture", "artifact", "item", "relation", "annotation_layer"]
 
     /// The file Attachments of rows, each with what Material.of opens for it from the cached Artifacts, once under every
     /// course a Relation ties it, its Capture or its Blob to, directly or through a lecture session of that course;
@@ -74,7 +74,7 @@ public struct MaterialShelf {
         for attachment in read.attachments where attachment.role == .file {
             let places = read.places(of: attachment)
             let createdAt = read.captures[attachment.captureID]?.createdAt
-            let material = materialOf(attachment, read.artifacts)
+            let material = materialOf(attachment, read.artifacts, read.layers)
             if places.courses.isEmpty {
                 unfiled.append(Entry(attachment: attachment, createdAt: createdAt, material: material, sessions: latestFirst(places.courseless)))
             }
@@ -135,8 +135,10 @@ public struct MaterialShelf {
 
     /// A current rendition this build cannot read counts as none: what the Attachment's type gives without one. A Blob
     /// name that is not a sha256 opens nothing: it would name a path, not a copy.
-    private static func materialOf(_ attachment: Attachment, _ artifacts: [[String: JSONValue]]) -> Material {
-        let material = (try? Material.of(attachment, artifacts: artifacts, layers: []))
+    private static func materialOf(
+        _ attachment: Attachment, _ artifacts: [[String: JSONValue]], _ layers: [AnnotationLayer]
+    ) -> Material {
+        let material = (try? Material.of(attachment, artifacts: artifacts, layers: layers))
             ?? ((try? Material.of(attachment, artifacts: [], layers: [])) ?? .unsupported)
         switch material {
         case .original(let blob) where !isSHA256(blob): return .unsupported
@@ -184,6 +186,7 @@ public struct MaterialShelf {
         var artifacts: [[String: JSONValue]] = []
         var items: [String: Item] = [:]
         var relations: [Relation] = []
+        var layers: [AnnotationLayer] = []
 
         init(_ rows: [CachedRow]) {
             for row in rows {
@@ -199,6 +202,8 @@ public struct MaterialShelf {
                     if let item = try? WireJSON.decode(Item.self, from: data), item.deletedAt == nil { items[item.id] = item }
                 case "relation":
                     if let relation = try? WireJSON.decode(Relation.self, from: data) { relations.append(relation) }
+                case "annotation_layer":
+                    if let layer = try? WireJSON.decode(AnnotationLayer.self, from: data) { layers.append(layer) }
                 default:
                     break
                 }

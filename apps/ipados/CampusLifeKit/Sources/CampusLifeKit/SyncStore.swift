@@ -189,6 +189,25 @@ public final class SyncStore {
         try db.inTransaction { try entities.flatMap { try db.cachedRows(entity: $0) } }
     }
 
+    /// The rows the shelf is read from: the cached ones, and what is written here that the Hub has not told of, as a layer
+    /// with ink. So the rendition it was written on stays the one that opens, and it does not go from the screen as a newer
+    /// one comes, refused handwriting neither.
+    public func shelfRows() throws -> [CachedRow] {
+        let written = try files.written.entries().map(\.note.save)
+        return try db.inTransaction {
+            let queued = try db.inkRows(in: overlaidStates + [.rejected]).compactMap(\.savedLayer)
+            let rows = try MaterialShelf.entities.flatMap { try db.cachedRows(entity: $0) }
+            return try rows + (queued + written).map { save in
+                let layer: [String: JSONValue] = [
+                    "id": .string(save.layer.id), "target_blob_sha256": .string(save.layer.targetBlobSHA256),
+                    "page_number": .integer(save.layer.pageNumber), "author_device_id": .string(deviceID() ?? ""), "rev": .integer(0),
+                    "drawing_blob": .string(save.layer.drawingBlob), "strokes_blob": .string(save.layer.strokesBlob), "has_ink": .bool(true),
+                ]
+                return CachedRow(entity: EntityName.annotationLayer.rawValue, id: save.layer.id, rev: 0, data: try jsonText(layer))
+            }
+        }
+    }
+
     public func backlog() throws -> Backlog {
         Backlog(
             pendingCaptures: try db.unacknowledged(),

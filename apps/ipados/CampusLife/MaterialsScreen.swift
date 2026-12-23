@@ -65,7 +65,7 @@ final class MaterialsScreen: ObservableObject {
     init(link: DeviceLink, files: MaterialFiles, exports: URL) {
         let run: (@escaping @Sendable () -> Void) -> Void = { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
         model = MaterialsModel(open: { try files.open($0, large: $1, stopped: $2, progress: $3) }, run: run)
-        desk = ShelfModel(rows: { try link.cached(MaterialShelf.entities) }, files: files, exports: exports, run: run)
+        desk = ShelfModel(rows: { try link.shelfRows() }, files: files, exports: exports, run: run)
         model.changed = { [weak self] session in
             guard let self else { return }
             Task { @MainActor in self.session = session }

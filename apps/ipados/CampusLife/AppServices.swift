@@ -177,7 +177,7 @@ final class AppServices {
         let link = link
         let materials = materials
         work.perform({ () -> Cited in
-            let rows = try link.cached(MaterialShelf.entities)
+            let rows = try link.shelfRows()
             let jump = Jump.of(locator, recording: { MaterialShelf.recording($0, in: rows) })
             let named = jump.map { MaterialShelf.named($0.blob, in: rows) }
             return Cited(jump: jump, name: named?.name, mediaType: named?.mediaType)
