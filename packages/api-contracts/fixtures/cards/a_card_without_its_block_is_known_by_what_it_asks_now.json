@@ -89,6 +89,23 @@
         "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
       },
       "rev": 14
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000064",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "다음 중 옳은 것은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "mcq": {
+          "choices": [
+            "가 ",
+            "나"
+          ],
+          "answer": 0
+        }
+      },
+      "rev": 100
     }
   ],
   "expected": {
