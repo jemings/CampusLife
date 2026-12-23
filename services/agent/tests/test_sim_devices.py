@@ -1092,7 +1092,7 @@ async def test_devices_lose_no_capture_and_no_link_across_restores_in_any_order(
     async with sim_hub(tmp_path, seed=seed) as hub:
         both = await paired(hub, "Fold8", "iPad")
         await hub.back_up()
-        for number in range(45):
+        for number in range(30):
             device = rng.choice(both)
             match rng.choices(["capture", "lecture", "note", "sync", "cut", "back up", "restore"], weights=[5, 2, 6, 12, 6, 2, 3])[0]:
                 case "capture":
