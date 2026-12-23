@@ -109,7 +109,7 @@ public enum ItemFields: Sendable, Hashable {
         case ItemKind.opportunity:
             ["category", "eligibility_text", "due_text", "organization_id", "url", "documents_text", "progress", "priority", "reminders"]
         case ItemKind.organization: ["category", "url"]
-        case ItemKind.flashcard: ["course_id", "forked_from_artifact", "refs", "mcq"]
+        case ItemKind.flashcard: ["course_id", "forked_from_artifact", "forked_from_block", "refs", "mcq"]
         default: []
         }
     }
@@ -313,6 +313,8 @@ public struct OrganizationFields: Sendable, Hashable, Codable {
 public struct FlashcardFields: Sendable, Hashable, Codable {
     public var courseID: String?
     public var forkedFromArtifact: String?
+    /// The block of that note the card was made of (#236).
+    public var forkedFromBlock: String?
     /// The evidence the card rests on, kept as JSON like a note's.
     public var refs: [JSONValue]?
     /// Absent on a card that asks a question without claiming an answer.
@@ -322,6 +324,7 @@ public struct FlashcardFields: Sendable, Hashable, Codable {
         case refs, mcq
         case courseID = "course_id"
         case forkedFromArtifact = "forked_from_artifact"
+        case forkedFromBlock = "forked_from_block"
     }
 }
 
