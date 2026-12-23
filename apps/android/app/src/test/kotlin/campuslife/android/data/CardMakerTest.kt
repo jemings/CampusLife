@@ -259,6 +259,19 @@ class CardMakerTest {
     }
 
     @Test
+    fun `a card another device put in the trash since is taken back already, and none is said to stay`() {
+        val made = maker.make(NOTE, STACK)
+        val row = pending().single()
+        sync.onResults(listOf(MutationResult(row.mutationId, MutationOutcome.APPLIED)))
+        val trashed = sent(row)
+        pull(trashed.copy(data = trashed.data.dropLast(1) + ""","deleted_at":"2026-03-04T01:00:00.000Z"}"""))
+
+        assertEquals(0, maker.takeBack(made))
+
+        assertEquals(emptyList<OutboxRow>(), pending())
+    }
+
+    @Test
     fun `a card refused before it is taken back leaves nothing to send or to tell of`() {
         val made = maker.make(NOTE, STACK)
         refuse(pending().single(), RejectReason.SCHEMA)
@@ -278,6 +291,23 @@ class CardMakerTest {
         refuse(create, RejectReason.SCHEMA)
 
         assertEquals(Card.Unmade(), cards().of[STACK])
+    }
+
+    @Test
+    fun `a card taken back before the Hub refused it goes to no other Hub, and is not told of once its delete is forgotten`() {
+        val made = maker.make(NOTE, STACK)
+        val create = pending().single()
+        maker.takeBack(made)
+        val delete = pending().single { it.op == "delete" }
+        refuse(create, RejectReason.SCHEMA)
+        sync.onResults(listOf(MutationResult(delete.mutationId, MutationOutcome.APPLIED)))
+        pull()
+
+        db.outbox().forget(Long.MAX_VALUE)
+        assertEquals(Card.Unmade(), cards().of[STACK])
+
+        sync.changeHub()
+        assertEquals(emptyList<OutboxRow>(), pending())
     }
 
     @Test

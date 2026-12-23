@@ -21,11 +21,13 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.campus.Campus
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
+import campuslife.android.play.Player
 import campuslife.android.play.Sounds
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.LIST_PANE
 import campuslife.wire.CourseFields
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -119,6 +121,32 @@ class LecturesFoldTest {
             waitFor(app.getString(R.string.player_recording))
             runBlocking(Dispatchers.IO) { app.graph.recordings.stop() }
             waitFor(app.getString(R.string.player_recorded))
+            assertNull(sounds.sounding())
+        }
+    }
+
+    /** #236 decision 10: the app's player is one, and leaving the app stops it whatever destination plays. */
+    @Test
+    fun `leaving the app stops what another destination than the lectures plays`() {
+        val sounds = Sounds()
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, openSound = sounds::open)))
+        val seat = app.graph.player.seat(
+            object : Player.Owner {
+                override fun rests(ms: Long) = Unit
+
+                override fun ended() = Unit
+
+                override fun lost() = Unit
+            },
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            seat.begin(0, Playing.Waiting())
+            seat.load(File.createTempFile("evidence", null).apply { deleteOnExit() }, 1)
+            compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+
+            compose.waitUntil(TIMEOUT) { seat.heard.value?.playing == Playing.Paused(Stop.AWAY) }
             assertNull(sounds.sounding())
         }
     }
