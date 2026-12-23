@@ -92,7 +92,9 @@ data class LectureDetail(
 
     /** Why no card is made of the note [version] now (#236 decision 7); null when one can be. */
     fun noCardsOf(version: NoteVersion?): NoCards? = when {
+        trashed -> NoCards.SESSION
         read != FeedRead.WHOLE -> NoCards.FEED
+        lecture == null -> NoCards.SESSION
         current != version -> NoCards.EARLIER
         else -> null
     }

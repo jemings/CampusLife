@@ -99,13 +99,14 @@ class CardMaker(
             val course = (runCatching { session.typedFields() }.getOrNull() as? LectureSessionFields)?.courseId
             val has = note.madeOf(items.items().map { it.row })
             val refused = refusals()
-            (if (only == null) note.left(has) else listOf(only)).mapNotNull { block ->
+            (if (only == null) note.left(has) else listOf(only).filter { it !in has }).mapNotNull { block ->
                 val data = note.dataOf(block, course) ?: return@mapNotNull null
-                for (row in refused) if (block == "none") db.outbox().remove(row.seq)
+                for (row in refused) if (block in note.madeOf(listOf(row.card))) db.outbox().remove(row.seq)
                 val card = db.queueCreate(data)
                 Made(card, checkNotNull(items.item(card)).row)
             }
         }
+        if (made.isNotEmpty()) afterCommit(wrote)
         return made
     }
 
@@ -154,7 +155,7 @@ class CardMaker(
         val ref = "$ITEM:${note.session}"
         val notes = db.cache().artifactsOf(ref, emptyList()).map { wireJson.parseToJsonElement(it.data).jsonObject }
         val current = currentArtifact(notes, ref, ArtifactType.LECTURE_NOTE.value)?.get("id") as? JsonPrimitive
-        return if (current?.content == note.id) (items.item(note.session) ?: items.items().firstOrNull()) else null
+        return if (current?.content == note.id) items.item(note.session)?.takeIf { it.kind == ItemKind.LECTURE_SESSION } else null
     }
 
     /** The Items this phone made that the Hub refused, but those taken back before it answered. */
