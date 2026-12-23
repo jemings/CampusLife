@@ -92,6 +92,9 @@ final class AgendaWindowScreen: ObservableObject {
     /// as a newer state taken in here would change the line again in that frame, which SwiftUI may leave out.
     func showed(_ line: AgendaWindow.Line?) { window.showed(line) }
 
+    /// It drew that the form kept cannot be read, likewise.
+    func showedUnreadable() { window.showedUnreadable() }
+
     /// The system made this window again: it opens the Item it had open, unless one is open by now.
     func restore(_ itemID: String?) {
         guard state.openItem == nil, let itemID else { return }

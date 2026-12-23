@@ -28,9 +28,11 @@ public final class AgendaWindow: @unchecked Sendable {
         /// The presses whose failures were on the line here since "할 일" was entered.
         fileprivate var shown: Set<Int> = []
 
+        /// "할 일" said so.
+        fileprivate var isUnreadableSaid = false
         /// The text to keep for this window made again.
         public var kept: String? {
-            if let new, new.isTyped { new.text } else { unreadable }
+            if let new, new.isTyped { new.text } else if isUnreadableSaid { nil } else { unreadable }
         }
 
         /// The Item takes an edit of its reminders: not while its due time is edited, whose save moves the array it drew.
@@ -208,7 +210,9 @@ public final class AgendaWindow: @unchecked Sendable {
     }
 
     /// The list of this window drew that the form it kept cannot be read.
-    public func showedUnreadable() {}
+    public func showedUnreadable() {
+        update { $0.isUnreadableSaid = true }
+    }
 
     /// "할 일" is no longer on screen in this window: the check is no longer "right after", and the failures its line said
     /// were seen. Nothing changes in a window that shows another section already.
