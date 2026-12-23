@@ -890,9 +890,9 @@ def _settle(tx: Tx, note: JobSpec, *, sends: bool, now: datetime | None = None) 
     note jobs give way to it (_give_way) once it is there or coming (_standing). Every path that plans a note ends here."""
     job, started = _keyed(tx, jobs.job_key(note, NOTE_PIPELINE)), None
     if sends and job is None:
-        job = started = jobs.enqueue(tx, note, NOTE_PIPELINE)
+        started = jobs.enqueue(tx, note, NOTE_PIPELINE)
     elif sends and _rests(tx, job):
-        job = started = jobs.retry(tx, job.id, now=now or datetime.now(UTC))
+        started = jobs.retry(tx, job.id, now=now or datetime.now(UTC))
     if (stands := _standing(tx, note)) is not None:
         _give_way(tx, note, stands)
     return started
