@@ -11,6 +11,7 @@ import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
@@ -20,6 +21,10 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.wire.Locator
 import campuslife.wire.MediaAnchor
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -30,6 +35,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -49,6 +55,7 @@ class CitedEvidenceTest {
     private lateinit var store: ModelStore
     private lateinit var rig: LecturesRig
     private val held = Held()
+    private val reads = Reads()
     private val sounds get() = rig.sounds
 
     /** The card whose answer shows; null before that. */
@@ -58,7 +65,7 @@ class CitedEvidenceTest {
     fun open() {
         store = ModelStore(
             Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java)
-                .allowMainThreadQueries().build(),
+                .allowMainThreadQueries().setQueryExecutor(reads).build(),
         )
         for (row in EvidenceRows.rows) store.db.cache().put(row)
         rig = LecturesRig(store.db, folder.root)
@@ -68,7 +75,9 @@ class CitedEvidenceTest {
     @After
     fun close() {
         held.release()
+        reads.release()
         store.close()
+        reads.close()
     }
 
     private fun list() = rig.cited(store.scope(Dispatchers.Default))
@@ -77,8 +86,11 @@ class CitedEvidenceTest {
 
     private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { flow.first(holds) } }
 
-    private fun CitedEvidence.shows(): Step.Showing =
-        eventually(evidence.material) { it?.step is Step.Showing }!!.step as Step.Showing
+    private fun CitedEvidence.shows(which: (Step.Showing) -> Boolean = { true }): Step.Showing =
+        eventually(evidence.material) { session -> (session?.step as? Step.Showing)?.let(which) == true }!!.step as Step.Showing
+
+    /** Waits, though not for long, until the rows here are not of [PLAYED]: they are never to be. */
+    private fun CitedEvidence.losesRows() = runBlocking { withTimeoutOrNull(1_000) { found.first { it != null && PLAYED !in it.of } } }
 
     private fun CitedEvidence.sounds() = eventually(evidence.heard) { it?.playing == Playing.Sounding }!!
 
@@ -121,6 +133,9 @@ class CitedEvidenceTest {
         list.cite(EvidenceRows.file)
         eventually(list.evidence.material) { (it?.step as? Step.Showing)?.file?.name == EvidenceRows.PDF }
         assertEquals(Place.Page(0), list.state.value.material?.place)
+
+        list.close()
+        assertEquals(CitedEvidence.State(), list.state.value)
     }
 
     @Test
@@ -400,6 +415,58 @@ class CitedEvidenceTest {
         assertEquals(timeOf(MediaAnchor.Capture(id(20)), 5_000), list.state.value.open?.locator)
     }
 
+    /**
+     * The same as above in the order that lost the rows (#267): as the evidence is refused, rows without the recording come
+     * if they are asked for, and the next ones only after its part ended.
+     */
+    @Test
+    fun `a recording goes on though its part ends right as other evidence is refused`() {
+        val list = list()
+        list.cite(PLAYED)
+        list.sounds()
+        // Unconfined, so it runs within the refusal, before what follows it.
+        store.scope().launch {
+            list.evidence.refused.first { it != null }
+            list.losesRows()
+            reads.hold()
+        }
+
+        list.cite(Locator.Document(1, "ee".repeat(32)))
+        eventually(list.state) { it.refused != null }
+        sounds.sounding()!!.end()
+
+        eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
+        reads.release()
+        list.sounds(EvidenceRows.SECOND)
+        assertEquals(PLAYED, list.state.value.open?.locator)
+    }
+
+    /** The page is taken for open before its file's name is read, and the recording sounds until then (#267). */
+    @Test
+    fun `a recording goes on while a page pressed is still being named, and the page opens then`() {
+        val named = CountDownLatch(1)
+        val list = rig.cited(
+            store.scope(Dispatchers.Default),
+            named = { sha256 ->
+                named.await(TIMEOUT, TimeUnit.MILLISECONDS)
+                MaterialShelf(store.db).named(sha256)
+            },
+        )
+        list.cite(PLAYED)
+        list.sounds()
+
+        list.cite(EvidenceRows.page)
+        eventually(list.state) { it.open?.locator == EvidenceRows.page }
+        list.losesRows()
+        sounds.sounding()!!.end()
+
+        eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
+        list.sounds(EvidenceRows.SECOND)
+        named.countDown()
+        assertEquals(EvidenceRows.PDF, list.shows { it.file.name == EvidenceRows.PDF }.file.name)
+        assertNull(sounds.sounding())
+    }
+
     /** Decision 10. */
     @Test
     fun `one sounds of the Inbox, the cards and a lecture, and none while the phone records`() {
@@ -487,10 +554,36 @@ class CitedEvidenceTest {
         assertTrue(steps.none { it is Step.Showing })
     }
 
+    /** Runs the store's queries, and those given while it holds only once released. */
+    private class Reads : Executor {
+        private val threads = Executors.newCachedThreadPool()
+        private val waiting = ArrayDeque<Runnable>()
+        private var holds = false
+
+        @Synchronized
+        override fun execute(query: Runnable) {
+            if (holds) waiting += query else threads.execute(query)
+        }
+
+        @Synchronized
+        fun hold() {
+            holds = true
+        }
+
+        @Synchronized
+        fun release() {
+            holds = false
+            while (waiting.isNotEmpty()) threads.execute(waiting.removeFirst())
+        }
+
+        fun close() = threads.shutdown()
+    }
+
     private companion object {
         const val TIMEOUT = 10_000L
         const val CARD = "round/card"
         const val OTHER = "round/other"
+        val PLAYED = timeOf(MediaAnchor.Capture(id(20)), 5_000)
         val TARGET: Uri = Uri.parse("content://campuslife.test/documents/saved")
         val EVERY = listOf(EvidenceRows.page, EvidenceRows.slide, EvidenceRows.time, EvidenceRows.photo, EvidenceRows.file)
     }
