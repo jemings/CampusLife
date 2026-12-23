@@ -360,6 +360,18 @@ interface CacheDao {
     )
     fun attachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): List<CachedRow>
 
+    /** [attachmentsOf], again each time the cache changes. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'attachment' AND (
+            id IN (:ids)
+            OR substr(data, instr(data, '"capture_id":"') + 14, 36) IN (:captures)
+            OR substr(data, instr(data, '"blob_sha256":"') + 15, 64) IN (:blobs)
+        ) ORDER BY id
+        """,
+    )
+    fun observeAttachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): Flow<List<CachedRow>>
+
     /** The Artifacts about the Item [item] (item:<id>) or one of [blobs] (blob:<sha256>), found as [attachmentsOf] finds. */
     @Query(
         """

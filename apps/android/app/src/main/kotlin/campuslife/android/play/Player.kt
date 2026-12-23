@@ -30,7 +30,7 @@ class Speaker(val open: OpenSound, val focus: SoundFocus, val recording: StateFl
 class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
     /** Told holding [lock]. */
     interface Owner {
-        /** It rests at [ms] of its file: told before [Seat.heard] says that it is silent, so who hears that finds the place kept. */
+        /** It rests at [ms] of its file, or was put there: told before [Seat.heard] says so, so who hears that finds the place kept. */
         fun rests(ms: Long)
 
         /** Its file played to its end: [Seat.ended] is to be called with what follows. */
@@ -102,8 +102,32 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             synchronized(lock) {
                 if (now.value == null || source?.attempt == attempt) return
                 silence()
-                if (free()) open(file, attempt) else source = Source.Closed(file, attempt)
+                if (free()) open(file, attempt) else measure(Source.Closed(file, attempt))
             }
+        }
+
+        /** Holding [lock]: another has the player, so the file is opened for its length alone and closed again. */
+        private fun measure(closed: Source.Closed) {
+            source = closed
+            scope.launch {
+                val length = try {
+                    speaker.open(closed.file, Unheard).use { it.lengthMs }
+                } catch (gone: FileNotFoundException) {
+                    // It is fetched again once it is asked for.
+                    return@launch
+                } catch (unreadable: IOException) {
+                    Log.w(TAG, "a recording does not play", unreadable)
+                    return@launch synchronized(lock) { if (source === closed) happened(PlayEvent.Failed) }
+                }
+                synchronized(lock) { if (source === closed) measured(length) }
+            }
+        }
+
+        /** Holding [lock]: its file is [lengthMs] long. False when the place it is at is past that. */
+        private fun measured(lengthMs: Long?): Boolean {
+            val was = now.value ?: return false
+            now.value = was.copy(lengthMs = lengthMs)
+            return put(was.ms)
         }
 
         /** Holding [lock]: whether the player is this one's, or would be without another's sound, had or awaited, ending. */
@@ -175,13 +199,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
 
         /** To [ms] of the file, sounding on from there or silent as it was; false when that is past its end. */
         fun seek(ms: Long): Boolean = synchronized(lock) {
-            now.update { it.copy(placed = it.placed + 1) }
-            val there = put(ms)
-            if (there) {
-                now.value?.let { owner.rests(it.ms) }
-                happened(PlayEvent.Moved)
-            }
-            there
+            put(ms, asked = true).also { there -> if (there) happened(PlayEvent.Moved) }
         }
 
         /** Sounds from [ms] of the file, silent as it was or not. */
@@ -216,23 +234,24 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
 
         /** Holding [lock]: [opened] is what sounds from now on. */
         private fun ready(opening: Source.Opening, opened: Sound) {
-            val was = now.value ?: return opened.close()
+            if (now.value == null) return opened.close()
             source = Source.Opened(opening, opened)
-            now.value = was.copy(lengthMs = opened.lengthMs)
-            if (put(was.ms)) happened(PlayEvent.Ready)
+            if (measured(opened.lengthMs)) happened(PlayEvent.Ready)
         }
 
-        /** Holding [lock]: at [ms] of the file, or, when that is past its end, silent at its start; false then. */
-        private fun put(ms: Long): Boolean {
-            val length = now.value?.lengthMs
+        /**
+         * Holding [lock]: at [ms] of the file, which the user [asked] for or it was at, or, when that is past its end, silent
+         * at its start; false then.
+         */
+        private fun put(ms: Long, asked: Boolean = false): Boolean {
+            val was = now.value ?: return false
+            val length = was.lengthMs
             val past = length != null && ms > length + SLACK_MS
             val at = if (past) 0 else ms.coerceIn(0, length ?: Long.MAX_VALUE)
             sound?.seek(at)
-            now.update { it.copy(ms = at) }
-            if (past) {
-                owner.rests(at)
-                happened(PlayEvent.PastEnd)
-            }
+            owner.rests(at)
+            now.value = was.copy(ms = at, placed = if (asked) was.placed + 1 else was.placed)
+            if (past) happened(PlayEvent.PastEnd)
             return !past
         }
 
@@ -310,6 +329,15 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
         private fun MutableStateFlow<Heard?>.update(change: (Heard) -> Heard) {
             value = value?.let(change)
         }
+    }
+
+    /** What a file opened for its length alone tells. */
+    private object Unheard : SoundEvents {
+        override fun onEnd() = Unit
+
+        override fun onFailed() = Unit
+
+        override fun onDied() = Unit
     }
 
     /** The file a seat was given, from its coming on. */

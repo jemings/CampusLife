@@ -144,7 +144,7 @@ class MainActivityTest {
 
         tab(R.string.tab_settings)
         tab(R.string.tab_inbox)
-        compose.waitUntil(10_000) { graph.citations.session.value != null }
+        compose.waitUntil(10_000) { graph.citations.evidence.material.value != null }
         compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
 
@@ -191,9 +191,9 @@ class MainActivityTest {
         tab(R.string.tab_inbox)
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(INBOX_LIST).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.inbox_open_page_named, 7)).performClick()
-        compose.waitUntil(10_000) { graph.citations.session.value != null }
+        compose.waitUntil(10_000) { graph.citations.evidence.material.value != null }
 
-        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.session.value!!.subject)
+        assertEquals(MaterialsModel.Subject.Cited(RENDITION, "과제.docx", Material.PDF), graph.citations.evidence.material.value!!.subject)
     }
 
     @Test

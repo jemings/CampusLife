@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 
 /** "강의" over the store [db], with what opening each Blob leads to, and how much of the feed is here, as the test sets them. */
@@ -63,12 +64,28 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             ::open,
             shelf::named,
             player,
-            { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed) },
+            { files -> opener(files, scope) },
             moves,
             CardMaker(db, UserData(db), feed),
             TestClock { now },
             scope,
         )
+    }
+
+    /** The evidence of a list, which [cites] and [turns] say may be open. */
+    fun cited(
+        scope: CoroutineScope,
+        player: Player = onePlayer(scope),
+        cites: () -> String? = { CitedEvidence.ALWAYS },
+        turns: Flow<*> = emptyFlow<Unit>(),
+    ): CitedEvidence {
+        val shelf = MaterialShelf(db)
+        return CitedEvidence(Lectures(db, UserData(db), feed), ::open, shelf::named, opener(shelf.observe(), scope), player, moves, scope, cites, turns)
+    }
+
+    private fun opener(files: Flow<List<MaterialShelf.Entry>>, scope: CoroutineScope): MaterialsModel {
+        val shelf = MaterialShelf(db)
+        return MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed)
     }
 
     @Suppress("UNUSED_PARAMETER")

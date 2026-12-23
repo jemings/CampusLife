@@ -151,7 +151,7 @@ class LecturesModel(
     val making: CardMaking = CardMaking(cards, notes(), clock, scope)
 
     /** The material open and what plays: [OpenLecture.material] is where it is kept, and [evidence] alone changes that. */
-    private val evidence: EvidenceModel = EvidenceModel(
+    internal val evidence: EvidenceModel = EvidenceModel(
         detail,
         object : EvidenceModel.Kept {
             override val takes: Boolean get() = now.value != null
@@ -296,7 +296,7 @@ class LecturesModel(
 
     override fun readTranscriptAgain() = evidence.readTranscriptAgain()
 
-    override fun placed(slide: Place.Slide, pages: Int) = evidence.placed(slide, pages)
+    override fun placed(place: Place.InPages, pages: Int) = evidence.placed(place, pages)
 
     override fun dismissRefused() = evidence.dismissRefused()
 

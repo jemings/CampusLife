@@ -2,6 +2,7 @@ package campuslife.android.lectures
 
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
+import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.Recording
 import java.time.Instant
@@ -66,6 +67,15 @@ interface Citable {
     val photos: List<LecturePhoto>
     val recordings: List<LectureRecording>
 }
+
+/** What evidence at the Locators [of], cited elsewhere than in a lecture's note, opens from; [read] is how much of the feed that is of. */
+data class CitedRows(
+    override val files: List<MaterialShelf.Entry>,
+    override val photos: List<LecturePhoto>,
+    override val recordings: List<LectureRecording>,
+    val read: FeedRead,
+    val of: Set<Locator>,
+) : Citable
 
 /** The page of one session, as far as the rows here tell. */
 data class LectureDetail(

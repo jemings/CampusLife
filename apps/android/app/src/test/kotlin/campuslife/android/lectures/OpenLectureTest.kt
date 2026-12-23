@@ -92,6 +92,19 @@ class OpenLectureTest {
     }
 
     @Test
+    fun `a page past the end is remembered as the last one shows, until another opens`() {
+        val cited = Place.Page(98)
+        val opened = reading.copy(material = OpenMaterial("m1", "과제.pdf", cited))
+
+        val past = opened.after(LectureEvent.PagePlaced(cited, 12))
+        assertEquals(OpenMaterial("m1", "과제.pdf", Place.Page(11), pastEnd = 99), past?.material)
+        assertEquals(99L, past.after(LectureEvent.Turned("m1", 3))?.material?.pastEnd)
+        assertNull(past.after(LectureEvent.MaterialOpened(OpenMaterial("m1", "과제.pdf")))?.material?.pastEnd)
+        assertEquals("one the document has", opened, opened.after(LectureEvent.PagePlaced(cited, 99)))
+        assertEquals("the user went on meanwhile", paged, paged.after(LectureEvent.PagePlaced(cited, 12)))
+    }
+
+    @Test
     fun `a slide with no page known to be its is remembered as the document opens at its start, until another opens`() {
         val slide = Place.Slide(DECK, 7, Slides(12))
         val opened = reading.copy(material = OpenMaterial("m1", "슬라이드.pptx", slide))
