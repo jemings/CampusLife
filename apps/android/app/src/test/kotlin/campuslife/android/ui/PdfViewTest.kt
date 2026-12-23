@@ -551,7 +551,8 @@ class PdfViewTest {
         showInk({ ink }, { InkView(it, at = 10) })
 
         for ((state, why) in listOf(
-            waiting.copy(metered = true) to R.string.pdf_ink_metered,
+            waiting.copy(unreached = Ink.Stop.METERED) to R.string.pdf_ink_metered,
+            waiting.copy(unreached = Ink.Stop.NO_NETWORK) to R.string.pdf_ink_no_network,
             waiting.copy(ended = Ink.Stop.NO_ROOM) to R.string.pdf_ink_no_place,
             waiting.copy(ended = Ink.Stop.CLEARED) to R.string.pdf_ink_cleared,
         )) {

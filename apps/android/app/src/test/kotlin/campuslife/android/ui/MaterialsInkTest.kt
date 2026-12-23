@@ -25,7 +25,6 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -315,7 +314,7 @@ class MaterialsInkTest {
 
     /** With the pages on the screen here nothing is asked for, so no failure tells that there is no network. */
     @Test
-    fun `without a network no page says that the network is metered`() {
+    fun `without a network a page says so, and not that the network is metered`() {
         for (page in 0..3) held["p$page"] = file("p$page")
         routes.value = Route(null, metered = true)
         written.value = (0..5).map { page(it, "p$it") }
@@ -323,8 +322,7 @@ class MaterialsInkTest {
         view()
 
         assertEquals(emptyList<String>(), asked)
-        assertNotEquals(Missing.NotAhead(Ink.Stop.METERED), ink().told(4, at = 0)?.said()?.why)
-        assertNotEquals(Missing.Coming, ink().told(4, at = 0)?.said()?.why)
+        assertEquals(Missing.NotAhead(Ink.Stop.NO_NETWORK), ink().told(4, at = 0)?.said()?.why)
     }
 
     @Test
