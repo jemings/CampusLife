@@ -218,8 +218,8 @@ data class Ink(
     fun rerouted(route: Route): Ink =
         each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(
             unreached = when {
-                route.network == null -> Stop.NO_NETWORK
-                route.metered -> Stop.METERED
+                route.network == null && !campuslife.android.data.Mutants.on("no-network-is-metered") -> Stop.NO_NETWORK
+                route.metered || route.network == null -> Stop.METERED
                 else -> null
             },
         )
@@ -322,6 +322,6 @@ private fun textOf(said: Ink.Said): String {
 /** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
 internal fun unknownText(ink: Ink): Int? = when (ink.read) {
     FeedRead.AGAIN -> R.string.pdf_ink_again
-    FeedRead.UNKNOWN -> if (ink.pages.isEmpty()) R.string.pdf_ink_none_here else R.string.pdf_ink_some_here
+    FeedRead.UNKNOWN -> if (ink.pages.isNotEmpty() && campuslife.android.data.Mutants.on("unknown-says-nothing")) null else if (ink.pages.isEmpty()) R.string.pdf_ink_none_here else R.string.pdf_ink_some_here
     FeedRead.WHOLE -> null
 }

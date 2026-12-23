@@ -54,7 +54,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * each key that shows a write of its own laid over the Hub's value the Mutation that wrote it. They are ids and no
      * places in the Outbox, as a changed epoch gives a Mutation another place (D24).
      */
-    data class Mark(val newest: String? = null, val by: Map<String, String> = emptyMap())
+    data class Mark(val newest: String? = null, val by: Map<String, String> = emptyMap(), val place: Long = 0)
 
     /** The values a screen drew at the keys an edit reads or sets, JsonNull for absent, and the [mark] of what it drew them from. */
     data class Drawn(val values: Map<String, JsonElement>, val mark: Mark = Mark())
@@ -127,7 +127,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
             val own = ownWrites(ref)
             val over = drawn.values.mapValues { (key, value) ->
                 requireKey(key)
-                own.over(key, OwnWrites.seenOf(ref.entity, key, value), drawn.mark)
+                own.over(key, OwnWrites.seenOf(ref.entity, key, if (campuslife.android.data.Mutants.on("follows-what-is-shown")) valueAt(shown, key) else value), drawn.mark)
             }
             val wanted = changes(over.mapValues { (key, from) -> (from.value as? Seen.Value)?.from ?: drawn.values.getValue(key) })
             val set = LinkedHashMap<String, SetEntry>()
@@ -137,18 +137,18 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                 val to = OwnWrites.seenOf(ref.entity, key, value)
                 val from = requireNotNull(over[key]) { "$key was not drawn" }
                 val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
-                val gone = OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to || own.lost(drawn.mark.by[key], key)
+                val gone = OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to || (own.lost(drawn.mark.by[key], key) && !campuslife.android.data.Mutants.on("lost-choice-not-told"))
                 when {
                     from.value != to -> {
                         set[key] = SetEntry(from.value, value.canonical())
                         from.by?.let { standing[key] = it }
                     }
-                    before != to && gone -> set[key] = SetEntry(before, value.canonical())
+                    before != to && gone && !campuslife.android.data.Mutants.on("choice-there-by-own-only") -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
             }
             queued = queuePatch(ref, set)
-            queued?.let { Wrote(it, standing) } ?: there?.let { Wrote(it, null) }
+            queued?.let { Wrote(it, standing) } ?: there?.takeUnless { campuslife.android.data.Mutants.on("second-check-has-no-undo") }?.let { Wrote(it, null) }
         }
         if (queued != null) afterCommit(wrote)
         return made
@@ -237,7 +237,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         val base = rows.firstOrNull { it.state == null }?.json
         val shown = fold(base, rows.mapNotNull { row -> row.state?.takeIf { it != NEWEST_OF_ITEM }?.let { Layer(row.json, it, row.result) } })
         val item = shown?.takeUnless { it.deleted }?.let {
-            val mark = Mark(rows.firstOrNull { row -> row.state == NEWEST_OF_ITEM }?.json, it.by)
+            val mark = Mark(rows.firstOrNull { row -> row.state == NEWEST_OF_ITEM }?.json, it.by, if (campuslife.android.data.Mutants.on("a-place-and-no-id")) rows.maxOf(ItemLayer::seq) else 0)
             ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending, mark)
         }
         return Held(item, trashed = shown?.deleted == true)

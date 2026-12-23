@@ -266,7 +266,7 @@ class MaterialsModel(
         val documents = current.map(::documentOf).distinctUntilChanged()
         val route = MutableStateFlow<Told?>(null)
         launch { documents.collectLatest { if (it != null) followWritten(it, from) } }
-        launch { documents.collectLatest { if (it != null) followRoute(it, from, route) } }
+        if (!campuslife.android.data.Mutants.on("route-waits-for-fetch")) launch { documents.collectLatest { if (it != null) followRoute(it, from, route) } }
         launch { documents.collectLatest { if (it != null) followWanted(it, from, route) } }
     }
 
@@ -285,7 +285,7 @@ class MaterialsModel(
         }
 
     private suspend fun followWanted(document: Document, from: InkSource, route: StateFlow<Told?>) {
-        // So the first want already knows whether the network is metered; what is told since is not taken back.
+        if (campuslife.android.data.Mutants.on("route-waits-for-fetch")) kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext).launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { followRoute(document, from, route as MutableStateFlow<Told?>) }
         route.first { it?.document == document }
         change(document) { ink, _ -> route.value?.let { ink.rerouted(it.route) } ?: ink }
         while (true) bring(document, from, route, of(document) { ink.wanted(page) }.first())
@@ -433,7 +433,7 @@ class MaterialsModel(
         largeYes = blobOf(now)
         // A clear since the question took nothing of a document that had seen none before it.
         val since = ink?.clears?.invoke() ?: 0L
-        fetch(if (now.ink.clears == clearsAsked) now.copy(ink = now.ink.copy(clears = since)) else now)
+        fetch(if (!campuslife.android.data.Mutants.on("clear-while-asked") && now.ink.clears == clearsAsked) now.copy(ink = now.ink.copy(clears = since)) else now)
     }
 
     override fun retry() {
