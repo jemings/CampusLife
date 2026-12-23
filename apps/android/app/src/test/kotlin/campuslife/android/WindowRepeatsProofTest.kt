@@ -1,8 +1,5 @@
 package campuslife.android
 
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -14,14 +11,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
 import campuslife.android.data.CachedRow
 import campuslife.android.ui.DETAIL_PANE
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
 
-/** What the two window tests that failed once each in CI press, many times over in one app, and how often it is out of sight. */
+/** What the two window tests that failed once each in CI met: one held at the moment in question, one many times over. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WindowRepeatsProofTest {
@@ -63,29 +63,20 @@ class WindowRepeatsProofTest {
             }
             compose.waitUntil(TIMEOUT) { agenda.creator.lost.value != null }
             compose.waitForIdle()
-            val area = compose.onNode(
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
-            )
-            var missed = 0
-            for (at in 1..TIMES) {
-                compose.runOnIdle { agenda.check(agenda.list.value!!.rows.single()) }
-                compose.waitUntil(TIMEOUT) { agenda.editor.failed.value.isNotEmpty() }
-                compose.waitForIdle()
-                val told = compose.onNodeWithText(app.getString(R.string.item_lost, TITLE))
-                try {
-                    told.assertIsDisplayed()
-                } catch (failed: AssertionError) {
-                    val scroll = area.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-                    if (missed++ < 5) println("PROOF agenda $at: undo=${agenda.lastCheck.value} scrolled=${scroll.value()} of ${scroll.maxValue()} line=${told.fetchSemanticsNode().positionInRoot}")
-                }
-                // As it was before the check, for the next.
-                compose.waitUntil(TIMEOUT) { agenda.lastCheck.value == null }
-                compose.runOnIdle { agenda.editor.dismissFailed(ITEM) }
-                area.performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, -10_000f) }
-                compose.waitForIdle()
+            // The write stops as its failure is told, till a frame was drawn: what is drawn then is what the test that failed met.
+            val drawn = CountDownLatch(1)
+            val told = CoroutineScope(Dispatchers.Unconfined).launch { agenda.editor.failed.collect { if (it.isNotEmpty()) drawn.await(10, TimeUnit.SECONDS) } }
+            compose.runOnIdle {
+                agenda.check(agenda.list.value!!.rows.single())
+                while (agenda.editor.failed.value.isEmpty()) Thread.sleep(1)
             }
-            println("PROOF agenda: out of sight $missed of $TIMES")
-            assertEquals(0, missed)
+            compose.waitForIdle()
+            println("PROOF agenda: as it is told undo=${agenda.lastCheck.value}")
+            drawn.countDown()
+            compose.waitUntil(TIMEOUT) { agenda.lastCheck.value == null }
+            compose.waitForIdle()
+            told.cancel()
+            compose.onNodeWithText(app.getString(R.string.item_lost, TITLE)).assertIsDisplayed()
         }
     }
 
