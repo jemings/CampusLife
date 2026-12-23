@@ -63,7 +63,7 @@ class SettingsModelTest {
         assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = setOf(sha), previousHubOnly = emptySet(), copies = setOf(sha)), rig.model.state.value.freeing)
         assertTrue(rig.files.has(sha))
 
-        rig.model.confirmFree()
+        rig.model.confirmFree(rig.shown())
 
         assertFalse(rig.files.has(sha))
         assertNull(rig.model.state.value.freeing)
@@ -78,8 +78,9 @@ class SettingsModelTest {
         rig.model.load()
 
         rig.model.askToFree()
+        val shown = rig.shown()
         rig.model.cancelFree()
-        rig.model.confirmFree()
+        rig.model.confirmFree(shown)
 
         assertTrue(rig.files.has(sha))
         assertNull(rig.model.state.value.freeing)
@@ -94,7 +95,7 @@ class SettingsModelTest {
         rig.model.askToFree()
         val later = rig.committed("de")
 
-        rig.model.confirmFree()
+        rig.model.confirmFree(rig.shown())
 
         assertFalse(rig.files.has(warned))
         assertTrue(rig.files.has(later))
@@ -108,13 +109,33 @@ class SettingsModelTest {
         rig.model.askToFree()
         rig.movedHub()
 
-        rig.model.confirmFree()
+        rig.model.confirmFree(rig.shown())
 
         assertTrue(rig.files.has(sha))
         assertEquals(0, rig.model.state.value.freed)
         rig.model.askToFree()
         assertEquals(setOf(sha), rig.model.state.value.freeing?.previousHubOnly)
     }
+
+    @Test
+    fun `the user confirms what the dialog showed them, though what would go was read again behind it`() {
+        val rig = rig()
+        val sha = rig.committed("abc")
+        rig.model.askToFree()
+        val shown = rig.shown()
+        val later = rig.committed("de")
+        rig.model.askToFree()
+        assertEquals(setOf(sha, later), rig.shown().copies)
+
+        rig.model.confirmFree(shown)
+
+        assertFalse(rig.files.has(sha))
+        assertTrue(rig.files.has(later))
+        assertEquals(1, rig.model.state.value.freed)
+    }
+
+    /** What the dialog shows now. */
+    private fun SettingsRig.shown(): LocalCleanup.Plan = checkNotNull(model.state.value.freeing)
 
     private fun rig(secure: Boolean = true) = SettingsRig(folder.newFolder(), secure).also { rigs += it }
 }

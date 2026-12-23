@@ -128,7 +128,7 @@ private fun FreeDialog(plan: LocalCleanup.Plan, model: SettingsModel) {
             }
         },
         confirmButton = {
-            if (plan.files > 0) TextButton(onClick = model::confirmFree) { Text(stringResource(R.string.settings_free_confirm)) }
+            if (plan.files > 0) TextButton(onClick = { model.confirmFree(plan) }) { Text(stringResource(R.string.settings_free_confirm)) }
         },
         dismissButton = { TextButton(onClick = model::cancelFree) { Text(stringResource(R.string.settings_free_cancel)) } },
     )
