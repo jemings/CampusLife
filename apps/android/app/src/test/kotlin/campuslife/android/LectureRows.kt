@@ -19,7 +19,7 @@ internal object LectureRows {
     val AUDIO = "b1".repeat(32)
     const val SPOKEN = "그래서 앞 노드를 먼저 찾습니다."
     private val TRANSCRIPT = "a4".repeat(32)
-    private val PDF = "a3".repeat(32)
+    val PDF = "a3".repeat(32)
 
     val rows: List<CachedRow> = listOf(
         HubRows.course(5, COURSE),

@@ -37,11 +37,13 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
+import campuslife.android.data.FeedRead
+import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
+import campuslife.android.data.UserData
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
@@ -87,17 +89,19 @@ class InboxEvidenceTest {
     private var answers: List<Flow<Excerpt>> = listOf(flowOf(Excerpt.None))
     private var kept: Excerpt? = null
     private lateinit var citations: MaterialsModel
+    private lateinit var cited: CitedEvidence
 
     @Before
     fun open() {
         store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         file = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
+        val fetch = { sha256: String, large: Boolean ->
+            asked += sha256 to large
+            flowOf(Opened.Ready(file))
+        }
         citations = MaterialsModel(
             MutableStateFlow(emptyList()),
-            { sha256, large ->
-                asked += sha256 to large
-                flowOf(Opened.Ready(file))
-            },
+            fetch,
             { from, to -> saved += from to to },
             {},
             store.scope(),
@@ -105,6 +109,9 @@ class InboxEvidenceTest {
             { flowOf(true) },
             MutableStateFlow(0),
         )
+        val player = LecturesRig(store.db, folder.root).onePlayer(store.scope())
+        val rows = Lectures(store.db, UserData(store.db), MutableStateFlow(FeedRead.WHOLE))
+        cited = CitedEvidence(rows, fetch, MaterialShelf(store.db)::named, citations, player, MutableStateFlow(0), store.scope())
         // The file cited pages are named after: a document and its rendition, as the Hub sends them.
         store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))
         store.db.cache().put(CachedRow("artifact", LECTURE_RENDITION, ++rev, LECTURE_RENDITION_ROW))
@@ -123,7 +130,7 @@ class InboxEvidenceTest {
     }
 
     private fun sources(onPair: () -> Unit = {}, onSettings: () -> Unit = {}) = EvidenceSources(
-        citations,
+        cited,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
 
@@ -337,6 +344,7 @@ class InboxEvidenceTest {
 
         compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performClick()
 
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("viewer copy.pdf at 6").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("viewer copy.pdf at 6").assertIsDisplayed()
         compose.onNodeWithText("과제.doc").assertIsDisplayed()
         compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
@@ -361,7 +369,7 @@ class InboxEvidenceTest {
                 InboxScreen(ONE_PANE, inbox, sources = sources())
             }
         }
-        compose.runOnIdle { citations.cite(Jump.Page(RENDITION, 0)) }
+        compose.runOnIdle { cited.cite(Locator.PdfPage(1, RENDITION, 1)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("save from the viewer").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("save from the viewer").performClick()
