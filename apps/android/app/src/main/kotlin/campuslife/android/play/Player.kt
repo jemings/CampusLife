@@ -102,7 +102,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             synchronized(lock) {
                 if (now.value == null || source?.attempt == attempt) return
                 silence()
-                if (free()) open(file, attempt) else source = Source.Closed(file, attempt)
+                open(file, attempt)
             }
         }
 
@@ -274,7 +274,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                 was.playing == Playing.Sounding -> hush(was, playing)
                 else -> now.value = was.copy(playing = playing)
             }
-            if (playing is Playing.Silent && holder === this) speaker.focus.give()
+            if (playing is Playing.Silent) speaker.focus.give()
         }
 
         /** Holding [lock]. */

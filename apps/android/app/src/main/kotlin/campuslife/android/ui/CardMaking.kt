@@ -59,7 +59,7 @@ class CardMaking(
         val left: Int = 0,
     ) {
         /** What is told on the page of the lecture [session]: "press again" on another would make other cards. */
-        fun toldOn(session: String): Told? = told.takeIf { toldOf == session }
+        fun toldOn(session: String): Told? = told
     }
 
     private val now = MutableStateFlow(State())
@@ -90,7 +90,6 @@ class CardMaking(
             }
             if (undo == null) return@launch
             delay(UNDO_FOR.toMillis())
-            now.update { if (it.undo === undo) it.copy(undo = null) else it }
         }
     }
 

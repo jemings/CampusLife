@@ -172,7 +172,6 @@ class SyncStore(
     /** A create refused and its row's delete may be answered in either order, so what the two leave is looked at after each batch. */
     fun onResults(results: List<MutationResult>) = db.inTransaction {
         results.forEach(::answer)
-        db.outbox().removeRefusedCreatesOfDeleted()
     }
 
     /** Marks the start of a pull: Mutations applied before it leave the overlay when it finishes (decision 5). */
