@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -274,6 +275,59 @@ class MaterialsInkTest {
     }
 
     @Test
+    fun `a page the user asked for is told to be coming until it is here`() {
+        val sent = CompletableDeferred<Unit>()
+        routes.value = MOBILE
+        answers["p4"] = {
+            sent.await()
+            Overlay.Here(file("p4"))
+        }
+        written.value = (0..5).map { page(it, "p$it") }
+        view()
+
+        model.fetchInk(4)
+
+        assertEquals(Missing.Coming, ink().told(4, at = 0)?.said()?.why)
+        sent.complete(Unit)
+        assertEquals(null, ink().told(4, at = 0)?.said())
+    }
+
+    /** A request to a Hub asleep ends with its timeout, not as its document is closed. */
+    @Test
+    fun `a document opened while the fetch of the one before has not ended knows that the network is metered`() {
+        val ended = CompletableDeferred<Unit>()
+        answers["p0"] = {
+            withContext(NonCancellable) { ended.await() }
+            Overlay.Unavailable(Reason.OFFLINE)
+        }
+        routes.value = MOBILE
+        written.value = (0..5).map { page(it, "p$it") }
+        view()
+        model.close()
+
+        view()
+        try {
+            assertEquals(Missing.NotAhead(Ink.Stop.METERED), ink().told(4, at = 0)?.said()?.why)
+        } finally {
+            ended.complete(Unit)
+        }
+    }
+
+    /** With the pages on the screen here nothing is asked for, so no failure tells that there is no network. */
+    @Test
+    fun `without a network no page says that the network is metered`() {
+        for (page in 0..3) held["p$page"] = file("p$page")
+        routes.value = Route(null, metered = true)
+        written.value = (0..5).map { page(it, "p$it") }
+
+        view()
+
+        assertEquals(emptyList<String>(), asked)
+        assertNotEquals(Missing.NotAhead(Ink.Stop.METERED), ink().told(4, at = 0)?.said()?.why)
+        assertNotEquals(Missing.Coming, ink().told(4, at = 0)?.said()?.why)
+    }
+
+    @Test
     fun `what the user asked for once is fetched ahead no more when it changes`() {
         routes.value = MOBILE
         written.value = listOf(page(0, "p0"), page(10, "p10"))
@@ -368,6 +422,37 @@ class MaterialsInkTest {
         model.close()
         view()
         assertEquals(listOf("p20"), ahead)
+    }
+
+    /** The clear took nothing of a document that never came. */
+    @Test
+    fun `a document the user says yes to after a clear has its handwriting fetched ahead`() {
+        opened = Opened.Large(60_000_000)
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        view()
+
+        clears++
+        opened = null
+        model.fetchLarge()
+
+        assertEquals(listOf("p20"), ahead)
+        assertEquals(file("p20"), layer(20).drawn?.file)
+    }
+
+    @Test
+    fun `a document cleared as it showed has nothing fetched ahead, also when it is asked for again`() {
+        written.value = listOf(page(0, "p0"))
+        view()
+
+        clears++
+        opened = Opened.Large(60_000_000)
+        model.lost()
+        opened = null
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        model.fetchLarge()
+
+        assertTrue(model.session.value?.step is Step.Showing)
+        assertEquals(emptyList<String>(), ahead)
     }
 
     @Test

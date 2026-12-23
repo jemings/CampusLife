@@ -533,6 +533,18 @@ class PdfViewTest {
     }
 
     @Test
+    fun `before the feed was read, a document with some handwriting here says that more may come`() {
+        var ink by mutableStateOf(inkOf(overlay("a")).copy(read = FeedRead.UNKNOWN))
+        showInk({ ink })
+        fun told() = compose.onAllNodesWithText("아직 다 받지 못했을 수 있습니다", substring = true).fetchSemanticsNodes().isNotEmpty()
+        eventually { told() }
+
+        compose.runOnIdle { ink = ink.copy(read = FeedRead.WHOLE) }
+
+        eventually { !told() }
+    }
+
+    @Test
     fun `a page whose handwriting is not fetched ahead says why, with a button for it`() {
         val waiting = inkOf(Ink.Layer("a", "a", null, Ink.Missing.Coming))
         var ink by mutableStateOf(waiting)
