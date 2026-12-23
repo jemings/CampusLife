@@ -1565,6 +1565,17 @@ async def test_a_file_that_comes_by_another_capture_is_not_named_while_that_is_r
         assert await reads_b(it) and "Not read" not in said(await it.shown())
 
 
+async def test_a_photo_with_nothing_set_to_see_it_is_not_named_as_not_read(tmp_path):
+    """Held back says what to set up."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.SEE, None))
+        await a_photo(it)
+        await it.hub.settle()
+        shown = await it.shown()
+        assert "No provider is set for see" in shown and "Not read" not in shown
+
+
 async def test_a_photo_let_go_is_named_when_nothing_is_set_to_see_it_any_more(tmp_path):
     """Held back names no provider and no policy then."""
     async with lecture(tmp_path) as it:
@@ -1670,6 +1681,20 @@ async def test_what_comes_after_a_recorded_reading_is_cancelled_sends_the_note_o
         await then(it)
         await it.hub.settle(retries=9)
         assert len(it.sent) == (then is not restarted) and await reads_b(it) is (then is not restarted)
+
+
+async def test_making_the_note_again_names_only_what_the_note_waits_for(tmp_path):
+    """The page names the broken PDF too, which the note is written without."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await a_broken_pdf(it)
+        await it.hub.settle(retries=9)
+        await a_text(it)
+        await all_cancelled(it)
+        shown = await it.client.get(it.page)
+        told = await it.client.post(f"{it.page}/regenerate", headers=ORIGIN, data=form_of(shown, f"{it.page}/regenerate"))
+        assert "B.pdf (its reading failed)" in said(await it.shown())
+        assert told.status_code == 409 and "B.txt" in told.text and "B.pdf" not in told.text
 
 
 async def test_a_file_whose_next_step_fails_after_a_recorded_one_was_cancelled_is_said_to_have_failed(tmp_path, monkeypatch):
