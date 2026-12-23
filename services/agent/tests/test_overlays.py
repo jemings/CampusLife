@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pypdfium2
 import pytest
-from blob_files import lose_file
+from blob_files import lose_file, once_stored
 from campuslife_contracts import validate
 from extract_harness import hub_with
 from fake_provider import imported
@@ -17,7 +17,6 @@ from test_layer_history import long_after
 from test_policy import effective
 
 from campuslife_hub import backup, blobs, changes, fsck, overlays, purge
-from campuslife_hub.blobs import StoredBlob
 from campuslife_hub.core import open_core
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
@@ -219,21 +218,17 @@ async def test_a_lost_overlay_of_lost_strokes_is_not_tried_until_the_strokes_are
 
 
 async def test_a_drawing_whose_file_went_before_its_record_is_not_done_but_made_again(tmp_path, monkeypatch):
-    """Another job's refused record may take the same bytes between the store and the record."""
+    """The same bytes were purged, wherever else they were, between the store and the record."""
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         await overlays.plan(one.core.db)
-        put = one.core.blobs.put_file
 
-        async def then_gone(path):
-            stored = await put(path)
-            monkeypatch.setattr(one.core.blobs, "put_file", put)
-            await one.core.db.write(lambda tx: blobs.let_go(tx, stored.sha256))
-            await one.core.blobs.collect_let_go(stored.sha256)
-            return stored
+        async def gone(stored):
+            await purge.purge_blob(one.core.db, one.core.blobs, stored, hooks=one.core.purge_hooks)
 
-        monkeypatch.setattr(one.core.blobs, "put_file", then_gone)
-        await one.hub.settle()
+        with monkeypatch.context() as patch:
+            once_stored(patch, one.core.blobs, gone)
+            await one.hub.settle()
         [waiting] = await one.hub.jobs("overlay")
         await one.hub.settle(retries=1)
         [job] = await one.hub.jobs("overlay")
@@ -247,21 +242,20 @@ async def test_a_purge_between_storing_an_overlay_and_recording_it_leaves_no_fil
         strokes = await one.write(new_id(), 1)
         await overlays.plan(one.core.db)
         [job] = await one.hub.jobs("overlay")
-        put, write, made, stops = one.core.blobs.put_file, one.core.db.write, [], []
+        write, made, stops = one.core.db.write, [], []
 
-        async def purged_after(path):
-            made.append((await put(path)).sha256)
+        async def purged_after(stored):
+            made.append(stored)
             await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
             if cancelling:
                 monkeypatch.setattr(one.core.db, "write", stopped_during)
-            return StoredBlob(made[0], 0)
 
         async def stopped_during(fn):
             monkeypatch.setattr(one.core.db, "write", write)
             stops.append(asyncio.create_task(one.hub.runner.cancel(job.id)))
             return await write(fn)
 
-        monkeypatch.setattr(one.core.blobs, "put_file", purged_after)
+        once_stored(monkeypatch, one.core.blobs, purged_after)
         await one.hub.runner.run_due()
         await asyncio.gather(*stops)
         assert len(stops) == cancelling and made and not one.core.blobs.path_of(made[0]).exists() and not one.core.blobs.path_of(strokes).exists()

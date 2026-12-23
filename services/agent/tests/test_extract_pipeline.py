@@ -3,6 +3,7 @@ import hashlib
 from datetime import timedelta
 
 import pytest
+from blob_files import once_stored
 from extract_harness import TEST_LIMITS, UNREAD, add_unread_type, fresh_hub, hub_with, valid_body
 from test_capture_commit import blob_store, device, feed
 
@@ -328,19 +329,17 @@ async def test_a_job_that_waits_for_a_blob_keeps_its_key_when_the_blob_goes(db, 
 @pytest.mark.parametrize("job_type", ["identify", "extract.text"])
 async def test_a_job_cancelled_while_its_result_is_stored_records_nothing(db, device, blob_store, tmp_path, monkeypatch, job_type):
     hub = hub_with(db, blob_store, device, tmp_path)
-    put, stored, stops = blob_store.put_bytes, [], []
+    stored, stops = [], []
 
-    async def cancelled_meanwhile(body):
-        made = await put(body)
+    async def cancelled_meanwhile(sha256):
         for job in await hub.jobs(job_type):
             if job.state is JobState.RUNNING:
-                stored.append(made.sha256)
+                stored.append(sha256)
                 stops.append(asyncio.create_task(hub.runner.cancel(job.id)))
                 await asyncio.sleep(0.1)
-        return made
 
     await hub.capture(("notes.txt", b"plain text of a lecture\n"))
-    monkeypatch.setattr(blob_store, "put_bytes", cancelled_meanwhile)
+    once_stored(monkeypatch, blob_store, cancelled_meanwhile)
     await hub.settle()
     [cancelled] = await asyncio.gather(*stops)
     [job] = await hub.jobs(job_type)

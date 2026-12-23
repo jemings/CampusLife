@@ -606,3 +606,21 @@ async def test_purging_a_file_yet_to_be_read_writes_no_second_note_by_the_model_
         await purged(it)
         await it.hub.settle(retries=1)
         assert reading.job_type == OCR and it.sent == ["A"] and await it.current() == "A"
+
+
+async def test_a_note_a_purge_let_go_of_plans_nothing_at_the_next_purge(tmp_path, monkeypatch):
+    """B's policy held the note of A, B and C as B was purged. The user then turned down the note of A and C: purging C is
+    no reason to write one of A."""
+    async with lecture(tmp_path) as it:
+        await it.add("C")
+        await planned(it, monkeypatch)
+        await tightened(it)
+        await confirm_sends(it.hub)
+        await it.hub.settle()
+        await purged(it)
+        await it.hub.settle()
+        await refused(it)
+        await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.files["C"]["blob_sha256"], hooks=it.hub.core.purge_hooks)
+        await it.hub.settle()
+        first, *rest = await it.notes()
+        assert jobs.is_released(first) and len(rest) == 1 and await it.standing() == [] and it.sent == []
