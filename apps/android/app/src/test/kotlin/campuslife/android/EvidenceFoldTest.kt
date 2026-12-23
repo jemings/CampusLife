@@ -80,7 +80,7 @@ class EvidenceFoldTest {
     /** The review itself is drawn anew once its tab shows again, with evidence over it or not. */
     @Test
     fun `the place in a card is there again after another tab showed, with evidence over it and without`() {
-        val long = HubRows.flashcard(2, FRONT, explanation = "나중에 넣은 것이 먼저 나온다. ".repeat(200), refs = EvidenceRows.refs(TIME))
+        val long = HubRows.flashcard(2, FRONT, explanation = List(60) { "나중에 넣은 것이 먼저 나온다." }.joinToString("\\n\\n"), refs = EvidenceRows.refs(TIME))
         runBlocking(Dispatchers.IO) { app.graph.db.cache().put(long) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(Destination.CARDS)
