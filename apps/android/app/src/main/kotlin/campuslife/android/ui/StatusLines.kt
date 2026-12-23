@@ -15,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -87,12 +88,16 @@ private fun ToldButton(@StringRes label: Int, @StringRes description: Int, named
     TextButton(onClick, Modifier.semantics { contentDescription = told }) { Text(stringResource(label)) }
 }
 
-/** What a press at the foot of an editor led to, brought into sight as it comes. */
+/** What a press at the foot of an editor led to, brought into sight as it comes, and as what it stands [below] changes. */
 @Composable
-internal fun BroughtNotice(text: String) {
+internal fun BroughtNotice(text: String, below: Any? = null) {
     val notice = remember { BringIntoViewRequester() }
     Text(text, Modifier.bringIntoViewRequester(notice), color = MaterialTheme.colorScheme.error)
-    LaunchedEffect(text) { notice.bringIntoView() }
+    LaunchedEffect(text, below) {
+        // Where the notice is now is known once what changed with it is laid out.
+        withFrameNanos {}
+        notice.bringIntoView()
+    }
 }
 
 /** "자료구조 녹음 중": the recording's course, and whether it is paused. */

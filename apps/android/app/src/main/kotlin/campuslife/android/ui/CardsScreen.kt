@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import campuslife.wire.Rating
 import campuslife.wire.RejectReason
 import java.io.Serializable
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
 /** The tag of the list of "카드 복습". */
 const val CARDS_LIST = "cards-list"
@@ -274,12 +276,18 @@ private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: 
         Text(stringResource(R.string.cards_set_aside, state.round.front))
         Button(onClick = onResume, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
     }
+    val every = deck.course == null
     when {
-        deck.size == 0 -> Text(stringResource(if (deck.whole) R.string.cards_none else R.string.cards_none_here))
-        deck.due.isEmpty() && !deck.whole -> Text(stringResource(R.string.cards_none_due_here))
-        deck.due.isEmpty() -> Text(
-            deck.nextOn?.let { stringResource(R.string.cards_none_due, dayOf(it, deck.today)) } ?: stringResource(R.string.cards_never_due),
-        )
+        deck.size == 0 && every -> Text(stringResource(if (deck.whole) R.string.cards_none else R.string.cards_none_here))
+        deck.size == 0 -> Text(stringResource(if (deck.whole) R.string.cards_exam_none else R.string.cards_exam_none_here))
+        deck.due.isEmpty() && !deck.whole -> Text(stringResource(if (every) R.string.cards_none_due_here else R.string.cards_none_due_here_of_course))
+        deck.due.isEmpty() -> {
+            val (next, never) = when {
+                every -> R.string.cards_none_due to R.string.cards_never_due
+                else -> R.string.cards_none_due_of_course to R.string.cards_never_due_of_course
+            }
+            Text(deck.nextOn?.let { stringResource(next, dayOf(it, deck.today)) } ?: stringResource(never))
+        }
         else -> Button(onClick = { onStart(Wanted(deck.course, every = false)) }, enabled = opens) {
             Text(stringResource(R.string.cards_start, deck.due.size))
         }
@@ -394,11 +402,14 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
-    if (round.revealed) RestsOn(card, deck, cited, sources)
+    val known by produceState(Recalls.Cited(), card.evidence, deck) { value = cited(card.evidence) }
+    if (round.revealed) RestsOn(card, known, sources)
+    // A card a process before this one asked about is drawn with its refusal known already.
+    val region = regionIsKnown()
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (round.revealed) {
-            card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason))) }
-            if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored))
+        if (round.revealed && region) {
+            card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason)), below = known) }
+            if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored), below = known)
         }
     }
     if (round.revealed) {
@@ -411,6 +422,22 @@ private fun Asked(
     TextButton(onClick = { actions.skip(card.id) }, enabled = !round.storing) { Text(stringResource(R.string.cards_skip)) }
 }
 
+/**
+ * Whether the live region drawn with this was there long enough for words in it to be told: Android looks for what changed
+ * in one it knows, every 100 ms, and tells nothing of the words one begins with.
+ */
+@Composable
+private fun regionIsKnown(): Boolean {
+    var known by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(REGION_KNOWN_IN_MS)
+        known = true
+    }
+    return known
+}
+
+private const val REGION_KNOWN_IN_MS = 200L
+
 /** What the card itself holds of the answer; a card that asks without claiming one says so (decision 5). */
 @Composable
 private fun Answer(card: StudyCard) {
@@ -421,12 +448,11 @@ private fun Answer(card: StudyCard) {
     }
 }
 
-/** Where the card's evidence is, as an Inbox card shows it. */
+/** Where the card's evidence is, with what is [known] of it, as an Inbox card shows it. */
 @Composable
-private fun RestsOn(card: StudyCard, deck: Deck, cited: suspend (List<Locator>) -> Recalls.Cited, sources: EvidenceSources) {
+private fun RestsOn(card: StudyCard, known: Recalls.Cited, sources: EvidenceSources) {
     if (card.evidence.isEmpty()) return
     val words = locatorWords()
-    val known by produceState(Recalls.Cited(), card.evidence, deck) { value = cited(card.evidence) }
     Text(stringResource(R.string.cards_evidence), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
     for (locator in card.evidence) Evidence(locator, known.snapshots, known.extractions, words, sources, opens = true)
 }
