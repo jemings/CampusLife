@@ -1536,6 +1536,44 @@ async def test_a_file_an_earlier_reading_still_reads_is_not_named_when_the_later
         assert await reads_b(it) and "Not read" not in said(await it.shown())
 
 
+async def test_a_photo_whose_earlier_reading_awaits_approval_is_said_to_as_the_later_one_is_cancelled(tmp_path):
+    """The note does not wait for it any more, so nothing else on the page speaks of it."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await confirm_sends(it.hub)
+        await a_photo(it)
+        await it.hub.settle()
+        await b_is_reprocessed(it)
+        await up_to(it, SEE)
+        await all_cancelled(it)
+        [photo] = await it.awaiting()
+        shown = said(await it.shown())
+        assert not_read(a_photo, "an earlier reading of it waits for your approval on the Approvals page") in shown and "To have one read" not in shown
+        await it.decide(photo)
+        assert "Not read" not in said(await it.shown())
+
+
+async def test_a_file_that_comes_by_another_capture_is_not_named_while_that_is_read(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await a_text(it)
+        await all_cancelled(it)
+        assert cancelled_at(a_text, INGEST) in said(await it.shown())
+        await a_text(it)
+        assert "Not read" not in said(await it.shown())
+        await it.hub.settle(retries=2)
+        assert await reads_b(it) and "Not read" not in said(await it.shown())
+
+
+async def test_a_photo_let_go_is_named_when_nothing_is_set_to_see_it_any_more(tmp_path):
+    """Held back names no provider and no policy then."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await let_go_by_a_phone(it)
+        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.SEE, None))
+        assert not_read(a_photo, "its reading is blocked: policy_blocked") + REPROCESS_IT in said(await it.shown())
+
+
 async def test_a_photo_the_allow_list_holds_back_is_not_named_as_not_read(tmp_path):
     """A Reprocess would not read it: Held back names the provider, and the Providers page is where it is let go."""
     async with lecture(tmp_path) as it:
