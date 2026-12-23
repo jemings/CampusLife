@@ -62,6 +62,8 @@ data class OpenMaterial(
     val place: Place = Place.Page(0),
     /** The slide it was opened for, when no page is known to be that one's and it opened at its start. */
     val unfound: Long? = null,
+    /** The page, from 1, it was opened for, when the document ends before it and its last page shows. */
+    val pastEnd: Long? = null,
     /** Set for a recording's part and a photo; null for a file, whether or not that has a name. */
     val taken: Taken? = null,
 )
@@ -100,6 +102,9 @@ sealed interface LectureEvent {
     /** The document [slide] is in turned out to have [pages] pages. */
     data class SlidePlaced(val slide: Place.Slide, val pages: Int) : OfMaterial
 
+    /** The document cited at [page] turned out to have [pages] pages. */
+    data class PagePlaced(val page: Place.Page, val pages: Int) : OfMaterial
+
     /** The viewer of the material [key] shows [page]. */
     data class Turned(val key: String, val page: Int) : OfMaterial
 
@@ -130,6 +135,8 @@ fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (e
         val page = event.slide.page(event.pages)
         material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null })
     } ?: this
+    is LectureEvent.PagePlaced -> this?.takeIf { it.place == event.page && event.page.page >= event.pages }
+        ?.copy(place = Place.Page(event.pages - 1), pastEnd = event.page.page + 1L) ?: this
     is LectureEvent.Rested -> if (this?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
     is LectureEvent.Turned -> if (this?.key == event.key) placed { Place.Page(event.page) } else this
 }

@@ -11,7 +11,6 @@ import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Overlay
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.sync.Route
-import campuslife.wire.Jump
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,7 +101,7 @@ class InkSource(
 )
 
 /**
- * "Hub의 자료" in the capture tab (#76 PR2), and the pages Inbox evidence cites (#76 PR3): the [shelf], and the one open
+ * "Hub의 자료" in the capture tab (#76 PR2), and what evidence cites ([EvidenceModel]): the [shelf], and the one open
  * the user started, as a [Session]. [open] is
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
@@ -224,9 +223,6 @@ class MaterialsModel(
     private val lock = Any()
 
     private var running: Job? = null
-
-    /** The lookup of a cited Blob's name and type before its open begins; a close or another open stops it. */
-    private var naming: Job? = null
 
     private val attempts = AtomicInteger()
 
@@ -355,27 +351,6 @@ class MaterialsModel(
     /** Opens [subject], a shelf file that opens or a cited Blob, at [page]; nothing while another original is being saved. */
     fun view(subject: Subject, page: Int = 0) = beginUnlessExporting(Session(subject, Purpose.View, Step.Fetching(null), page))
 
-    /**
-     * Opens the Blob [cited] names at its page: an Inbox citation (#76 PR3 decision 3), named and typed as the cache
-     * knows it once that is read, so a tap before the shelf comes still has its file's name.
-     */
-    fun cite(cited: Jump.Page) {
-        if (exporting()) return
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val file = named(cited.blob)
-            synchronized(lock) {
-                if (naming !== coroutineContext.job) return@launch
-                naming = null
-                view(Subject.Cited(cited.blob, file.name, file.mediaType), cited.page)
-            }
-        }
-        synchronized(lock) {
-            naming?.cancel()
-            naming = job
-        }
-        job.start()
-    }
-
     override fun export(subject: Subject) = beginUnlessExporting(Session(subject, Purpose.Export, Step.Fetching(null)))
 
     /** Looks and begins in one hold of [lock]: a write that begins between the two would be ended unsaid. */
@@ -442,8 +417,6 @@ class MaterialsModel(
     }
 
     override fun close() = synchronized(lock) {
-        naming?.cancel()
-        naming = null
         running?.cancel()
         running = null
         current.value = null
@@ -464,10 +437,6 @@ class MaterialsModel(
     override fun turned(attempt: Int, page: Int) = current.update { if (it?.shownAs(attempt) == true) it.copy(page = page) else it }
 
     private fun begin(session: Session) {
-        synchronized(lock) {
-            naming?.cancel()
-            naming = null
-        }
         refetched = false
         fetch(session)
     }

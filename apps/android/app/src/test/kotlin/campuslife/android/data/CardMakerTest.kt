@@ -310,6 +310,40 @@ class CardMakerTest {
         assertEquals(emptyList<OutboxRow>(), pending())
     }
 
+    /** What the build before #261 left of a card taken back: both answered, and nothing more to send whose answer would clear it. */
+    @Test
+    fun `a card taken back that an earlier build left refused is not told of once a pull ends`() {
+        leftRefused()
+
+        pull()
+
+        assertEquals(Card.Unmade(), cards().of[STACK])
+        assertEquals(emptyList<OutboxRow>(), rejected())
+    }
+
+    @Test
+    fun `a card taken back that an earlier build left refused goes to no other Hub`() {
+        leftRefused()
+
+        sync.changeHub()
+
+        assertEquals(emptyList<OutboxRow>(), pending())
+    }
+
+    /** The delete is set aside for itself, and no answer comes to clear what the two leave. */
+    @Test
+    fun `a card refused is not told of once its delete cannot be sent`() {
+        val made = maker.make(NOTE, STACK)
+        val create = pending().single()
+        maker.takeBack(made)
+        val delete = pending().single { it.op == "delete" }
+        db.outbox().decided(create.seq, TransferState.REJECTED.column, answered(create, MutationOutcome.REJECTED, RejectReason.SCHEMA), 1)
+
+        sync.refuse(delete.mutationId)
+
+        assertEquals(Card.Unmade(), cards().of[STACK])
+    }
+
     @Test
     fun `cards the store does not take are none of them made, and the one refused stays told of`() {
         maker.make(NOTE, STACK)
@@ -322,6 +356,18 @@ class CardMakerTest {
         assertEquals(Card.Unmade(Refusal(RejectReason.SCHEMA)), cards().of[STACK])
         assertEquals(1, wrote)
     }
+
+    private fun leftRefused() {
+        val made = maker.make(NOTE, STACK)
+        val create = pending().single()
+        maker.takeBack(made)
+        val delete = pending().single { it.op == "delete" }
+        db.outbox().decided(create.seq, TransferState.REJECTED.column, answered(create, MutationOutcome.REJECTED, RejectReason.SCHEMA), 1)
+        db.outbox().decided(delete.seq, TransferState.SETTLED.column, answered(delete, MutationOutcome.APPLIED), 1)
+    }
+
+    private fun answered(row: OutboxRow, outcome: MutationOutcome, reason: RejectReason? = null) =
+        wireJson.encodeToString(MutationResult.serializer(), MutationResult(row.mutationId, outcome, reason = reason))
 
     private fun cards(): CardMaker.Cards = runBlocking { maker.observe(NOTE).first() }
 

@@ -33,6 +33,7 @@ internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { 
                 putString(KEY, material.key)
                 putString(NAME, material.name)
                 material.unfound?.let { putLong(UNFOUND, it) }
+                material.pastEnd?.let { putLong(PAST_END, it) }
                 material.taken?.let {
                     putBoolean(TAKEN, true)
                     putString(AT, it.at?.toString())
@@ -74,7 +75,8 @@ internal fun lectureOf(saved: Bundle): OpenLecture? {
             }
             val unfound = if (of.containsKey(UNFOUND)) of.getLong(UNFOUND) else null
             val taken = if (of.getBoolean(TAKEN)) Taken(of.getString(AT)?.let(Instant::parse)) else null
-            OpenMaterial(key, of.getString(NAME), place, unfound, taken)
+            val pastEnd = if (of.containsKey(PAST_END)) of.getLong(PAST_END) else null
+            OpenMaterial(key, of.getString(NAME), place, unfound, pastEnd, taken)
         }
     }
     return OpenLecture(session, saved.getString(TITLE).orEmpty(), note, material)
@@ -91,6 +93,7 @@ private const val CREATED_AT = "created_at"
 private const val KEY = "key"
 private const val NAME = "name"
 private const val UNFOUND = "unfound"
+private const val PAST_END = "past_end"
 private const val PAGE = "page"
 private const val DECK = "deck"
 private const val SLIDE = "slide"

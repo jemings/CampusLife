@@ -4,12 +4,12 @@ import campuslife.android.data.CachedRow
 
 /** Rows as the Hub sends them, each told from the others by its number. */
 internal object HubRows {
-    fun suggestion(at: Int, title: String, state: String = "open", rev: Long = 1) = CachedRow(
+    fun suggestion(at: Int, title: String, state: String = "open", rev: Long = 1, evidence: String = "[]") = CachedRow(
         "suggestion",
         id(at),
         rev,
         """{"id":"${id(at)}","source_artifact_id":"${id(900)}","action":"create_item",
-            "proposed":{"kind":"note","title":"$title","fields":{}},"evidence":[],"fingerprint":"${"ab".repeat(32)}","state":"$state"}""",
+            "proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,"fingerprint":"${"ab".repeat(32)}","state":"$state"}""",
     )
 
     fun capture(at: Int, note: String) = CachedRow(
