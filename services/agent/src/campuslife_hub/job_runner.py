@@ -48,8 +48,6 @@ ERROR_MAX_CHARS = 2000
 
 PIPELINE_RETIRED = "pipeline retired"
 
-RECORDED_BEFORE_CANCEL = "cancelled after its result was recorded, which stands; it runs again to say how it ended"
-
 type Handler = Callable[[Job, JobContext], Awaitable[Finished]]
 type Planner = Callable[[CaptureView, JobContext], Awaitable[Iterable[JobSpec]]]
 type CatchUp = Callable[[JobContext], Awaitable[int]]
@@ -379,19 +377,16 @@ class JobRunner:
     async def cancel(self, job_id: str) -> Job:
         """Have the job's handler stopped if it runs here, before any wait for the database, so that it sends nothing more,
         and end the job cancelled: whatever the handler does until it stops, within stop_grace, artifacts.record refuses
-        what it made. No end hook runs, so nothing is planned, and nothing sent, by a Cancel. A finished job is left as it
-        is. One that has its result recorded, in whatever state it is, is not cancelled: its handler, stopped here, runs
-        again at once, finds the result and says how the job ends, as after a restart."""
+        what it made. One that has its result recorded, in whatever unfinished state it is, keeps it and ends succeeded
+        (jobs.keep). No end hook runs either way, so nothing is planned, and nothing sent, by a Cancel or later because of
+        it. A finished job is left as it is."""
         running = self._running.get(job_id)
         if running is not None and not running.cancel_requested.done():
             running.cancel_requested.set_result(None)
 
         def ended(tx: Tx) -> None:
-            now, job = self._clock(), jobs.get(tx, job_id)
-            if artifacts.recorded(tx, job.job_key):
-                jobs.defer(tx, job_id, RECORDED_BEFORE_CANCEL, at=now, now=now)
-            else:
-                jobs.cancel(tx, job_id, now=now)
+            end = jobs.keep if artifacts.recorded(tx, jobs.get(tx, job_id).job_key) else jobs.cancel
+            end(tx, job_id, now=self._clock())
 
         await self.context.db.write(ended)
         if running is not None:

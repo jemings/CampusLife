@@ -270,6 +270,31 @@ def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
     return f'<p class="warning">The note was written {", and ".join(without)}.</p>'
 
 
+def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead]) -> str:
+    """The inputs nothing was read of and nothing reads (lectures.not_read), why, and what reads them, but for those Held
+    back below speaks of; empty when there are none. Escaped."""
+    gateway = admin.gateway
+    if gateway is None:
+        return ""
+
+    def said_below(job: Job | None) -> bool:
+        if job is None or job.state is not JobState.BLOCKED or job.job_type not in lectures.CAPABILITY:
+            return False
+        route = provider_settings.read(snap).routes.get(lectures.CAPABILITY[job.job_type])
+        return route is None or job.outcome_code is OutcomeCode.NOT_SET_UP or (
+            job.outcome_code is OutcomeCode.POLICY_BLOCKED and not gateway.route_takes(snap, policy.effective_policy(snap, [job.subject_ref]), route))
+
+    left = [each for each in left if not said_below(each.job)]
+    if not left:
+        return ""
+    said = f"Not read: {', '.join(f'{_named([each.input])} ({escape(each.why)})' for each in left)}."
+    if any(each.job is not None or each.holds for each in left):
+        said += ' To have one read, Reprocess its Capture on the <a href="/">Captures page</a>.'
+    if any(each.holds for each in left):
+        said += " No new note is written until then."
+    return f'<p class="warning">{said}</p>'
+
+
 def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None, lacks: str = "", unwritten: bool = False) -> str:
     """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, why there is none
     (why_none), with 다시 만들기 too when nothing holds the note back any more. What the note there is lacks (lacks,
@@ -284,8 +309,7 @@ def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectu
                 "as Held back below says.</p>")
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
-                'as the <a href="/jobs">Jobs page</a> shows. One whose reading was cancelled is read by a Reprocess of its Capture on the '
-                '<a href="/">Captures page</a>.</p>')
+                'as the <a href="/jobs">Jobs page</a> shows.</p>')
     again = lacks + _regenerate_form(
         session_id,
         "Writes the note again from the transcripts and photo descriptions the session has now, and costs another call to "
@@ -505,6 +529,9 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     why_none = _why_unplanned(admin, snap, session.id) if seen.job is None else None
     unwritten = seen.current is None and _may_be_written(admin, snap, session.id)
     parts.append(_job_line(admin, session.id, seen.job, why_none=why_none, lacks=_lacking(admin, snap, session.id), unwritten=unwritten))
+    if admin.gateway is not None:
+        takes = admin.gateway.takes_in(snap, Capability.GENERATE)
+        parts.append(_not_read(admin, snap, lectures.not_read(snap, admin.runner.context.registry, session.id, takes=takes, blobs=admin.core.blobs)))
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     files = list(dict.fromkeys(each.sha256 for each in lectures.session_inputs(snap, session.id) if each.is_file))
@@ -690,7 +717,8 @@ async def regenerate_form(request: Request, session_id: str) -> Response:
     )
     admin.runner.wake()
     if isinstance(done, lectures.NotRegenerated):
-        return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
+        left = await admin.core.db.read(lambda snap: _not_read(admin, snap, done.not_read))
+        return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>{left}"
                     f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
     return RedirectResponse(f"/lectures/{session_id}", status_code=303)
 
