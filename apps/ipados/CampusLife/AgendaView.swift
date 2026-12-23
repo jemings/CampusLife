@@ -49,7 +49,7 @@ struct AgendaView: View {
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
         }
         .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
-            if let text { announcer.tell(AgendaRows.unreadable, once: text) }
+            if text != nil { announcer.tell(AgendaRows.unreadable, once: UUID()) }
         }
     }
 
@@ -223,7 +223,7 @@ struct AgendaRows: View {
     /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
     static func text(_ lost: NewItem) -> String {
         let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
-        return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
+        return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 다시 열어 만드세요."
     }
 
     /// What VoiceOver says as line comes; nil for one that only waits.

@@ -161,7 +161,7 @@ struct NewItemSheet: View {
     @ViewBuilder private var answer: some View {
         if new.saving == .storing {
             line(Text("저장하는 중").foregroundStyle(.secondary)).accessibilityIdentifier("new.saving")
-        } else if let trouble = Self.trouble(new) {
+        } else if let trouble = Self.trouble(new), new.saving != .failed || new.misses == 0 {
             line(Text(trouble).foregroundStyle(.red)).accessibilityIdentifier("new.trouble")
         }
     }

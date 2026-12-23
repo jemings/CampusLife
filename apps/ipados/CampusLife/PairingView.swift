@@ -5,7 +5,7 @@ import SwiftUI
 struct PairingView: View {
     @ObservedObject var screen: PairingScreen
     @Binding var draft: PairingDraft
-    @FocusState private var focused: Field?
+    @FocusState private var focused: Bool
     @State private var scanning = false
     @State private var scannerTrouble: String?
 
@@ -49,13 +49,13 @@ struct PairingView: View {
             }
             Section("직접 입력") {
                 TextField("Hub 주소", text: $draft.hubURL)
-                    .focused($focused, equals: .hubURL)
+                    .focused($focused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .accessibilityIdentifier("pairing.url")
                 TextField("코드 (4자 8묶음)", text: $draft.code)
-                    .focused($focused, equals: .code)
+                    .focused($focused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
@@ -76,7 +76,7 @@ struct PairingView: View {
                 }
             }
         }
-        .keepsText(while: draft.isTyped(focused: focused != nil))
+        .keepsText(while: draft.isTyped(focused: focused))
         .onChange(of: screen.state, initial: true) { _, state in
             if state.notice == .paired, !state.busy, draft.sent { draft = PairingDraft() }
         }

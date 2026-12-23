@@ -90,7 +90,10 @@ final class AgendaWindowScreen: ObservableObject {
 
     /// The list drew line under it. Told while a frame is drawn, as screenReader(isOn:): what it changes comes in a later turn,
     /// as a newer state taken in here would change the line again in that frame, which SwiftUI may leave out.
-    func showed(_ line: AgendaWindow.Line?) { window.showed(line) }
+    func showed(_ line: AgendaWindow.Line?) {
+        window.showed(line)
+        take()
+    }
 
     /// The system made this window again: it opens the Item it had open, unless one is open by now.
     func restore(_ itemID: String?) {

@@ -246,7 +246,7 @@ struct RootView: View {
             agenda.restore(new: keptNew)
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
-        .onChange(of: agenda.state.kept) { _, kept in keptNew = kept }
+        .onChange(of: agenda.state.kept) { _, kept in if let kept { keptNew = kept } }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
