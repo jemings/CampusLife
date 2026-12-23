@@ -250,6 +250,18 @@ class CampusModelTest {
         }
     }
 
+    /** As while the rows are read again after a changed epoch (D24): no value typed is wrong, and the storage is not full. */
+    @Test
+    fun `a save of a course this device does not hold now says that it was not stored`() {
+        val id = campus.addCourse("자료구조", DS)
+        val draft = CourseDraft.of(shown().courses.single()).copy(room = "공학관 302")
+        db.clearAllTables()
+
+        model.saveCourse(id, draft)
+
+        assertEquals(CampusModel.Notice.BROKEN, notice())
+    }
+
     @Test
     fun `the draft being edited is kept by the model, not by the screen`() {
         val editing = CampusModel.Editing.Course(null, COURSE)
