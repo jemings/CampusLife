@@ -399,7 +399,7 @@ private fun Page(
             }
             item(key = "note") {
                 NoteHead(detail, version, note, actions, onPair, onSettings) {
-                    if (made != null && made.of.isNotEmpty()) CardsHead(made.left, noCards, writes.writing) { making.make() }
+                    if (made != null) CardsHead(made.left, noCards, writes.writing) { making.make() }
                 }
             }
             itemsIndexed(body?.blocks.orEmpty(), key = { at, _ -> "note:${version?.id}:$at" }) { _, block ->
@@ -647,7 +647,7 @@ private fun CardOf(question: String, card: Card, can: Boolean, writing: Boolean,
                 else -> R.string.lectures_card_again to R.string.lectures_card_again_named
             }
             val described = stringResource(named, question)
-            OutlinedButton(onMake, Modifier.semantics { contentDescription = described }, enabled = !writing) { Text(stringResource(label)) }
+            OutlinedButton(onMake, Modifier, enabled = !writing) { Text(stringResource(label)) }
         }
     }
 }
