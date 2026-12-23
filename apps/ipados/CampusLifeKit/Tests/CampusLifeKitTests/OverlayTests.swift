@@ -171,6 +171,27 @@ final class OverlayTests {
         #expect(try items.items().first?.fields == ["instructor": .string("김교수")])
     }
 
+    @Test func anEditOfACardKeepsTheBlockItNames() throws {
+        let id = UUID().uuidString.lowercased()
+        let fields: [String: JSONValue] = [
+            "forked_from_artifact": .string("0f8fad5b-d9cb-469f-a165-70867728950e"),
+            "forked_from_block": .string(String(repeating: "ab", count: 32)),
+        ]
+        var card = item(id, title: "스택은?", fields: fields)
+        card.data?["kind"] = .string("flashcard")
+        try pull(card)
+
+        try items.patch(ref(id), ["title": .string("큐는?")])
+
+        guard case .patch(let patch) = try #require(try sent().first) else {
+            Issue.record("not a patch")
+            return
+        }
+        #expect(Set(patch.set.keys) == ["title"])
+        #expect(try items.items().map(\.title) == ["큐는?"])
+        #expect(try items.items().first?.fields == fields)
+    }
+
     @Test func aSeenValueGoesOutAsFromInPlaceOfWhatIsShown() throws {
         let id = try cached(title: "A")
 

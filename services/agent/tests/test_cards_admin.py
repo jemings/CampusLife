@@ -2,11 +2,15 @@
 
 import asyncio
 import html
+import json
 import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
+from campuslife_contracts import contract_root
+from campuslife_contracts.review_vectors import discover_cards_vectors
 from lecture_harness import admin_client, answering, block, form_of, lecture_hub
 from sim_device import SimDevice, sim_hub
 from sync_client import Waking
@@ -137,9 +141,9 @@ async def test_the_session_page_offers_a_card_of_each_question_and_quiz_and_make
     assert boxes(page) == [(QUESTION, True), (QUIZ, True)]
     assert (made.status_code, made.headers["location"]) == (303, f"/lectures/{session}#cards")
     shared = {"course_id": course, "forked_from_artifact": note["id"]}
-    assert found[QUESTION]["fields"] == {**shared, "refs": [{"key": "1", "locators": blocks[2]["refs"]}]}
+    assert found[QUESTION]["fields"] == {**shared, "forked_from_block": blocks[2]["id"], "refs": [{"key": "1", "locators": blocks[2]["refs"]}]}
     assert "body" not in found[QUESTION]
-    assert found[QUIZ]["fields"] == {**shared, "refs": [{"key": "1", "locators": blocks[3]["refs"]}],
+    assert found[QUIZ]["fields"] == {**shared, "forked_from_block": blocks[3]["id"], "refs": [{"key": "1", "locators": blocks[3]["refs"]}],
                                      "mcq": {"choices": ["O(1)", "O(log n)"], "answer": 1}}
     assert found[QUIZ]["body"] == "높이가 log n이다."
     assert boxes(after) == [(QUESTION, False), (QUIZ, False)]
@@ -351,6 +355,77 @@ async def test_a_card_another_client_made_of_the_note_is_known_by_its_question(t
     assert boxes(page) == [(QUESTION, False), (QUIZ, True)]
 
 
+async def test_an_edited_card_is_known_by_the_block_it_names_and_not_by_what_it_was_created_as(tmp_path):
+    """#236 decision 2: a card another device made, of data the Hub would not have written, and edited since."""
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        [note] = await lecture.artifacts("lecture_note")
+        [quiz] = [each for each in (await lecture.body(note))["blocks"] if each["block_type"] == "quiz"]
+        fields = {"forked_from_artifact": note["id"], "forked_from_block": quiz["id"]}
+        await changed(lecture, {"op": "create", "id": new_id(), "data": {"kind": "flashcard", "title": "탐색은 얼마나 걸리는가?", "fields": fields}})
+        [made] = await flashcards(lecture)
+        await changed(lecture, {"op": "patch", "id": made["id"], "set": {"title": {"from": made["title"], "to": QUESTION}}})
+        async with admin_client(lecture) as client:
+            page = await client.get(f"/lectures/{session}")
+
+    assert boxes(page) == [(QUESTION, True), (QUIZ, False)]
+
+
+async def test_the_cards_made_here_name_their_blocks_which_no_form_or_page_shows(tmp_path):
+    async with lecture_hub(tmp_path) as lecture:
+        session = await noted(lecture)
+        [note] = await lecture.artifacts("lecture_note")
+        ids = {each["text"]: each["id"] for each in (await lecture.body(note))["blocks"]}
+        async with admin_client(lecture) as client:
+            await make(client, session, await drawn_form(client, session), "2", "3")
+            made = await flashcards(lecture)
+            pages = [await client.get(path) for path in ("/items/new?kind=flashcard", f"/items/{made[0]['id']}/edit", f"/items/{made[0]['id']}")]
+
+    assert {item["title"]: item["fields"].get("forked_from_block") for item in made} == {QUESTION: ids[QUESTION], QUIZ: ids[QUIZ]}
+    assert [each.status_code for each in pages] == [200] * 3
+    assert not [each for each in pages if "forked_from_block" in each.text or ids[QUESTION] in each.text]
+
+
+async def test_the_cards_made_before_a_card_named_its_block_are_still_already_made(db):
+    """The rows are those the Hub of 9c246544 wrote: it made both cards, then the quiz's card was edited (its text, choices
+    and course) and the session went to another course."""
+    old = json.loads((Path(__file__).parent / "fixtures" / "cards_made_before_blocks.json").read_text(encoding="utf-8"))
+
+    def stored(tx):
+        for each in old["items"]:
+            tx.execute("INSERT INTO items (id, data) VALUES (?, ?)", (each["id"], each["data"]))
+        for each in old["created_content"]:
+            tx.execute("INSERT INTO created_content (entity, id, content_sha256) VALUES (?, ?, ?)", (each["entity"], each["id"], each["content_sha256"]))
+
+    await db.write(stored)
+    offered = {ordinal: data for ordinal, block in enumerate(old["blocks"])
+               if (data := cards.data_of(block, old["artifact_id"], old["course_id"])) is not None}
+    made = await db.read(lambda snap: cards.already_made(snap, old["artifact_id"], offered))
+
+    assert all("forked_from_block" in data["fields"] for data in offered.values())
+    assert {offered[ordinal]["title"]: item["title"] for ordinal, item in made.items()} == {QUESTION: QUESTION, QUIZ: "탐색 시간은?"}
+
+
+CARDS_VECTORS = discover_cards_vectors(contract_root())
+
+
+@pytest.mark.parametrize("vector", CARDS_VECTORS, ids=[f"cards/{vector.name}" for vector in CARDS_VECTORS])
+async def test_the_cards_of_the_contract_vector(db, vector):
+    """#236 decision 4: every client makes the cards the Hub makes of a note, and knows the ones made."""
+    case = json.loads(vector.path.read_text(encoding="utf-8"))
+    note = case["artifact_id"]
+
+    def stored(tx):
+        for data in case["cards"]:
+            store.write(tx, EntityRef(Entity.ITEM, data["id"]), data)
+
+    await db.write(stored)
+    offered = {block["id"]: data for block in case["blocks"] if (data := cards.data_of(block, note, case["course_id"])) is not None}
+    assert offered == case["expected"]["data"]
+    assert list(cards.made_of(case["cards"], note, offered)) == case["expected"]["made"]
+    assert list(await db.read(lambda snap: cards.already_made(snap, note, offered))) == case["expected"]["made"]
+
+
 async def test_a_note_without_a_question_offers_no_cards(tmp_path):
     note = {"blocks": [block("paragraph", "질문이 없는 노트", "B:1")], "suggestions": []}
     async with lecture_hub(tmp_path, answer=answering(note)) as lecture:
@@ -377,7 +452,7 @@ async def test_a_form_the_page_did_not_draw_makes_no_card(tmp_path, change, stat
 
 def test_a_card_is_written_in_nfc_whatever_the_note_was_written_in():
     decomposed = unicodedata.normalize("NFD", "가나")
-    quiz = {"block_type": "quiz", "refs": [], "text": decomposed, "payload": {"choices": [decomposed, "O(n)"], "answer": 0, "explanation": decomposed}}
+    quiz = {"id": "ab" * 32, "block_type": "quiz", "refs": [], "text": decomposed, "payload": {"choices": [decomposed, "O(n)"], "answer": 0, "explanation": decomposed}}
 
     made = cards.data_of(quiz, "a", None)
 
@@ -385,10 +460,11 @@ def test_a_card_is_written_in_nfc_whatever_the_note_was_written_in():
 
 
 def test_a_footnote_mark_the_model_wrote_is_taken_out_and_a_quiz_that_is_none_makes_no_card():
-    quiz = {"block_type": "quiz", "refs": [], "text": "시간은?[^3]", "payload": {"choices": ["O(1)[^1]", "O(n)"], "answer": 1, "explanation": "[^2]"}}
+    quiz = {"id": "ab" * 32, "block_type": "quiz", "refs": [], "text": "시간은?[^3]", "payload": {"choices": ["O(1)[^1]", "O(n)"], "answer": 1, "explanation": "[^2]"}}
 
     assert cards.data_of(quiz, "a", None) == {
-        "kind": "flashcard", "title": "시간은?", "fields": {"forked_from_artifact": "a", "mcq": {"choices": ["O(1)", "O(n)"], "answer": 1}}}
+        "kind": "flashcard", "title": "시간은?",
+        "fields": {"forked_from_artifact": "a", "forked_from_block": "ab" * 32, "mcq": {"choices": ["O(1)", "O(n)"], "answer": 1}}}
     for payload in (None, {"choices": ["하나"], "answer": 0}, {"choices": ["O(1)", "[^1]"], "answer": 0}, {"choices": ["O(1)", "O(n)"], "answer": 2}):
         assert cards.data_of({**quiz, "payload": payload}, "a", None) is None
     assert cards.data_of({"block_type": "question", "refs": [], "text": "[^1]"}, "a", None) is None

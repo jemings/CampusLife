@@ -37,7 +37,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -294,6 +296,23 @@ class UserDataTest {
     }
 
     @Test
+    fun `an edit of a card keeps the block it names`() {
+        val id = UUID.randomUUID().toString()
+        val fields = buildJsonObject {
+            put("forked_from_artifact", NOTE)
+            put("forked_from_block", BLOCK)
+        }
+        rev += 1
+        val card = Item(id = id, kind = ItemKind.FLASHCARD, schemaVersion = 1, title = "스택은?", fields = fields, rev = rev)
+        pull(Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), card).jsonObject))
+
+        items.patch(ref(id), mapOf("title" to JsonPrimitive("큐는?")))
+
+        assertEquals(setOf("title"), (sent().single() as Patch).set.keys)
+        assertEquals("큐는?" to fields as JsonElement?, shown().single().let { it.title to it.row["fields"] })
+    }
+
+    @Test
     fun `a patch made before the one before it is answered compares with that one`() {
         val id = cached(title = "A")
         items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
@@ -536,6 +555,8 @@ class UserDataTest {
 
     private companion object {
         const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
+        const val NOTE = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        val BLOCK = "ab".repeat(32)
         const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val CREDITS = "2.50000000000000000001"
         const val RECORD = "5f0c2b1a-8d3e-4f6a-9b7c-2e1d0a9f8b7c"

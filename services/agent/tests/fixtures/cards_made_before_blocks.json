@@ -1,0 +1,111 @@
+{
+  "artifact_id": "c68a5b70-b32a-4c63-8383-6f1809f9d916",
+  "course_id": "779702e5-4ebe-4f36-aa14-72ff9eace9b5",
+  "blocks": [
+    {
+      "block_type": "heading",
+      "id": "cb15c43c316cc9e090f4269971244c5a098d461711669e1062a6252eaeedf06c",
+      "refs": [],
+      "text": "이진 트리"
+    },
+    {
+      "block_type": "paragraph",
+      "id": "7bc07e19ecacebdb0a13b0ba4a9b7963184f26d35d04c5d98d79cef137692f28",
+      "refs": [
+        {
+          "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+          "end_ms": 140000,
+          "kind": "media_time",
+          "start_ms": 100000,
+          "v": 1
+        }
+      ],
+      "text": "삽입은 루트에서 비교하며 내려가 리프에 붙인다."
+    },
+    {
+      "block_type": "question",
+      "id": "7c2312c428b07ff48fc97f1f5741638c9974ab732c4c13348aec3870cf13691f",
+      "refs": [
+        {
+          "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+          "end_ms": 45990,
+          "kind": "media_time",
+          "start_ms": 0,
+          "v": 1
+        }
+      ],
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?"
+    },
+    {
+      "block_type": "quiz",
+      "id": "417c4cc0c1fc4399e0d3587f6f3c556ab06283903cb60f8c11c7d9d46369c0fc",
+      "payload": {
+        "answer": 1,
+        "choices": [
+          "O(1)",
+          "O(log n)"
+        ],
+        "explanation": "높이가 log n이다."
+      },
+      "refs": [
+        {
+          "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+          "end_ms": 100000,
+          "kind": "media_time",
+          "start_ms": 45990,
+          "v": 1
+        }
+      ],
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?"
+    }
+  ],
+  "items": [
+    {
+      "id": "c0da5781-2397-4578-ad21-c2eb41846598",
+      "data": "{\"fields\":{},\"id\":\"c0da5781-2397-4578-ad21-c2eb41846598\",\"kind\":\"course\",\"rev\":1,\"schema_version\":1,\"title\":\"자료구조\"}"
+    },
+    {
+      "id": "779702e5-4ebe-4f36-aa14-72ff9eace9b5",
+      "data": "{\"fields\":{},\"id\":\"779702e5-4ebe-4f36-aa14-72ff9eace9b5\",\"kind\":\"course\",\"rev\":2,\"schema_version\":1,\"title\":\"알고리즘\"}"
+    },
+    {
+      "id": "58c5673e-0867-4893-b282-ef4d6b7caf8d",
+      "data": "{\"fields\":{\"course_id\":\"779702e5-4ebe-4f36-aa14-72ff9eace9b5\",\"date\":{\"date\":\"2026-03-02\",\"tz\":\"Asia/Seoul\"}},\"id\":\"58c5673e-0867-4893-b282-ef4d6b7caf8d\",\"kind\":\"lecture_session\",\"rev\":34,\"schema_version\":1,\"title\":\"3주차\"}"
+    },
+    {
+      "id": "78ed405d-110a-43d8-a1ee-571f10a75ad9",
+      "data": "{\"fields\":{\"course_id\":\"c0da5781-2397-4578-ad21-c2eb41846598\",\"forked_from_artifact\":\"c68a5b70-b32a-4c63-8383-6f1809f9d916\",\"refs\":[{\"key\":\"1\",\"locators\":[{\"capture\":\"6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6\",\"end_ms\":45990,\"kind\":\"media_time\",\"start_ms\":0,\"v\":1}]}]},\"id\":\"78ed405d-110a-43d8-a1ee-571f10a75ad9\",\"kind\":\"flashcard\",\"rev\":31,\"schema_version\":1,\"title\":\"삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?\"}"
+    },
+    {
+      "id": "ffef3987-3b39-41a5-a236-5cc507b0a0f7",
+      "data": "{\"body\":\"높이가 log n이다.\",\"fields\":{\"course_id\":\"779702e5-4ebe-4f36-aa14-72ff9eace9b5\",\"forked_from_artifact\":\"c68a5b70-b32a-4c63-8383-6f1809f9d916\",\"mcq\":{\"answer\":1,\"choices\":[\"O(n)\",\"O(log n)\"]},\"refs\":[{\"key\":\"1\",\"locators\":[{\"capture\":\"6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6\",\"end_ms\":100000,\"kind\":\"media_time\",\"start_ms\":45990,\"v\":1}]}]},\"id\":\"ffef3987-3b39-41a5-a236-5cc507b0a0f7\",\"kind\":\"flashcard\",\"rev\":33,\"schema_version\":1,\"title\":\"탐색 시간은?\"}"
+    }
+  ],
+  "created_content": [
+    {
+      "entity": "item",
+      "id": "c0da5781-2397-4578-ad21-c2eb41846598",
+      "content_sha256": "6d66c829518fe9647708461989e4a837925546509cedee1ab4304240da469b7c"
+    },
+    {
+      "entity": "item",
+      "id": "779702e5-4ebe-4f36-aa14-72ff9eace9b5",
+      "content_sha256": "e647820ff28bd14ed0e08140a7f8e8272ba7a07c951ea44f6b2f6b3cedce661f"
+    },
+    {
+      "entity": "item",
+      "id": "58c5673e-0867-4893-b282-ef4d6b7caf8d",
+      "content_sha256": "0d2222f3b70d304fd02b221e9c8b32dbd7a0a49487390e5f957ffee40c6350eb"
+    },
+    {
+      "entity": "item",
+      "id": "78ed405d-110a-43d8-a1ee-571f10a75ad9",
+      "content_sha256": "4471680036dcd2ccae19e1f3ca4eb162d9cd355260eb8b0060826ea2d2532998"
+    },
+    {
+      "entity": "item",
+      "id": "ffef3987-3b39-41a5-a236-5cc507b0a0f7",
+      "content_sha256": "859aa72cdb979ff0c3372c2210e12cd0a89bb99e71c892d59cf26b1bd1604a05"
+    }
+  ]
+}
