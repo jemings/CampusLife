@@ -42,6 +42,8 @@ final class WrittenInk: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     /// The number of the last folder; guarded by lock.
     private var last: Int64 = 0
+    /// How many pages show each PDF now; guarded by lock.
+    private var showing: [String: Int] = [:]
 
     init(directory: URL) {
         self.directory = directory
@@ -107,6 +109,19 @@ final class WrittenInk: @unchecked Sendable {
     /// The PDFs written on: they stay here as those of the saves in the Outbox do.
     func targets() throws -> Set<String> {
         Set(try entries().map(\.note.page.target))
+    }
+
+    /// The PDFs that no deletion may take now: those written on, and those a page shows, as it may be written on any moment.
+    func held() throws -> Set<String> {
+        try locked { try targets().union(showing.keys) }
+    }
+
+    func opened(_ target: String) {
+        locked { showing[target, default: 0] += 1 }
+    }
+
+    func closed(_ target: String) {
+        locked { showing[target] = showing[target].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
     /// The file of a drawing or strokes that waits.

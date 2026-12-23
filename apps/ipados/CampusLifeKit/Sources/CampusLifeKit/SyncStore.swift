@@ -311,7 +311,7 @@ public final class SyncStore {
         let page = received.page
         var named: Set<String>?
         // read before the transaction, as who writes may wait for it. What is written after loses no more than a transfer row
-        let waiting = try files.written.targets()
+        let held = try files.written.held()
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
@@ -334,7 +334,7 @@ public final class SyncStore {
                 try sendAgainWhatFoundItsTargets()
                 // not told which Device this is, as when the Keychain cannot be read, it leaves them to the next pull
                 if let device = deviceID() { try db.forgetPurgedInk(device: device) }
-                try db.forgetUnnamedBlobs(waiting: waiting)
+                try db.forgetUnnamedBlobs(waiting: held)
                 if !copies.isEmpty { named = try opened() }
             }
         }
@@ -347,7 +347,7 @@ public final class SyncStore {
     /// written meanwhile, so none that is just written on is let go.
     private func holdPDFs(_ body: (Set<String>) -> Void) throws {
         try files.written.locked {
-            let held = try db.inkTargets(waiting: files.written.targets())
+            let held = try db.inkTargets(waiting: files.written.held())
             copies.hold(only: held)
             body(held)
         }

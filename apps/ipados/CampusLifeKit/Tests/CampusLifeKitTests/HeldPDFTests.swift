@@ -143,12 +143,62 @@ final class HeldPDFTests {
         #expect(try store.sync.uploads().isEmpty)
     }
 
+    // MARK: open on a page
+
+    enum Deletion: String, CaseIterable { case purged, dropped, freed, prunedAsUnnamed, cleared, movedAway }
+
+    /// The user may write on the page any moment, though no handwriting is on it now: its PDF goes only once it is closed.
+    @Test(arguments: Deletion.allCases) func thePDFOfAnOpenPageStaysUntilItIsClosed(how: Deletion) throws {
+        let id: String? = how == .dropped ? try refusedCapture() : nil
+        if how != .dropped { try hold([.purged, .freed].contains(how) ? .originalOfACapture : .copy) }
+        var windows = [ink.open(F.abcSHA), ink.open(F.abcSHA)]
+
+        func delete() throws {
+            switch how {
+            case .purged: try pull(purge(.originalOfACapture))
+            case .dropped: if let id, try store.db.capture(id: id) != nil { #expect(try store.captures.discardRejected(asked(id)) == .dropped) }
+            case .freed: try cleanup.free(cleanup.plan())
+            case .prunedAsUnnamed: try pull(purge(.copy))
+            case .cleared: store.copies.clear()
+            case .movedAway: try store.sync.changeHub()
+            }
+            try cleanUp()
+        }
+        try delete()
+        #expect(isHere)
+        windows.removeLast()
+        try delete()
+        #expect(isHere, "another window has it open")
+
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        try upload()
+        try store.retry(last().mutationID, missing: [F.abcSHA])
+        #expect(try store.sync.uploads().map(\.sha256) == [F.abcSHA], "the Hub asks for it and gets it")
+        for row in try store.db.inkRows() { try store.db.removeOutbox(seq: row.seq) }
+
+        windows = []
+        try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
+        try pull([])
+        try delete()
+        #expect(!isHere)
+    }
+
+    /// The question before a refused Capture goes tells of what handwriting holds, not of what is only open.
+    @Test func anOpenPageIsNoHandwritingInTheQuestion() throws {
+        let id = try refusedCapture()
+        let before = try asked(id)
+        let window = ink.open(F.abcSHA)
+
+        #expect(try asked(id) == before)
+        withExtendedLifetime(window) {}
+    }
+
     // MARK: purged after its handwriting was refused
 
     enum Bytes: String, CaseIterable { case copy, original, originalOfACapture }
-    enum Refusal: String, CaseIterable { case schema, askedInVain, unanswered }
+    enum Refusal: String, CaseIterable { case schema, askedInVain, unanswered, purged }
 
-    @Test(arguments: Bytes.allCases, Refusal.allCases)
+    @Test(arguments: Bytes.allCases, [Refusal.schema, .askedInVain, .unanswered])
     func aPDFPurgedAfterItsHandwritingWasRefusedGoes(bytes: Bytes, refusal: Refusal) throws {
         try hold(bytes)
         try refusedInk(refusal)
@@ -401,6 +451,7 @@ final class HeldPDFTests {
         try upload()
         switch refusal {
         case .schema: try refuse(.schema)
+        case .purged: try refuse(.deleted)
         case .askedInVain:
             for _ in 0..<SyncStore.commitRetries {
                 try store.retry(last().mutationID, missing: [F.abcSHA])
@@ -465,8 +516,11 @@ final class HeldPDFTests {
         try store.sync.applyPage(ChangesPage(hubID: F.hubID, epoch: F.epoch, changes: changes, nextSince: seq, hasMore: hasMore))
     }
 
+    private var cleanup: LocalCleanup {
+        LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+    }
+
     private func cleanUp() throws {
-        let cleanup = LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
         try cleanup.auto()
         try cleanup.sweepUnnamed()
     }

@@ -218,7 +218,7 @@ public final class CaptureOutbox: @unchecked Sendable {
             return try record()
         } catch {
             files.written.locked {
-                guard let waiting = try? files.written.targets() else { return }
+                guard let waiting = try? files.written.held() else { return }
                 for sha256 in new {
                     guard (try? db.attachmentNames(sha256: sha256, waiting: waiting)) == false else { continue }
                     try? files.drop(sha256)
@@ -247,7 +247,7 @@ public final class CaptureOutbox: @unchecked Sendable {
         let captureID = asked.captureID
         return try gate.betweenPasses {
             try files.written.locked {
-                let waiting = try files.written.targets()
+                let (waiting, held) = try (files.written.targets(), files.written.held())
                 var unnamed: [String] = []
                 let discarded = try db.inTransaction { () throws -> Discarded in
                     guard try db.capture(id: captureID) != nil else { return .gone }
@@ -259,7 +259,7 @@ public final class CaptureOutbox: @unchecked Sendable {
                     }
                     try db.removeCapture(id: captureID)
                     for sha256 in shas.sorted() {
-                        if try db.attachmentNames(sha256: sha256, waiting: waiting) { continue }
+                        if try db.attachmentNames(sha256: sha256, waiting: held) { continue }
                         try db.removeBlob(sha256: sha256)
                         unnamed.append(sha256)
                     }

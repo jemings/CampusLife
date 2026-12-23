@@ -92,7 +92,7 @@ struct InkQueue {
     /// LocalCleanup.sweepUnnamed.
     func drop(_ blobs: Set<String>) {
         files.written.locked {
-            guard let waiting = try? files.written.targets() else { return }
+            guard let waiting = try? files.written.held() else { return }
             for sha256 in blobs {
                 guard (try? db.attachmentNames(sha256: sha256, waiting: waiting)) == false else { continue }
                 try? db.removeBlob(sha256: sha256)

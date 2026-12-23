@@ -103,6 +103,26 @@ public final class Handwriting: @unchecked Sendable {
 
     // MARK: what a page shows
 
+    /// A PDF as long as a page shows it: until every one of these is gone, no cleanup takes the PDF.
+    public final class OpenPDF: Sendable {
+        private let target: String
+        private let written: WrittenInk
+
+        fileprivate init(_ target: String, _ written: WrittenInk) {
+            (self.target, self.written) = (target, written)
+            written.opened(target)
+        }
+
+        deinit { written.closed(target) }
+    }
+
+    /// Holds the PDF sha256 for a page that is about to show it. A file that is gone already is to be fetched again.
+    public func open(_ sha256: String) -> OpenPDF {
+        let open = OpenPDF(sha256, files.written)
+        try? copies.hold(sha256)
+        return open
+    }
+
     public func shown(on page: InkPage) throws -> Shown {
         try files.written.locked { try shown(on: page, written: files.written.entries().map(\.note)) }
     }
