@@ -1029,15 +1029,18 @@ def not_read(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, t
 
 
 def _not_read(runner: Tx | Snapshot, registry: JobRegistry, blobs: BlobStore, unmade: _Unmade) -> NotRead | None:
-    """None while a job of its reading, or the ingest of a Capture that holds it, has yet to end or awaits approval."""
+    """None while any job of its reading, or any ingest of a Capture that holds it, has yet to end or awaits approval: the
+    first reading may still wait as a later one is cancelled."""
     each = unmade.input
     subject = f"blob:{each.sha256}"
     found = dict(registry.statuses)[FILES_PLANNER](runner, each.attachment["id"]) if each.is_file else None
     own = [job for job_type in (OCR, SEE, TRANSCRIBE) if (job := _latest(runner, job_type, subject)) is not None]
     read_by = [*(found.jobs if found is not None else ()), *own]
     holders = runner.execute("SELECT DISTINCT capture_id FROM attachments WHERE blob_sha256 = ?", (each.sha256,)).fetchall()
-    ingests = [job for (capture_id,) in holders if (job := _latest(runner, INGEST, f"capture:{capture_id}")) is not None]
-    if any(job.state in jobs.UNFINISHED or jobs.awaiting_approval(job) for job in [*read_by, *ingests]):
+    ingests = [job for (capture_id,) in holders for job in jobs.of_subject(runner, f"capture:{capture_id}") if job.job_type == INGEST]
+    types = {job.job_type for job in read_by}
+    readings = [job for job in jobs.of_subject(runner, subject) if job.job_type in types]
+    if any((job.state in jobs.UNFINISHED or jobs.awaiting_approval(job)) and not jobs.is_released(job) for job in [*readings, *ingests]):
         return None
     stopped = next((job for job in reversed(read_by or ingests) if jobs.was_cancelled(job) or job.state is not JobState.SUCCEEDED), None)
     reading = "the reading of its scanned pages" if unmade.scanned else "its reading"
