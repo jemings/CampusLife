@@ -793,13 +793,11 @@ class CardsScreenTest {
         val web = WebCard()
         web.read()
 
-        web.showing = false
-        compose.waitForIdle()
-        web.clears++
-        // The Hub does not answer yet.
-        web.body = flow { awaitCancellation() }
-        web.showing = true
-        compose.waitForIdle()
+        web.away {
+            web.clears++
+            // The Hub does not answer yet.
+            web.body = flow { awaitCancellation() }
+        }
 
         compose.onNodeWithText(EXCERPT).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertExists()
@@ -832,14 +830,13 @@ class CardsScreenTest {
         press(text(R.string.cards_reveal))
         waitFor(why)
 
-        web.showing = false
-        compose.waitForIdle()
-        web.body = flow {
-            emit(Opened.Progress(1, 10))
-            awaitCancellation()
-        }
         val asked = web.asked
-        web.showing = true
+        web.away {
+            web.body = flow {
+                emit(Opened.Progress(1, 10))
+                awaitCancellation()
+            }
+        }
         compose.waitUntil(TIMEOUT) { web.asked > asked }
         // What the body says comes from another thread.
         repeat(10) {
@@ -876,6 +873,15 @@ class CardsScreenTest {
                 { clears },
             )
             show(ONE_PANE, excerpts = excerpts, showing = { showing })
+        }
+
+        /** Another tab shows, [meanwhile] happens, and this one is shown again. */
+        fun away(meanwhile: () -> Unit) {
+            compose.runOnIdle { showing = false }
+            compose.onNodeWithTag(CARDS_ROUND).assertDoesNotExist()
+            meanwhile()
+            compose.runOnIdle { showing = true }
+            compose.waitForIdle()
         }
 
         fun read() {
