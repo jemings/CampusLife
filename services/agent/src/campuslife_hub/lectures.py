@@ -1029,7 +1029,8 @@ class NotRead:
 def not_read(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> tuple[NotRead, ...]:
     """The session's inputs nothing was read of and nothing reads, as when the user cancelled their reading at any step
     of it, or it failed: the one place that knows them, for the session's page and 다시 만들기 (#245). A Reprocess of
-    their Capture has them read, and for those planned so does what comes next (NotRead.planned). One the note leaves out by its policy is not among them: the page names those held back."""
+    their Capture has them read, and for those planned so does what comes next (NotRead.planned). One the note leaves
+    out by its policy is not among them: the page names those held back."""
     survey = _survey(runner, registry, session_id, takes=takes, blobs=blobs)
     return tuple(found for each in survey.unmade if (found := _not_read(runner, registry, blobs, each)) is not None)
 
