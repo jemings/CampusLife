@@ -96,6 +96,17 @@ final class SentAgainTests {
         #expect(try store.batch() == [commit(id).mutationID])
     }
 
+    @Test func everyRowWhoseTargetsCameGoesWithTheSamePull() throws {
+        let first = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        let second = try relation("item:\(Self.note)", "item:\(Self.course)")
+        try refuse(first.mutationID)
+        try refuse(second.mutationID)
+
+        try pull([item(Self.note), item(Self.course), row(.capture, Self.photo)])
+
+        #expect(try store.batch() == [only(.relation, first.id).mutationID, only(.relation, second.id).mutationID])
+    }
+
     /// The Hub takes a link to an Item in the trash and none to what a purge took, whose tombstone leaves no cached row.
     @Test func aTargetInTheTrashIsThereAndAPurgedOneIsNot() throws {
         let toTrashed = try relation("item:\(Self.note)", "item:\(Self.course)")
@@ -456,6 +467,23 @@ final class SentAgainTests {
         let rest = try commit(id)
         #expect(rest.capture.attachments.map(\.blobSHA256) == [F.nist448SHA])
         #expect(try store.state(of: rest.mutationID) == .held)
+    }
+
+    /// The answer that refused it was lost, and the Hub tells it again as a duplicate's original.
+    @Test func aRefusalHeardAsADuplicateStillSaysThatAHubTookTheCommitBefore() throws {
+        let id = try recording(about: [Self.lecture])
+        try store.answer(try commit(id).mutationID, .applied)
+        try pull([row(.capture, id), item(Self.lecture)])
+        try store.deleteBlobFile(F.abcSHA)
+        try store.sync.epochChanged(F.epoch2)
+        let sent = try commit(id).mutationID
+        let first = FirstResult(mutationID: sent, result: .rejected, reason: .linkTargetMissing)
+        try store.sync.onResults([MutationResult(mutationID: sent, result: .duplicate, original: first)])
+        try pull([item(Self.lecture)])
+
+        try store.retry(try commit(id).mutationID, missing: [F.abcSHA, F.nist448SHA])
+
+        #expect(try commit(id).capture.attachments.map(\.blobSHA256) == [F.nist448SHA])
     }
 
     @Test func anIDReuseOfACommitAHubTookBeforeItsRefusalSaysThatTheHubHasIt() throws {

@@ -115,6 +115,24 @@ class PlayerTest {
         assertEquals(4_000L, toldOf(Playing.Paused(Stop.AWAY)))
     }
 
+    /** One place gone to is one change, with the place kept first: who hears of it looks where it rests ([Player.Owner.rests]). */
+    @Test
+    fun `a place gone to is kept before it is told of, and told of once`() {
+        val told = mutableListOf<Pair<Player.Heard, Long?>>()
+        val file = folder.newFile()
+        sounds.lengths[file.name] = 10_000
+        player.begin(0, Playing.Paused())
+        player.load(file, 1)
+        runBlocking { withTimeout(10_000) { player.heard.first { it?.lengthMs != null } } }
+        scope.launch(Dispatchers.Unconfined) { player.heard.filterNotNull().collect { told += it to rested.lastOrNull() } }
+        told.clear()
+
+        player.seek(7_000)
+        player.seek(50_000)
+
+        assertEquals(listOf(7_000L to 7_000L, 0L to 0L), told.distinctBy { it.first.placed }.map { (heard, rests) -> heard.ms to rests })
+    }
+
     @Test
     fun `the phone's player dying does not make the file a broken one, and it plays on when asked`() {
         player.begin(0, Playing.Waiting())

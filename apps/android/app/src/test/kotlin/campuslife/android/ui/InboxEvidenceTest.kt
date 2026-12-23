@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,11 +37,13 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
+import campuslife.android.data.FeedRead
+import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
+import campuslife.android.data.UserData
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.wire.Jump
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
@@ -84,17 +89,19 @@ class InboxEvidenceTest {
     private var answers: List<Flow<Excerpt>> = listOf(flowOf(Excerpt.None))
     private var kept: Excerpt? = null
     private lateinit var citations: MaterialsModel
+    private lateinit var cited: CitedEvidence
 
     @Before
     fun open() {
         store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         file = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
+        val fetch = { sha256: String, large: Boolean ->
+            asked += sha256 to large
+            flowOf(Opened.Ready(file))
+        }
         citations = MaterialsModel(
             MutableStateFlow(emptyList()),
-            { sha256, large ->
-                asked += sha256 to large
-                flowOf(Opened.Ready(file))
-            },
+            fetch,
             { from, to -> saved += from to to },
             {},
             store.scope(),
@@ -102,6 +109,9 @@ class InboxEvidenceTest {
             { flowOf(true) },
             MutableStateFlow(0),
         )
+        val player = LecturesRig(store.db, folder.root).onePlayer(store.scope())
+        val rows = Lectures(store.db, UserData(store.db), MutableStateFlow(FeedRead.WHOLE))
+        cited = CitedEvidence(rows, fetch, MaterialShelf(store.db)::named, citations, player, MutableStateFlow(0), store.scope())
         // The file cited pages are named after: a document and its rendition, as the Hub sends them.
         store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))
         store.db.cache().put(CachedRow("artifact", LECTURE_RENDITION, ++rev, LECTURE_RENDITION_ROW))
@@ -120,7 +130,7 @@ class InboxEvidenceTest {
     }
 
     private fun sources(onPair: () -> Unit = {}, onSettings: () -> Unit = {}) = EvidenceSources(
-        citations,
+        cited,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
 
@@ -282,17 +292,30 @@ class InboxEvidenceTest {
         compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
     }
 
+    /** A web page's text is its excerpt, and there is no page to open (#236 decision 13). */
     @Test
-    fun `only a pdf_page offers to open`() {
+    fun `every kind of evidence offers to open but what a web page says`() {
         val cited = suggestion(
-            """[{"v":1,"kind":"slide","blob":"$RENDITION","slide":3},{"v":1,"kind":"document","blob":"$RENDITION"},
-                {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":[],"block_index":0},
-                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""",
+            """[{"v":1,"kind":"slide","blob":"$OTHER","slide":3},{"v":1,"kind":"document","blob":"$OTHER"},
+                {"v":1,"kind":"media_time","capture":"$ARTIFACT","start_ms":62000,"end_ms":63000},
+                {"v":1,"kind":"image_region","blob":"$OTHER","box":[0,0,1,1]},
+                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7},
+                {"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"},
+                {"v":1,"kind":"web_snapshot","blob":"$OTHER","url":"https://example.invalid/not-here"},
+                {"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":[],"block_index":0},
+                {"v":1,"kind":"hologram","depth":3}]""",
         )
         compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
 
-        compose.onAllNodesWithText(text(R.string.inbox_open_page)).assertCountEquals(1)
-        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).assertIsDisplayed()
+        val offered = compose.onAllNodes(hasClickAction() and hasAnyDescendant(hasText("열기", substring = true) or hasText(text(R.string.inbox_play))), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }
+        assertEquals(
+            listOf(
+                text(R.string.inbox_open_slide_named, 3L), text(R.string.inbox_open_file_named), text(R.string.inbox_play_named, "00:01:02"),
+                text(R.string.inbox_open_photo_named), text(R.string.inbox_open_page_named, 7),
+            ),
+            offered,
+        )
     }
 
     @Test
@@ -322,6 +345,7 @@ class InboxEvidenceTest {
 
         compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).performClick()
 
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("viewer copy.pdf at 6").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("viewer copy.pdf at 6").assertIsDisplayed()
         compose.onNodeWithText("과제.doc").assertIsDisplayed()
         compose.onNodeWithTag(INBOX_LIST).assertDoesNotExist()
@@ -346,7 +370,7 @@ class InboxEvidenceTest {
                 InboxScreen(ONE_PANE, inbox, sources = sources())
             }
         }
-        compose.runOnIdle { citations.cite(Jump.Page(RENDITION, 0)) }
+        compose.runOnIdle { cited.cite(Locator.PdfPage(1, RENDITION, 1)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("save from the viewer").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("save from the viewer").performClick()

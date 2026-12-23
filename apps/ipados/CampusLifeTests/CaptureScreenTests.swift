@@ -1,5 +1,6 @@
 import CampusLifeKit
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import Wire
@@ -16,6 +17,9 @@ final class CaptureScreenTests {
     let parts: Parts
     let launch: Launch
     let time = ChunkTasksTests.HeldTime()
+    let told = AgendaAppTests.Told()
+    /// Where the parts of refused(_:) keep their store.
+    var refusing: URL?
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appending(path: "capture-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -34,8 +38,10 @@ final class CaptureScreenTests {
     }
 
     func screen() -> CaptureScreen {
-        CaptureScreen(parts: parts, inbox: inbox, time: time, run: { $0() })
+        CaptureScreen(parts: parts, inbox: inbox, time: time, announcer: announcer(), run: { $0() })
     }
+
+    func announcer() -> Announcer { Announcer(post: { [told] in told.tell($0) }) }
 
     func file(_ name: String, _ content: String) throws -> URL {
         let url = root.appending(path: name, directoryHint: .notDirectory)
@@ -187,7 +193,9 @@ final class CaptureScreenTests {
     /// A cold "Open in" runs the launch's take and onOpenURL's at once: the file is still one Capture.
     @Test func twoTakesAtOnceMakeOneCaptureOfAFile() throws {
         try Data("opened".utf8).write(to: inbox.appending(path: "공지.pdf"))
-        let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, run: { DispatchQueue.global().async(execute: $0) })
+        let screen = CaptureScreen(
+            parts: parts, inbox: inbox, time: time, announcer: announcer(), run: { DispatchQueue.global().async(execute: $0) }
+        )
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let link = parts.link
@@ -348,25 +356,140 @@ final class CaptureScreenTests {
         _ = services
     }
 
-    /// A refused capture.commit, discarded from its row, leaves the list.
+    // MARK: "버리기" (P12, #253)
+
+    /// A refused capture.commit, discarded from its row, leaves the list; the same question answered in another window says
+    /// nothing more.
     @Test func aRefusedCaptureIsDiscardedFromItsRow() throws {
+        let (screen, parts) = try refused(["https://example.invalid/refused"])
+        let row = try #require(screen.rows.first)
+        #expect(row.transfer == .needsAttention)
+        #expect(CaptureView.question(row) == """
+            https://example.invalid/refused · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))
+            Hub가 받지 않은 기록입니다. 적어 둔 링크나 메모가 지워집니다.
+            """)
+        let asked = try #require(row.refused)
+
+        screen.discard(asked)
+        #expect(screen.rows.isEmpty)
+        #expect(try parts.captures.recent().isEmpty)
+
+        screen.discard(asked)
+        #expect(screen.notice == .kept)
+        #expect(told.texts.isEmpty)
+    }
+
+    /// The file asked about stayed with another Capture, which has gone since: the original is not deleted unsaid. The row
+    /// says that it stays until the user answers what is asked now.
+    @Test func oneThatChangedWhileItWasAskedStaysAndItsRowSaysSo() throws {
+        let (screen, parts) = try refused(["같은 메모", "같은 메모"])
+        let ids = screen.rows.map(\.id)
+        let before = try screen.rows.map { try #require($0.refused) }
+        #expect(before.allSatisfy { $0.originals.isEmpty })
+        // The list has not been read since.
+        #expect(try parts.captures.discardRejected(before[1]) == .dropped)
+
+        screen.discard(before[0])
+
+        #expect(screen.notice == .notDropped(id: ids[0], why: nil))
+        #expect(CaptureView.left(ids[0], screen.notice) == "그 사이 이 기록이 달라져 버리지 않았습니다.")
+        #expect(CaptureView.left(ids[1], screen.notice) == nil)
+        #expect(CaptureView.text(.notDropped(id: ids[0], why: nil)) == nil)
+        #expect(told.texts == ["그 사이 이 기록이 달라져 버리지 않았습니다."])
+        let now = try #require(screen.rows.first?.refused)
+        #expect(now.originals.count == 1)
+
+        screen.discard(now)
+
+        #expect(screen.notice == nil)
+        #expect(try parts.captures.recent().isEmpty)
+    }
+
+    /// Read again as it was, the row still says so; not once it is another, nor once another Capture was dropped.
+    @Test(arguments: [false, true]) func whatWasNotDroppedIsSaidUntilItsRowChangesOrAnotherIsDropped(isAnother: Bool) throws {
+        let (screen, parts) = try refused(["https://example.invalid/refused", "같은 메모", "같은 메모"])
+        let before = try screen.rows.map { try #require($0.refused) }
+        screen.discard(before[1])
+        screen.discard(before[0])
+        screen.reload()
+        #expect(screen.notice == .notDropped(id: before[0].captureID, why: nil))
+
+        if isAnother {
+            screen.discard(before[2])
+        } else {
+            // The bytes are another Capture's too again.
+            _ = try parts.shares.keep(origin: Origin(type: .manual), text: "같은 메모", files: [])
+            screen.reload()
+        }
+
+        #expect(screen.notice == nil)
+    }
+
+    @Test func aDropThatTheStoreCannotDoIsSaidInItsRowEachTime() throws {
+        let (screen, parts) = try refused(["https://example.invalid/refused"])
+        let asked = try #require(screen.rows.first?.refused)
+        let store = try SQLiteConnection(path: #require(refusing).appending(path: "store.db").path)
+        try store.execute(script: "CREATE TRIGGER stuck BEFORE DELETE ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'stuck'); END;")
+
+        screen.discard(asked)
+        screen.discard(asked)
+
+        let said = try #require(CaptureView.left(asked.captureID, screen.notice))
+        #expect(said.hasPrefix("버리지 못했습니다. ") && said.contains("stuck"), "\(said)")
+        #expect(told.texts == [said, said])
+        #expect(try parts.captures.recent().first?.refused == asked)
+    }
+
+    @Test func whatWasNotDroppedIsSaidUntilTheUserLeavesTheScreen() async throws {
+        let (screen, _) = try refused(["같은 메모", "같은 메모"])
+        let before = try screen.rows.map { try #require($0.refused) }
+        let app = try AgendaAppTests()
+        let (window, host) = try app.show(AnyView(CaptureView(screen: screen)))
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        screen.discard(before[1])
+        screen.discard(before[0])
+        #expect(screen.notice == .notDropped(id: before[0].captureID, why: nil))
+
+        host.rootView = AnyView(EmptyView())
+
+        #expect(try await app.eventually { screen.notice == nil })
+    }
+
+    /// Both screens of the app tell VoiceOver, by the one that the app speaks with.
+    @Test func theAppTellsVoiceOverOfWhatWasNotDropped() async throws {
+        let (_, parts) = try refused(["같은 메모", "같은 메모"])
+        let services = AppServices(parts: parts, wake: Wake(time: ChunkTasksTests.HeldTime()), announcer: announcer())
+        services.capture.reload()
+        services.rejected.reload()
+        #expect(await eventually { services.capture.rows.count == 2 && services.rejected.entries.count == 2 })
+        let asked = try services.capture.rows.map { try #require($0.refused) }
+        let commit = try #require(services.rejected.entries.first { $0.entityID == asked[0].captureID })
+
+        services.capture.discard(asked[1])
+        try #require(await eventually { services.capture.rows.count == 1 })
+        services.capture.discard(asked[0])
+        #expect(await eventually { told.texts == ["그 사이 이 기록이 달라져 버리지 않았습니다."] }, "\(told.texts)")
+
+        // A capture.commit is not dropped there.
+        services.rejected.discard(commit)
+        #expect(await eventually { told.texts.last == "그 사이 이 변경이 달라져 버리지 않았습니다." }, "\(told.texts)")
+    }
+
+    /// The Captures of texts, each pasted alone, that the Hub refused.
+    private func refused(_ texts: [String]) throws -> (CaptureScreen, Parts) {
         let refusing = try UITestHub.launch("seeded", trouble: "refuses-captures")
+        self.refusing = refusing.directory
         let parts = try Parts(
             at: refusing.directory, deviceName: "시험 iPad", keychainService: refusing.keychainService, transports: refusing.transports,
             notifications: CountingCenter(), settings: DefaultsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         )
         refusing.started(parts)
-        let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, run: { $0() })
-        screen.paste(["https://example.invalid/refused"])
-        let id = try #require(screen.rows.first).id
+        let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, announcer: announcer(), run: { $0() })
+        for text in texts { screen.paste([text]) }
         _ = try parts.link.sync(allowLarge: true)
         screen.reload()
-        #expect(screen.rows.first?.transfer == .needsAttention)
-
-        screen.discard(id)
-
-        #expect(screen.rows.isEmpty)
-        #expect(try parts.captures.recent().isEmpty)
+        return (screen, parts)
     }
 
     final class Flag: @unchecked Sendable {

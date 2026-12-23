@@ -138,8 +138,9 @@ final class InboxLivesTests {
                 log.append("w\(at) is closed")
             case 14:
                 guard let lost = model.state.lost.randomElement(using: &random) else { return }
+                let before = window.open?.editor.id
                 window.reopen(lost)
-                if let editor = window.open?.editor { again.insert(editor.id) }
+                if let editor = window.open?.editor, editor.id != before { again.insert(editor.id) }
                 log.append("w\(at) opens \(lost.changes) again")
             case 15:
                 guard random.next(3) == 0, window.open == nil, let lost = model.state.lost.randomElement(using: &random) else { return }

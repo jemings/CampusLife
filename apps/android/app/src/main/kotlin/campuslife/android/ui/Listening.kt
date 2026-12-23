@@ -80,7 +80,7 @@ internal fun Listening(
     recordingNow: Boolean,
     spoken: Spoken?,
     reading: Reading?,
-    actions: LectureActions,
+    actions: EvidenceActions,
     onPair: () -> Unit,
     onSettings: () -> Unit,
     onSave: (() -> Unit)?,
@@ -125,7 +125,7 @@ private fun Controls(
     wholeMs: Long?,
     part: Pair<Long, Long>?,
     recordingNow: Boolean,
-    actions: LectureActions,
+    actions: EvidenceActions,
     onSave: (() -> Unit)?,
 ) {
     val playing = heard.playing
@@ -170,7 +170,7 @@ private fun TranscriptTold(
     spoken: Spoken?,
     step: Words?,
     lines: List<TranscriptLine>,
-    actions: LectureActions,
+    actions: EvidenceActions,
     onPair: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -201,7 +201,7 @@ private fun TranscriptTold(
 
 /** A line of the transcript at its time of a recording that [fromMs] into it this file begins; [now] is heard. */
 @Composable
-private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: LectureActions) {
+private fun Line(line: TranscriptLine, fromMs: Long, now: Boolean, actions: EvidenceActions) {
     val startMs = line.startMs
     val said = stringResource(R.string.transcript_now)
     val shown = if (now) {

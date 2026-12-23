@@ -396,7 +396,7 @@ class LecturesListenTest {
 
         for ((cited, why) in listOf(
             at(70_000) to Refused.NO_TIME,
-            at(0, capture = 77) to Refused.NOT_HERE,
+            at(0, capture = 77) to Refused.GONE,
             Locator.MediaTime(1, MediaAnchor.Blob(SUBTITLES), 0, 1) to Refused.NO_SOUND,
             Locator.MediaTime(1, MediaAnchor.Blob(VIDEO), 0, 1) to Refused.NO_SOUND,
         )) {

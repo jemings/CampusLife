@@ -718,7 +718,8 @@ final class HandwritingTests {
         }
         #expect(try store.sync.backlog().rejectedMutations == 1, "as many as the user is told of")
         let seq = try refusedFirst()
-        #expect(try fromTheGeneralList ? Rejected(db: store.db).discard(seq) : ink.discard(seq))
+        let rejected = Rejected(db: store.db)
+        #expect(try fromTheGeneralList ? rejected.discard(#require(rejected.shown().first)) == .dropped : ink.discard(seq))
         #expect(try rows().isEmpty && ink.refused().isEmpty)
     }
 
@@ -764,7 +765,8 @@ final class HandwritingTests {
         try upload()
         for _ in 0..<2 { try refuse(try #require(try store.batch().first), .deleted) }
         let rejected = Rejected(db: store.db)
-        #expect(try rejected.discard(try #require(try rejected.shown().first).seq))
+        let told = try #require(try rejected.shown().first)
+        #expect(try rejected.discard(told) == .dropped)
         #expect(try rows().isEmpty)
         try pull([])
         try clean()

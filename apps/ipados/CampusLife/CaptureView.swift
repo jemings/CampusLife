@@ -4,10 +4,13 @@ import UniformTypeIdentifiers
 import Wire
 
 /// "수집" (#16 PR6 P13): "가져오기" and "붙여넣기", then the latest Captures, each with where it came from, when, and its
-/// transfer; one the Hub refused offers "버리기" (P12). Words as Android's capture screen.
+/// transfer; one the Hub refused offers "버리기" (P12), which asks first, as the only original may go with it (#253).
+/// Words as Android's capture screen.
 struct CaptureView: View {
     @ObservedObject var screen: CaptureScreen
     @State private var importing = false
+    /// The Capture this window asks about before it drops it, as its row was then.
+    @State private var dropping: CaptureOutbox.Listed?
 
     var body: some View {
         List {
@@ -22,8 +25,8 @@ struct CaptureView: View {
                     Task { @MainActor in screen.paste(texts) }
                 }
                 .accessibilityIdentifier("capture.paste")
-                if let notice = screen.notice {
-                    Text(Self.text(notice)).font(.caption).foregroundStyle(.secondary)
+                if let notice = screen.notice, let text = Self.text(notice) {
+                    Text(text).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("최근에 담은 것") {
@@ -33,16 +36,22 @@ struct CaptureView: View {
                 ForEach(screen.rows) { row in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.name ?? Self.unnamed(row))
+                            Text(Self.name(row))
                             Text("\(Self.origin(row.origin)) · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(Self.transfer(row.transfer)).font(.caption)
+                            if row.refused?.waits == true {
+                                Text(Rejection.waiting).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let left = Self.left(row.id, screen.notice) {
+                                Text(left).font(.caption).foregroundStyle(.red)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("capture.row")
                         Spacer()
-                        if row.transfer == .needsAttention {
-                            Button("버리기", role: .destructive) { screen.discard(row.id) }
+                        if row.refused != nil {
+                            Button("버리기", role: .destructive) { dropping = row }
                                 .buttonStyle(.borderless)
                                 .accessibilityIdentifier("capture.discard")
                         }
@@ -54,6 +63,24 @@ struct CaptureView: View {
         .sheet(isPresented: $importing) {
             ImportSheet(screen: screen)
         }
+        .alert("이 기록을 버릴까요?", isPresented: asking, presenting: dropping) { row in
+            Button("버리기", role: .destructive) {
+                if let refused = row.refused { screen.discard(refused) }
+            }
+            Button("취소", role: .cancel) {}
+        } message: { row in
+            Text(Self.question(row))
+        }
+        .onDisappear { screen.seen() }
+    }
+
+    /// What the question says: which Capture, as its row names it, and what goes with it.
+    static func question(_ row: CaptureOutbox.Listed) -> String {
+        "\(name(row)) · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))\n\(row.refused?.warning ?? "")"
+    }
+
+    private var asking: Binding<Bool> {
+        Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } })
     }
 
     static func origin(_ origin: Origin) -> String {
@@ -78,17 +105,25 @@ struct CaptureView: View {
         }
     }
 
-    static func text(_ notice: CaptureScreen.Notice) -> String {
+    /// What the row of the Capture id says once "버리기" left it.
+    static func left(_ id: String, _ notice: CaptureScreen.Notice?) -> String? {
+        guard case .notDropped(let left, let why)? = notice, left == id else { return nil }
+        return why.map { "버리지 못했습니다. \($0)" } ?? "그 사이 이 기록이 달라져 버리지 않았습니다."
+    }
+
+    /// What is said over the list; nil for what a row says.
+    static func text(_ notice: CaptureScreen.Notice) -> String? {
         switch notice {
         case .kept: "담았습니다."
         case .nothing: "담을 것이 없습니다."
         case .folder: "폴더는 가져올 수 없습니다. 파일을 고르세요."
         case .failed(let why): "담지 못했습니다. \(why)"
+        case .notDropped: nil
         }
     }
 
-    private static func unnamed(_ row: CaptureOutbox.Listed) -> String {
-        row.files == 0 ? "내용 없음" : "이름 없는 파일 \(row.files)개"
+    private static func name(_ row: CaptureOutbox.Listed) -> String {
+        row.name ?? (row.files == 0 ? "내용 없음" : "이름 없는 파일 \(row.files)개")
     }
 }
 

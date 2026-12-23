@@ -39,6 +39,7 @@ import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
+import campuslife.android.ui.rememberCardPlace
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
 import kotlin.concurrent.thread
@@ -91,17 +92,20 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
+                        if (tab != Destination.INBOX) graph.citations.hush()
+                        if (tab != Destination.CARDS) graph.cardCitations.hush()
                         if (tab != Destination.LECTURES) {
                             graph.lectures.hush()
                             graph.lectures.making.forgetUndo()
                         }
                     }
-                    // A cited page stays open while another tab shows; Back from it returns to the list's place.
+                    // Evidence stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
                     val cardsList = rememberLazyListState()
                     val lecturesList = rememberLazyListState()
                     val lecture by graph.lectures.open.collectAsStateWithLifecycle()
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
+                    val cardPlace = rememberCardPlace(graph.cards)
                     val alone = Modifier.besideHinge(layout.hinge)
                     when (tab) {
                         Destination.HOME -> {
@@ -168,6 +172,7 @@ class MainActivity : ComponentActivity() {
                                 onSettings = { tab = Destination.SETTINGS },
                             ),
                             list = cardsList,
+                            place = cardPlace,
                             onOpenItem = ::openItem,
                         )
                     }
@@ -185,7 +190,12 @@ class MainActivity : ComponentActivity() {
     /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.player.hush()
+        if (isChangingConfigurations) return
+        val graph = (application as CampusLifeApplication).graph
+        graph.player.hush()
+        // What is still looked up has no part in the player yet.
+        graph.citations.hush()
+        graph.cardCitations.hush()
     }
 
     /**

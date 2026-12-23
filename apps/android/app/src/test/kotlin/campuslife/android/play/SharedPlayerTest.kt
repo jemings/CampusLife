@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +37,8 @@ class SharedPlayerTest {
 
     private val sounds = Sounds()
     private val recording = MutableStateFlow(false)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val uncaught = ConcurrentLinkedQueue<Throwable>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, thrown -> uncaught += thrown })
 
     /** Held shut, it keeps the file [SLOW] from being opened. */
     private val gate = CountDownLatch(1)
@@ -65,6 +68,8 @@ class SharedPlayerTest {
         override fun lost() = Unit
 
         fun until(playing: Playing) = runBlocking { withTimeout(TIMEOUT) { seat.heard.first { it?.playing == playing } } }!!
+
+        fun lengthMs() = runBlocking { withTimeout(TIMEOUT) { seat.heard.first { it?.lengthMs != null } } }?.lengthMs
 
         /** Its recording is opened and plays from [ms]. */
         fun plays(ms: Long = 0): Sounds.Made {
@@ -169,10 +174,74 @@ class SharedPlayerTest {
         lecture.seat.load(lecture.file, 1)
         shortly()
         assertSame(sounding, cards.sounding())
-        assertEquals(1, sounds.made.size)
 
         lecture.seat.play()
         assertEquals(4_000L, lecture.sounding().atMs)
+    }
+
+    /** The bar is there before "재생" is pressed, as with one that came in silence. */
+    @Test
+    fun `a file that comes while the other sounds has its length, and says when the place is past it`() {
+        lecture.seat.begin(4_000, Playing.Waiting())
+        val sounding = cards.plays()
+
+        lecture.seat.load(lecture.file, 1)
+
+        assertEquals(60_000L, lecture.lengthMs())
+        assertTrue(sounds.made.filter { it.file == lecture.file }.all { it.closed })
+        assertEquals(4_000L, lecture.seat.heard.value?.ms)
+        assertEquals(Playing.Paused(Stop.AWAY), lecture.seat.heard.value?.playing)
+        lecture.seat.begin(90_000, Playing.Paused())
+        lecture.seat.load(lecture.file, 2)
+        lecture.until(Playing.Paused(Stop.PAST_END))
+        assertSame(sounding, cards.sounding())
+        assertNotNull("the phone's sound is still held", sounds.lost)
+    }
+
+    /** What the closed sound of the one before still tells is of nothing that is open. */
+    @Test
+    fun `what the sound before tells after another took the player changes neither`() {
+        for (late in listOf<(Sounds.Made) -> Unit>({ it.fail() }, { it.die() }, { it.end() })) {
+            val old = lecture.plays()
+            val sounding = cards.plays()
+            late(old)
+            assertEquals(Playing.Paused(Stop.AWAY), lecture.seat.heard.value?.playing)
+            assertSame(sounding, cards.sounding())
+            assertEquals(0, lecture.ends)
+        }
+    }
+
+    @Test
+    fun `one that does not play keeps the player from none`() {
+        sounds.unplayable += cards.file.name
+        cards.seat.begin(0, Playing.Waiting())
+        cards.seat.load(cards.file, 1)
+        cards.until(Playing.Unplayable())
+
+        lecture.seat.begin(2_000, Playing.Paused())
+        lecture.seat.load(lecture.file, 1)
+
+        assertEquals(60_000L, lecture.lengthMs())
+        assertFalse("it is opened to play, and not for its length alone", sounds.made.last().closed)
+    }
+
+    /** Opened for its length alone, as another sounds: what cannot be read says so, and what is gone may be fetched yet. */
+    @Test
+    fun `a file that comes while the other sounds and does not play says so, and one that is gone does not`() {
+        val sounding = cards.plays()
+        sounds.unplayable += lecture.file.name
+        lecture.seat.begin(0, Playing.Paused())
+        lecture.seat.load(lecture.file, 1)
+        lecture.until(Playing.Unplayable())
+
+        sounds.unplayable.clear()
+        lecture.seat.begin(2_000, Playing.Paused())
+        lecture.seat.load(folder.root.resolve("gone"), 2)
+        shortly()
+        assertEquals(Playing.Paused(), lecture.seat.heard.value?.playing)
+        assertEquals(2_000L, lecture.seat.heard.value?.ms)
+        assertSame(sounding, cards.sounding())
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
     }
 
     @Test
@@ -240,7 +309,7 @@ class SharedPlayerTest {
         cards.seat.begin(2_000, Playing.Paused())
         cards.seat.load(cards.file, 1)
 
-        assertEquals(60_000L, runBlocking { withTimeout(TIMEOUT) { cards.seat.heard.first { it?.lengthMs != null } } }?.lengthMs)
+        assertEquals(60_000L, cards.lengthMs())
         assertFalse(sounds.made.last().sounds)
         assertTrue(before.closed)
         lecture.seat.play()

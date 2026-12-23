@@ -603,6 +603,14 @@ extension StoreDatabase {
         return try held || inkNames(sha256: sha256)
     }
 
+    /// Whether a local Capture other than captureID holds a file of sha256.
+    func attachmentNames(sha256: String, besides captureID: String) throws -> Bool {
+        try connection.rows(
+            "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ? AND capture_id <> ?) AS named",
+            [.text(sha256), .text(captureID)]
+        ).first?.integer("named") == 1
+    }
+
     func keptAttachments() throws -> [KeptAttachment] {
         try connection.rows(
             """

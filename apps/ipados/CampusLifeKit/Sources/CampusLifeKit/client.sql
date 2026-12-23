@@ -59,7 +59,8 @@ CREATE TABLE entity_cache (
 -- before, answered retry when some of its originals are gone from this device and others are left,
 -- gives its row to a new capture.commit of those left, with a mutation_id of its own (#218).
 -- result is the mutation/result that ended the sending; the device adds "taken_before": true to the
--- refusal of a capture.commit that a Hub took before it. answered_at_ms is where the
+-- refusal of a capture.commit that a Hub took before it, and the iPad "target_dropped": true to that
+-- of a Relation whose Capture the user dropped, which does not wait for it. answered_at_ms is where the
 -- retention of a Mutation kept as sent starts (D24 decision 5, MULTI-DEVICE §3.3): an answer the
 -- Hub decided (applied, conflict, rejected) sets it to its time, after a 409 too; a duplicate sets
 -- it only when it is empty, so a resend the restored Hub still had moves nothing; a retry leaves

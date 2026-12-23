@@ -411,7 +411,7 @@ final class ConflictsTests {
             MutationResult(mutationID: batch[1].mutationID, result: .rejected, reason: .schema),
         ])
         let refused = try #require(try rejected.shown().first { $0.entityID == earlier })
-        #expect(try rejected.discard(refused.seq))
+        #expect(try rejected.discard(refused) == .dropped)
         // Another device closes the earlier record; the target is out of the trash.
         try pull(item(id, ["title": .string("A")]), recordChange(earlier, id, ["title": .string("B")], resolved: true))
         let later = try pullRecord(id, ["title": .string("C")])
