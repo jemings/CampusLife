@@ -32,7 +32,7 @@ public struct CachedRow: Sendable, Hashable {
 
 /// mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
 /// Mutation kept as sent starts at answeredAtMs (D24), which on a capture.commit still to send says that a Hub took it
-/// before (#218); retries counts the retry answers a capture.commit got in a row.
+/// before (#218); retries counts the retry answers a capture.commit got in a row from the Hub it still goes to.
 public struct OutboxRow: Sendable, Hashable {
     public var seq: Int64
     public var mutationID: String
@@ -318,6 +318,19 @@ extension StoreDatabase {
         try connection.run(
             "UPDATE mutation_outbox SET mutation_id = ?, body = ?, state = ?, result = NULL, retries = 0 WHERE seq = ?",
             [.text(mutationID), .text(body), .text(state.column), .integer(seq)]
+        )
+    }
+
+    /// The row's Mutation under another mutation_id, as one never answered; answeredAtMs only says that a Hub took it.
+    func sendAgain(seq: Int64, mutationID: String, body: String, state: TransferState, answeredAtMs: Int64?) throws {
+        try connection.run(
+            """
+            UPDATE mutation_outbox SET mutation_id = ?, body = ?, state = ?, result = NULL, answered_at_ms = ?, retries = 0
+            WHERE seq = ?
+            """,
+            [
+                .text(mutationID), .text(body), .text(state.column), answeredAtMs.map(SQLValue.integer) ?? .null, .integer(seq),
+            ]
         )
     }
 

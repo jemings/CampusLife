@@ -93,8 +93,11 @@ public enum OutboxEvent: Sendable, Hashable, CaseIterable {
     case pullBegun
     case pullDone
 
-    /// The Hub answered 409 epoch_changed: a Mutation kept as sent goes to it again; the rejected stay for the user.
+    /// The Hub answered 409 epoch_changed: a Mutation kept as sent goes to it again; the rejected stay as they are.
     case epochChanged
+
+    /// The whole feed is read and holds every row that a Mutation refused with link_target_missing names (#253).
+    case targetsBack
 
     /// The device paired with another Hub: a Mutation the previous Hub refused goes to the new one.
     case hubChanged
@@ -133,6 +136,7 @@ private let transitions: [Move: TransferState] = {
     add([.acked], .outbox(.pullBegun), .pulling)
     add([.pulling], .outbox(.pullDone), .settled)
     add([.acked, .pulling, .settled], .outbox(.epochChanged), .pending)
+    add([.rejected], .outbox(.targetsBack), .pending)
     add([.rejected], .outbox(.hubChanged), .pending)
     add([.acked, .pulling, .settled], .outbox(.hubChanged), .previousHub)
     return table
