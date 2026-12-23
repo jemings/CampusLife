@@ -113,7 +113,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                 val length = try {
                     speaker.open(closed.file, Unheard).use { it.lengthMs }
                 } catch (gone: FileNotFoundException) {
-                    return@launch synchronized(lock) { if (source === closed) happened(PlayEvent.Failed) }
+                    // It is fetched again once it is asked for.
+                    return@launch
                 } catch (unreadable: IOException) {
                     Log.w(TAG, "a recording does not play", unreadable)
                     return@launch synchronized(lock) { if (source === closed) happened(PlayEvent.Failed) }

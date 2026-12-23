@@ -188,7 +188,7 @@ class EvidenceModel(
 
     /** Why [locator] opens nothing from what is [here]; null when it opens. */
     private fun refusalOf(locator: Locator, here: Citable?): Refused? {
-        val absent = Refused.GONE
+        val absent = if (here?.read == FeedRead.WHOLE) Refused.GONE else Refused.NOT_HERE
         if (locator is Locator.MediaTime) {
             val time = TimeIn(locator, here)
             return when {
