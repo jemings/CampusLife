@@ -156,7 +156,7 @@ class CitedEvidence(
             val was = now.value
             if (was.refused != null && was.refused.under != under) dismissRefused()
             if (was.asked?.under != under) now.update { it.copy(asked = null) }
-            if (was.open != null && was.open.under != under) evidence.close()
+            if (was.open != null && was.open.under != under && !evidence.saving()) evidence.close()
         }
     }
 
