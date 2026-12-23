@@ -90,8 +90,40 @@ class CitedEvidenceTest {
     private fun CitedEvidence.shows(which: (Step.Showing) -> Boolean = { true }): Step.Showing =
         eventually(evidence.material) { session -> (session?.step as? Step.Showing)?.let(which) == true }!!.step as Step.Showing
 
-    /** Waits, though not for long, until the rows here are not of [PLAYED]: they are never to be. */
-    private fun CitedEvidence.losesRows() = runBlocking { withTimeoutOrNull(1_000) { found.first { it != null && PLAYED !in it.of } } }
+    /** Once the rows here are those asked for, when they are not of [played]: they are always to be. */
+    private fun CitedEvidence.losesRows(played: Locator = PLAYED) {
+        if (played !in state.value.locators) eventually(found) { it != null && played !in it.of }
+    }
+
+    /** A list that has [played] sounding, and a page pressed whose file has no name until the latch is counted down. */
+    private fun naming(played: Locator = PLAYED, before: CitedEvidence.() -> Unit = {}): Pair<CitedEvidence, CountDownLatch> {
+        val named = CountDownLatch(1)
+        val list = rig.cited(
+            store.scope(Dispatchers.IO),
+            named = { sha256 ->
+                named.await(TIMEOUT, TimeUnit.MILLISECONDS)
+                MaterialShelf(store.db).named(sha256)
+            },
+        )
+        list.cite(played)
+        list.sounds()
+        list.before()
+        list.cite(EvidenceRows.page)
+        eventually(list.state) { it.asked == null && it.open?.locator == EvidenceRows.page }
+        return list to named
+    }
+
+    /** What is [pressed] on what plays as a page is being named stays, and is of [open]: the page does not open. */
+    private fun givesUpThePage(open: Locator = PLAYED, pressed: CitedEvidence.() -> Unit) {
+        val (list, named) = naming()
+        list.pressed()
+        val material = list.state.value.material?.key
+        named.countDown()
+        val opened = runBlocking { withTimeoutOrNull(1_000) { list.state.first { it.material?.key == "blob:${EvidenceRows.PDF}" } } }
+        assertNull("the page opened", opened)
+        assertEquals(open, list.state.value.open?.locator)
+        assertEquals(material, list.state.value.material?.key)
+    }
 
     private fun CitedEvidence.sounds() = eventually(evidence.heard) { it?.playing == Playing.Sounding }!!
 
@@ -414,6 +446,8 @@ class CitedEvidenceTest {
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
         list.sounds()
         assertEquals(timeOf(MediaAnchor.Capture(id(20)), 5_000), list.state.value.open?.locator)
+        // Nobody pressed anything since.
+        assertEquals(Refused.GONE, list.evidence.refused.value)
     }
 
     /**
@@ -422,7 +456,8 @@ class CitedEvidenceTest {
      */
     @Test
     fun `a recording goes on though its part ends right as other evidence is refused`() {
-        val list = list()
+        // Threads enough that the rows come, though one waits for them and holds the lock.
+        val list = rig.cited(store.scope(Dispatchers.IO))
         list.cite(PLAYED)
         list.sounds()
         // Unconfined, so it runs within the refusal, before what follows it.
@@ -446,19 +481,7 @@ class CitedEvidenceTest {
     /** The page is taken for open before its file's name is read, and the recording sounds until then (#267). */
     @Test
     fun `a recording goes on while a page pressed is still being named, and the page opens then`() {
-        val named = CountDownLatch(1)
-        val list = rig.cited(
-            store.scope(Dispatchers.Default),
-            named = { sha256 ->
-                named.await(TIMEOUT, TimeUnit.MILLISECONDS)
-                MaterialShelf(store.db).named(sha256)
-            },
-        )
-        list.cite(PLAYED)
-        list.sounds()
-
-        list.cite(EvidenceRows.page)
-        eventually(list.state) { it.open?.locator == EvidenceRows.page }
+        val (list, named) = naming()
         list.losesRows()
         sounds.sounding()!!.end()
         assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
@@ -468,6 +491,58 @@ class CitedEvidenceTest {
         named.countDown()
         assertEquals(EvidenceRows.PDF, list.shows { it.file.name == EvidenceRows.PDF }.file.name)
         assertNull(sounds.sounding())
+    }
+
+    /** What is pressed last wins (#267). */
+    @Test
+    fun `a part gone to as a page is being named stays`() = givesUpThePage {
+        evidence.goTo(70_000)
+        sounds(EvidenceRows.SECOND)
+    }
+
+    @Test
+    fun `a place gone to that no part has, as a page is being named, stays told of`() = givesUpThePage {
+        evidence.goTo(-1)
+        eventually(evidence.heard) { it?.playing == Playing.Paused(Stop.ABSENT) }
+    }
+
+    @Test
+    fun `a place in the part that sounds, gone to as a page is being named, stays`() = givesUpThePage { evidence.seek(9_000) }
+
+    @Test
+    fun `a line of the transcript pressed as a page is being named stays`() = givesUpThePage { evidence.playFrom(9_000) }
+
+    @Test
+    fun `a recording set to play again as a page is being named stays`() = givesUpThePage {
+        evidence.pause()
+        evidence.play()
+    }
+
+    @Test
+    fun `another time cited of what sounds as a page is being named stays`() = givesUpThePage(timeOf(MediaAnchor.Capture(id(20)), 9_000)) {
+        cite(timeOf(MediaAnchor.Capture(id(20)), 9_000))
+        eventually(state) { it.asked == null && it.open?.locator != EvidenceRows.page }
+    }
+
+    /** What was open before the page given up is open again, so that its rows are read from then on (#267). */
+    @Test
+    fun `a recording set to play again as a page is being named goes on after other evidence is refused`() {
+        val (list, named) = naming(EvidenceRows.time) {
+            rig.sounds.sounding()!!.end()
+            eventually(evidence.heard) { it?.playing == Playing.Paused(Stop.END) }
+        }
+        list.evidence.play()
+        list.sounds(EvidenceRows.FIRST)
+        named.countDown()
+
+        list.cite(Locator.Document(1, "ee".repeat(32)))
+        eventually(list.state) { it.refused != null }
+        list.losesRows(EvidenceRows.time)
+        sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
+
+        list.sounds(EvidenceRows.SECOND)
+        assertEquals(EvidenceRows.time, list.state.value.open?.locator)
     }
 
     /** Decision 10. */
