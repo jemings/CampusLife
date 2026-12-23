@@ -169,8 +169,8 @@ class AgendaModel(
             var made: UserData.Wrote? = null
             val outcome = written { made = store() }
             // First what the write leaves: "되돌리기" still there as the failure is told, the list would go to its line.
-            if (outcome.failed) editor.tellFailed(itemId)
             ended(made)
+            if (outcome.failed) editor.tellFailed(itemId)
         }
     }
 

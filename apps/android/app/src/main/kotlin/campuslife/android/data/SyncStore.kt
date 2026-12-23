@@ -136,6 +136,7 @@ class SyncStore(
         val row = db.outbox().byMutationId(mutationId) ?: return@inTransaction
         val to = TransferState.of(row.state).after(OutboxEvent.UNSENDABLE)
         if (to.column != row.state) db.outbox().move(row.seq, to.column)
+        db.outbox().removeRefusedCreatesOfDeleted()
     }
 
     /**
@@ -228,6 +229,7 @@ class SyncStore(
         if (page.hasMore) return
         moveAll(TransferState.PULLING, OutboxEvent.PULL_DONE)
         // No answer comes any more to a create and its delete that the build before #261 left here answered.
+        db.outbox().removeRefusedCreatesOfDeleted(ANSWERED)
         sendAgainWhatFoundItsTargets()
     }
 

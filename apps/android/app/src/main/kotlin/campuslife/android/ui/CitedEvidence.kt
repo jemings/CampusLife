@@ -110,7 +110,7 @@ class CitedEvidence(
     fun cite(locator: Locator, under: String = ALWAYS) {
         val ask = Cited(under, locator)
         synchronized(lock) {
-            if (evidence.saving()) return
+            if (under != cites() || evidence.saving()) return
             evidence.dismissRefused()
             now.update { it.copy(asked = ask, refused = null) }
             looking?.cancel()
@@ -125,7 +125,7 @@ class CitedEvidence(
         synchronized(lock) {
             val was = now.value
             if (was.asked != ask) return
-            val opens = !evidence.saving()
+            val opens = ask.under == cites() && !evidence.saving()
             // At once, as [found] is of these: without either it would have no rows to open from.
             now.update { if (opens) it.copy(open = ask, asked = null) else it.copy(asked = null) }
             if (!opens) return
@@ -156,7 +156,7 @@ class CitedEvidence(
             val was = now.value
             if (was.refused != null && was.refused.under != under) dismissRefused()
             if (was.asked?.under != under) now.update { it.copy(asked = null) }
-            if (was.open != null && was.open.under != under) evidence.close()
+            if (was.open != null && was.open.under != under && !evidence.saving()) evidence.close()
         }
     }
 

@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
+                        if (tab != Destination.INBOX) graph.citations.hush()
                         if (tab != Destination.CARDS) graph.cardCitations.hush()
                         if (tab != Destination.LECTURES) {
                             graph.lectures.hush()
