@@ -193,6 +193,7 @@ class MaterialFiles(
     /** The file of [sha256] here, opened now unless the [terms] are of one ahead of its need. */
     private fun here(sha256: String, terms: Terms): Opened.Ready? = when {
         originals.has(sha256) -> originals.file(sha256)
+        terms.aheadSince != null -> copies.look(sha256)
         else -> copies.copy(sha256)
     }?.let(Opened::Ready)
 

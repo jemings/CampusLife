@@ -154,7 +154,7 @@ data class Ink(
         return Want(pages.getValue(page).layers.first(::waits).overlay!!, clears.takeUnless { onScreen(page, at) })
     }
 
-    private val stop: Stop? get() = ended
+    private val stop: Stop? get() = ended ?: Stop.METERED.takeIf { metered }
 
     /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
     fun told(index: Int, at: Int): Page? {
