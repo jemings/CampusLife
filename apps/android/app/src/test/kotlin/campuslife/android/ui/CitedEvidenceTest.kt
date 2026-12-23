@@ -143,14 +143,17 @@ class CitedEvidenceTest {
     @Test
     fun `no evidence of any kind opens before the answer shows, nor for a card that is no longer asked about`() {
         val cards = cards()
-        answered.value = null
-        for (cited in EVERY) for (under in listOf(CARD, OTHER, CitedEvidence.ALWAYS)) cards.cite(cited, under)
-        answered.value = OTHER
-        for (cited in EVERY) cards.cite(cited, CARD)
-
-        shortly()
-        assertEquals(CitedEvidence.State(), cards.state.value)
-        assertNull(cards.evidence.material.value)
+        for (shown in listOf(null, OTHER)) {
+            answered.value = shown
+            // What was told of the card before is over: only the press itself is judged.
+            shortly()
+            for (cited in EVERY) for (under in listOf(CARD, CitedEvidence.ALWAYS)) {
+                cards.cite(cited, under)
+                shortly()
+                assertEquals("$cited of $under with $shown", CitedEvidence.State(), cards.state.value)
+                assertNull("$cited of $under with $shown", cards.evidence.material.value)
+            }
+        }
         assertEquals(emptyList<String>(), rig.asked.toList())
         assertEquals(0, sounds.made.size)
     }
