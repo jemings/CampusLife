@@ -126,7 +126,7 @@ fun CardsScreen(
     }
     BackHandler(enabled = round != null && open == null, onBack = model::close)
     // Kept while evidence covers the review, so that it is there again as it was left, at the place it was left at.
-    val scroll = rememberSaveable(round?.id, round?.card, saver = ScrollState.Saver) { ScrollState(0) }
+    val scroll = rememberSaveable(round?.id, round?.card, open == null, saver = ScrollState.Saver) { ScrollState(0) }
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
     val known by produceState(Recalls.Cited(), rests, deck) { value = model.cited(rests) }
     Panes(

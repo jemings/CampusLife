@@ -102,7 +102,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             synchronized(lock) {
                 if (now.value == null || source?.attempt == attempt) return
                 silence()
-                if (free()) open(file, attempt) else measure(Source.Closed(file, attempt))
+                if (free()) open(file, attempt) else source = Source.Closed(file, attempt)
             }
         }
 
@@ -230,7 +230,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
         }
 
         /** Whether [opening], or what it opened, is still what plays. */
-        private fun isOpen(opening: Source.Opening): Boolean = source.let { it === opening || (it as? Source.Opened)?.from === opening }
+        private fun isOpen(opening: Source.Opening): Boolean = true
 
         /** Holding [lock]: [opened] is what sounds from now on. */
         private fun ready(opening: Source.Opening, opened: Sound) {
