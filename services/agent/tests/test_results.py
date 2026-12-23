@@ -3,7 +3,10 @@ or a Cancel comes between the two, nor when the Hub dies there; what something e
 
 import asyncio
 import json
+import logging
+import os
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +16,7 @@ from fake_provider import imported
 from handwriting_bench import new_id, save
 from jpeg_files import camera_photo
 from lecture_harness import PHOTO_AT_NS, lecture_hub
+from test_blobs import WindowsError_
 from test_capture_commit import apply, blob_store, commit, device
 from test_overlays import PDF, writing
 from test_web_snapshots import NOTICE, URL, fetching, sha, text_page
@@ -228,3 +232,28 @@ async def test_a_hub_that_died_between_the_store_and_the_record_leaves_no_file_o
         assert state == JobState.RETRY_WAIT and not core.blobs.path_of(made[0]).exists()
         done = await purge.purge_blob(core.db, core.blobs, one.pdf, hooks=core.purge_hooks)
         assert done.finished and not core.blobs.path_of(made[0]).exists()
+
+
+async def test_a_refused_result_that_is_in_use_is_logged_and_goes_with_the_next_collection(tmp_path, caplog):
+    """Windows moves no file that something holds open, as a virus scanner does for a moment."""
+    async with lecture_hub(tmp_path) as hub:
+        blobs, made = hub.core.blobs, []
+
+        def in_use(source, target):
+            if source.is_relative_to(blobs.path_of(made[0]).parent.parent if made else tmp_path / "none"):
+                raise WindowsError_(32)
+            os.replace(source, target)
+
+        def refused(tx, stored):
+            made.append(stored)
+            raise artifacts.InvalidArtifact("refused")
+
+        files = blobs._files
+        blobs._files = replace(files, replace=in_use)
+        with pytest.raises(artifacts.InvalidArtifact), caplog.at_level(logging.WARNING):
+            await results.keep(hub.runner.context, b"what was made of what a purge took", refused)
+        path = blobs.path_of(made[0])
+        assert path.exists() and [record.getMessage() for record in caplog.records if str(path) in record.getMessage()]
+        blobs._files = files
+        assert await blobs.collect_garbage(datetime.now(UTC)) == [] and not path.exists()
+

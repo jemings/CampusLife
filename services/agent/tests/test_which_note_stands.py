@@ -8,14 +8,17 @@ from collections import Counter
 from contextlib import asynccontextmanager
 
 import pytest
+from blob_files import lose_file
 from fake_provider import FAKE
+from jpeg_files import camera_photo
 from lecture_harness import LLM, admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, pdf_bytes
 from test_admin import ORIGIN
 from test_cut_answers import NOTE_JSON, latest, read_again
 from test_pages_read_again import REFUSED, another_model, confirm_sends, patched, text_file
 
-from campuslife_hub import artifacts, jobs, lectures, mutations, purge
+from campuslife_hub import artifacts, ingest, jobs, lectures, mutations, purge
+from campuslife_hub.ingest import INGEST
 from campuslife_hub.jobs import JobState
 from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR
 from campuslife_hub.providers import Capability, Reply
@@ -976,3 +979,179 @@ async def test_allowing_a_file_sends_nothing_again_in_a_session_the_user_did_not
         it.page = f"/lectures/{other}"
         shown = said(await it.shown())
     assert "The note was written without B.txt, which the session has now. 다시 만들기" in shown
+
+
+# One Reprocess, one note.
+
+async def never_planned(it, monkeypatch):
+    """The note of A and C is written, B having been held back; the phone let B go, which plans nothing."""
+    await it.add("B")
+    await tightened(it)
+    await it.add("C")
+    await it.hub.settle()
+    await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+
+
+async def held_and_let_go(it, monkeypatch):
+    await it.add("C")
+    await held_by_a_file(it, monkeypatch)
+    await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+
+
+async def failed_unsent_beside_a_note(it, monkeypatch):
+    """B left the session as the note of it was to go, and is back."""
+    await it.add("C")
+    await planned(it, monkeypatch)
+    about = {"entity": "relation", "id": f"attachment:{it.files['B']['id']}|about|item:{it.session}"}
+    await unlinked(it, "B")
+    await it.hub.settle()
+    [done] = await mutations.apply(it.hub.core.db, [{"mutation_id": new_id(), "op": "create", **about, "data": {
+        "from": f"attachment:{it.files['B']['id']}", "type": "about", "to": f"item:{it.session}"}}], it.hub.core.hub_device)
+    assert done["result"] == "applied"
+
+
+async def read_once_more(it, letter):
+    """A Reprocess of the letter's Capture, up to what its ingest queues: the jobs that read the file again."""
+    assert (await it.client.post(f"/captures/{await it.capture_of(letter)}/reprocess", headers=ORIGIN)).status_code == 303
+    while [job for job in await it.hub.jobs(INGEST) if job.state is JobState.PENDING]:
+        assert await it.hub.runner.run_one() is not None
+
+
+async def reading_again(it):
+    return [job for job in await it.hub.jobs() if lectures.REPROCESS in job.params and job.job_type not in (INGEST, NOTE) and job.state is JobState.PENDING]
+
+
+@pytest.mark.parametrize("letter", "BC")
+@pytest.mark.parametrize("before", [never_planned, held_and_let_go, failed_unsent_beside_a_note])
+async def test_a_reprocess_sends_the_note_once_of_what_was_read_again(tmp_path, monkeypatch, before, letter):
+    """Not one of the text as it was first: what is read again plans the note as it ends."""
+    async with lecture(tmp_path) as it:
+        await before(it, monkeypatch)
+        assert it.sent == ["A C"]
+        await read_once_more(it, letter)
+        await it.hub.settle(retries=2)
+        whole = "A B2 C" if letter == "B" else "A B C2"
+        assert it.sent == ["A C", whole] and await it.current() == whole
+
+
+async def fails(it):
+    lose_file(it.hub.core.blobs, it.files["B"]["blob_sha256"])
+
+
+async def cancelled(it):
+    [identify] = await reading_again(it)
+    assert (await it.client.post(f"/jobs/{identify.id}/cancel", headers=ORIGIN)).status_code == 303
+
+
+async def cancelled_as_its_text_is_read(it):
+    await it.hub.runner.run_one()
+    await cancelled(it)
+
+
+async def the_hub_dies_at_its_last_try(it):
+    [identify] = await reading_again(it)
+    await it.hub.core.db.write(lambda tx: tx.execute(
+        "UPDATE processing_jobs SET state = 'running', next_attempt_at = NULL, attempts = ? WHERE id = ?", (jobs.MAX_ATTEMPTS, identify.id)))
+    await restarted(it)
+
+
+@pytest.mark.parametrize("end", [fails, cancelled, cancelled_as_its_text_is_read, the_hub_dies_at_its_last_try])
+async def test_a_reprocess_that_reads_nothing_new_sends_the_note_of_what_there_is(tmp_path, monkeypatch, end):
+    async with lecture(tmp_path) as it:
+        await never_planned(it, monkeypatch)
+        await read_once_more(it, "B")
+        assert it.sent == ["A C"] and await it.standing() == []
+        await end(it)
+        await it.hub.settle(retries=6)
+        assert it.sent == ["A C", "A B C"] and await it.current() == "A B C"
+
+
+async def test_a_reprocess_that_reads_nothing_of_the_session_again_sends_the_note_itself(tmp_path, monkeypatch):
+    """Its photo is in an earlier Capture too, whose job stands, and its file is about another session: no reading's end
+    comes to this one."""
+    async with lecture(tmp_path) as it:
+        await it.hub.photos(it.session, camera_photo())
+        photo = await it.hub._photo(camera_photo(), None, "cloud_allowed")
+        file = {"id": new_id(), "blob_sha256": await it.hub._put("D의 글".encode()), "role": "file", "declared_mime": "text/plain", "cloud_policy": "cloud_allowed"}
+        later = await it.hub._committed({"id": new_id(), "created_at": "2026-03-02T00:50:00.000Z", "origin": {"type": "import"},
+                                         "links": [{"type": "about", "to": f"item:{it.session}"}], "attachments": [photo, file]})
+        it.files |= {"P": photo, "D": file}
+        await unlinked(it, "D")
+        await never_planned(it, monkeypatch)
+        assert it.sent == ["A C P"]
+        assert (await it.client.post(f"/captures/{later['id']}/reprocess", headers=ORIGIN)).status_code == 303
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C P", "A B C P"] and await it.current() == "A B C P"
+
+
+async def test_a_reprocess_of_a_file_it_has_read_again_already_sends_the_note_itself(tmp_path, monkeypatch):
+    """Two Captures hold C, and one Reprocess reads both again: B is let go between the end of the first one's reading, which is
+    the other's too, and the other's ingest."""
+    async with lecture(tmp_path) as it:
+        await never_planned(it, monkeypatch)
+        await tightened(it)
+        first = await it.capture_of("C")
+        await it.add("C")
+        other = await it.capture_of("C")
+        await it.hub.settle()
+        await it.hub.core.db.write(lambda tx: ingest.reprocess(tx, [first]))
+        nonce = next(job.params[lectures.REPROCESS] for job in await it.hub.jobs(INGEST) if lectures.REPROCESS in job.params)
+        await it.hub.settle()
+        await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
+        view = await it.hub.core.db.read(lambda snap: ingest._view(snap, other, nonce))
+        await it.hub.core.db.write(lambda tx: it.hub.registry.enqueue(tx, ingest.ingest_spec({"id": other, "attachments": view.attachments}, reprocess=nonce)))
+        assert it.sent == ["A C", "A C2"]
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C", "A C2", "A B C2"] and await it.current() == "A B C2"
+
+
+async def test_cancelling_the_first_reading_of_a_file_plans_nothing(tmp_path, monkeypatch):
+    """Only a Reprocess leaves a note to the reading's end; the user says with the button what is to be written."""
+    async with lecture(tmp_path) as it:
+        await never_planned(it, monkeypatch)
+        await it.add("D")
+        while not (reading := [job for job in await it.hub.jobs() if job.job_type == "identify" and job.state is JobState.PENDING]):
+            assert await it.hub.runner.run_one() is not None
+        assert (await it.client.post(f"/jobs/{reading[0].id}/cancel", headers=ORIGIN)).status_code == 303
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C"] and await it.standing() == []
+
+
+async def test_purging_a_file_as_it_is_read_again_plans_nothing(tmp_path):
+    """The note of it was written, and goes with it; the page's Cancel of its reading comes after the purge."""
+    async with lecture(tmp_path) as it:
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        await read_once_more(it, "B")
+        done = await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.files["B"]["blob_sha256"], hooks=it.hub.core.purge_hooks)
+        assert len(done.cancelled) == 1
+        await it.hub.runner.cancel(done.cancelled[0])
+        await it.hub.settle(retries=2)
+        shown = said(await it.shown())
+        assert it.sent == ["A B C"] and await it.current() == ""
+    assert LEFT.removeprefix("No note yet. ") in shown
+
+
+async def test_the_page_names_each_input_the_note_lacks_and_one_without_a_name_by_what_it_is(tmp_path):
+    """The user turned the note of it all away. Phones give no name to a photo or a recording."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await confirm_sends(it.hub)
+        for letter in "BC":
+            await it.add(letter)
+        shared = {"id": new_id(), "blob_sha256": await it.hub._put("D의 글".encode()), "role": "text", "declared_mime": "text/plain", "cloud_policy": "cloud_allowed"}
+        more = [await it.hub.recording(it.session, segments=([(9_000, True)],), photos=[(camera_photo(), None)]),
+                await it.hub._committed({"id": new_id(), "created_at": "2026-03-02T00:50:00.000Z", "origin": {"type": "share"},
+                                         "links": [{"type": "about", "to": f"item:{it.session}"}], "attachments": [shared]})]
+        it.files |= dict(zip("SPD", [each for capture in more for each in capture["attachments"]], strict=True))
+        for _ in range(4):
+            await it.hub.settle()
+            for job in await it.awaiting():
+                if job.job_type != NOTE:
+                    await it.decide(job)
+        await refused(it)
+        shown = said(await it.shown())
+        assert it.sent == ["A"] and await it.current() == "A"
+    assert "The note was written without B.txt, C.txt, a recording, a photo, a file, which the session has now. 다시 만들기" in shown
+
