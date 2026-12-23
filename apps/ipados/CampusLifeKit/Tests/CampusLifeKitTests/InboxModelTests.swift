@@ -26,6 +26,9 @@ final class InboxModelTests {
             while !jobs.isEmpty { jobs.removeFirst()() }
         }
 
+        /// Runs the first that waits, and goes on holding.
+        func step() { jobs.removeFirst()() }
+
         func run(_ job: @escaping @Sendable () -> Void) {
             if isHeld { jobs.append(job) } else { job() }
         }
@@ -696,6 +699,38 @@ final class InboxModelTests {
         #expect(window.strays.map(\.id) == ids.sorted())
     }
 
+    /// The Inbox is read while the Item is being made: what came of it is not said before it is known.
+    @Test func aTitleBeingMadeIsNotSaidToBeLostUntilItIsKnown() throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        window.type("스터디 모임", for: id)
+        try classify(id)
+        work.hold()
+        model.reload()
+        window.make(id)
+
+        work.step()
+        #expect(model.state.captures.isEmpty)
+        #expect(window.strays.isEmpty)
+        work.release()
+        #expect(window.strays.map(\.title) == ["스터디 모임"])
+    }
+
+    /// Asked while the capture was gone and answered once it is back: its title is in its row, not on the line dropped.
+    @Test func aTitleThatIsBackIsNotThrownAwayWithItsLine() throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        window.type("스터디 모임", for: id)
+        try leave(id, .classifiedOnAnotherDevice)
+        try classify(id, deleted: true)
+        model.reload()
+
+        window.dropTitle(of: id)
+        #expect(window.making(of: id).title == "스터디 모임")
+    }
+
     /// Pressed as another device had classified it: it is said of the capture, not of a proposal, and the title stays.
     @Test func anItemNotMadeOfACaptureThatWasClassifiedSaysSoAndKeepsItsTitle() throws {
         let id = try capture()
@@ -783,6 +818,10 @@ final class InboxModelTests {
         let first = try lose(one)
         let second = try lose(two, title: "읽기 (고침)")
         #expect(model.state.lost.map(\.id) == [first.id, second.id])
+        model.window().drop(second)
+        #expect(model.state.lost.map(\.id) == [first.id])
+        let again = try lose(two, title: "읽기 (고침)")
+        #expect(model.state.lost.map(\.id) == [first.id, again.id])
 
         let window = model.window()
         window.reopen(first)
@@ -860,6 +899,27 @@ final class InboxModelTests {
         window.reopen(lost)
         #expect(window.open?.decided == true)
         #expect(window.open?.editor.changes == lost.changes)
+    }
+
+    /// The proposal shown now has no place for the change: it opens over the one that was edited, not without the change.
+    @Test func aLostAcceptOpensOverTheCardEditedWhenTheOneShownLacksWhatWasChanged() throws {
+        func patch(_ cell: String, _ from: String, _ to: String) -> [String: JSONValue] {
+            [
+                "entity": .string("item"), "id": .string(Self.item),
+                "set": .object([cell: .object(["from": .string(from), "to": .string(to)])]),
+            ]
+        }
+        let id = try suggestion(patch("title", "메모", "메모 2"), action: "patch_item")
+        model.reload()
+        let lost = try lose(id)
+        _ = try suggestion(patch("body", "", "본문"), action: "patch_item", id: id)
+        model.reload()
+        #expect(model.state.shown?.card(id)?.form?.cells == [.body])
+
+        let window = model.window()
+        window.reopen(lost)
+        #expect(window.open?.editor.form.cells == [.title])
+        #expect(window.open?.editor.value(.title) == .text("메모 (고침)"))
     }
 
     /// Its form is the card's as it is now: the day another device gave the Item meanwhile stands beside the change.

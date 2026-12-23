@@ -172,8 +172,7 @@ public final class InboxWindow {
 
     /// They stay until the user throws them away, and are back in their captures' rows if the Inbox shows those again.
     public var strays: [Stray] {
-        guard let shown = model.state.shown else { return [] }
-        let there = Set(shown.captures.map(\.id)).union(model.state.pressed)
+        let there = Set(model.state.captures.map(\.id)).union(model.state.pressed)
         return makings.filter { !there.contains($0.key) && !$0.value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map { Stray(id: $0.key, title: $0.value.title) }
             .sorted { $0.id < $1.id }
