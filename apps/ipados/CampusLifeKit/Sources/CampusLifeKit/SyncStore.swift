@@ -99,6 +99,8 @@ public final class SyncStore {
                     state: try TransferState.of(row.state), result: row.result, answeredAtMs: row.answeredAtMs
                 )
             }
+            // a copy as seen whose adopt gave way to it has no answer to wait for
+            try db.settleHeld()
         }
     }
 
