@@ -15,6 +15,7 @@ import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Slides
+import campuslife.android.play.Player
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesModel.Text
@@ -83,9 +84,9 @@ class LecturesModelTest {
     private fun gone(row: CachedRow) = store.db.cache().remove(row.entity, row.id)
 
     /** A model with a screen that shows it. */
-    private fun followed(): LecturesModel {
+    private fun followed(player: Player? = null): LecturesModel {
         val scope = store.scope(Dispatchers.Default)
-        return rig.model(scope).also { model ->
+        return rig.model(scope, player ?: rig.onePlayer(scope)).also { model ->
             scope.shows(model.list)
             scope.shows(model.detail)
         }
@@ -449,7 +450,7 @@ class LecturesModelTest {
         detail { it.files.isNotEmpty() }
 
         model.cite(Locator.Slide(1, NEWER, 7))
-        assertEquals(LecturesModel.Refused.NOT_HERE, model.refused.value)
+        assertEquals(LecturesModel.Refused.GONE, model.refused.value)
         model.dismissRefused()
         assertNull(model.refused.value)
 
@@ -472,6 +473,8 @@ class LecturesModelTest {
         val saved = model.open.value!!.toBundle()
         val unfound = OpenLecture(id(1), "3주차", material = OpenMaterial(id(11), "슬라이드.pptx", Place.Page(0), unfound = 7))
         assertEquals(unfound, lectureOf(unfound.toBundle()))
+        val past = OpenLecture(id(1), "3주차", material = OpenMaterial(id(11), "과제.pdf", Place.Page(11), pastEnd = 99))
+        assertEquals(past, lectureOf(past.toBundle()))
         put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
 
         val again = followed()
@@ -546,6 +549,43 @@ class LecturesModelTest {
         assertNull(model.material.value)
         assertNull(model.open.value?.material)
         assertTrue(model.open.value != null)
+    }
+
+    @Test
+    fun `a citation refused is told of no more once the sync brought its file`() {
+        gone(HubRows.attachment(11, 10, DECK, "file", "슬라이드.pptx", PPTX))
+        rig.feed.value = FeedRead.UNKNOWN
+        openLecture()
+        detail { it.files.isEmpty() && it.read == FeedRead.UNKNOWN }
+        model.cite(Locator.Document(1, DECK))
+        assertEquals(LecturesModel.Refused.NOT_HERE, model.refused.value)
+
+        rig.here(RENDITION, "%PDF-1.7")
+        put(*deck())
+        rig.feed.value = FeedRead.WHOLE
+
+        eventually(model.refused) { it == null }
+        assertNull(model.open.value?.material)
+        model.cite(Locator.Document(1, DECK))
+        eventually(model.material) { it?.step is Step.Showing }
+    }
+
+    /** Closed while the lecture stays open, which would take what is named. */
+    @Test
+    fun `a cited page closed as its name was read does not open`() {
+        val player = rig.onePlayer(store.scope(Dispatchers.Default))
+        model = followed(player)
+        openLecture()
+        // The name is read meanwhile, and what comes of it waits for this.
+        synchronized(player.lock) {
+            model.cite(Locator.PdfPage(1, RENDITION, 7))
+            Thread.sleep(200)
+            model.close()
+        }
+
+        runBlocking { delay(200) }
+        assertNull(model.open.value?.material)
+        assertNull(model.material.value)
     }
 
     /** The name is read off the main thread, and its answer comes to a screen that went on. */

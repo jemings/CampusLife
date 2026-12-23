@@ -74,6 +74,7 @@ import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
+import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.InkSource
@@ -97,6 +98,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
@@ -247,8 +249,8 @@ class AppGraph(
             .also { onTimeSet(it::lookAgain) }
     }
 
-    /** The PDF pages a card cites, opened over its review: a model of its own, as [citations] is the Inbox's. */
-    val cardCitations: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
+    /** The evidence open over a review of "카드 복습", only of the card whose answer shows (#236 decision 9). */
+    val cardCitations: CitedEvidence by lazy { citedEvidence({ cards.state.value.answered }, cards.answers) }
 
     val campus: CampusModel by lazy {
         CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), feed = store.feed)
@@ -273,8 +275,8 @@ class AppGraph(
     /** "Hub의 자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
     val materialsModel: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
 
-    /** The PDF pages Inbox evidence cites (#76 PR3), opened in the Inbox tab: a model of its own, as the tab's state is. */
-    val citations: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
+    /** The evidence open in the Inbox (#76 PR3, #236). */
+    val citations: CitedEvidence by lazy { citedEvidence() }
 
     /**
      * The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]; what they keep is
@@ -302,6 +304,21 @@ class AppGraph(
         val recording = recordings.state.map { it != Recordings.State.Idle }
             .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.Eagerly, recordings.state.value != Recordings.State.Idle)
         Player(Speaker(openSound, AndroidSoundFocus(context), recording), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    private fun citedEvidence(cites: () -> String? = { CitedEvidence.ALWAYS }, turns: Flow<*> = emptyFlow<Unit>()): CitedEvidence {
+        val shelf = MaterialShelf(db)
+        return CitedEvidence(
+            Lectures(db, items, store.feed),
+            materials::open,
+            shelf::named,
+            materialsModel(shelf.observe()),
+            player,
+            store.moves,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            cites,
+            turns,
+        )
     }
 
     private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
