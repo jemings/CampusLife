@@ -160,7 +160,7 @@ class ItemEditor(
         if (dueDraft.value?.saving == true) return
         when (val change = plan(view)) {
             null -> return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
-            ItemEdits.DueChange.Unchanged -> Unit
+            ItemEdits.DueChange.Unchanged -> if (campuslife.android.data.Mutants.on("unchanged-against-the-drawing")) return cancelDue()
             is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
             is ItemEdits.DueChange.Saves -> refusalOf(change.move)?.let { return refuse(view.id, it) }
         }
@@ -171,13 +171,13 @@ class ItemEditor(
         var why: ItemEdits.Refusal? = null
         val seen = UserData.Drawn(mapOf(ItemEdits.DUE to drawn.dueJson, ItemEdits.REMINDERS to drawn.remindersJson), drawn.mark)
         write(view.id, seen, ended = { outcome ->
-            dueDraft.compareAndSet(saving, if (outcome == Written.STORED && why == null) null else draft)
+            dueDraft.compareAndSet(saving, if (outcome == Written.GONE && campuslife.android.data.Mutants.on("gone-stays-locked")) saving else if (outcome == Written.STORED && why == null) null else draft)
             why?.let { refuse(view.id, it) }
         }) { standing ->
             val dueJson = standing.getValue(ItemEdits.DUE)
             val now = drawn.copy(
                 dueJson = dueJson,
-                due = if (dueJson == drawn.dueJson) drawn.due else ItemEdits.dateValue(dueJson),
+                due = if (dueJson == drawn.dueJson || campuslife.android.data.Mutants.on("compared-with-the-drawing")) drawn.due else ItemEdits.dateValue(dueJson),
                 remindersJson = standing.getValue(ItemEdits.REMINDERS),
             )
             when (val change = draft.over(now)) {

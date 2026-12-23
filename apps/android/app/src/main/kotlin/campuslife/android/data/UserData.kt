@@ -134,7 +134,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                         set[key] = SetEntry(from.value, value.canonical())
                         from.by?.let { standing[key] = it }
                     }
-                    from.beyond || gone -> set[key] = SetEntry(before, value.canonical())
+                    from.beyond && (before != to || !campuslife.android.data.Mutants.on("not-at-the-value-drawn")) || gone -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
             }
@@ -248,7 +248,8 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     internal fun shows(ref: EntityRef): Boolean = shown(ref) != null
 
     private fun requireShown(ref: EntityRef): Shown {
-        val held = held(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this device")
+        val held = held(ref) ?: throw if (campuslife.android.data.Mutants.on("not-held-is-refused")) IllegalArgumentException() else NotHeld("${ref.entity.wireName()} ${ref.id} is not on this device")
+        if (held.deleted && campuslife.android.data.Mutants.on("trashed-is-not-held")) throw NotHeld("trashed")
         require(!held.deleted) { "${ref.entity.wireName()} ${ref.id} is deleted" }
         return held
     }

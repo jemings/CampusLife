@@ -327,7 +327,8 @@ class CampusModel(
                 Written.STORED -> null
                 Written.GONE -> Notice.REFUSED
                 Written.FAILED -> Notice.FAILED
-                Written.NOT_HELD, Written.BROKEN -> Notice.BROKEN
+                Written.NOT_HELD -> if (campuslife.android.data.Mutants.on("not-held-is-a-wrong-value")) Notice.REFUSED else Notice.BROKEN
+                Written.BROKEN -> Notice.BROKEN
             }
             editors.update { now ->
                 if (why != null) return@update now.with(form.copy(notice = why))

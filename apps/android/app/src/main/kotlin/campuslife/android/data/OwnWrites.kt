@@ -80,8 +80,8 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
             val without = if (write.end == End.WAITS) under(key, write) else write.from
             if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
         }
-        val last = (listOfNotNull(shown) + since).lastOrNull { it.end != End.REFUSED }
-        return Over(over.value, over.by, beyond = last != null && last.id != over.by)
+        val last = (listOfNotNull(shown).filter { !campuslife.android.data.Mutants.on("drawn-one-not-counted") } + since).lastOrNull { it.end != End.REFUSED || campuslife.android.data.Mutants.on("refused-counts") }
+        return Over(over.value, over.by, beyond = last != null && last.id != over.by && !campuslife.android.data.Mutants.on("never-beyond") && (last.end == End.LOST || !campuslife.android.data.Mutants.on("only-one-lost-already")))
     }
 
     /** What [write] went over, and what that went over in turn as long as the Hub refused it: what is there without them. */

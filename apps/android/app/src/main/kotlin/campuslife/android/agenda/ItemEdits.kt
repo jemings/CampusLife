@@ -143,7 +143,7 @@ object ItemEdits {
         fun says(due: DateValue?) = dueText(due).let { (day, at) -> date.trim() == day && (allDay || time.trim() == at) }
         if (says(drawn)) return DueChange.Unchanged
         val tz = (drawn as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
-        val to = began?.takeIf(::says) ?: typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
+        val to = began?.takeIf(::says)?.takeUnless { campuslife.android.data.Mutants.on("typed-again-to-the-minute") } ?: typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
         val written = when (to) {
             is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { it.instant.atOffset(ZoneOffset.UTC).year in YEARS }
             is DateValue.On -> to.takeIf { it.day.date.year in YEARS }

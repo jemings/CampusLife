@@ -23,7 +23,7 @@ internal enum class Written {
     ;
 
     /** Neither stored nor refused: what was typed is still to be stored. */
-    val failed: Boolean get() = this == NOT_HELD || this == FAILED || this == BROKEN
+    val failed: Boolean get() = this == NOT_HELD && !campuslife.android.data.Mutants.on("not-held-is-not-told") || this == FAILED || this == BROKEN
 }
 
 /**
