@@ -66,8 +66,10 @@ final class HeldPDFTests {
         #expect(try store.sync.uploads().map(\.sha256) == [F.abcSHA], "the Hub asks for it and gets it")
     }
 
+    enum Cleanup: String, CaseIterable { case auto, free, sweep }
+
     /// Between the question of a cleanup and the deletion nothing is written, so no file goes that was just written on.
-    @Test func nothingIsWrittenWhileACleanupDeletes() throws {
+    @Test(arguments: Cleanup.allCases) func nothingIsWrittenWhileACleanupDeletes(how: Cleanup) throws {
         final class Meanwhile: @unchecked Sendable {
             var write: () -> Void = {}
             let written = DispatchSemaphore(value: 0)
@@ -85,12 +87,36 @@ final class HeldPDFTests {
         let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
         let (page, drawn) = (page, strokes(1))
         meanwhile.write = { _ = try? ink.save(drawn, drawing: Data("d".utf8), on: page, from: nil) }
-        _ = try files.put(InputStream(data: Data(F.abc.utf8)))
-
-        try LocalCleanup(db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }).sweepUnnamed()
+        let cleanup = LocalCleanup(db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+        switch how {
+        case .auto:
+            try hold(.originalOfACapture)
+            try pull(purge(.originalOfACapture))
+            try cleanup.auto()
+        case .free:
+            try hold(.originalOfACapture)
+            try cleanup.free(cleanup.plan())
+        case .sweep:
+            _ = try files.put(InputStream(data: Data(F.abc.utf8)))
+            try cleanup.sweepUnnamed()
+        }
 
         #expect(meanwhile.waited == .timedOut)
         #expect(meanwhile.written.wait(timeout: .now() + 10) == .success)
+    }
+
+    /// The Hub forgot the upload of the PDF, as after a purge, while only what waits in its folder is on it: the Hub is asked
+    /// for it before the bytes go again.
+    @Test func thePDFOfWhatWaitsIsNotSentAgainUnasked() throws {
+        let id = try refusedCapture()
+        _ = try inkInAPass.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        #expect(try store.captures.discardRejected(asked(id)) == .dropped)
+        try store.db.addBlobIfAbsent(sha256: F.abcSHA, size: 3, state: .uploading)
+
+        try store.sync.onUpload(sha256: F.abcSHA, event: .sessionLost)
+
+        #expect(isHere)
+        #expect(try store.sync.uploads().isEmpty)
     }
 
     // MARK: purged after its handwriting was refused
@@ -208,6 +234,22 @@ final class HeldPDFTests {
         #expect(try ink.refused().count == (madeFromIt ? 1 : 2))
     }
 
+    /// The first of two pages leaves the row that named the PDF in the cache, though a later one takes it away. The pull is
+    /// cut off there, and the Hub restored to a backup made after the purge, so its tombstone does not tell of what it was.
+    @Test(arguments: [false, true]) func whatTheHubSaidOfAPurgeOutlivesARowNotTakenAwayYet(isCutOff: Bool) throws {
+        try hold(.copy)
+        try refusedInk(.schema)
+        _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: InkPage(target: page.target, number: 2), from: nil)
+        try refuse(.linkTargetMissing)
+        if isCutOff { try pull([row(.capture, "another")], hasMore: true) }
+
+        try store.sync.epochChanged(F.epoch2)
+        try pull([gone(.attachment, Self.onTheHub)])
+        try cleanUp()
+
+        #expect(!isHere)
+    }
+
     /// The Attachment of a Capture made here is known by its id though the cache was emptied.
     @Test func thePurgeOfACaptureOfThisDeviceIsKnownWithoutTheCache() throws {
         try hold(.originalOfACapture)
@@ -240,6 +282,24 @@ final class HeldPDFTests {
         try store.sync.epochChanged(F.epoch2)
         try pull([])
         try cleanUp()
+        #expect(isHere, "only absent")
+    }
+
+    /// The answer came late: the user had taken the PDF in again by then, so it tells of no purge once a restore takes the
+    /// PDF away.
+    @Test func whatTheHubSaidOfAPurgeTellsNothingOnceThePDFIsBack() throws {
+        try hold(.copy)
+        try refusedInk(.schema)
+        _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: InkPage(target: page.target, number: 2), from: nil)
+        try refuse(.deleted)
+        try pull([gone(.attachment, Self.onTheHub), attachment("again", of: "another")])
+        try cleanUp()
+        #expect(isHere)
+
+        try store.sync.epochChanged(F.epoch2)
+        try pull([])
+        try cleanUp()
+
         #expect(isHere, "only absent")
     }
 
