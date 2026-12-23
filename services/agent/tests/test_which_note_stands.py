@@ -645,8 +645,8 @@ async def test_a_note_a_purge_let_go_of_plans_nothing_at_the_next_purge(tmp_path
 # The five orders of #245.
 
 def said(shown):
-    """What the page says of the note job, after the note and its forms."""
-    return shown.partition("AI note")[2].partition("Held back")[0]
+    """What the page says of the note and its job; a comma after a link stands apart in shown."""
+    return shown.partition("AI note")[2].partition("Held back")[0].replace(" ,", ",")
 
 
 async def turned_away(it, how):
@@ -850,7 +850,7 @@ async def test_allowing_a_file_plans_the_note_of_every_session_that_has_its_byte
         await it.post(it.page, f"{it.page}/allow-cloud")
         await it.hub.settle(retries=2)
         asked = await it.awaiting()
-        assert (it.sent, len(asked)) == (([], 2) if confirms else (sorted(it.sent), 0))
+        assert (sorted(it.sent), len(asked)) == (([], 2) if confirms else (["A B", "B C"], 0))
         for note in asked:
             await it.decide(note)
         await it.hub.settle(retries=2)

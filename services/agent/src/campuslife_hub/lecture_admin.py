@@ -24,6 +24,8 @@
   5), naming each Target with the policy shown and each Capture's value under the files as `Capture: <value> (명시값)`;
   one held stricter elsewhere (an open conflict, a Capture outside the session) says why. A lecture Capture's
   web_snapshot Attachment below cloud_allowed gets the form too, named as `링크 스냅샷: <value>` (#203 decision 6).
+- A note narrower than the one planning would write now, when that one is not coming: what it was written without, in
+  one line, and 다시 만들기 (lectures.lacking, #245 decision 4). Nothing is sent until it is pressed.
 - With no note job: why there is none (lectures.why_unplanned, #203 decision 1), 다시 만들기 when nothing holds it back. A job blocked for want of a
   provider or its adapter, or by one kept off the allow-list, points to the Providers page instead (decision 23).
 - Awaiting approval, on the session's page: 승인을 기다리는 입력 n개, the inputs the note waits for while their sends
@@ -237,12 +239,31 @@ def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.No
     return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
-def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None) -> str:
+def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
+    """What the current note was written without though the session has it, and no note on its way reads it
+    (lectures.lacking), in one sentence; empty when it lacks nothing. Escaped."""
+    gateway = admin.gateway
+    if gateway is None:
+        return ""
+    takes = gateway.takes_in(snap, Capability.GENERATE)
+    lacks = lectures.lacking(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
+    if lacks is None:
+        return ""
+    without = []
+    if lacks.files:
+        without.append(f"without {', '.join(evidence.link(each.attachment) for each in lacks.files)}, which the session has now")
+    if lacks.read_again:
+        without.append(f"without what was read of {', '.join(evidence.link(each.attachment) for each in lacks.read_again)} since")
+    return f'<p class="warning">The note was written {", and ".join(without)}.</p>'
+
+
+def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None, lacks: str = "") -> str:
     """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, why there is none
-    (why_none), with 다시 만들기 too when nothing holds the note back any more."""
+    (why_none), with 다시 만들기 too when nothing holds the note back any more. What the note there is lacks (lacks,
+    _lacking) comes before 다시 만들기, which is offered beside a job its policy holds back too when there is any."""
     if job is None and why_none is lectures.NoNote.UNPLANNED:
-        return ("<p>No note is planned yet, though nothing it waits for is left: an input it waited for left it (its policy "
-                "changed or it moved to another session), which plans nothing by itself.</p>"
+        return ("<p>No note is planned, though nothing it waits for is left: an input left the session's note (it was purged, its "
+                "policy changed, or it moved to another session), which plans nothing by itself.</p>" + lacks
                 + _regenerate_form(session_id, "Writes the note from what the session has now, one call to the note's provider."))
     if job is None and why_none is lectures.NoNote.HELD_BY_POLICY:
         return ("<p>No note is planned: what the session has read is held back from the note's provider by its policy, "
@@ -250,21 +271,23 @@ def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectu
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
-    if job.state is JobState.BLOCKED:
-        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if jobs.awaiting_approval(job)
-                else 'Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with')
-        return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
-                f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>')
-    if job.state in lectures.WRITING:
-        return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
-    failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
-              if job.state is not JobState.SUCCEEDED else "")
-    return failed + _regenerate_form(
+    again = lacks + _regenerate_form(
         session_id,
         "Writes the note again from the transcripts and photo descriptions the session has now, and costs another call to "
         "the note's provider. The recordings are not heard again: to hear them again, Reprocess their Capture on the "
         '<a href="/">Captures page</a>.',
     )
+    if job.state is JobState.BLOCKED:
+        then = ('Approve it on the <a href="/approvals">Approvals page</a>' if jobs.awaiting_approval(job)
+                else 'Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with')
+        return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
+                f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>'
+                + (again if lacks and jobs.waits(job, {OutcomeCode.POLICY_BLOCKED}) else lacks))
+    if job.state in lectures.WRITING:
+        return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
+    failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
+              if job.state is not JobState.SUCCEEDED else "")
+    return failed + again
 
 
 def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
@@ -464,7 +487,8 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
         parts.append(_cards_form(snap, session.id, seen.shown, body))
-    parts.append(_job_line(admin, session.id, seen.job, why_none=_why_unplanned(admin, snap, session.id) if seen.job is None else None))
+    why_none = _why_unplanned(admin, snap, session.id) if seen.job is None else None
+    parts.append(_job_line(admin, session.id, seen.job, why_none=why_none, lacks=_lacking(admin, snap, session.id)))
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     files = list(dict.fromkeys(each.sha256 for each in lectures.session_inputs(snap, session.id) if each.is_file))

@@ -185,7 +185,8 @@ def anchor(locator: dict) -> str | None:
     return None
 
 
-def _link(attachment: dict) -> str:
+def link(attachment: dict) -> str:
+    """The Attachment's name, linked to its original. Escaped."""
     name = attachment.get("original_filename") or attachment["blob_sha256"][:12]
     return f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(name)}</a>'
 
@@ -198,7 +199,7 @@ def originals(snap: Snapshot, anchor: str | None) -> str:
     attachments = _attachments(snap, "blob_sha256" if kind == "blob" else "capture_id", identifier)
     if not attachments:
         return " <small>(the Hub no longer holds the file)</small>"
-    return " " + ", ".join(_link(attachment) for attachment in attachments)
+    return " " + ", ".join(link(attachment) for attachment in attachments)
 
 
 def player(placed: Placement) -> str:
@@ -222,7 +223,7 @@ def _files(snap: Snapshot, locator: dict, placed: Placement) -> str:
             return f"{originals(snap, anchor(locator))} <small>({escape(reason)})</small>"
         case Playable() | FileOnly():
             attachment = store.get(snap, EntityRef(Entity.ATTACHMENT, placed.attachment_id))
-            return f" {_link(attachment)}" if attachment else ""
+            return f" {link(attachment)}" if attachment else ""
         case _:
             return ""
 
