@@ -233,17 +233,18 @@ final class SentAgainTests {
         #expect(try store.db.outboxRows(in: TransferState.allCases).isEmpty)
     }
 
-    @Test func aRefusedCreateOfAnyEntityGoesOnceTheHubAnsweredItsDelete() throws {
+    @Test func aRefusedCreateOfAnyEntityGoesOnceItsRowsLastMutationIsADelete() throws {
         for (create, entity, id) in try someCreates() {
             try store.db.enqueue(create, state: .pending)
             try answer(create.mutationID, .rejected, .schema)
             #expect(try store.state(of: create.mutationID) == .rejected)
             let deleted = try delete(entity, id)
-            #expect(try store.state(of: create.mutationID) == .rejected, "the user may still be told of it")
 
+            try store.sync.forgetSent()
+
+            #expect(try store.state(of: create.mutationID) == nil, "\(entity), whose delete is not answered yet")
             try answer(deleted, .rejected, .linkTargetMissing)
 
-            #expect(try store.state(of: create.mutationID) == nil, "\(entity)")
             #expect(try store.state(of: deleted) == .rejected, "\(entity)")
         }
     }
@@ -258,6 +259,27 @@ final class SentAgainTests {
 
         #expect(try store.state(of: lone.mutationID) == .rejected)
         #expect(try store.state(of: again.mutationID) == .rejected, "made after the delete")
+    }
+
+    /// Create, delete, restore: the refused create holds the only copy of what the user wrote.
+    @Test func aRefusedCreateRestoredSinceItsDeleteStays() throws {
+        let (create, entity, id) = try #require(try someCreates().first)
+        try store.db.enqueue(create, state: .pending)
+        let deleted = try delete(entity, id), restored = newID()
+        try store.db.enqueue(.restore(Restore(mutationID: restored, entity: entity, id: id)), state: .pending)
+        try answer(create.mutationID, .rejected, .schema)
+        try answer(deleted, .rejected, .linkTargetMissing)
+        try answer(restored, .rejected, .linkTargetMissing)
+        try store.sync.forgetSent()
+
+        #expect(try store.state(of: create.mutationID) == .rejected)
+    }
+
+    @Test func aCreateSetAsideAfterItsDeleteGoes() throws {
+        let made = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        _ = try delete(.relation, made.id)
+        try store.sync.refuse(mutationID: made.mutationID)
+        #expect(try store.state(of: made.mutationID) == nil)
     }
 
     @Test func aCreateTheHubTookStaysAsSentThoughItWasDeletedSince() throws {

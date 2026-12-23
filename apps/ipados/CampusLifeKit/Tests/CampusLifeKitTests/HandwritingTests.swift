@@ -95,6 +95,22 @@ final class HandwritingTests {
         #expect(try rows().count == 1)
     }
 
+    /// The Hub took the save before it was restored, so it may know its strokes again after the next restore.
+    @Test func aSaveAHubAnsweredIsNotReplacedWhileItIsHeldAgain() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1])])
+        try store.sync.epochChanged(F.epoch2)
+        let sent = try only()
+        try store.retry(sent.mutationID, missing: [page.target])
+
+        _ = try write([1, 2], from: first)
+
+        #expect(try rows().map(\.mutationID).first == sent.mutationID)
+        #expect(try rows().map { $0.layer.strokesBlob } == [strokes([1]), strokes([1, 2])])
+        #expect(try rows().last?.baseStrokes == first.strokes)
+    }
+
     /// Two windows, or a canvas drawn from what was there before.
     @Test func whatWasNotMadeFromTheWaitingSaveDoesNotTakeItsPlace() throws {
         let first = try #require(try write([1], from: nil))
@@ -147,6 +163,43 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).canvas == nil)
         #expect(try ink.shown(on: page).layers.map(\.isOwn) == [false])
     }
+
+    @Test func theOriginalOfACopyIsDrawnNoMore() throws {
+        try pull([layer("copy", [1, 2]), layer("source", [1], by: Self.other, adoptedBy: "copy")])
+        #expect(try ink.shown(on: page).layers.map(\.id) == ["copy"])
+    }
+
+    @Test func aRowThisBuildCannotReadHidesNoOtherHandwriting() throws {
+        let first = try #require(try write([1], from: nil))
+        try store.db.addOutbox(
+            mutationID: "later", op: layerSave, entity: EntityName.annotationLayer.rawValue, entityID: "a", body: "{", state: .settled
+        )
+        #expect(try ink.shown(on: page).canvas == first)
+        #expect(try ink.shown(on: InkPage(target: page.target, number: 2)).canvas == nil)
+        try clean()
+        #expect(try stored() == [drawing([1]), strokes([1])])
+    }
+
+    // MARK: the PDF written on
+
+    /// The copies past the most bytes go, and so do others when room is short; the PDF of handwriting may be asked for.
+    @Test(arguments: [false, true]) func thePDFWrittenOnIsHeldAtOnce(adopts: Bool) throws {
+        if adopts { _ = try adopted([5]) } else { _ = try write([1], from: nil) }
+        try makeRoom()
+        #expect(store.copies.holds(page.target))
+    }
+
+    @Test func aPDFNoHandwritingHereNeedsIsHeldNoLonger() throws {
+        _ = try write([1], from: nil)
+        try upload(); try takeAll()
+        try pull([])
+        try clean()
+        try fetch(Self.slides)
+        try makeRoom()
+        #expect(!store.copies.holds(page.target))
+    }
+
+    // MARK: retry
 
     // MARK: retry
 
@@ -203,6 +256,36 @@ final class HandwritingTests {
         #expect(try store.sync.uploads().isEmpty)
         #expect(try store.batch() == [save])
         #expect(try store.db.outbox(mutationID: save)?.retries == 0)
+    }
+
+    /// Whatever became of the save the Hub asked with: replaced, undone, or counted afresh after a restore.
+    @Test(arguments: ["written on", "restored", "undone", "undone, and another page is written on"])
+    func aPDFThatWaitsIsNeverSentBeforeTheHubIsAskedAgain(since: String) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload()
+        let undoes = since.hasPrefix("undone")
+        if undoes {
+            try takeAll()
+            _ = try write([1, 2], from: first)
+            if since == "undone, and another page is written on" {
+                _ = try write([2], on: InkPage(target: page.target, number: 2), from: nil)
+            }
+            try upload()
+        }
+        try store.retry(try #require(try store.batch().first), missing: [page.target])
+        switch since {
+        case "written on":
+            _ = try write([1, 2], from: first)
+            for sha256 in [drawing([1, 2]), strokes([1, 2])] { try store.storeBlob(sha256) }
+        case "restored": try store.sync.epochChanged(F.epoch2)
+        default: _ = try write([1], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 2])))
+        }
+        #expect(try store.sync.uploads().map(\.sha256) == [page.target])
+
+        try store.sync.askAgainForPDFs()
+
+        #expect(try store.sync.uploads().isEmpty)
+        #expect(try store.batch().count == (since == "undone" ? 0 : 1))
     }
 
     @Test func aLostUploadThatNobodyAskedForOpensAnew() throws {
@@ -389,6 +472,37 @@ final class HandwritingTests {
         #expect(shown.layers.map(\.id) == (keep == .both ? ["a", "b"] : keep == .sibling ? ["b"] : ["a"]))
     }
 
+    /// Another device wrote on in one of the two before the choice reached the Hub, which will not take it.
+    @Test(arguments: [("a", [1, 3], [2]), ("b", [1], [2, 3])])
+    func aChoiceOnWhatChangedSinceIsAskedForAgain(changed: String, a: [Int], b: [Int]) throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        try ink.resolve(conflict.sibling, conflict.original, keep: .original)
+
+        try pull([layer("a", a), layer("b", b, conflictOf: "a")])
+
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes(a), strokes(b)])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
+    /// The choice names the strokes the page showed, those of a save still on its way too, and an adopt of what was chosen
+    /// comes after the choice.
+    @Test func aChoiceWaitsForWhatWasWrittenInItsOriginalAndAnAdoptForTheChoice() throws {
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a")])
+        _ = try write([1, 3], from: Handwriting.Canvas(layerID: "a", strokes: strokes([1])))
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        try ink.resolve(conflict.sibling, conflict.original, keep: .both)
+        let files = try written([2])
+        _ = try ink.adopt(try #require(try ink.shown(on: page).layers.first { $0.id == "b" }), drawing: files.0, strokes: files.1)
+
+        #expect(try store.batch().isEmpty, "the save's Blobs are not up")
+        try upload()
+        #expect(try store.batch() == store.db.inkRows().filter { $0.isIn(unsentStates) }.map(\.mutationID))
+        #expect(try store.batch().count == 3)
+    }
+
+    // MARK: refused
+
     // MARK: refused
 
     @Test func aRefusedSaveIsToldOfWithItsFilesUntilTheUserSavesItAgain() throws {
@@ -426,6 +540,43 @@ final class HandwritingTests {
         #expect(try Rejected(db: store.db).shown().count == 1)
         #expect(try ink.discard(try #require(try ink.refused().first).seq))
         #expect(try rows().isEmpty && stored().isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func droppingRefusedHandwritingDropsAllItWasMadeFrom(fromTheGeneralList: Bool) throws {
+        var canvas: Handwriting.Canvas?
+        for strokes in [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4]] {
+            canvas = try write(strokes, from: canvas)
+            try upload()
+            try refuse(try #require(try store.batch().first), .deleted)
+        }
+        #expect(try store.sync.backlog().rejectedMutations == 1, "as many as the user is told of")
+        let seq = try refusedFirst()
+        #expect(try fromTheGeneralList ? Rejected(db: store.db).discard(seq) : ink.discard(seq))
+        #expect(try rows().isEmpty && ink.refused().isEmpty)
+    }
+
+    @Test func aRefusalSaysThatAFileIsMissingOnlyWhenItIs() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        let save = try only().mutationID
+        for _ in 0..<3 {
+            try upload()
+            try store.retry(save, missing: [strokes([1])])
+        }
+        let told = try #require(try ink.refused().first)
+        #expect(told.refusal == .blobs)
+        #expect(told.text.contains("받지 못했습니다") && !told.text.contains("기기에 없습니다"))
+
+        try store.deleteBlobFile(strokes([1]))
+        #expect(try #require(try ink.refused().first).text.contains("기기에 없습니다"))
+    }
+
+    @Test func aRefusalOfAWholeBatchDoesNotSayThatAFileIsMissing() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        try store.sync.refuse(mutationID: try only().mutationID)
+        let told = try #require(try ink.refused().first)
+        #expect(told.refusal == .unanswered && !told.text.contains("기기에 없습니다"))
     }
 
     @Test func aRefusedSaveGoesOnceTheHubTookOneMadeFromIt() throws {
@@ -473,6 +624,36 @@ final class HandwritingTests {
         #expect(try store.batch().isEmpty)
     }
 
+    /// The PDF was purged and added again, and another device wrote on the page before this one read the feed.
+    @Test func aPurgeTakesTheHandwritingThoughThePageHasALayerAgain() throws {
+        let (canvas, adopt) = try adopted([5])
+        try take(adopt)
+        _ = try write([5, 6], from: canvas)
+        try upload(); try takeAll()
+        let second = InkPage(target: page.target, number: 2)
+        let stays = try #require(try write([7], on: second, from: nil))
+        try upload(); try takeAll()
+
+        try pull([gone("source"), layer("new", [9], by: Self.other), layer(stays.layerID, [7])])
+        try clean()
+
+        #expect(try rows().map(\.layer.id) == [stays.layerID])
+        #expect(try inkRows() == 1, "the adopt goes with its copy")
+        #expect(try stored() == [drawing([7]), strokes([7])])
+    }
+
+    /// The save became a sibling of the layer it names, and both are in the feed.
+    @Test func aSaveTheHubKeptAsASiblingStaysForTheNextRestore() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        _ = try write([1, 2], from: first)
+        try upload()
+        let sent = try #require(try store.batch().first)
+        try takeAll()
+        try pull([layer(first.layerID, [9]), layer(sent, [1, 2], conflictOf: first.layerID)])
+        #expect(try rows().count == 2)
+    }
+
     @Test func whatIsStillToGoOnAPurgedPDFStaysAndIsToldOf() throws {
         let first = try #require(try write([1], from: nil))
         try upload(); try takeAll()
@@ -494,6 +675,23 @@ final class HandwritingTests {
         #expect(try store.batch() == [adopt])
         try refuse(adopt, .linkTargetMissing)
         #expect(try save(try #require(try store.batch().first)).layer.id == canvas.layerID)
+    }
+
+    @Test func refusedHandwritingDoesNotGoToAnotherHubUntilTheUserSavesItAgain() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .linkTargetMissing)
+        let item = try store.create("자료구조")
+        try store.answer(item, .rejected)
+
+        try store.sync.changeHub()
+        try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+
+        #expect(try store.batch() == [item], "what else was refused goes")
+        #expect(try ink.refused().map(\.strokes) == [strokes([1])])
+        #expect(try ink.saveAgain(try refusedFirst()) != nil)
+        try upload()
+        #expect(try store.batch().count == 2)
     }
 
     @Test func handwritingAnOldHubDoesNotApplyStaysAndTheRestGoes() throws {
@@ -583,13 +781,16 @@ final class HandwritingTests {
         try LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { self.store.clock.now }, retentionDays: { 7 }).sweepUnnamed()
     }
 
-    private func layer(_ id: String, _ strokes: [Int], by device: String = device, conflictOf: String? = nil) -> Change {
+    private func layer(
+        _ id: String, _ strokes: [Int], by device: String = device, conflictOf: String? = nil, adoptedBy: String? = nil
+    ) -> Change {
         var data: [String: JSONValue] = [
             "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(1),
             "author_device_id": .string(device), "drawing_blob": .string(drawing(strokes)),
             "strokes_blob": .string(self.strokes(strokes)), "has_ink": .bool(true),
         ]
         if let conflictOf { data["conflict_of"] = .string(conflictOf) }
+        if let adoptedBy { data["adopted_by"] = .string(adoptedBy) }
         return Change(entity: .annotationLayer, id: id, rev: 1, deleted: false, data: data)
     }
 
@@ -614,8 +815,15 @@ final class HandwritingTests {
 
     private func stored() throws -> Set<String> { try store.files.stored() }
 
-    private func fetch(_ content: String) throws {
-        _ = try store.copies.fetching(Self.sha(content)) { fetch in
+    private func refusedFirst() throws -> Int64 { try #require(try ink.refused().first).seq }
+
+    /// Another copy is fetched into a folder that may hold no more than it.
+    private func makeRoom() throws {
+        try fetch("%PDF-1.7 another", into: HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1))
+    }
+
+    private func fetch(_ content: String, into copies: HubCopies? = nil) throws {
+        _ = try (copies ?? store.copies).fetching(Self.sha(content)) { fetch in
             try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(content.utf8)) }
             return try fetch.promote()
         }

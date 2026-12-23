@@ -8,7 +8,8 @@ import Wire
 final class InkPassTests {
     typealias F = StoreFixture
 
-    static let slides = "%PDF-1.7 synthetic slides"
+    /// Larger than a synthetic drawing or its strokes.
+    static let slides = "%PDF-1.7 synthetic slides" + String(repeating: " ", count: 1_000)
 
     let store: StoreFixture
     let hub = FakeHub()
@@ -109,12 +110,80 @@ final class InkPassTests {
         #expect(try ink.refused().isEmpty, "a cut upload is no retry answer")
     }
 
+    /// The Hub asked for the PDF, which did not get there; the user writes on, and purges the PDF at the Hub meanwhile.
+    @Test(arguments: ["a network that is expensive", "a cut", "a cut, and the session ended"])
+    func whatIsWrittenOnWhileThePDFWaitsDoesNotBringAPurgedPDFBack(after: String) throws {
+        let first = try write([1], from: nil)
+        try thePDFWaits(expensive: after == "a network that is expensive")
+        _ = try write([1, 2], from: first)
+        hub.purged = [page.target]
+        let target = page.target
+        if after == "a cut, and the session ended" {
+            hub.once({ $0.method == "PUT" && $0.path.contains(target) }) { [hub] _ in hub.refusal(404, "not_found") }
+        }
+
+        _ = try pass()
+
+        try nothingCameBack(to: hub)
+        #expect(try ink.refused().map(\.strokes) == [try strokes([1, 2])])
+    }
+
+    @Test func thePDFAnotherHubAskedForIsNotSentBeforeTheNewHubIsAsked() throws {
+        _ = try write([1], from: nil)
+        try thePDFWaits()
+        let other = FakeHub(hubID: StoreFixture.otherHubID)
+        other.purged = [page.target]
+        try store.sync.changeHub()
+
+        _ = try pass(to: other)
+
+        try nothingCameBack(to: other)
+        #expect(try ink.refused().count == 1)
+    }
+
+    /// The Hub was full, so the PDF stayed; before the pass ended it was restored, had room, and the user purged the PDF.
+    @Test func aRestoreInTheMiddleOfAPassAsksForThePDFAgain() throws {
+        _ = try write([1], from: nil)
+        let (hub, target) = (hub, page.target)
+        hub.once({ $0.path == "/v1/blobs/uploads" && $0.text.contains(target) }) { _ in hub.refusal(400, "hub_storage_full") }
+        hub.once({ $0.path == "/v1/changes" }) { _ in
+            hub.epoch = StoreFixture.epoch2
+            hub.purged = [target]
+            return hub.refusal(409, "epoch_changed", ["epoch": .string(StoreFixture.epoch2)])
+        }
+
+        #expect(try pass() == .synced(deferred: true))
+
+        #expect(hub.stored[target] == nil)
+        #expect(try ink.refused().count == 1)
+    }
+
     // MARK: helpers
 
-    private func pass() throws -> SyncOutcome {
-        let client = HubClient(base: SyncEngineTests.url, hubID: FakeHub.hubID, token: FakeHub.token, transport: hub)
+    /// A pass in which the Hub asks for the PDF, and gets a part of it at most.
+    private func thePDFWaits(expensive: Bool = false) throws {
+        let target = page.target
+        if !expensive { hub.once({ $0.method == "PUT" && $0.path.contains(target) }, FakeHub.cut) }
+        _ = try pass(largest: expensive ? Int64(Self.slides.utf8.count) - 1 : SyncEngine.largeBlobBytes)
+        #expect(try store.sync.uploads().map(\.sha256) == [target])
+        hub.requests.removeAll()
+    }
+
+    private func nothingCameBack(to hub: FakeHub) throws {
+        #expect(hub.stored[page.target] == nil)
+        #expect(try hub.asked("POST", "/v1/blobs/uploads").allSatisfy { try $0.json()["sha256"] != .string(page.target) })
+    }
+
+    private func strokes(_ strokes: [Int]) throws -> String {
+        HandwritingTests.sha(try file(strokes).written())
+    }
+
+    private func pass(to other: FakeHub? = nil, largest: Int64 = SyncEngine.largeBlobBytes) throws -> SyncOutcome {
+        let hub = other ?? hub
+        let client = HubClient(base: SyncEngineTests.url, hubID: hub.hubID, token: FakeHub.token, transport: hub)
         let clock = store.clock
-        return try SyncEngine(store: store.sync, hub: client, appVersion: "0.1.0") { clock.now }.run(allowLarge: true)
+        let engine = SyncEngine(store: store.sync, hub: client, appVersion: "0.1.0", largeBlobBytes: largest) { clock.now }
+        return try engine.run(allowLarge: largest == SyncEngine.largeBlobBytes)
     }
 
     private func sentOps() throws -> [String] {
@@ -125,8 +194,11 @@ final class InkPassTests {
     }
 
     private func write(_ strokes: [Int], from canvas: Handwriting.Canvas?) throws -> Handwriting.Canvas? {
-        let drawn = strokes.map { Stroke(ink: .pen, color: "#000000ff", width: 1, points: [StrokePoint(x: Double($0) / 100, y: 0)]) }
-        let file = Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: drawn)
-        return try ink.save(file, drawing: Data("synthetic drawing \(strokes)".utf8), on: page, from: canvas)
+        try ink.save(file(strokes), drawing: Data("synthetic drawing \(strokes)".utf8), on: page, from: canvas)
+    }
+    private func file(_ strokes: [Int]) -> Strokes {
+        Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: strokes.map {
+            Stroke(ink: .pen, color: "#000000ff", width: 1, points: [StrokePoint(x: Double($0) / 100, y: 0)])
+        })
     }
 }
