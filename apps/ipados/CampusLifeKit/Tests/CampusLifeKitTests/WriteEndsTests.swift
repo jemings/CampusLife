@@ -189,6 +189,30 @@ extension AgendaModelTests {
         #expect(try sent().isEmpty)
     }
 
+    /// Pressed while it was offered, it goes out though another device's value comes before the store has it: the Hub keeps a
+    /// conflict, where nothing would tell of it here.
+    @Test(arguments: ["blocked", "completed"]) func anUndoPressedWhileItWasOfferedGoesOut(theirs: String) throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.close()
+        window.check(try row(Self.task))
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "completed"))
+        #expect(says(window) == .stored("보고서"))
+        gate.hold()
+        model.reload()
+        window.undoCheck()
+        for value in Set(["blocked", theirs]).sorted() {
+            rev += 1
+            try store.sync.beginPull()
+            try store.sync.applyPage(store.lastPage(cursor: rev, [task(Self.task, "보고서", value)]))
+        }
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("completed", "planned")])
+    }
+
     /// The row was checked with that value on it: the check is offered back at once, as it waits.
     @Test func aCheckOverAnotherDevicesValueIsTakenBackAsItWaits() throws {
         try open(task(Self.task, "보고서", "planned"))

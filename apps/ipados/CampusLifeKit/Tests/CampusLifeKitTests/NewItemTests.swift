@@ -332,8 +332,8 @@ extension AgendaModelTests {
         #expect(try creates() == first)
     }
 
-    /// The Hub answers a Mutation it knows without a look at what it holds now. So a change goes out as a Mutation of its own
-    /// for the same Item, and the Hub refuses it (id_reuse) where it has that Item, or else makes it.
+    /// Nothing here tells that it was stored. The Hub answers a Mutation it knows without a look at what it holds now, so a
+    /// change goes out as a Mutation of its own for the same Item: refused (id_reuse) where the Hub has that, or else made.
     @Test func aFormChangedSinceGoesOutAsAnotherMutationOfTheSameItem() throws {
         typed()
         let form = try keptAsItIsStored()
@@ -353,26 +353,191 @@ extension AgendaModelTests {
         #expect(second.mutationID != first.mutationID)
     }
 
-    /// Typed on before the store told that it was stored: it is not taken from under the user, and what is new goes out too.
-    @Test func aFormTypedOnBeforeTheStoreToldThatItWasStoredStays() throws {
-        try repeating()
+    /// How a form is changed after it made its Items: of one Item and of Mondays, more of them, fewer and as many.
+    enum Edit: CaseIterable {
+        case title, titles, weekday, longer, shorter
+
+        func make(_ draft: inout ItemCreate.Draft) {
+            switch self {
+            case .title, .titles: draft.title = "발표"
+            case .weekday: draft.weekdays = [1, 3]
+            case .longer: draft.until = CalendarDate(daysSinceEpoch: draft.until.daysSinceEpoch + 7)
+            case .shorter: draft.until = CalendarDate(daysSinceEpoch: draft.until.daysSinceEpoch - 14)
+            }
+        }
+    }
+
+    /// What a form made is not changed by that form (D39). The Hub would refuse the changed Items one by one and make the
+    /// others, so a day would be there twice; and fewer of them would go out as nothing, as if they were stored.
+    @Test(arguments: Edit.allCases, [false, true])
+    func aFormChangedSinceItMadeItsItemsMakesNothingMoreAndSaysSo(edit: Edit, isForgotten: Bool) throws {
+        if edit == .title { typed() } else { try repeating(weeks: 5) }
         let form = try kept()
+        window.saveNew()
+        work.idle()
+        if isForgotten { try hubTakes(try creates()) }
+        let first = try creates()
+        gate.hold()
+        let again = model.window()
+        again.restore(form)
+        again.fill(edit.make)
+        let draft = again.state.new?.draft
+        gate.release()
+        work.idle()
+
+        // It is not taken from under the user, who is told as soon as the store tells.
+        #expect(again.state.new?.draft == draft)
+        #expect(again.state.new?.refusal == .made)
+        #expect(again.state.new?.saving == .notYet)
+        #expect(again.state.new?.misses == 1)
+
+        for misses in 2...3 {
+            again.saveNew()
+            work.idle()
+            #expect(try creates() == first)
+            #expect(again.state.new?.draft == draft)
+            #expect(again.state.new?.refusal == .made)
+            #expect(again.state.new?.saving == .notYet)
+            #expect(again.state.new?.misses == misses)
+        }
+    }
+
+    /// Changed back it is as it was made, which is stored.
+    @Test func aFormChangedBackToWhatItMadeClosesAsStored() throws {
+        try repeating(weeks: 5)
+        let form = try kept(), draft = try #require(window.state.new?.draft)
         window.saveNew()
         work.idle()
         let first = try creates()
         gate.hold()
         let again = model.window()
         again.restore(form)
-        again.fill { $0.until = CalendarDate(daysSinceEpoch: $0.until.daysSinceEpoch + 7) }
+        again.fill(Edit.weekday.make)
         gate.release()
         work.idle()
 
-        #expect(again.state.new?.count == 3)
+        again.fill { $0 = draft }
+        #expect(again.state.new?.refusal == nil)
         again.saveNew()
         work.idle()
         #expect(again.state.new == nil)
-        #expect(try creates().prefix(2) == first[...])
-        #expect(try creates().count == 3)
+        #expect(try creates() == first)
+    }
+
+    /// Saved again before the store told that it was stored: that save tells, once.
+    @Test func aFormSavedAgainBeforeTheStoreToldIsToldOnce() throws {
+        try repeating(weeks: 5)
+        let form = try kept()
+        window.saveNew()
+        work.idle()
+        let first = try creates()
+        gate.hold()
+        let same = model.window(), changed = model.window()
+        same.restore(form)
+        same.saveNew()
+        changed.restore(form)
+        changed.fill(Edit.weekday.make)
+        changed.saveNew()
+        gate.release()
+        work.idle()
+
+        #expect(same.state.new == nil)
+        #expect(changed.state.new?.refusal == .made)
+        #expect(changed.state.new?.misses == 1)
+        #expect(model.state.lost.isEmpty)
+        #expect(try creates() == first)
+    }
+
+    /// Two windows came back with one form: one of its save, and one reopened there after that failed.
+    @Test func aFormThatTwoWindowsKeptMakesItsItemsOnce() throws {
+        try fillTheDisk()
+        try repeating(weeks: 5)
+        gate.hold()
+        window.saveNew()
+        let one = try kept()
+        window.closeNew()
+        gate.release()
+        work.idle()
+        window.reopen(try #require(model.state.lost.first))
+        window.fill(Edit.weekday.make)
+        let two = try kept()
+        try emptyTheDisk()
+
+        let app = try restarted()
+        let first = app.window(), second = app.window()
+        first.restore(one)
+        second.restore(two)
+        work.idle()
+        first.saveNew()
+        work.idle()
+        #expect(try creates().count == 5)
+        second.saveNew()
+        work.idle()
+
+        #expect(try creates().count == 5)
+        #expect(second.state.new?.refusal == .made)
+    }
+
+    /// The first of its Items was deleted for good since, and the others are here.
+    @Test func aRepeatWhoseFirstItemIsGoneIsMadeStill() throws {
+        try repeating(weeks: 5)
+        let form = try kept()
+        window.saveNew()
+        work.idle()
+        let first = try #require(try creates().first)
+        try hubTakes(try creates())
+        try pull([Change(entity: .item, id: first.id, rev: rev + 1, deleted: true)])
+        let again = model.window(), changed = model.window()
+        gate.hold()
+        again.restore(form)
+        changed.restore(form)
+        changed.fill(Edit.longer.make)
+        changed.saveNew()
+        gate.release()
+        work.idle()
+
+        #expect(again.state.new == nil)
+        #expect(changed.state.new?.refusal == .made)
+        #expect(try creates().isEmpty)
+    }
+
+    /// Closed while that was not known yet, it is lost as any other, and says why as it is opened again.
+    @Test func aFormChangedSinceItMadeItsItemsAndClosedAsItIsSavedIsLost() throws {
+        typed()
+        let form = try kept()
+        window.saveNew()
+        work.idle()
+        gate.hold()
+        let again = model.window()
+        again.restore(form)
+        again.fill(Edit.title.make)
+        again.saveNew()
+        again.closeNew()
+        gate.release()
+        work.idle()
+
+        let lost = try #require(model.state.lost.first)
+        #expect(lost.refusal == .made)
+        again.reopen(lost)
+        #expect(again.state.new?.draft.title == "발표")
+        #expect(again.state.new?.saving == .notYet)
+        #expect(try made().map(\.title) == ["보고서"])
+    }
+
+    /// Another window went on with it, and has not made its Items: nothing is said to be stored.
+    @Test func aFormTypedOnWhoseOwnWentOnInAnotherWindowIsNotSaidToBeMade() throws {
+        let first = try lose()
+        model.window().reopen(first)
+        gate.hold()
+        let again = model.window()
+        again.restore(try #require(first.text))
+        again.fill(Edit.title.make)
+        gate.release()
+        work.idle()
+
+        #expect(again.state.new?.draft.title == "발표")
+        #expect(again.state.new?.saving == .failed)
+        #expect(again.state.new?.refusal == nil)
     }
 
     /// The app ended, and the first window's text is from before: the Item made from the other window is this form's.
@@ -541,6 +706,10 @@ extension AgendaModelTests {
             again.enter()
             again.startNew()
             #expect(again.state.kept == text)
+            // Its window made again from here on, as after the app ended, says it no more; this one does until it is left.
+            again.showedUnreadable()
+            #expect(again.state.kept == nil)
+            #expect(again.state.unreadable == text)
             again.fill { $0.title = "보고서" }
             #expect(again.state.kept == again.state.new?.text)
             again.closeNew()

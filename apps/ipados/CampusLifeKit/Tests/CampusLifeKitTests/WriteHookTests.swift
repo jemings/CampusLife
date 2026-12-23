@@ -83,11 +83,13 @@ final class WriteHookTests {
         #expect(counter.count == 1)
         #expect(try store.sync.nextBatch().count == 3)
 
-        // One more in the place after them, and one changed in the first.
-        try items.createAll(made + [ItemData(kind: .event, title: "스터디 4", fields: [:])], from: seed)
-        #expect(try store.sync.nextBatch().count == 4)
-        try items.createAll([ItemData(kind: .event, title: "스터디", fields: [:])] + made.dropFirst(), from: seed)
-        #expect(try store.sync.nextBatch().count == 5)
+        // One more, one fewer, and one changed.
+        let other = ItemData(kind: .event, title: "스터디", fields: [:])
+        for list in [made + [other], made.dropLast(), [other] + made.dropFirst(), made.dropLast() + [other]] {
+            #expect(throws: ItemCreate.Refusal.made) { try self.items.createAll(list, from: seed) }
+        }
+        #expect(counter.count == 1)
+        #expect(try store.sync.nextBatch().count == 3)
     }
 
     @Test func oneRefusedAmongItemsCreatedTogetherQueuesNoneAndStartsNoPass() throws {

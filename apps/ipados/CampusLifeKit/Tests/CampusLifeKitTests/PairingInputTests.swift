@@ -154,6 +154,21 @@ struct PairingInputTests {
         #expect(!draft.isTyped(focused: true))
     }
 
+    /// The field left empty, nothing is being typed there: entered again, it holds no window until something is.
+    @Test func aFieldLeftEmptyHoldsNoWindowAsItIsEnteredAgain() {
+        var draft = PairingDraft()
+        draft.hubURL = "hub"
+        draft.left()
+        draft.hubURL = ""
+        #expect(draft.isTyped(focused: true))
+
+        draft.left()
+        #expect(!draft.isTyped(focused: true))
+        draft.code = "a"
+        draft.code = ""
+        #expect(draft.isTyped(focused: true))
+    }
+
     /// What is typed after "연결" was not sent, so it stays as that one pairs.
     @Test(arguments: [\PairingDraft.hubURL, \PairingDraft.code] as [WritableKeyPath<PairingDraft, String> & Sendable])
     func aDraftChangedAfterItWasSentIsNotTheOneSent(_ field: WritableKeyPath<PairingDraft, String> & Sendable) {
