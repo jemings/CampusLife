@@ -31,8 +31,10 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
@@ -282,14 +284,16 @@ class AgendaModelTest {
     @Test
     fun `되돌리기 of a check the store fails is gone before the failure is told of`() {
         pull(task(TASK, "보고서", "in_progress"))
+        val live = AgendaModel(UserData(db), clock, store.scope(Dispatchers.Default))
+        val drawn = runBlocking { withTimeout(TIMEOUT) { live.list.filterNotNull().first { it.rows.size == 1 } } }.rows.single()
         store.fillDisk()
-        val withUndo = ConcurrentLinkedQueue<Boolean>()
-        store.scope().launch { model.editor.failed.collect { if (TASK in it) withUndo += model.lastCheck.value != null } }
+        // Asked on the thread that tells of it, as it is told.
+        val undoAsTold = CompletableDeferred<AgendaModel.Undo?>()
+        store.scope().launch { live.editor.failed.collect { if (TASK in it) undoAsTold.complete(live.lastCheck.value) } }
 
-        model.check(row(TASK))
+        live.check(drawn)
 
-        runBlocking { withTimeout(10_000) { model.editor.failed.first { TASK in it } } }
-        assertEquals(listOf(false), withUndo.toList())
+        assertNull(runBlocking { withTimeout(TIMEOUT) { undoAsTold.await() } })
     }
 
     /** #205 decision 4: a check the store fails, as on a full disk, is no crash; the row stays as it was and the list says so. */
