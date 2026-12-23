@@ -9,7 +9,7 @@ final class HandwritingTests {
     typealias F = StoreFixture
 
     static let slides = "%PDF-1.7 synthetic slides"
-    static let device = "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e01"
+    static let device = StoreFixture.deviceID
     static let other = "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e02"
 
     let store: StoreFixture
@@ -775,15 +775,70 @@ final class HandwritingTests {
         #expect(try cleanup.plan().copies.isEmpty)
     }
 
-    @Test func aPDFIsNamedByTheHandwritingARestoredHubMayAskItWith() throws {
+    /// Until "다시 저장" or "버리기" the page is drawn under refused handwriting too. A purged PDF is not kept for its sake.
+    @Test(arguments: [RejectReason.linkTargetMissing, .deleted, .schema, nil], [false, true])
+    func aPDFIsHeldByTheHandwritingOnItUnlessItWasPurged(reason: RejectReason?, duplicate: Bool) throws {
         _ = try write([1], from: nil)
         try upload()
         #expect(try store.db.attachmentNames(sha256: page.target))
+        let id = try only().mutationID
 
-        try refuse(try only().mutationID, .linkTargetMissing)
+        if let reason, duplicate {
+            let first = FirstResult(mutationID: id, result: .rejected, reason: reason)
+            try store.sync.onResults([MutationResult(mutationID: id, result: .duplicate, original: first)])
+        } else if let reason {
+            try refuse(id, reason)
+        } else {
+            try askInVain(id)
+        }
+        try pull([])
+        try makeRoom()
 
-        #expect(try !store.db.attachmentNames(sha256: page.target))
+        let holds = reason != .linkTargetMissing && reason != .deleted
+        #expect(try ink.refused().count == 1)
+        #expect(try store.db.attachmentNames(sha256: page.target) == holds)
+        #expect(try store.db.inkBlobs().contains(page.target) == holds)
+        #expect(store.copies.holds(page.target) == holds)
         #expect(try store.db.attachmentNames(sha256: strokes([1])))
+    }
+
+    /// Nothing asks for the PDF once the save is refused. Saved again, the Hub asks for it and gets it.
+    @Test func thePDFOfRefusedHandwritingGoesUpOnlyOnceItIsSavedAgain() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        try askInVain(try only().mutationID)
+        try pull([])
+
+        try store.sync.askAgainForPDFs()
+        #expect(try store.sync.uploads().isEmpty)
+
+        _ = try ink.saveAgain(try refusedFirst())
+        try store.retry(try #require(try store.batch().first), missing: [page.target])
+        try store.sync.askAgainForPDFs()
+        try store.retry(try #require(try store.batch().first), missing: [page.target])
+        #expect(try store.sync.uploads().map(\.sha256) == [page.target])
+    }
+
+    /// Two windows wrote on in one layer, and both saves are refused: the one is not made from the other.
+    @Test(arguments: [false, true]) func droppingWhatOneWindowWroteLeavesWhatTheOtherDid(fromTheGeneralList: Bool) throws {
+        let first = try write([1], from: nil)
+        try upload(); try takeAll()
+        for ink in [[1, 2], [1, 3]] {
+            _ = try write(ink, from: first)
+            try upload()
+            try refuse(try #require(try store.batch().first), .deleted)
+        }
+        let rejected = Rejected(db: store.db, files: store.files)
+        let last = try #require(try ink.refused().first { $0.strokes == strokes([1, 3]) })
+
+        if fromTheGeneralList {
+            #expect(try rejected.discard(#require(rejected.shown().first { $0.seq == last.seq })) == .dropped)
+        } else {
+            #expect(try ink.discard(last) == .dropped)
+        }
+
+        #expect(try ink.refused().map(\.strokes) == [strokes([1, 2])])
+        #expect(try ink.file(strokes([1, 2])) != nil)
     }
 
     // MARK: refused
@@ -1074,6 +1129,22 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 3, 4])])
     }
 
+    /// The same, and the layer the canvas names is still in the feed: both were kept, or another device had gone on in it.
+    @Test(arguments: ["both kept", "adopted"]) func aCanvasGoesOnInTheSiblingItsSaveMadeThoughItsLayerIsThere(how: String) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        let kept = how == "both kept"
+        try pull([layer(first.layerID, [1, 2], adoptedBy: kept ? nil : "copy"), layer(sibling, [1, 3])])
+
+        let canvas = try write([1, 3, 4], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 3])))
+
+        #expect(canvas?.layerID == sibling)
+        #expect(try rows().last?.layer.id == sibling)
+        #expect(try Set(ink.shown(on: page).layers.filter { $0.strokes != strokes([1, 2]) }.map(\.strokes)) == [strokes([1, 3, 4])])
+        #expect(try ink.shown(on: page).layers.contains { $0.strokes == strokes([1, 2]) } == kept)
+    }
+
     /// The process died between the two steps of queuing: the handwriting is in the Outbox, and its folder is still there.
     @Test func whatIsQueuedWithItsFolderStillThereIsDrawnOnce() throws {
         let first = try #require(try write([1], from: nil))
@@ -1117,6 +1188,18 @@ final class HandwritingTests {
         _ = try write([], from: first)
         try upload(); try takeAll()
         try pull([layer("new", [], by: Self.other)])
+        #expect(try rows().isEmpty)
+    }
+
+    /// Another device saved the same strokes again on the PDF added anew. They are not what this one wrote.
+    @Test func aPurgeTakesTheHandwritingThoughAnotherDeviceHoldsTheSameStrokesSince() throws {
+        let first = try write([1, 2], from: nil)
+        try upload(); try takeAll()
+        _ = try write([1, 2, 9], from: first)
+        try upload(); try takeAll()
+
+        try pull([layer("new", [1, 2], by: Self.other)])
+
         #expect(try rows().isEmpty)
     }
 
@@ -1308,6 +1391,15 @@ final class HandwritingTests {
 
     private func refuse(_ mutationID: String, _ reason: RejectReason) throws {
         try store.sync.onResults([MutationResult(mutationID: mutationID, result: .rejected, reason: reason)])
+    }
+
+    /// The Hub asks for the PDF once more often than it may.
+    private func askInVain(_ mutationID: String) throws {
+        for _ in 0..<SyncStore.commitRetries {
+            try store.retry(mutationID, missing: [page.target])
+            try upload()
+        }
+        #expect(try store.state(of: mutationID) == .rejected)
     }
 
     private func remember(_ mutationID: String) throws {

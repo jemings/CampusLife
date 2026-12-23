@@ -355,29 +355,148 @@ final class DiscardRefusedTests {
 
     // MARK: what handwriting needs
 
-    /// Kept as sent, or written and not queued yet.
-    @Test(arguments: [false, true]) func aPDFThatHandwritingHereNeedsIsSaidToStayAndStays(passRuns: Bool) throws {
+    /// How the handwriting on the PDF stands as the user is asked about its Capture, and what comes after the yes. `stays`:
+    /// whether the original is here once a whole feed is read and a pass has cleaned up.
+    struct Later: Sendable, CustomTestStringConvertible {
+        enum Ink: String { case waits, held, kept, askedInVain, purged }
+        enum Event: String { case none, taken, forgotten, erased, purged, askedInVain, dropped, savedAgain, captured, restored, moved }
+        let ink: Ink, event: Event, stays: Bool
+        init(_ ink: Ink, _ event: Event, _ stays: Bool) { (self.ink, self.event, self.stays) = (ink, event, stays) }
+        var testDescription: String { "\(ink.rawValue), then \(event.rawValue)" }
+        static let all: [Later] = [Ink.waits, .held].flatMap { ink in
+            [
+                Later(ink, .none, true), Later(ink, .taken, true), Later(ink, .forgotten, false), Later(ink, .erased, true),
+                Later(ink, .purged, false), Later(ink, .askedInVain, true), Later(ink, .captured, true), Later(ink, .restored, true),
+                Later(ink, .moved, true),
+            ]
+        } + [
+            Later(.kept, .none, true), Later(.kept, .forgotten, false), Later(.kept, .purged, false), Later(.kept, .askedInVain, true),
+            Later(.kept, .captured, true), Later(.kept, .restored, true), Later(.kept, .moved, false),
+            Later(.askedInVain, .none, true), Later(.askedInVain, .dropped, false), Later(.askedInVain, .savedAgain, true),
+            Later(.askedInVain, .captured, true), Later(.askedInVain, .restored, true), Later(.askedInVain, .moved, true),
+            Later(.purged, .none, false), Later(.purged, .dropped, false), Later(.purged, .restored, false), Later(.purged, .moved, false),
+        ]
+    }
+
+    static let inkHolds = """
+        Hub가 받지 않은 기록입니다. 이 기록만 지워집니다.
+        이 iPad의 필기가 쓰는 원본은 그 필기에 필요한 동안만 남습니다. 그 뒤에는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.
+        """
+
+    /// No original goes that the question did not name, whatever follows.
+    @Test(arguments: Later.all) func whatIsSaidOfAPDFWithHandwritingIsTrueWhateverFollows(_ later: Later) throws {
         struct PassRuns: StoreGate { func betweenPasses<T>(_ body: () throws -> T) throws -> T { try body() } }
         let id = try capture([F.abc])
-        _ = try capture([F.abc])
         try refuse(id, .schema)
-        #expect(try asked(id).warning == Self.filesStay)
-        try refuse(store.captures.recent().first { $0.id != id }!.id, .schema)
-        let other = try #require(try store.captures.recent().first { $0.id != id }?.refused)
-        #expect(try store.captures.discardRejected(other) == .dropped)
-        #expect(try asked(id).warning == Self.originalsGo)
-
-        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: passRuns ? PassRuns() : Ungated(), deviceID: { "one" })
-        let stroke = Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: 0.1, y: 0.1)])
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
         let page = InkPage(target: F.abcSHA, number: 1)
-        _ = try ink.save(Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: [stroke]), drawing: Data("d".utf8), on: page, from: nil)
+        let writes = later.ink == .waits
+            ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID }) : ink
+        var canvas = try writes.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        func save() throws -> OutboxRow { try #require(try store.db.inkRows().last) }
+        func upload() throws { for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) } }
+        func take() throws {
+            try upload()
+            try store.answer(save().mutationID, .applied)
+            let layer = try #require(try save().savedLayer).layer
+            try pull([Change(entity: .annotationLayer, id: layer.id, rev: 1, deleted: false, data: [
+                "id": .string(layer.id), "rev": .integer(1), "target_blob_sha256": .string(F.abcSHA), "page_number": .integer(1),
+                "author_device_id": .string(F.deviceID), "drawing_blob": .string(layer.drawingBlob),
+                "strokes_blob": .string(layer.strokesBlob), "has_ink": .bool(true),
+            ])])
+        }
+        func askInVain() throws {
+            try upload()
+            for _ in 0..<SyncStore.commitRetries {
+                try store.retry(save().mutationID, missing: [F.abcSHA])
+                try upload()
+            }
+        }
+        func refusePurged() throws { try upload(); try refuse(mutation: save().mutationID, .deleted) }
+        switch later.ink {
+        case .waits, .held: break
+        case .kept: try take()
+        case .askedInVain: try askInVain()
+        case .purged: try refusePurged()
+        }
 
         let asked = try asked(id)
-        #expect(asked.originals.isEmpty)
-        #expect(asked.warning == "Hub가 받지 않은 기록입니다. 이 기록만 지워집니다. 파일은 이 iPad의 필기가 쓰고 있어 남습니다.")
+        #expect(asked.warning == (later.ink == .purged ? Self.originalsGo : Self.inkHolds))
         #expect(try store.captures.discardRejected(asked) == .dropped)
-        #expect(store.files.has(F.abcSHA))
-        if !passRuns { #expect(try store.db.blob(sha256: F.abcSHA) != nil) }
+        #expect(store.files.has(F.abcSHA) == (later.ink != .purged))
+
+        try store.sync.queueWrittenInk()
+        switch later.event {
+        case .none: break
+        case .taken: try take()
+        case .forgotten:
+            if later.ink != .kept { try take() }
+            try store.clock.advance(days: 61)
+            try store.sync.forgetSent()
+        case .erased:
+            canvas = try ink.save(strokes(), drawing: Data("f".utf8), on: page, from: canvas)
+        case .purged:
+            if later.ink == .kept {
+                try pull([Change(entity: .annotationLayer, id: save().entityID, rev: 2, deleted: true)])
+            } else {
+                try refusePurged()
+            }
+        case .askedInVain:
+            if later.ink == .kept { try store.sync.epochChanged(F.epoch2) }
+            try askInVain()
+        case .dropped: #expect(try ink.discard(#require(ink.refused().first)) == .dropped)
+        case .savedAgain: #expect(try ink.saveAgain(#require(ink.refused().first).seq) != nil)
+        case .captured: _ = try capture([F.abc])
+        case .restored: try store.sync.epochChanged(F.epoch2)
+        case .moved:
+            try store.sync.changeHub()
+            try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+        }
+        try pull([])
+        try LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+            .sweepUnnamed()
+
+        #expect(store.files.has(F.abcSHA) == later.stays)
+    }
+
+    /// One original goes at once, and handwriting holds the other: the question names both.
+    @Test func anOriginalThatHandwritingHoldsIsNamedBesideOneThatGoesAtOnce() throws {
+        let id = try capture([F.abc, F.nist448], url: nil)
+        try refuse(id, .schema)
+        let before = try asked(id)
+        #expect(before.originals == [F.abcSHA, F.nist448SHA])
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: InkPage(target: F.abcSHA, number: 1), from: nil)
+
+        #expect(try store.captures.discardRejected(before) == .changed)
+
+        let asked = try asked(id)
+        #expect(asked.originals == [F.nist448SHA])
+        #expect(asked.warning == Self.originalsGo + "\n" + Self.inkHolds.split(separator: "\n")[1])
+        #expect(try store.captures.discardRejected(asked) == .dropped)
+        #expect(store.files.has(F.abcSHA) && !store.files.has(F.nist448SHA))
+    }
+
+    /// The other Capture that held the file was dropped, and handwriting alone holds it now: the words were others.
+    @Test func aYesToWordsThatPromisedTheFileDropsNothingOnceHandwritingAloneHoldsIt() throws {
+        let id = try capture([F.abc]), other = try capture([F.abc])
+        try refuse(id, .schema)
+        try refuse(other, .schema)
+        let ink = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: { F.deviceID })
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: InkPage(target: F.abcSHA, number: 1), from: nil)
+        let before = try asked(id)
+        #expect(before.warning == Self.filesStay)
+        #expect(try store.captures.discardRejected(asked(other)) == .dropped)
+
+        #expect(try store.captures.discardRejected(before) == .changed)
+
+        #expect(try asked(id).warning == Self.inkHolds)
+    }
+
+    private func strokes(_ count: Int...) -> Strokes {
+        Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: count.map { n in
+            Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: Double(n) / 100, y: 0.1)])
+        })
     }
 
     /// Handwriting is thousands of rows (#17). A body that does not read stands for every row but the links.
