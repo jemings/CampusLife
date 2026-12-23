@@ -35,6 +35,7 @@ final class UserDataScreensTests {
 
     let root: URL
     let db: StoreDatabase
+    let files: BlobFiles
     let sync: SyncStore
     let gate: Gate
     let work: StoreWork
@@ -47,8 +48,9 @@ final class UserDataScreensTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
         let clock = try AgendaAppTests.SetClock("2026-03-02T01:00:00.000Z")
+        let files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))
         let sync = SyncStore(
-            db: db, files: BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory)),
+            db: db, files: files,
             copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
             now: { clock.now }
         )
@@ -56,6 +58,7 @@ final class UserDataScreensTests {
         let gate = Gate()
         self.root = root
         self.db = db
+        self.files = files
         self.sync = sync
         self.gate = gate
         self.clock = clock
@@ -282,7 +285,7 @@ final class UserDataScreensTests {
     }
 
     func rejectedScreen() -> RejectedScreen {
-        RejectedScreen(rejected: Rejected(db: db), work: work, announcer: Announcer(post: { [told] in told.tell($0) }))
+        RejectedScreen(rejected: Rejected(db: db, files: files), work: work, announcer: Announcer(post: { [told] in told.tell($0) }))
     }
 
     /// The link from an Item to the record it was made of, refused as the Hub does not have the Item, which is returned.
