@@ -74,8 +74,8 @@ class CardMaking(
             now.update { state ->
                 state.copy(
                     writing = false,
-                    undo = undo ?: state.undo,
-                    told = null,
+                    undo = if (state.left != begun.left) null else undo ?: state.undo,
+                    told = Told.NotStored.takeIf { outcome != Written.STORED },
                 )
             }
             if (undo == null) return@launch
@@ -93,7 +93,7 @@ class CardMaking(
         scope.launch {
             var kept = 0
             val outcome = written { kept = data.takeBack(undo.made) }
-            val told = Told.Kept(kept).takeIf { kept > 0 }
+            val told = if (outcome != Written.STORED) Told.NotTakenBack else Told.Kept(kept).takeIf { kept > 0 }
             now.update { it.copy(writing = false, told = told) }
         }
     }
