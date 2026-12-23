@@ -407,6 +407,20 @@ extension StoreDatabase {
         )
     }
 
+    /// Removes each create the Hub refused whose row a later delete, answered too, is of: the delete is forgotten in time
+    /// and the refused create is not, which would then make again what the user deleted (#256).
+    func forgetRefusedCreatesDeletedSince() throws {
+        try connection.run(
+            """
+            DELETE FROM mutation_outbox WHERE op = 'create' AND state = 'rejected' AND EXISTS (
+                SELECT 1 FROM mutation_outbox later WHERE later.op = 'delete' AND later.entity = mutation_outbox.entity
+                    AND later.entity_id = mutation_outbox.entity_id AND later.seq > mutation_outbox.seq
+                    AND later.state NOT IN ('held', 'pending')
+            )
+            """
+        )
+    }
+
     func forget(answeredBefore beforeMs: Int64) throws -> Int {
         try connection.run(
             "DELETE FROM mutation_outbox WHERE state = 'settled' AND op <> 'capture.commit' AND answered_at_ms < ?",

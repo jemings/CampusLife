@@ -140,7 +140,10 @@ public final class SyncStore {
     /// retention again, a duplicate only when no answer came before. A capture.commit is kept.
     @discardableResult
     public func forgetSent() throws -> Int {
-        try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
+        try db.inTransaction {
+            try db.forgetRefusedCreatesDeletedSince()
+            return try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
+        }
     }
 
     /// The cached rows of entities, one read.
@@ -187,6 +190,7 @@ public final class SyncStore {
             for result in results {
                 try answer(result)
             }
+            try db.forgetRefusedCreatesDeletedSince()
         }
     }
 
