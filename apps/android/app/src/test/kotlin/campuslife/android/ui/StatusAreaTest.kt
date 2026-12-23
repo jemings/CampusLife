@@ -66,7 +66,7 @@ class StatusAreaTest {
             StatusLine("goes") { Text("goes", Modifier.height(50.dp)) },
             StatusLine("long") { Text("long", Modifier.fillMaxWidth().height(300.dp)) },
         )
-        var laidOut by mutableStateOf(true)
+        var laidOut by mutableStateOf(false)
         val held = Modifier.layout { measurable, room ->
             if (!laidOut) return@layout layout(0, 0) {}
             val placed = measurable.measure(room)
@@ -75,7 +75,6 @@ class StatusAreaTest {
         compose.setContent { Column(Modifier.height(200.dp).then(held)) { StatusArea(lines.toList(), each = true) } }
         compose.waitForIdle()
 
-        compose.runOnIdle { laidOut = false }
         compose.runOnIdle { lines += StatusLine("new") { Text("new") } }
         compose.runOnIdle { lines.removeAt(0) }
         compose.runOnIdle { laidOut = true }

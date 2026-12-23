@@ -301,6 +301,7 @@ class InboxEvidenceTest {
                 {"v":1,"kind":"image_region","blob":"$OTHER","box":[0,0,1,1]},
                 {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7},
                 {"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"},
+                {"v":1,"kind":"web_snapshot","blob":"$OTHER","url":"https://example.invalid/not-here"},
                 {"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":[],"block_index":0},
                 {"v":1,"kind":"hologram","depth":3}]""",
         )
