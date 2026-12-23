@@ -80,7 +80,7 @@ class PurgeTarget:
     hashes, no text (#226)."""
     content_left: tuple[str, ...] = ()
     """`<Artifact id> <sha256>`, for each Artifact this purge took whose content Blob stays, as when another Artifact has the
-    same content: the purge that takes that Blob traces it to what this Artifact was made of too (#218)."""
+    same content: the next purge that takes that Blob traces it to what this Artifact was made of too (#218)."""
     jobs: tuple[str, ...] = ()
     """The jobs on what went that were not running, but an ingest it leaves to run: what they kept in their work
     directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
@@ -355,10 +355,10 @@ def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set
         sources_of_content.setdefault(content, set()).update(made_of[artifact_id])
         if content not in blobs:
             content_left.add(f"{artifact_id} {content}")
-    for artifact_id, source in _journaled(runner, "made_of", "blob", blobs):
+    for artifact_id, source in _made_of(runner, "blob", blobs):
         made_of.setdefault(artifact_id, set()).add(source)
-    content_of = dict(_journaled(runner, "content_left", "blob", blobs))
-    for artifact_id, source in _journaled(runner, "made_of", "artifact", content_of):
+    content_of = _content_still_left(runner, blobs)
+    for artifact_id, source in _made_of(runner, "artifact", content_of):
         sources_of_content.setdefault(content_of[artifact_id], set()).add(source)
 
     def held_after(sources: set[str]) -> set[str]:
@@ -374,14 +374,26 @@ def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set
     return _Lineage({artifact_id: held_after(sources) | {sha256} for artifact_id, sources in made_of.items()}, content_left)
 
 
-def _journaled(runner: Tx | Snapshot, member: Literal["made_of", "content_left"], by: Literal["artifact", "blob"], among: Iterable[str]) -> list[tuple[str, str]]:
-    """The `<Artifact id> <sha256>` lines every purge wrote in that PurgeTarget member, of those Artifacts or those Blobs."""
+def _made_of(runner: Tx | Snapshot, by: Literal["artifact", "blob"], among: Iterable[str]) -> list[tuple[str, str]]:
+    """The `<Artifact id> <sha256>` lines every purge wrote in PurgeTarget.made_of, of those Artifacts or those Blobs."""
     return runner.execute(
         "WITH lines AS (SELECT substr(line.value, 1, 36) AS artifact, substr(line.value, 38) AS blob"
-        f" FROM purge_journal, json_each(target, '$.{member}') AS line)"
+        " FROM purge_journal, json_each(target, '$.made_of') AS line)"
         f" SELECT artifact, blob FROM lines WHERE {by} IN (SELECT value FROM json_each(?))",
         (_listed(among),),
     ).fetchall()
+
+
+def _content_still_left(runner: Tx | Snapshot, blobs: Iterable[str]) -> dict[str, str]:
+    """The Artifacts of PurgeTarget.content_left with a content of blobs, and that content. The purge that takes the
+    content ends its lines: the same bytes made later are other content."""
+    return dict(runner.execute(
+        "WITH lines AS (SELECT wrote.rowid AS wrote, substr(line.value, 1, 36) AS artifact, substr(line.value, 38) AS blob"
+        " FROM purge_journal AS wrote, json_each(wrote.target, '$.content_left') AS line)"
+        " SELECT artifact, blob FROM lines WHERE blob IN (SELECT value FROM json_each(?)) AND NOT EXISTS ("
+        "SELECT 1 FROM purge_journal AS later, json_each(later.target, '$.blobs') AS went WHERE later.rowid > lines.wrote AND went.value = lines.blob)",
+        (_listed(blobs),),
+    ).fetchall())
 
 
 @dataclass(frozen=True)
