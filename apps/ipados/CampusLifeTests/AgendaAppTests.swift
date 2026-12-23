@@ -816,7 +816,7 @@ final class AgendaAppTests {
     }
 
     /// Pulls change into the store the services opened, on a connection of its own, while the app leaves the store alone.
-    private func pull(_ change: Change) throws {
+    func pull(_ change: Change) throws {
         try parts.link.betweenPasses { try pulled(change) }
     }
 

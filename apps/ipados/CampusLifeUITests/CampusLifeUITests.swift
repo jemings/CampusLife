@@ -6,8 +6,9 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row, and the
-/// original of a sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, and
-/// a check that fails while the user is elsewhere.
+/// original of a sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, a
+/// check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a title whose record
+/// another device classified.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -47,6 +48,11 @@ final class CampusLifeUITests: XCTestCase {
     /// The button itself: one in a bar sits in an element of the same identifier, which counts as enabled whatever it is.
     func button(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
         app.buttons.matching(identifier: identifier).firstMatch
+    }
+
+    /// The "버리기" that answers a question, not the one of the row that asked it.
+    func dropping(_ app: XCUIApplication, besides asked: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "버리기", asked)).firstMatch
     }
 
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
@@ -826,6 +832,74 @@ final class CampusLifeUITests: XCTestCase {
         comes()
 
         expect(app, element(app, "item.title"), "an empty address nobody types in holds the window")
+    }
+
+    /// #239 decisions 6 and 7: while its accept is being stored the editor takes nothing and closes without a question; the
+    /// failure is a line over the list, which opens it again as it was changed or throws it away.
+    func testAnAcceptThatFailsAfterItsEditorWasClosedIsOpenedAgainFromTheInbox() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        XCTAssertFalse(title.isEnabled, "the title can be changed while it is being stored")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+
+        let lost = element(app, "inbox.lost")
+        expect(app, lost, "the accept that failed was never said")
+        XCTAssertTrue(lost.label.contains("트리 순회 정리"), lost.label)
+        button(app, "inbox.lost.open").tap()
+        expect(app, title, "the editor does not open again")
+        XCTAssertTrue((title.value as? String ?? "").contains(" 2"), "the edits are gone")
+        XCTAssertTrue(title.isEnabled)
+        XCTAssertTrue(gone(lost), "it is still said to be lost")
+
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+        expect(app, lost, "the accept that failed again was never said")
+        button(app, "inbox.lost.drop").tap()
+        let discard = dropping(app, besides: "inbox.lost.drop")
+        expect(app, discard, "the edits go without asking")
+        XCTAssertTrue(lost.exists)
+        discard.tap()
+        XCTAssertTrue(gone(lost), "what was thrown away is still said")
+        XCTAssertTrue(edit.exists, "the Suggestion is gone")
+    }
+
+    /// #239 decision 8: another device classifies the record a title is typed for: the title is a line over the list until
+    /// the user throws it away.
+    func testATitleWhoseRecordWasClassifiedElsewhereIsSaidOverTheInbox() {
+        let app = launch(later: "classify")
+        open(app, section: "inbox")
+        let title = element(app, "inbox.making.title")
+        expect(app, title, "the memo is not in the Inbox")
+        title.tap()
+        title.typeText("room")
+
+        comes()
+
+        let stray = element(app, "inbox.stray")
+        expect(app, stray, "the title went without a word")
+        XCTAssertTrue(stray.label.contains("room"), stray.label)
+        XCTAssertTrue(gone(title), "the record is still there to classify")
+        button(app, "inbox.stray.drop").tap()
+        let discard = dropping(app, besides: "inbox.stray.drop")
+        expect(app, discard, "the title goes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(stray), "what was thrown away is still said")
     }
 
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
