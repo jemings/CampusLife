@@ -19,11 +19,13 @@ from test_cut_answers import NOTE_JSON, latest, read_again
 from test_pages_read_again import REFUSED, another_model, confirm_sends, patched, text_file
 
 from campuslife_hub import artifacts, ingest, jobs, lectures, mutations, purge
+from campuslife_hub.extract import framework
+from campuslife_hub.extract.running import Answer
 from campuslife_hub.ingest import INGEST
 from campuslife_hub.job_runner import JobRunner
 from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR, SEE, TRANSCRIBE
-from campuslife_hub.providers import Capability, Reply
+from campuslife_hub.providers import Capability, Cut, Reply
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.keys import KeyStore
 
@@ -1398,6 +1400,17 @@ async def a_recording(it):
 CALLED = {a_text: "B.txt", an_image_file: "B.jpg", a_photo: "a photo", a_recording: "a recording", a_file_no_reader_reads: "B.bin"}
 REPROCESS_IT = " To have one read, Reprocess its Capture on the Captures page."
 UNTIL_THEN = " No new note is written until then."
+READ_FIRST = (r"costs another call to the note's provider\. Before that, (B\.\w+|a photo|a recording) is read by its provider, as Not read below says, "
+              r"which costs as well\. The recordings heard before are not heard again: ")
+
+
+def read_by_itself(by="다시 만들기 is pressed"):
+    """What is said of an input whose reading planning queues: what comes next has it read, and that costs."""
+    return (f" Its provider reads it, which costs, once {by}, another file is sent to this session or another reading of the session ends, "
+            "as far as its cloud_policy and the Providers page allow.")
+
+
+BY_REPROCESS = "its Capture is reprocessed on the Captures page"
 
 
 def not_read(kind, why):
@@ -1456,12 +1469,142 @@ async def test_cancelling_the_first_reading_of_a_file_names_it_as_not_read(tmp_p
         await it.hub.settle(retries=2)
         shown = said(await it.shown())
         assert len(it.hub.provider.calls) == calls
-        assert cancelled_at(kind, step) + UNTIL_THEN * (step == INGEST) in shown
+        if step == INGEST and kind in (a_photo, a_recording):
+            by = "다시 만들기 is pressed" if beside else BY_REPROCESS
+            assert not_read(kind, "its reading was cancelled") + read_by_itself(by) in shown and REPROCESS_IT not in shown and UNTIL_THEN not in shown
+        else:
+            assert cancelled_at(kind, step) + UNTIL_THEN * (step == INGEST) in shown and (UNTIL_THEN in shown) is (step == INGEST)
         assert ("The note was written without B.pdf, which the session has now." in shown) is (kind is a_half_scan and beside)
         await b_is_reprocessed(it)
         assert "Not read" not in said(await it.shown())
         await it.hub.settle(retries=2)
         assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
+
+
+# What the page says of an unread input, against what then happens: the calls that go out, and the note.
+
+async def recording_stopped(it, monkeypatch):
+    await a_recording(it)
+    await all_cancelled(it)
+
+
+async def photo_stopped(it, monkeypatch):
+    await a_photo(it)
+    await all_cancelled(it)
+
+
+async def photo_put_in_later(it, monkeypatch):
+    """It came to the Inbox, and nothing asked for it to be seen."""
+    capture = await it.hub.unfiled(camera_photo(), name="B.jpg", mime="image/jpeg")
+    it.files["B"] = capture["attachments"][0]
+    await it.hub.settle()
+    await linked_again(it, "B")
+
+
+async def scan_stopped_as_recorded(it, monkeypatch):
+    await recorded_and_cancelled(it, monkeypatch, a_scan, "extract.pdf")
+
+
+async def image_stopped_as_recorded(it, monkeypatch):
+    await recorded_and_cancelled(it, monkeypatch, an_image_file, "identify")
+
+
+async def text_stopped_before_it_was_identified(it, monkeypatch):
+    await a_text(it)
+    await all_cancelled(it)
+
+
+async def text_stopped_as_it_was_read(it, monkeypatch):
+    await a_text(it)
+    await up_to(it, "extract.text")
+    await all_cancelled(it)
+
+
+async def photo_stopped_as_it_was_seen(it, monkeypatch):
+    await a_photo(it)
+    await up_to(it, SEE)
+    await all_cancelled(it)
+
+
+READ_BY_ITSELF = [recording_stopped, photo_stopped, photo_put_in_later, scan_stopped_as_recorded, image_stopped_as_recorded]
+HOLDS_THE_NOTE = [text_stopped_before_it_was_identified]
+LEFT_OUT = [text_stopped_as_it_was_read, photo_stopped_as_it_was_seen]
+
+
+async def the_button(it):
+    """The answer of the press: 303 when it starts the note, 409 with why when it does not."""
+    page = await it.client.get(it.page)
+    reply = await it.client.post(f"{it.page}/regenerate", headers=ORIGIN, data=form_of(page, f"{it.page}/regenerate"))
+    return reply.status_code, "still being read" in reply.text
+
+
+async def another_file(it):
+    await it.add("C")
+
+
+async def another_reading_ends(it):
+    """A is read again: its Reprocess was under way as B's reading was stopped."""
+    await read_once_more(it, "A")
+
+
+@pytest.mark.parametrize("then", [the_button, another_file, another_reading_ends])
+@pytest.mark.parametrize("left", READ_BY_ITSELF + HOLDS_THE_NOTE + LEFT_OUT)
+async def test_what_the_page_says_of_an_unread_input_is_what_happens_next(tmp_path, monkeypatch, left, then):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await left(it, monkeypatch)
+        await it.hub.settle(retries=9)
+        it.sent.clear()
+        shown = said(await it.shown())
+        reads, waits = read_by_itself() in shown, UNTIL_THEN in shown
+        assert (reads, waits, REPROCESS_IT in shown) == (left in READ_BY_ITSELF, left in HOLDS_THE_NOTE, left not in READ_BY_ITSELF)
+        assert bool(re.search(READ_FIRST, shown)) is reads and ("costs another call to the note's provider. The recordings are not" in shown) is not reads
+        blob = it.files["B"]["blob_sha256"]
+
+        answer = await then(it)
+        await it.hub.settle(retries=9)
+
+        of_b = [job for job in await it.hub.jobs() if blob in job.inputs and job.job_type in (SEE, TRANSCRIBE, OCR) and job.state is JobState.SUCCEEDED]
+        assert bool(of_b) is reads and await reads_b(it) is reads, "B is read by its provider, and in the note, when the page says so"
+        assert (len(it.sent) == 0) is waits, "no new note goes out when the page says so"
+        if answer is not None:
+            assert answer == ((303, False) if left in LEFT_OUT else (409, reads))
+        if not reads:
+            assert "Not read" in said(await it.shown())
+
+
+@pytest.mark.parametrize("held", ["its policy", "no route", "each send is confirmed"])
+async def test_an_input_nothing_lets_go_is_not_read_by_what_comes_next(tmp_path, held):
+    """The sentence says so: as far as its cloud_policy and the Providers page allow."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        it.files["B"] = (await it.hub.photos(it.session, camera_photo(), policy="local_only" if held == "its policy" else "cloud_allowed"))["attachments"][0]
+        await all_cancelled(it)
+        if held == "no route":
+            await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.SEE, None))
+        if held == "each send is confirmed":
+            await confirm_sends(it.hub)
+        calls = len(it.hub.provider.calls)
+        assert not_read(a_photo, "its reading was cancelled") + read_by_itself() in said(await it.shown())
+        assert await the_button(it) == (409, True)
+        await it.hub.settle(retries=2)
+        assert [capability for capability, *_ in it.hub.provider.calls[calls:] if capability is Capability.SEE] == []
+        assert "Not read" not in said(await it.shown()), "it has words of its own by then"
+
+
+async def test_what_reads_by_itself_and_what_does_not_are_said_apart(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await it.hub.recording(it.session, segments=(SEGMENT_1,))
+        await a_photo(it)
+        await a_text(it)
+        await all_cancelled(it)
+        shown = said(await it.shown())
+        assert cancelled_at(a_text, INGEST) + UNTIL_THEN in shown and shown.count("Not read: ") == 2
+        two = shown.partition("Not read: a ")[2]
+        assert "a photo (its reading was cancelled)" in "a " + two and "a recording (its reading was cancelled)" in "a " + two
+        assert "Their providers read them, which costs, once 다시 만들기 is pressed" in two and "are read by their providers, as Not read below says" in shown
+        assert await the_button(it) == (409, True)
 
 
 async def let_go_by_a_phone(it):
@@ -1663,12 +1806,64 @@ async def test_cancelling_a_reading_whose_result_is_recorded_sends_nothing_later
         shown = said(await it.shown())
         assert job.state is JobState.SUCCEEDED and len(it.hub.provider.calls) == calls
         if (kind, step) in ((a_scan, "extract.pdf"), (an_image_file, "identify")):
-            assert cancelled_at(kind, OCR if kind is a_scan else step) + UNTIL_THEN in shown
+            why = "the reading of its scanned pages was cancelled" if kind is a_scan else "its reading was cancelled"
+            assert not_read(kind, why) + read_by_itself("다시 만들기 is pressed" if beside else BY_REPROCESS) in shown
         else:
             assert "Not read" not in shown and "다시 만들기" in shown
             assert (f"The note was written without {CALLED.get(kind, 'B.pdf')}, which the session has now." if beside else LEFT) in shown
             await pressed_twice(it)
             assert len(it.sent) == 1 and await reads_b(it)
+
+
+async def read_in_part(it, monkeypatch, kind):
+    """B is read only as far as a limit lets it: its reader says so itself, its provider's answer is cut, or a page of it is refused."""
+    child = framework.run_child
+
+    async def cut(job, *args, **options):
+        answer = await child(job, *args, **options)
+        return Answer(answer.result, True) if job.job_type == "extract.text" and isinstance(answer, Answer) else answer
+
+    if kind is a_text:
+        monkeypatch.setattr(framework, "run_child", cut)
+    it.see = {a_scan: ["첫 쪽", REFUSED, "셋째 쪽"], a_photo: [("칠판의 앞부분", Cut.OUTPUT_LIMIT)]}.get(kind, [])
+
+
+@pytest.mark.parametrize("whole", [True, False])
+@pytest.mark.parametrize("kind, step", [(a_text, "extract.text"), (a_scan, OCR), (a_photo, SEE)])
+async def test_a_cancelled_job_whose_result_is_recorded_says_whether_it_is_partial(tmp_path, monkeypatch, kind, step, whole):
+    """As it would have, had it ended by itself. Captures lists what reads a file, Jobs every job."""
+    outcomes = []
+    for cancelled_too in (False, True):
+        async with lecture(tmp_path / str(cancelled_too)) as it:
+            await note_there(it, True)
+            if not whole:
+                await read_in_part(it, monkeypatch, kind)
+            if cancelled_too:
+                job = await recorded_and_cancelled(it, monkeypatch, kind, step)
+            else:
+                await kind(it)
+                await it.hub.settle(retries=9)
+                [job] = [job for job in await it.hub.jobs(step) if it.files["B"]["blob_sha256"] in job.inputs]
+            outcomes.append((job.state, job.outcome_code))
+            [row] = [row for row in (await it.client.get("/jobs")).text.split("<tr>") if f"<td>{step}</td>" in row and it.files["B"]["blob_sha256"] in row]
+            assert ("<td>partial</td>" in row) is (not whole)
+            if kind is a_text:
+                assert ("extract.text succeeded (partial)" in (await it.client.get("/")).text) is (not whole)
+        monkeypatch.undo()
+    assert outcomes[0] == outcomes[1] == (JobState.SUCCEEDED, None if whole else OutcomeCode.PARTIAL)
+
+
+async def test_a_cancelled_identify_says_that_what_it_queued_still_runs(tmp_path, monkeypatch):
+    """Its reader was queued in the write that recorded it."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        job = await recorded_and_cancelled(it, monkeypatch, a_text, "identify")
+        [reader] = [job for job in await it.hub.jobs("extract.text") if it.files["B"]["blob_sha256"] in job.inputs]
+        assert reader.state is JobState.PENDING
+        listed = html.unescape((await it.client.get("/jobs")).text)
+        assert job.error in listed and "nothing more is planned from it, and a job queued along with it still runs" in job.error
+        await it.hub.settle()
+        assert await reads_b(it)
 
 
 @pytest.mark.parametrize("then", [b_is_reprocessed, a_file_comes, restarted])

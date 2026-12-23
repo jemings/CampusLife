@@ -300,6 +300,32 @@ async def test_cancelling_a_finished_job_changes_nothing(db):
     assert await db.write(lambda tx: jobs.cancel(tx, queued.id)) == before
 
 
+@pytest.mark.parametrize("partly", [True, False])
+@pytest.mark.parametrize("again", [True, False])
+async def test_a_job_cancelled_after_its_result_was_recorded_keeps_whether_that_is_partial(db, partly, again):
+    """Its end could not be written and it waits to run again, or it runs."""
+    queued = await enqueue(db)
+    await claim(db)
+    if partly:
+        await db.write(lambda tx: jobs.partly_made(tx, queued.id))
+    if again:
+        await db.write(lambda tx: jobs.defer(tx, queued.id, "disk I/O error", at=NOW))
+
+    ended = await db.write(lambda tx: jobs.keep(tx, queued.id))
+
+    assert (ended.state, ended.outcome_code, ended.error) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL if partly else None, jobs.KEPT)
+    assert jobs.was_cancelled(ended)
+
+
+@pytest.mark.parametrize("result, code", [(Succeeded(), None), (Succeeded(OutcomeCode.PARTIAL), OutcomeCode.PARTIAL), (Failed("broken"), None)])
+async def test_the_end_a_handler_gives_says_itself_whether_the_result_is_partial(db, result, code):
+    queued = await enqueue(db)
+    await claim(db)
+    await db.write(lambda tx: jobs.partly_made(tx, queued.id))
+
+    assert (await db.write(lambda tx: jobs.finish(tx, queued.id, result))).outcome_code is code
+
+
 async def test_a_cancelled_job_stays_cancelled_when_its_spec_is_enqueued_again(db):
     queued = await enqueue(db)
     await db.write(lambda tx: jobs.cancel(tx, queued.id))
