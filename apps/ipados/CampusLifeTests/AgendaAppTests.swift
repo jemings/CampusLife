@@ -414,6 +414,44 @@ final class AgendaAppTests {
         #expect(try await eventually { services.agenda.state.lost.isEmpty && shown[1].1.presentedViewController != nil })
     }
 
+    /// Its window came back with it and it was typed on: the form stays open with what was typed, says why each save makes
+    /// nothing, and the list keeps the one Item (#176, D39).
+    @Test func aFormChangedSinceItMadeItsItemStaysOpenAndSaysSoEachTime() async throws {
+        let first = services.agenda.window()
+        first.startNew()
+        first.fill { $0.title = "보고서" }
+        let kept = first.state.kept
+        first.saveNew()
+        #expect(try await eventually { first.state.new == nil && lists("보고서") })
+
+        let window = services.agenda.window()
+        window.enter()
+        let (shown, host) = try show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        let release = await holdTheStore()
+        window.restore(new: kept)
+        window.fill { $0.title = "발표" }
+        #expect(try await eventually { host.presentedViewController != nil })
+        release.signal()
+
+        let why = "이미 저장한 항목입니다. 고친 내용은 저장하지 않았습니다. 목록이나 \"확인 필요\"에서 고치세요."
+        #expect(try await eventually { told.texts == [why] })
+        window.saveNew()
+        #expect(try await eventually { told.texts == [why, why] })
+        #expect(try NewItemSheet.trouble(#require(window.state.new)) == why)
+        #expect(window.state.new?.draft.title == "발표")
+        #expect(host.presentedViewController != nil)
+        #expect(lists("보고서"))
+        #expect(!lists("발표"))
+
+        // Closed as it is saved, the list says the same of it.
+        let again = await holdTheStore()
+        window.saveNew()
+        window.closeNew()
+        again.signal()
+        #expect(try await eventually { told.texts == [why, why, "새 항목 '발표': \(why)"] })
+    }
+
     @Test func aFormKeptAsTextOpensAgainInAWindowMadeAgain() async throws {
         let window = services.agenda.window()
         window.startNew()
@@ -443,6 +481,9 @@ final class AgendaAppTests {
         try await Task.sleep(for: .milliseconds(200))
         host.rootView = draw(window, in: .active)
         #expect(try await !eventually(times: 20) { told.texts.count > 1 })
+        // Said here until the list is left, and no more in a window made again.
+        #expect(window.state.unreadable == "{}")
+        #expect(window.state.kept == nil)
 
         window.leave()
         #expect(window.state.unreadable == nil)
