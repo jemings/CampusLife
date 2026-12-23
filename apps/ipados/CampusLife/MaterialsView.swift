@@ -45,7 +45,7 @@ struct MaterialsView: View {
             Button("내려받은 자료 지우기", role: .destructive) { clearing = true }
         }
         .confirmationDialog(
-            "내려받은 자료를 이 iPad에서 지웁니다. 보관한 자료도 지웁니다. Hub에는 그대로 있습니다.",
+            "내려받은 자료를 이 iPad에서 지웁니다. 보관한 자료도 지웁니다. 필기한 PDF와 열어 둔 PDF는 남깁니다. Hub에는 그대로 있습니다.",
             isPresented: $clearing, titleVisibility: .visible
         ) {
             Button("지우기", role: .destructive) { screen.clear() }
