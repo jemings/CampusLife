@@ -184,12 +184,23 @@ class CardPlace(val scroll: ScrollState) {
 
     private val said = mutableMapOf<Excerpts.Ask, Excerpt>()
 
-    /** [source] for this card: an excerpt asked for again begins as it last was, and stays so until the answer. */
+    /**
+     * [source] for this card: an excerpt that did not come begins as it last said, and stays so while it is asked for
+     * again. What was read only [source] remembers, so that what the user cleared does not come back.
+     */
     fun excerpts(source: ExcerptSource): ExcerptSource = object : ExcerptSource {
         override fun kept(ask: Excerpts.Ask) = source.kept(ask) ?: said[ask]
 
         override fun of(ask: Excerpts.Ask, large: Boolean) =
-            source.of(ask, large).filter { it != Excerpt.Coming }.onEach { said[ask] = it }
+            source.of(ask, large)
+                .filter { it != Excerpt.Coming || ask !in said }
+                .onEach {
+                    when (it) {
+                        is Excerpt.Unavailable, is Excerpt.Large, Excerpt.None -> said[ask] = it
+                        is Excerpt.Shown -> said.remove(ask)
+                        Excerpt.Coming -> Unit
+                    }
+                }
     }
 }
 
@@ -442,7 +453,8 @@ private fun Asked(
     place: CardPlace,
     sources: EvidenceSources,
 ) {
-    val known = place.known
+    // Only of web pages is anything read: the rest of what a card rests on shows at once.
+    val known = place.known ?: Recalls.Cited().takeIf { card.evidence.none { Excerpts.pageOf(it) != null } }
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
