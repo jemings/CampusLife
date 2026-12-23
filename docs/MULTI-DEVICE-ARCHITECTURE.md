@@ -128,7 +128,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
   - 올릴 원본이 기기에 없습니다. 아래의 "일부만 남은 Capture"는 예외입니다.
-  - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다. 409 `epoch_changed`를 처리할 때와 다시 보낼 때는 0부터 셉니다.
+  - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다. 409 `epoch_changed`를 처리하거나 commit이 새 mutation_id를 받으면 0부터 다시 셉니다.
 - **일부만 남은 Capture (#218, D25):** Hub가 전에 받은 `capture.commit`이 `retry{missing_blobs}`를 받았는데, 그 원본 가운데 일부가 기기에 없고 일부는 남아 있으면 남은 원본으로 보냅니다. 없는 것은 정리(D14, "공간 확보")나 Hub의 purge를 따라 지운 사본입니다.
   - 없는 원본의 Attachment를 뺀 새 `capture.commit`(새 mutation_id)이 옛 commit의 Outbox 행을 그 자리에서 대신하고, 기기의 Capture도 그 Attachment를 잊습니다. 모두 한 트랜잭션이므로 도중에 죽거나 답을 잃어도 commit은 하나입니다. 녹음의 timeline은 그대로 둡니다. 그래서 Hub에는 그 구간을 purge한 녹음과 같은 모습으로 돌아옵니다.
   - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다. 거부도 시작점을 남기지만, 다시 보낼 때 비우므로 증거가 되지 않습니다(위 "대상이 없어 거부된 것"). 받은 commit이라도 연속 `retry`나 없는 대상 때문에 rejected 목록에 간 뒤 다른 Hub로 옮기면 시작점이 지워져, 원본 일부가 없을 때 받은 적 없는 commit처럼 다룹니다.

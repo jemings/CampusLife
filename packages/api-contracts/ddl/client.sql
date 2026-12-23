@@ -65,8 +65,7 @@ CREATE TABLE entity_cache (
 -- it. Pairing with another Hub clears it, but on a capture.commit still to send, held or pending:
 -- there it says that a Hub took it before. So a refused row that goes again is cleared of it, but a
 -- capture.commit with taken_before. retries counts the retry answers a capture.commit got in a row,
--- its Blobs uploaded after each; sending the row again, a 409 epoch_changed or another Hub starts it
--- at 0.
+-- its Blobs uploaded after each; a new mutation_id, a 409 epoch_changed or another Hub starts it at 0.
 CREATE TABLE mutation_outbox (
     seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     mutation_id TEXT NOT NULL,
