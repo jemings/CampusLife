@@ -309,6 +309,12 @@ class EvidenceModel(
     /** The destination is left for another (#179 decision 4): what plays here stops, and another's sound does not. */
     fun hush() = seat.stop(Stop.AWAY)
 
+    /** Whether a PDF page waits for its file's name to open. */
+    val isNaming: Boolean get() = naming?.isActive == true
+
+    /** That page does not open after all; false when none waits. */
+    fun unname(): Boolean = synchronized(lock) { isNaming.also { naming?.cancel() } }
+
     /** What sounds as the window folds is kept where it is, though it does not rest there. */
     fun keepPlace() = synchronized(lock) { seat.heard.value?.let { rested(it.ms) } }
 

@@ -196,7 +196,7 @@ class CitedEvidenceTest {
     }
 
     @Test
-    fun `a recording still looked up as its destination is left does not sound after, and a page opens`() {
+    fun `a recording or a page still looked up as its destination is left does not open`() {
         val list = rig.cited(store.scope(held))
         settle()
         list.cite(EvidenceRows.time)
@@ -209,7 +209,67 @@ class CitedEvidenceTest {
         list.cite(EvidenceRows.page)
         list.hush()
         settle()
-        assertEquals(EvidenceRows.page, list.state.value.open?.locator)
+        assertEquals(CitedEvidence.State(), list.state.value)
+        assertNull(list.evidence.material.value)
+    }
+
+    /** It plays from its start once opened, though it is cited as a document (#265). */
+    @Test
+    fun `an audio file cited as a document and still looked up does not sound once its destination is left`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(Locator.Document(1, EvidenceRows.SOUND))
+
+        list.hush()
+        settle()
+
+        assertEquals(0, sounds.made.size)
+    }
+
+    /** Its rows are read and the file's name is not yet (#265). */
+    @Test
+    fun `a page whose file is being named as its destination is left does not open, and what was open stays`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(EvidenceRows.photo)
+        settle()
+        val before = list.state.value
+        assertEquals(EvidenceRows.photo, before.open?.locator)
+
+        list.cite(EvidenceRows.page)
+        runBlocking {
+            withTimeout(TIMEOUT) {
+                // One at a time: what names the file is held as soon as the page is taken for open.
+                while (list.state.value.open?.locator != EvidenceRows.page) if (!held.runLast()) delay(5)
+            }
+        }
+        assertEquals(before.material, list.state.value.material)
+        list.hush()
+        settle()
+
+        assertEquals(before, list.state.value)
+    }
+
+    @Test
+    fun `a page pressed twice as its file is being named, and left, leaves what was open before`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(EvidenceRows.photo)
+        settle()
+        val before = list.state.value
+
+        list.cite(EvidenceRows.page)
+        runBlocking {
+            withTimeout(TIMEOUT) { while (list.state.value.open?.locator != EvidenceRows.page) if (!held.runLast()) delay(5) }
+        }
+        // Its rows are read already, so the one run given last takes it for open again.
+        list.cite(EvidenceRows.page)
+        held.runLast()
+        assertNull(list.state.value.asked)
+        list.hush()
+        settle()
+
+        assertEquals(before, list.state.value)
     }
 
     /** Runs what is held, with what the store's own threads bring to it. */

@@ -100,6 +100,9 @@ class CitedEvidence(
 
     private var looking: Job? = null
 
+    /** What [State.open] was before the page that waits for its file's name. */
+    private var before: Cited? = null
+
     init {
         val begun = moves.value
         scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
@@ -129,6 +132,7 @@ class CitedEvidence(
             // At once, as [found] is of these: without either it would have no rows to open from.
             now.update { if (opens) it.copy(open = ask, asked = null) else it.copy(asked = null) }
             if (!opens) return
+            if (!evidence.isNaming) before = was.open
             evidence.cite(ask.locator)
             if (evidence.refused.value != null) now.update { it.copy(open = was.open, refused = ask) }
         }
@@ -146,9 +150,10 @@ class CitedEvidence(
         evidence.close()
     }
 
-    /** Another destination is shown, or another app: what plays here stops, and stays open. A time still looked up does not play. */
+    /** Another destination is shown, or another app: what plays here stops, and stays open. What is still looked up does not open. */
     fun hush() = synchronized(lock) {
-        now.update { if (it.asked?.locator is Locator.MediaTime) it.copy(asked = null) else it }
+        now.update { it.copy(asked = null) }
+        if (evidence.unname()) now.update { it.copy(open = before) }
         evidence.hush()
     }
 

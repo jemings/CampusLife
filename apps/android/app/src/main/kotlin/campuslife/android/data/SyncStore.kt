@@ -145,7 +145,11 @@ class SyncStore(
      * Mutation, so a restore from a backup younger than SENT_RETENTION_DAYS loses nothing kept here; and within 30 days
      * of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still remembers it.
      */
-    fun forgetSent(): Int = db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
+    fun forgetSent(): Int {
+        // While the delete that tells of it is here still.
+        db.outbox().removeRefusedCreatesOfDeleted(ANSWERED)
+        return db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
+    }
 
     fun backlog(): Backlog = Backlog(
         pendingCaptures = db.captures().unacknowledged(),
