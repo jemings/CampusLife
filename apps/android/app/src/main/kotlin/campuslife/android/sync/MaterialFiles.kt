@@ -163,7 +163,7 @@ class MaterialFiles(
             is Opened.Unavailable -> {
                 // Without a clear it was a prune: the sync dropped the last row that named the overlay.
                 val pruned = opened.reason == Reason.CLEARED && clears() == since
-                Overlay.Unavailable(if (pruned) Reason.NOT_ON_HUB else opened.reason)
+                Overlay.Unavailable(opened.reason)
             }
             is Opened.Large, is Opened.Progress -> error("an overlay ended as $opened")
         }
@@ -181,7 +181,7 @@ class MaterialFiles(
 
     /** The page the overlay [sha256] lies on is on the screen: from now on its copy stays as long as another opened now. */
     fun overlaySeen(sha256: String) {
-        copies.copy(sha256)
+        copies.look(sha256)
     }
 
     /** How many times the copies were cleared. */

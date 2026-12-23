@@ -21,7 +21,7 @@ internal fun ConnectivityManager.routes(): Flow<Route> = callbackFlow {
     // The callback is given the capabilities: asking the manager from within it may still answer for the network before.
     val told = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            trySend(Route(network.toString(), capabilities.isMetered()))
+            trySend(Route(null, capabilities.isMetered()))
         }
 
         override fun onLost(network: Network) {

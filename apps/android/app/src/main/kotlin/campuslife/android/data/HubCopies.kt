@@ -150,12 +150,12 @@ open class HubCopies(
                 if (state().taken || !part.isFile) throw Taken()
                 if (ahead && heldWith(0) > mostBytes) {
                     part.delete()
-                    throw NoPlace()
+                    throw Taken()
                 }
                 val copy = copyFile(sha256)
                 Files.move(part.toPath(), copy.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 forceDirectory()
-                copy.setLastModified(if (ahead) unseen() else clock.millis())
+                copy.setLastModified(clock.millis())
                 trim(this)
                 copy
             }
@@ -172,7 +172,6 @@ open class HubCopies(
     fun <T> fetching(sha256: String, aheadSince: Long? = null, beside: String? = null, fetch: (Fetch) -> T): T {
         require(isSha256(sha256)) { "not a sha256: $sha256" }
         synchronized(lock) {
-            if (aheadSince != null && aheadSince != clears) throw Taken()
             check(writing.putIfAbsent(sha256, Writing()) == null) { "two fetches of $sha256 at once" }
         }
         try {
@@ -180,7 +179,6 @@ open class HubCopies(
         } finally {
             synchronized(lock) {
                 writing.remove(sha256)
-                if (aheadSince != null) partFile(sha256).let { if (it.isFile) it.setLastModified(unseen()) }
             }
         }
     }

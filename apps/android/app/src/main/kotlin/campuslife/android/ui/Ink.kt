@@ -121,7 +121,7 @@ data class Ink(
                 page.page to Page(
                     page.layers.map { rewritten(it, before[it.id], here, again) },
                     page.conflict,
-                    asked = pages[page.page]?.let { it.asked && it.layers.any(::waits) } == true,
+                    asked = pages[page.page]?.asked == true,
                 )
             },
             read = read,
@@ -136,7 +136,7 @@ data class Ink(
         }
         val file = here[overlay]
         return when {
-            was != null && was.overlay == overlay && was.missing !is Missing.Unavailable -> was
+            was != null && was.overlay == overlay -> was
             file != null -> Layer(layer.id, overlay, Copy(file), null)
             else -> Layer(layer.id, overlay, was?.drawn, Missing.Coming)
         }
@@ -159,7 +159,7 @@ data class Ink(
     /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
     fun told(index: Int, at: Int): Page? {
         val page = pages[index] ?: return null
-        val why = stop?.takeUnless { onScreen(index, at) } ?: return page
+        val why = stop ?: return page
         return page.copy(layers = page.layers.map { if (waits(it)) it.copy(missing = Missing.NotAhead(why)) else it })
     }
 
@@ -215,7 +215,7 @@ data class Ink(
 
     /** The way to the Hub is another now, [metered] or not: what found none over the one before is tried again. */
     fun rerouted(metered: Boolean): Ink =
-        each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
+        each { if (!metered && it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())
@@ -303,7 +303,7 @@ private fun textOf(said: Ink.Said): String {
         is Ink.Missing.Unavailable -> if (why.reason == Reason.CLEARED) R.string.pdf_ink_cleared else reasonText(why.reason)
         is Ink.Missing.NotAhead -> when (why.stop) {
             Ink.Stop.METERED -> R.string.pdf_ink_metered
-            Ink.Stop.NO_ROOM -> R.string.pdf_ink_no_place
+            Ink.Stop.NO_ROOM -> R.string.pdf_ink_cleared
             Ink.Stop.CLEARED -> R.string.pdf_ink_cleared
         }
         else -> return stringResource(text)
@@ -314,6 +314,6 @@ private fun textOf(said: Ink.Said): String {
 /** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
 internal fun unknownText(ink: Ink): Int? = when (ink.read) {
     FeedRead.AGAIN -> R.string.pdf_ink_again
-    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here.takeIf { ink.pages.isEmpty() }
+    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here
     FeedRead.WHOLE -> null
 }
