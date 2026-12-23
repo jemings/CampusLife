@@ -21,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows.id
 import campuslife.android.MainActivity.Destination
+import campuslife.android.data.CachedRow
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.play.Sounds
@@ -29,6 +30,7 @@ import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LIST_PANE
 import campuslife.android.ui.LecturesRig
+import campuslife.wire.Locator
 import campuslife.wire.MediaAnchor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -110,21 +112,65 @@ class EvidenceFoldTest {
         }
     }
 
+    /** The lines of the web evidence, which make up the end of the card, are read anew or not at all (#265). */
+    @Test
+    fun `the place at the end of a card that rests on web pages is there again after another tab`() {
+        val blobs = (1..12).map { "%02x".format(0xc0 + it).repeat(32) }
+        val snapshots = blobs.mapIndexed { at, blob ->
+            CachedRow(
+                "artifact", id(60 + at), 1,
+                """{"artifact_type":"web_snapshot","subject_ref":"capture:${id(90)}","id":"${id(60 + at)}","content_blob":"$blob","created_at":"2026-03-01T00:00:00.000Z","fetched":{"final_url":"https://example.invalid/$at","media_type":"text/html"}}""",
+            )
+        }
+        val refs = blobs.mapIndexed { at, blob -> """{"v":1,"kind":"web_snapshot","blob":"$blob","url":"https://example.invalid/$at"}""" }
+        val explanation = List(60) { "먼저 나온다." }.joinToString("\\n\\n")
+        runBlocking(Dispatchers.IO) {
+            snapshots.forEach(app.graph.db.cache()::put)
+            app.graph.db.cache().put(HubRows.flashcard(2, FRONT, explanation = explanation, refs = EvidenceRows.refs(*refs.toTypedArray())))
+        }
+        val last = app.getString(R.string.inbox_snapshot, "https://example.invalid/11", "text/html", "2026-03-01 09:00")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.goTo(Destination.CARDS)
+            press(app.getString(R.string.cards_start, 1))
+            press(app.getString(R.string.cards_reveal))
+            waitFor(last)
+            compose.onNodeWithTag(CARDS_ROUND).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 100_000f) }
+            compose.waitForIdle()
+            val place = scrolled()
+            val range = compose.onNodeWithTag(CARDS_ROUND).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue("$place", place > 0f)
+            assertEquals(range.maxValue(), place)
+
+            compose.goTo(Destination.HOME)
+            compose.goTo(Destination.CARDS)
+            waitFor(last)
+
+            assertEquals(place, scrolled())
+        }
+    }
+
     /** What is pressed is looked up first, and by then the user may be gone. */
     @Test
-    fun `a recording still looked up as the app is left does not sound after`() {
+    fun `a recording still looked up as the app is left does not sound after`() = leftAsLookedUp(LISTENED)
+
+    @Test
+    fun `an audio file cited as a document and still looked up as the app is left does not sound after`() =
+        leftAsLookedUp(Locator.Document(1, LectureRows.AUDIO))
+
+    private fun leftAsLookedUp(locator: Locator) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(Destination.INBOX)
             waitFor(CITING)
             scenario.onActivity {
                 // Nothing opens while this is held, so the app is left before the recording does.
                 synchronized(app.graph.player.lock) {
-                    app.graph.citations.cite(LISTENED)
+                    app.graph.citations.cite(locator)
                     ReflectionHelpers.callInstanceMethod<Unit>(it, "onStop")
                 }
             }
             compose.waitUntil(TIMEOUT) { app.graph.citations.state.value.asked == null }
             runBlocking { delay(500) }
+            compose.waitForIdle()
             assertEquals(emptyList<Sounds.Made>(), sounds.made)
         }
     }

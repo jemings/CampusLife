@@ -196,7 +196,7 @@ class CitedEvidenceTest {
     }
 
     @Test
-    fun `a recording still looked up as its destination is left does not sound after, and a page opens`() {
+    fun `a recording or a page still looked up as its destination is left does not open`() {
         val list = rig.cited(store.scope(held))
         settle()
         list.cite(EvidenceRows.time)
@@ -209,7 +209,21 @@ class CitedEvidenceTest {
         list.cite(EvidenceRows.page)
         list.hush()
         settle()
-        assertEquals(EvidenceRows.page, list.state.value.open?.locator)
+        assertEquals(CitedEvidence.State(), list.state.value)
+        assertNull(list.evidence.material.value)
+    }
+
+    /** It plays from its start once opened, though it is cited as a document (#265). */
+    @Test
+    fun `an audio file cited as a document and still looked up does not sound once its destination is left`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(Locator.Document(1, EvidenceRows.SOUND))
+
+        list.hush()
+        settle()
+
+        assertEquals(0, sounds.made.size)
     }
 
     /** Runs what is held, with what the store's own threads bring to it. */
