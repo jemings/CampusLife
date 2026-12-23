@@ -20,6 +20,8 @@ public struct BlobFiles: Sendable {
     }
 
     public let directory: URL
+    /// The handwriting not in the Outbox yet, on the same volume.
+    let written: WrittenInk
     /// Deletes a file; a test sees here when a copy goes.
     private let remove: @Sendable (URL) throws -> Void
 
@@ -30,6 +32,7 @@ public struct BlobFiles: Sendable {
     init(directory: URL, remove: @escaping @Sendable (URL) throws -> Void) {
         self.directory = directory
         self.remove = remove
+        written = WrittenInk(directory: directory.appending(path: "written", directoryHint: .isDirectory))
     }
 
     /// A file copied in and hashed, not yet in place under its sha256.
@@ -39,8 +42,10 @@ public struct BlobFiles: Sendable {
     }
 
     /// Deletes the copies a process left half way (incoming-*.part), as the app starts and before anything copies.
+    /// Handwriting written whole stays for the next pass or write.
     public func dropParts() throws {
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        try written.dropParts()
         for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
         where name.hasPrefix(Self.partPrefix) && name.hasSuffix(Self.partSuffix) {
             try FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .notDirectory))
@@ -99,7 +104,7 @@ public struct BlobFiles: Sendable {
     /// place. A copy that fails leaves nothing.
     public func copyIn(_ source: InputStream) throws -> Copy {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let part = directory.appending(path: "\(Self.partPrefix)\(UUID().uuidString)\(Self.partSuffix)", directoryHint: .notDirectory)
+        let part = newPart()
         guard FileManager.default.createFile(atPath: part.path, contents: nil) else {
             throw StoreError.refused("cannot create \(part.path)")
         }
@@ -120,6 +125,21 @@ public struct BlobFiles: Sendable {
             try? FileManager.default.removeItem(at: part)
             throw error
         }
+    }
+
+    /// A copy of file that shares its bytes, which nothing writes to; copied where the volume has no hard links.
+    func link(_ file: URL, sha256: String, size: Int64) throws -> Copy {
+        let copy = Copy(part: newPart(), kept: Kept(sha256: sha256, size: size))
+        do {
+            try FileManager.default.linkItem(at: file, to: copy.part)
+        } catch {
+            try FileManager.default.copyItem(at: file, to: copy.part)
+        }
+        return copy
+    }
+
+    private func newPart() -> URL {
+        directory.appending(path: "\(Self.partPrefix)\(UUID().uuidString)\(Self.partSuffix)", directoryHint: .notDirectory)
     }
 
     /// Puts each copy in place of any under the same sha256, durably.

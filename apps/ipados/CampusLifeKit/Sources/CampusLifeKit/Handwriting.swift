@@ -7,6 +7,10 @@ import Wire
 ///
 /// Per page at most one save waits for its answer; what the user writes meanwhile is one held save, each new one taking the
 /// place of the one before. A save is never changed once it may have been sent: another Mutation takes its place.
+///
+/// A pass holds the store while it waits for the Hub, which may be a laptop that sleeps. save, adopt, shown and refused do
+/// not wait for it: what is written is on the disk first (WrittenInk), shown from there, and queued at the next hold of the
+/// store (InkQueue). goOn, resolve, saveAgain and discard are acts on what the store holds, and wait.
 public final class Handwriting: @unchecked Sendable {
     /// A layer as a page draws it.
     public struct Layer: Sendable, Hashable, Identifiable {
@@ -34,6 +38,8 @@ public final class Handwriting: @unchecked Sendable {
         public let strokes: String
         public let refusal: Rejection
         public let answeredAtMs: Int64?
+        /// Whether a file the Hub needs for it is gone from this device: its drawing, its strokes, or the PDF.
+        public let lacksFiles: Bool
 
         public var id: Int64 { seq }
 
@@ -43,7 +49,9 @@ public final class Handwriting: @unchecked Sendable {
             case .reason(.linkTargetMissing), .reason(.deleted):
                 "Hub가 이 필기를 받지 않았습니다. 필기한 PDF가 Hub에서 완전히 지워졌습니다. 필기는 이 기기에만 있습니다."
             case .blobs, .unanswered:
-                "Hub가 이 필기를 받지 못했습니다. 필기한 PDF나 필기 파일이 이 기기에 없습니다. 필기는 이 기기에만 있습니다."
+                lacksFiles
+                    ? "Hub가 이 필기를 받지 못했습니다. 필기한 PDF나 필기 파일이 이 기기에 없습니다. 필기는 이 기기에만 있습니다."
+                    : "Hub가 이 필기를 받지 못했습니다. 필기는 이 기기에만 있습니다."
             default:
                 "Hub가 이 필기를 받지 않았습니다. \(refusal.text) 필기는 이 기기에만 있습니다."
             }
@@ -75,6 +83,7 @@ public final class Handwriting: @unchecked Sendable {
     private let gate: any StoreGate
     private let deviceID: () -> String?
     private let wrote: () -> Void
+    private let queue: InkQueue
 
     /// gate: what holds the store between passes; deviceID: the Device this one is paired as.
     public init(
@@ -87,24 +96,36 @@ public final class Handwriting: @unchecked Sendable {
         self.gate = gate
         self.deviceID = deviceID
         self.wrote = wrote
+        queue = InkQueue(db: db, files: files, copies: copies)
     }
 
     // MARK: what a page shows
 
     public func shown(on page: InkPage) throws -> Shown {
-        try gate.betweenPasses { try db.inTransaction { try read(page) } }
+        try files.written.locked { try shown(on: page, written: files.written.entries().map(\.note)) }
     }
 
-    /// The file of a layer's drawing or strokes; nil when it has to be fetched first.
+    private func shown(on page: InkPage, written: [WrittenInk.Note]) throws -> Shown {
+        let device = deviceID()
+        return try db.snapshot { store in
+            let shown = try store.shownInk(on: page, device: device, written: written)
+            return Shown(layers: shown.layers, canvas: shown.canvas, refused: shown.refused.map(withFiles))
+        }
+    }
+
+    /// The file of a layer's drawing or strokes; nil when it has to be fetched first. It is to be read at once: the file of
+    /// what was just written moves when it is queued, so one that is gone is asked for again.
     public func file(_ sha256: String) -> URL? {
-        files.has(sha256) ? files.file(sha256) : copies.copy(sha256)
+        files.written.locked {
+            files.has(sha256) ? files.file(sha256) : files.written.file(sha256) ?? copies.copy(sha256)
+        }
     }
 
     // MARK: writing
 
     /// Keeps what the canvas holds and queues it. canvas is where it went on, as shown gave it or the save before; nil for
     /// the first handwriting of this device on the page. Returns where it goes on now; nil when nothing was written yet.
-    /// The files are on the disk, and the Mutation in the Outbox, before this returns.
+    /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after.
     @discardableResult
     public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?) throws -> Canvas? {
         let copy = try files.copyIn(InputStream(data: try strokes.written()))
@@ -113,40 +134,55 @@ public final class Handwriting: @unchecked Sendable {
         if copy.kept.sha256 == canvas?.strokes { return canvas }
         let drawn = try files.copyIn(InputStream(data: drawing))
         defer { files.discard(drawn) }
-        let now = try gate.betweenPasses {
-            try files.place([copy, drawn])
-            try copies.hold(page.target)
-            let (now, dropped) = try db.inTransaction { try queue(copy.kept, drawn.kept, on: page, from: canvas) }
-            drop(dropped)
-            return now
-        }
-        wrote()
-        return now
+        let layer = LayerRevision(
+            id: canvas?.layerID ?? newID(), targetBlobSHA256: page.target, pageNumber: page.number,
+            drawingBlob: drawn.kept.sha256, strokesBlob: copy.kept.sha256
+        )
+        let save = SaveLayer(mutationID: newID(), layer: layer, baseStrokes: canvas?.strokes)
+        try files.written.locked { try keep(note(save, [copy, drawn]), [copy, drawn]) }
+        return queued(save, as: save.mutationID)
     }
 
     /// Goes on in another Device's layer: the Hub copies it to a new one of this Device's, and the original is drawn no
     /// more. drawing and strokes are its files, fetched for this. The copy is kept as the user saw it too, beside the
-    /// adopt: a restored Hub may hold only an older look of the original (HARNESS "앱이 지킬 것").
+    /// adopt: a restored Hub may hold only an older look of the original (HARNESS "앱이 지킬 것"). It is on the disk before
+    /// this returns, as a save is.
     public func adopt(_ source: Layer, drawing: URL, strokes: URL) throws -> Canvas {
         guard Strokes.isWhollyKnown(try Data(contentsOf: strokes)) else { throw NewerThanThisApp() }
         let copy = try copyIn(source, drawing: drawing, strokes: strokes)
         defer { copy.forEach(files.discard) }
-        let canvas = Canvas(layerID: newID(), strokes: source.strokes)
-        try gate.betweenPasses {
-            guard try db.inTransaction({ try read(source.page) }).layers.contains(source), !source.isOwn else {
+        let seen = asSeen(source, id: newID())
+        let adopt = AdoptLayer(mutationID: newID(), sourceID: source.id, id: seen.layer.id)
+        try files.written.locked {
+            guard try shown(on: source.page).layers.contains(source), !source.isOwn else {
                 throw StoreError.gone("the layer \(source.id) is not shown as another Device's")
             }
-            try files.place(copy)
-            try copies.hold(source.page.target)
-            try db.inTransaction {
-                try nameBlobs(of: copy.map(\.kept), state: .stored)
-                let adopt = AdoptLayer(mutationID: newID(), sourceID: source.id, id: canvas.layerID)
-                try db.enqueue(.adoptLayer(adopt), state: .pending)
-                try db.enqueue(.saveLayer(asSeen(source, id: canvas.layerID)), state: .settled)
-            }
+            try keep(note(seen, copy, adopt: adopt, epoch: try db.snapshot { try $0.meta()?.epoch }), copy)
         }
+        return queued(seen, as: adopt.mutationID)
+    }
+
+    private func note(
+        _ save: SaveLayer, _ copies: [BlobFiles.Copy], adopt: AdoptLayer? = nil, epoch: String? = nil
+    ) -> WrittenInk.Note {
+        let sizes = Dictionary(copies.map { ($0.kept.sha256, $0.kept.size) }, uniquingKeysWith: { first, _ in first })
+        return WrittenInk.Note(save: save, adopt: adopt, sizes: sizes, deviceID: deviceID(), epoch: epoch)
+    }
+
+    /// The PDF is held first, as nothing fetches it again for this. That it cannot be is no reason to lose the strokes:
+    /// InkQueue holds it too.
+    private func keep(_ note: WrittenInk.Note, _ copied: [BlobFiles.Copy]) throws {
+        try? copies.hold(note.page.target)
+        try files.written.write(note, copied)
+    }
+
+    /// Queues what is written when nothing holds the store now, and has it sent. A failure to queue it leaves it where it is
+    /// for the next hold. Returns where the canvas goes on; id is the mutation_id of the note.
+    private func queued(_ save: SaveLayer, as id: String) -> Canvas {
+        let written = Canvas(layerID: save.layer.id, strokes: save.layer.strokesBlob)
+        let canvases = try? gate.ifBetweenPasses { try queue.take() }
         wrote()
-        return canvas
+        return canvases?[id] ?? written
     }
 
     /// Keeps the files of a layer of this Device's that were fetched to go on in it, as the copy an adopt made on the Hub
@@ -156,9 +192,10 @@ public final class Handwriting: @unchecked Sendable {
         let copy = try copyIn(layer, drawing: drawing, strokes: strokes)
         defer { copy.forEach(files.discard) }
         try gate.betweenPasses {
+            try queue.take()
             try files.place(copy)
             try db.inTransaction {
-                let rows = try db.inkRows().filter { $0.entityID == layer.id }
+                let rows = try db.inkRows(of: layer.id)
                 guard let adopt = rows.first(where: { $0.op == layerAdopt && $0.isIn(keptAsSentStates) }),
                       !rows.contains(where: { $0.savedLayer?.layer.strokesBlob == layer.strokes })
                 else { return }
@@ -180,6 +217,7 @@ public final class Handwriting: @unchecked Sendable {
     /// changes nothing when either changed since, and the page asks again.
     public func resolve(_ sibling: Layer, _ original: Layer, keep: LayerKept) throws {
         try gate.betweenPasses {
+            try queue.take()
             try db.inTransaction {
                 let resolve = ResolveLayer(
                     mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
@@ -196,7 +234,10 @@ public final class Handwriting: @unchecked Sendable {
     /// Every refused save, the latest answer first. Of saves made one from another only the last is told of: it holds what
     /// the ones before did, but for what the user erased.
     public func refused() throws -> [Refused] {
-        try gate.betweenPasses { try db.inTransaction { try refusedRows().compactMap(Self.refused) } }
+        try files.written.locked {
+            let written = try files.written.entries().map(\.note)
+            return try db.snapshot { try $0.refusedInk(written: written) }.map(withFiles)
+        }
     }
 
     /// Queues refused handwriting again as a new layer, so the Hub judges it as if never seen, and returns where the canvas
@@ -204,8 +245,9 @@ public final class Handwriting: @unchecked Sendable {
     @discardableResult
     public func saveAgain(_ seq: Int64) throws -> Canvas? {
         let canvas = try gate.betweenPasses {
-            try db.inTransaction { () -> Canvas? in
-                guard let row = try refusedRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
+            try queue.take()
+            return try db.inTransaction { () -> Canvas? in
+                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
                 let blobs = try InkBlobs(save.layer).payload.map { sha256 in
                     guard files.has(sha256) else { throw StoreError.gone("the file \(sha256) of the handwriting is gone") }
                     return BlobFiles.Kept(sha256: sha256, size: files.size(sha256))
@@ -227,123 +269,18 @@ public final class Handwriting: @unchecked Sendable {
     @discardableResult
     public func discard(_ seq: Int64) throws -> Bool {
         try gate.betweenPasses {
+            try queue.take()
             let named = try db.inTransaction { () -> Set<String>? in
-                guard let row = try refusedRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
+                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
                 return try removeRefused(row, save)
             }
             guard let named else { return false }
-            drop(named)
+            queue.drop(named)
             return true
         }
     }
 
     // MARK: rows
-
-    private func read(_ page: InkPage) throws -> Shown {
-        let device = deviceID()
-        var layers: [String: Layer] = [:]
-        for layer in try db.cachedLayers() where InkPage(layer) == page && layer.adoptedBy == nil {
-            layers[layer.id] = Layer(
-                id: layer.id, page: page, drawing: layer.drawingBlob, strokes: layer.strokesBlob,
-                isOwn: layer.authorDeviceID == device, conflictOf: layer.conflictOf
-            )
-        }
-        let rows = try db.inkRows()
-        let copies = Dictionary(
-            rows.compactMap { row in row.savedLayer.flatMap { $0.isCopyAsSeen ? ($0.layer.id, $0.layer) : nil } },
-            uniquingKeysWith: { _, last in last }
-        )
-        var last = rows.last { row in
-            row.isIn(keptAsSentStates) && copies[row.entityID].map { InkPage($0) == page } ?? (row.savedLayer.map { InkPage($0.layer) == page } == true)
-        }?.entityID
-        func lay(_ revision: LayerRevision, conflictOf: String?) {
-            layers[revision.id] = Layer(
-                id: revision.id, page: page, drawing: revision.drawingBlob, strokes: revision.strokesBlob, isOwn: true,
-                conflictOf: conflictOf
-            )
-            last = revision.id
-        }
-        for row in rows where row.isIn(overlaidStates) {
-            switch try? jsonValue(Mutation.self, from: row.body) {
-            case .saveLayer(let save) where InkPage(save.layer) == page:
-                if save.isCopyAsSeen && layers[save.layer.id] != nil { continue }
-                lay(save.layer, conflictOf: layers[save.layer.id]?.conflictOf)
-            case .adoptLayer(let adopt):
-                guard let copy = copies[adopt.id], InkPage(copy) == page else { continue }
-                let source = layers.removeValue(forKey: adopt.sourceID)
-                if layers[adopt.id] == nil { lay(copy, conflictOf: source?.conflictOf) }
-            case .resolveLayer(let resolve):
-                guard let sibling = layers[resolve.siblingID], let original = layers[resolve.originalID],
-                      sibling.strokes == resolve.siblingStrokes, original.strokes == resolve.originalStrokes
-                else { continue }
-                let kept = resolve.keep == .original ? original : sibling
-                layers[kept.id] = Layer(
-                    id: kept.id, page: page, drawing: kept.drawing, strokes: kept.strokes, isOwn: kept.isOwn, conflictOf: nil
-                )
-                if resolve.keep != .both { layers[resolve.keep == .original ? sibling.id : original.id] = nil }
-            default:
-                continue
-            }
-        }
-        let drawn = layers.values.sorted { $0.id < $1.id }
-        let own = drawn.filter(\.isOwn)
-        let goesOn = own.first { $0.id == last } ?? own.first { $0.conflictOf == nil } ?? own.first
-        return Shown(
-            layers: drawn, canvas: goesOn.map { Canvas(layerID: $0.id, strokes: $0.strokes) },
-            refused: try refusedRows().compactMap(Self.refused).filter { $0.page == page }
-        )
-    }
-
-    /// Queues the save of the canvas, and returns where it goes on and the Blobs of the save it took the place of.
-    private func queue(
-        _ strokes: BlobFiles.Kept, _ drawing: BlobFiles.Kept, on page: InkPage, from canvas: Canvas?
-    ) throws -> (Canvas, Set<String>) {
-        try nameBlobs(of: [strokes, drawing], state: .waiting)
-        let waiting = try db.inkRows().last { row in
-            row.isIn(overlaidStates) && row.savedLayer.map { InkPage($0.layer) == page } == true
-        }
-        if let waiting, let before = waiting.savedLayer, waiting.isIn([.held]), waiting.answeredAtMs == nil, !before.isCopyAsSeen,
-           let canvas, before.layer.id == canvas.layerID, before.layer.strokesBlob == canvas.strokes {
-            if before.baseStrokes == strokes.sha256 {
-                try db.removeOutbox(seq: waiting.seq)
-            } else {
-                let save = SaveLayer(
-                    mutationID: newID(), layer: revision(canvas.layerID, page, drawing, strokes), baseStrokes: before.baseStrokes
-                )
-                try db.replaceOutbox(seq: waiting.seq, mutationID: save.mutationID, body: try jsonText(Mutation.saveLayer(save)), state: .held)
-            }
-            try db.settleHeld()
-            return (Canvas(layerID: canvas.layerID, strokes: strokes.sha256), InkBlobs(before.layer).payload)
-        }
-        let layerID = try canvas.map { try waiting == nil && !isOnItsWay($0) ? holder(of: $0, on: page) : $0.layerID } ?? newID()
-        let save = SaveLayer(
-            mutationID: newID(), layer: revision(layerID, page, drawing, strokes), baseStrokes: canvas?.strokes
-        )
-        try db.enqueue(.saveLayer(save), state: .held)
-        try db.settleHeld()
-        return (Canvas(layerID: layerID, strokes: strokes.sha256), [])
-    }
-
-    /// Whether the layer of canvas is made by a Mutation the feed has not told of yet, as a layer.adopt.
-    private func isOnItsWay(_ canvas: Canvas) throws -> Bool {
-        try db.inkRows().contains { $0.isIn(overlaidStates) && $0.entityID == canvas.layerID }
-    }
-
-    /// The layer of this Device's that holds the strokes of canvas now that the feed was read: a sibling, when the save of
-    /// them became one. The layer of canvas when none does; the Hub then finds where the save belongs.
-    private func holder(of canvas: Canvas, on page: InkPage) throws -> String {
-        let device = deviceID()
-        let same = try db.cachedLayers().filter {
-            InkPage($0) == page && $0.adoptedBy == nil && $0.authorDeviceID == device && $0.strokesBlob == canvas.strokes
-        }.map(\.id)
-        return same.contains(canvas.layerID) ? canvas.layerID : same.min() ?? canvas.layerID
-    }
-
-    private func revision(_ id: String, _ page: InkPage, _ drawing: BlobFiles.Kept, _ strokes: BlobFiles.Kept) -> LayerRevision {
-        LayerRevision(
-            id: id, targetBlobSHA256: page.target, pageNumber: page.number, drawingBlob: drawing.sha256, strokesBlob: strokes.sha256
-        )
-    }
 
     private func asSeen(_ layer: Layer, id: String) -> SaveLayer {
         SaveLayer(
@@ -362,29 +299,21 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
-    /// The refused saves the user is told of, the latest answer first.
-    private func refusedRows() throws -> [OutboxRow] {
-        let superseded = try db.supersededInk()
-        return try db.inkRows()
-            .filter { $0.isIn([.rejected]) && $0.savedLayer != nil && !superseded.contains($0.seq) }
-            .sorted { ($0.answeredAtMs ?? .min, $0.seq) > ($1.answeredAtMs ?? .min, $1.seq) }
-    }
-
-    private static func refused(_ row: OutboxRow) -> Refused? {
-        row.savedLayer.map { save in
-            Refused(
-                seq: row.seq, page: InkPage(save.layer), drawing: save.layer.drawingBlob, strokes: save.layer.strokesBlob,
-                refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs
-            )
-        }
+    private func withFiles(_ refused: Refused) -> Refused {
+        let originals = Originals(files: files, copies: copies)
+        return Refused(
+            seq: refused.seq, page: refused.page, drawing: refused.drawing, strokes: refused.strokes, refusal: refused.refusal,
+            answeredAtMs: refused.answeredAtMs,
+            lacksFiles: ![refused.drawing, refused.strokes, refused.page.target].allSatisfy(originals.has)
+        )
     }
 
     /// Removes the refused save with those it was made from, and returns the Blobs of them all.
     @discardableResult
     private func removeRefused(_ row: OutboxRow, _ save: SaveLayer) throws -> Set<String> {
-        let before = try db.inkRows()
+        let before = try db.inkRows(of: save.layer.id)
         try db.removeRefusedSave(row, save)
-        let left = Set(try db.inkRows().map(\.seq))
+        let left = Set(try db.inkRows(of: save.layer.id).map(\.seq))
         return before.filter { !left.contains($0.seq) }.reduce(into: []) { blobs, gone in
             if let save = gone.savedLayer { blobs.formUnion(InkBlobs(save.layer).payload) }
         }
@@ -405,15 +334,5 @@ public final class Handwriting: @unchecked Sendable {
             throw error
         }
         return copied
-    }
-
-    /// Drops the files of blobs that nothing here names any more. One that stays, as its delete failed, goes with
-    /// LocalCleanup.sweepUnnamed.
-    private func drop(_ blobs: Set<String>) {
-        for sha256 in blobs {
-            guard (try? db.attachmentNames(sha256: sha256)) == false else { continue }
-            try? db.removeBlob(sha256: sha256)
-            try? files.drop(sha256)
-        }
     }
 }

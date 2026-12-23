@@ -44,6 +44,7 @@ public final class SyncStore {
     private let files: BlobFiles
     private let copies: HubCopies
     private let originals: Originals
+    private let ink: InkQueue
     private let now: () -> Instant
 
     /// copies fetched from the Hub follow the feed this store pulls.
@@ -52,7 +53,13 @@ public final class SyncStore {
         self.files = files
         self.copies = copies
         originals = Originals(files: files, copies: copies)
+        ink = InkQueue(db: db, files: files, copies: copies)
         self.now = now
+    }
+
+    /// Queues the handwriting written while a pass held the store, or left by a process that died before it was queued.
+    public func queueWrittenInk() throws {
+        try ink.take()
     }
 
     /// The Hub this store syncs with, its base epoch and the feed cursor; nil before the first GET /v1/hub.
@@ -112,6 +119,7 @@ public final class SyncStore {
     /// took a commit still to send does (#218 decision 7). The copies fetched from the previous Hub go too, the kept ones
     /// with them.
     public func changeHub() throws {
+        try ink.take()
         try db.inTransaction {
             // while the delete that tells of it is here still
             try db.forgetRefusedCreatesDeletedSince(answeredStates)
@@ -131,8 +139,7 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
-        copies.hold(only: try db.inkTargets())
-        copies.clear()
+        try holdPDFs(try db.inkTargets()) { _ in copies.clear() }
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
@@ -178,7 +185,7 @@ public final class SyncStore {
     public func backlog() throws -> Backlog {
         Backlog(
             pendingCaptures: try db.unacknowledged(),
-            pendingMutations: try db.count(in: unsentStates),
+            pendingMutations: try db.count(in: unsentStates) + Int64(files.written.entries().count),
             rejectedMutations: try db.count(in: [.rejected]) - Int64(db.supersededInk().count),
             cacheBytes: try db.cacheBytes(),
             blobBytes: try db.blobBytes()
@@ -300,8 +307,17 @@ public final class SyncStore {
             }
         }
         if let named {
-            copies.hold(only: targets)
-            copies.prune(named: named)
+            try holdPDFs(targets) { copies.prune(named: named.union($0)) }
+        }
+    }
+
+    /// Holds the PDFs in targets and those of the handwriting not queued yet, and of no other, then runs body on all of
+    /// them. Nothing is written meanwhile, so none that is just written on is let go.
+    private func holdPDFs(_ targets: Set<String>, _ body: (Set<String>) -> Void) throws {
+        try files.written.locked {
+            let held = targets.union(try files.written.targets())
+            copies.hold(only: held)
+            body(held)
         }
     }
 

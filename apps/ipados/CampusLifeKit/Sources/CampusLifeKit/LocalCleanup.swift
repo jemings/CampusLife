@@ -113,10 +113,10 @@ public final class LocalCleanup: @unchecked Sendable {
         }
     }
 
-    /// The copies here whose every Attachment qualifies, by sha256. The PDF of a layer.save on its way or kept as sent is
-    /// none of them: a restored Hub may ask for it (#17).
+    /// The copies here whose every Attachment qualifies, by sha256. The PDF of a layer.save on its way or kept as sent, or of
+    /// handwriting not queued yet, is none of them: a restored Hub may ask for it (#17).
     private func copies(where qualifies: (KeptAttachment) -> Bool) throws -> [String: [KeptAttachment]] {
-        let ink = try db.inkBlobs()
+        let ink = try db.inkBlobs().union(files.written.targets())
         return Dictionary(grouping: try db.keptAttachments(), by: \.sha256).filter { sha256, attachments in
             files.has(sha256) && !ink.contains(sha256) && attachments.allSatisfy(qualifies)
         }

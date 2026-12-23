@@ -60,6 +60,7 @@ public final class SyncEngine: @unchecked Sendable {
     public func run(allowLarge: Bool, stopping: @escaping () -> Bool = { false }) throws -> SyncOutcome {
         passing.lock()
         defer { passing.unlock() }
+        try store.queueWrittenInk()
         if let stopped = try store.standing()?.stopped {
             if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
                 sender.sweep(keeping: [], for: hub)
