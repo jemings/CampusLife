@@ -39,12 +39,13 @@ CREATE TABLE entity_cache (
 -- Every Mutation this device made, in the order it made them; a seq is never reused. body is the
 -- mutation/mutation JSON, sent unchanged on every resend. entity and entity_id name the row it
 -- writes (capture for capture.commit, suggestion for suggestion.*, conflict_record for conflict.resolve).
--- state: held (a capture.commit whose Blobs are not all stored), pending (to send), acked (applied,
+-- state: held (a capture.commit or layer.save whose Blobs are not all stored, or a layer.save behind
+-- handwriting of its page that waits for its answer), pending (to send), acked (applied,
 -- a conflict with applied_fields, or id_reuse for a capture.commit a Hub took before, waiting for a
 -- pull that began after the ACK), pulling (such a pull is running), settled (the result is in entity_cache, or the Hub wrote nothing and kept the
 -- keys in a ConflictRecord: a conflict without applied_fields, a rejected with conflict_record_ids),
 -- rejected (the rejected list, for the user: refused without a ConflictRecord, a Blob of a
--- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row),
+-- capture.commit or layer.save lost from this device, or one answered retry 3 times in a row),
 -- previous_hub (a capture.commit the previous Hub answered, kept after pairing with another Hub as
 -- long as its originals are: never sent again, and only the user's "free up space" drops them).
 -- acked, pulling and settled are kept as sent and go again after a 409 epoch_changed; the rejected
@@ -53,7 +54,7 @@ CREATE TABLE entity_cache (
 -- under a new mutation_id, with the last page of a pull that leaves every row it names in
 -- entity_cache, unless a later Mutation deletes its row (#253). Pairing with
 -- another Hub drops the acked, pulling and settled rows but a capture.commit, which goes to
--- previous_hub, and sends the rejected to the new Hub (#3 decision B, PR8 decision Q1). A
+-- previous_hub, and sends the rejected but a layer.save to the new Hub (#3 decision B, PR8 decision Q1). A
 -- capture.commit goes with its originals when the local copies are cleaned up (D14). One a Hub took
 -- before, answered retry when some of its originals are gone from this device and others are left,
 -- gives its row to a new capture.commit of those left, with a mutation_id of its own (#218).
@@ -64,7 +65,7 @@ CREATE TABLE entity_cache (
 -- it only when it is empty, so a resend the restored Hub still had moves nothing; a retry leaves
 -- it. Pairing with another Hub clears it, but on a capture.commit still to send, held or pending:
 -- there it says that a Hub took it before. So a refused row that goes again is cleared of it, but a
--- capture.commit with taken_before. retries counts the retry answers a capture.commit got in a row,
+-- capture.commit with taken_before. retries counts the retry answers a capture.commit or layer.save got in a row,
 -- its Blobs uploaded after each; a new mutation_id, a 409 epoch_changed or another Hub starts it at 0.
 CREATE TABLE mutation_outbox (
     seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
