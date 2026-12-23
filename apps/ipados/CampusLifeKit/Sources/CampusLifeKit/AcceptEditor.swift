@@ -15,14 +15,27 @@ public struct AcceptEditor: Sendable, Identifiable {
     public private(set) var wasChanged = false
     /// Whether the changes go is being asked.
     public internal(set) var asking = false
-    /// How far its accept is.
+    /// How far its accept is. While it is being stored the form takes no change.
     public internal(set) var saving = AgendaWindow.Saving.notYet
+    /// How often it was not taken here: each is one to tell, though the form was never drawn as storing in between.
+    public internal(set) var misses = 0
 
     /// nil for a card that is only dismissed.
     init?(card: Review.Card) {
         guard let form = card.form else { return nil }
         self.card = card
         self.form = form
+    }
+
+    /// lost as it was changed, over card, which is its card as the Inbox shows it now, if it does.
+    init?(_ lost: LostAccept, over card: Review.Card?) {
+        // A card that lost a cell which was changed would leave the change out of sight.
+        let now = card.flatMap { card in
+            card.form.map { form in lost.changes.keys.allSatisfy(form.cells.contains) } == true ? card : nil
+        }
+        self.init(card: now ?? lost.card)
+        changes = lost.changes
+        wasChanged = true
     }
 
     public var allDay: Bool {
@@ -92,7 +105,7 @@ public struct AcceptEditor: Sendable, Identifiable {
     }
 
     mutating func change(_ cell: Cell, _ value: CellValue) {
-        changes[cell] = value
+        if saving != .storing { changes[cell] = value }
     }
 
     mutating func pick(_ cell: Cell, on date: CalendarDate) {
@@ -104,6 +117,6 @@ public struct AcceptEditor: Sendable, Identifiable {
     }
 
     mutating func undo(_ cell: Cell) {
-        changes[cell] = nil
+        if saving != .storing { changes[cell] = nil }
     }
 }

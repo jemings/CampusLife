@@ -43,6 +43,10 @@ final class InboxWindowScreen: ObservableObject {
 
     func accept() { window.accept() }
 
+    func reopen(_ lost: LostAccept) { window.reopen(lost) }
+
+    func drop(_ lost: LostAccept) { window.drop(lost) }
+
     func making(of capture: String) -> InboxWindow.Making { window.making(of: capture) }
 
     func type(_ title: String, for capture: String) { window.type(title, for: capture) }
@@ -50,6 +54,11 @@ final class InboxWindowScreen: ObservableObject {
     func choose(_ kind: ItemKind, for capture: String) { window.choose(kind, for: capture) }
 
     func make(_ capture: String) { window.make(capture) }
+
+    /// The titles typed here for captures that the Inbox does not show any more.
+    var strays: [InboxWindow.Stray] { window.strays }
+
+    func dropTitle(of capture: String) { window.dropTitle(of: capture) }
 
     func isTitling(focused: String?) -> Bool { window.isTitling(focused: focused) }
 }

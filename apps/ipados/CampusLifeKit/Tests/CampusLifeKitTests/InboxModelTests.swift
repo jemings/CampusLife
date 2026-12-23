@@ -428,6 +428,473 @@ final class InboxModelTests {
         #expect(window.making(of: id).title == "스터디 모임")
     }
 
+    // MARK: an accept that is not taken
+
+    /// The editor of id, open in window with its title changed, and its accept pressed while a pass holds the store.
+    private func acceptHeld(_ id: String, title: String? = "메모 (고침)", in window: InboxWindow) throws {
+        window.edit(try card(id))
+        if let title { window.change(.title, .text(title)) }
+        work.hold()
+        window.accept()
+    }
+
+    /// How the user goes from an editor whose accept is being stored.
+    enum Way: CaseIterable {
+        case close, elsewhere, window
+    }
+
+    /// Whichever way the user went from its editor, without a question, as it was asked for already: the failure is lost in
+    /// every window, not told as a notice, and nothing went out.
+    @Test(arguments: Way.allCases, [false, true]) func aChangedAcceptNotTakenOnceItsEditorIsGoneIsLost(way: Way, isDecided: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        var window: InboxWindow? = model.window()
+        try acceptHeld(id, in: #require(window))
+
+        switch way {
+        case .close:
+            window?.requestClose()
+            #expect(window?.open == nil)
+        case .elsewhere:
+            window?.leave()
+            #expect(window?.open == nil)
+        case .window: window = nil
+        }
+        #expect(model.state.lost.isEmpty)
+        if isDecided { _ = try review.dismiss(id) } else { try fillTheDisk() }
+        work.release()
+
+        #expect(model.state.lost.map(\.card.id) == [id])
+        #expect(model.state.notice == nil)
+        #expect(window?.open == nil)
+        #expect(model.state.pressed.isEmpty)
+        #expect(try queued() == (isDecided ? 1 : 0))
+    }
+
+    @Test(arguments: Way.allCases) func anAcceptTakenOnceItsEditorIsGoneIsToldByItsCardAlone(way: Way) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        var window: InboxWindow? = model.window()
+        try acceptHeld(id, in: #require(window))
+        switch way {
+        case .close: window?.requestClose()
+        case .elsewhere: window?.leave()
+        case .window: window = nil
+        }
+        work.release()
+
+        #expect(model.state.lost.isEmpty)
+        #expect(model.state.notice == nil)
+        #expect(try card(id).decision == .sending)
+    }
+
+    /// There is nothing to open again.
+    @Test(arguments: [false, true]) func anAcceptWithNothingChangedNotTakenOnceItsEditorIsClosedIsANotice(isDecided: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        try acceptHeld(id, title: nil, in: window)
+        window.requestClose()
+        if isDecided { _ = try review.dismiss(id) } else { try fillTheDisk() }
+        work.release()
+
+        #expect(model.state.lost.isEmpty)
+        if isDecided {
+            #expect(model.state.notice == .notTaken)
+        } else if case .failed? = model.state.notice {} else {
+            Issue.record("notice \(String(describing: model.state.notice))")
+        }
+    }
+
+    /// The store cannot be read either: what was not sent is told, not that.
+    @Test func aReadThatFailsAfterADecisionNotTakenDoesNotHideIt() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        try store.db.connection.execute(script: "ALTER TABLE mutation_outbox RENAME TO away")
+        model.accept(try card(id))
+        guard case .failed? = model.state.notice else {
+            Issue.record("notice \(String(describing: model.state.notice))")
+            return
+        }
+        model.noticeSeen()
+        model.reload()
+        guard case .unread? = model.state.notice else {
+            Issue.record("notice \(String(describing: model.state.notice))")
+            return
+        }
+    }
+
+    /// Open as it fails, the editor says so itself, and is closed like any with a change.
+    @Test func aChangedAcceptThatFailsInItsOpenEditorIsToldThereAndLostNowhere() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        try fillTheDisk()
+        try acceptHeld(id, in: window)
+        work.release()
+
+        #expect(window.open?.editor.saving == .failed)
+        #expect(window.open?.editor.changes[.title] == .text("메모 (고침)"))
+        #expect(model.state.lost.isEmpty)
+        #expect(model.state.notice == nil)
+        window.requestClose()
+        #expect(window.open?.editor.asking == true)
+        window.discard()
+        #expect(window.open == nil)
+        #expect(model.state.lost.isEmpty)
+    }
+
+    /// Each failure in the open editor is one to tell, though the form was never drawn as storing in between.
+    @Test func eachFailureInTheOpenEditorIsCounted() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        window.change(.title, .text("메모 (고침)"))
+        #expect(window.open?.editor.misses == 0)
+        try fillTheDisk()
+        window.accept()
+        #expect(window.open?.editor.misses == 1)
+        window.accept()
+        #expect(window.open?.editor.misses == 2)
+        window.change(.title, .text("다른 제목"))
+        #expect(window.open?.editor.misses == 2)
+    }
+
+    /// #239 decision 7: what goes out is what was there as it was pressed, so nothing typed meanwhile is lost with it.
+    @Test func anEditorWhoseAcceptIsBeingStoredTakesNoChangeAndNoQuestion() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        window.change(.title, .text("메모 (고침)"))
+        window.requestClose()
+        work.hold()
+        window.accept()
+        let asked = try #require(window.open?.editor)
+        #expect(!asked.asking)
+
+        window.change(.title, .text("다른 제목"))
+        window.pick(.dueAt, on: try CalendarDate(parsing: "2026-03-16"))
+        window.undo(.title)
+        window.discard()
+        #expect(window.open?.editor.changes == asked.changes)
+        try fillTheDisk()
+        work.release()
+
+        window.undo(.title)
+        #expect(window.open?.editor.changes.isEmpty == true)
+    }
+
+    /// Decided elsewhere, a card's editor has nothing on its way: closing it asks.
+    @Test func anEditorWhoseCardAnotherWindowIsDecidingAsksAsItCloses() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        window.change(.title, .text("메모 (고침)"))
+        work.hold()
+        model.dismiss(try card(id))
+
+        window.accept()
+        #expect(window.open?.editor.saving == .notYet)
+        window.requestClose()
+        #expect(window.open?.editor.asking == true)
+    }
+
+    // MARK: a title whose capture is gone
+
+    /// How a capture leaves the Inbox of this device while a title is typed for it.
+    enum Leaving: CaseIterable {
+        case classifiedOnAnotherDevice, classifiedInAnotherWindow, gone
+    }
+
+    private func leave(_ capture: String, _ how: Leaving) throws {
+        switch how {
+        case .classifiedOnAnotherDevice: try classify(capture)
+        case .classifiedInAnotherWindow:
+            let other = model.window()
+            other.type("다른 제목", for: capture)
+            other.make(capture)
+        case .gone: try pull(Change(entity: .capture, id: capture, rev: rev + 1, deleted: true))
+        }
+        model.reload()
+    }
+
+    /// The evidence another device gave it.
+    func classify(_ capture: String, deleted: Bool = false) throws {
+        let id = "item:\(Self.item)|evidence|capture:\(capture)"
+        let relation: [String: JSONValue] = [
+            "id": .string(id), "from": .string("item:\(Self.item)"), "type": .string("evidence"), "to": .string("capture:\(capture)"),
+            "rev": .integer(rev + 1),
+        ]
+        try pull(Change(entity: .relation, id: id, rev: rev + 1, deleted: deleted, data: deleted ? nil : relation))
+    }
+
+    /// #239 decision 8: nothing takes the title but the user, in the window it was typed in.
+    @Test(arguments: Leaving.allCases) func aTitleWhoseCaptureLeftStaysUntilItIsThrownAway(how: Leaving) throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        let other = model.window()
+        window.type("스터디 모임", for: id)
+        #expect(window.strays.isEmpty)
+
+        try leave(id, how)
+        #expect(model.state.captures.isEmpty)
+        #expect(window.strays == [InboxWindow.Stray(id: id, title: "스터디 모임")])
+        #expect(!window.isTitling(focused: nil))
+        #expect(other.strays.isEmpty)
+        window.leave()
+        #expect(window.strays.count == 1)
+
+        window.dropTitle(of: id)
+        #expect(window.strays.isEmpty)
+        #expect(window.making(of: id).title.isEmpty)
+    }
+
+    /// It is there with its capture again, as the kind chosen.
+    @Test func aTitleIsBackWithItsCapture() throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        window.type("스터디 모임", for: id)
+        window.choose(.event, for: id)
+        try leave(id, .classifiedOnAnotherDevice)
+        #expect(window.strays.count == 1)
+
+        try classify(id, deleted: true)
+        model.reload()
+        #expect(model.state.captures.map(\.id) == [id])
+        #expect(window.strays.isEmpty)
+        #expect(window.making(of: id).title == "스터디 모임")
+        #expect(window.making(of: id).kind == .event)
+        window.make(id)
+        #expect(try queued() == 2)
+    }
+
+    /// Nothing typed is nothing lost: a kind chosen, a title cleared, or spaces alone.
+    @Test func aCaptureThatLeftWithNoTitleTypedLeavesNothing() throws {
+        let ids = try [capture(), capture(), capture()]
+        model.reload()
+        let window = model.window()
+        window.choose(.event, for: ids[0])
+        window.type("스터디", for: ids[1])
+        window.type("", for: ids[1])
+        window.type("  ", for: ids[2])
+        for id in ids { try leave(id, .gone) }
+        #expect(window.strays.isEmpty)
+    }
+
+    /// In an order that does not change with each drawing.
+    @Test func theTitlesWhoseCapturesLeftKeepOneOrder() throws {
+        let ids = try (0..<6).map { _ in try capture() }
+        model.reload()
+        let window = model.window()
+        for id in ids { window.type(id, for: id) }
+        for id in ids { try leave(id, .gone) }
+        #expect(window.strays.map(\.id) == ids.sorted())
+    }
+
+    /// Pressed as another device had classified it: it is said of the capture, not of a proposal, and the title stays.
+    @Test func anItemNotMadeOfACaptureThatWasClassifiedSaysSoAndKeepsItsTitle() throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        window.type("스터디 모임", for: id)
+        try classify(id)
+
+        window.make(id)
+
+        #expect(model.state.notice == .notMade)
+        #expect(window.strays.map(\.title) == ["스터디 모임"])
+        #expect(try queued() == 0)
+    }
+
+    /// What is typed as its Item is being stored would go with the title it is made of.
+    @Test func aCapturePressedTakesNoTypingUntilTheInboxShowsWhatCameOfIt() throws {
+        let id = try capture()
+        model.reload()
+        let window = model.window()
+        window.type("스터디 모임", for: id)
+        work.hold()
+        window.make(id)
+        window.type("스터디", for: id)
+        window.choose(.event, for: id)
+        #expect(window.making(of: id).title == "스터디 모임")
+        #expect(window.making(of: id).kind == .note)
+
+        try fillTheDisk()
+        work.release()
+        window.type("스터디", for: id)
+        #expect(window.making(of: id).title == "스터디")
+    }
+
+    // MARK: a lost accept
+
+    /// One accept of id with its title changed that failed after its editor was closed.
+    private func lose(_ id: String, title: String = "메모 (고침)") throws -> LostAccept {
+        let window = model.window()
+        try fillTheDisk()
+        try acceptHeld(id, title: title, in: window)
+        window.requestClose()
+        work.release()
+        try emptyTheDisk()
+        return try #require(model.state.lost.last)
+    }
+
+    /// In any window, once, as it was changed; and it goes out as that.
+    @Test func aLostAcceptIsOpenedAgainOnceAndGoesOutAsItWasChanged() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        let first = model.window()
+        let second = model.window()
+
+        second.reopen(lost)
+        first.reopen(lost)
+        #expect(first.open == nil)
+        #expect(model.state.lost.isEmpty)
+        #expect(second.open?.editor.changes == [.title: .text("메모 (고침)")])
+        #expect(second.open?.editor.saving == .notYet)
+        #expect(second.open?.decided == false)
+        second.leave()
+        #expect(second.open != nil)
+        second.requestClose()
+        #expect(second.open?.editor.asking == true)
+        second.keepEditing()
+
+        second.accept()
+        #expect(second.open == nil)
+        let sent = try store.db.outboxRows(in: [.pending]).map { try WireJSON.decode(Mutation.self, from: Data($0.body.utf8)) }
+        guard case .acceptSuggestion(let accept)? = sent.first else {
+            Issue.record("sent \(sent)")
+            return
+        }
+        #expect(sent.count == 1)
+        #expect(accept.edits?["title"] == .string("메모 (고침)"))
+    }
+
+    /// Two that failed are two, and one that fails again is told again.
+    @Test func eachAcceptThatFailsIsLostOnItsOwn() throws {
+        let one = try suggestion(Self.note("메모"))
+        let two = try suggestion(Self.note("읽기"))
+        model.reload()
+        let first = try lose(one)
+        let second = try lose(two, title: "읽기 (고침)")
+        #expect(model.state.lost.map(\.id) == [first.id, second.id])
+
+        let window = model.window()
+        window.reopen(first)
+        try fillTheDisk()
+        work.hold()
+        window.accept()
+        window.requestClose()
+        work.release()
+        #expect(model.state.lost.map(\.card.id) == [two, one])
+        #expect(model.state.lost.last?.id != first.id)
+        #expect(model.state.lost.last?.changes == first.changes)
+    }
+
+    /// Thrown away it is over in every window, and never goes out.
+    @Test func aLostAcceptThrownAwayIsOver() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        model.window().drop(lost)
+
+        #expect(model.state.lost.isEmpty)
+        let window = model.window()
+        window.reopen(lost)
+        #expect(window.open == nil)
+        #expect(try queued() == 0)
+        #expect(try card(id).decision == .open)
+    }
+
+    /// The editor open is the user's: the lost one waits for it.
+    @Test func aLostAcceptDoesNotOpenOverAnEditor() throws {
+        let one = try suggestion(Self.note("메모"))
+        let two = try suggestion(Self.note("읽기"))
+        model.reload()
+        let lost = try lose(one)
+        let window = model.window()
+        window.edit(try card(two))
+        window.change(.title, .text("읽기 (고침)"))
+
+        window.reopen(lost)
+        #expect(window.open?.card.id == two)
+        #expect(model.state.lost.count == 1)
+    }
+
+    /// Another editor open here by the time the first one's accept failed is left alone.
+    @Test func anAcceptThatFailsUnderAnotherEditorIsLost() throws {
+        let one = try suggestion(Self.note("메모"))
+        let two = try suggestion(Self.note("읽기"))
+        model.reload()
+        let window = model.window()
+        try fillTheDisk()
+        try acceptHeld(one, in: window)
+        window.requestClose()
+        window.edit(try card(two))
+        window.change(.title, .text("읽기 (고침)"))
+        work.release()
+
+        #expect(model.state.lost.map(\.card.id) == [one])
+        #expect(window.open?.card.id == two)
+        #expect(window.open?.editor.saving == .notYet)
+        #expect(window.open?.editor.changes == [.title: .text("읽기 (고침)")])
+    }
+
+    /// Decided since, or gone from here: its line says so, and its editor shows what was changed to the user, who closes it.
+    @Test(arguments: [false, true]) func aLostAcceptOfACardThatTakesNoneAnyMoreStillShowsWhatWasChanged(isGone: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        #expect(model.state.takesAccept(id))
+        if isGone { try pull(Change(entity: .suggestion, id: id, rev: rev + 1, deleted: true)) } else { _ = try review.dismiss(id) }
+        model.reload()
+
+        #expect(!model.state.takesAccept(id))
+        #expect(model.state.lost.count == 1)
+        let window = model.window()
+        window.reopen(lost)
+        #expect(window.open?.decided == true)
+        #expect(window.open?.editor.changes == lost.changes)
+    }
+
+    /// Its form is the card's as it is now: the day another device gave the Item meanwhile stands beside the change.
+    @Test func aLostAcceptOpensOverTheItemAsItIsNow() throws {
+        func event(until end: String) -> [String: JSONValue] {
+            [
+                "id": .string(Self.item), "kind": .string("event"), "schema_version": .integer(1), "title": .string("박람회"),
+                "starts_at": .string("2026-03-09T01:00:00.000Z"), "ends_at": .string(end), "fields": .object([:]), "rev": .integer(rev + 1),
+            ]
+        }
+        try pull(.item, event(until: "2026-03-09T03:00:00.000Z"))
+        let id = try suggestion([
+            "entity": .string("item"), "id": .string(Self.item),
+            "set": .object(["starts_at": .object(["from": .string("2026-03-09T01:00:00.000Z"), "to": .string("2026-03-09T02:00:00.000Z")])]),
+        ], action: "patch_item")
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        let moved = CellValue.when(try CalendarDate(parsing: "2026-03-09"), try WallTime(parsing: "11:30"))
+        window.change(.startsAt, moved)
+        #expect(window.open?.editor.sends == true)
+        try fillTheDisk()
+        work.hold()
+        window.accept()
+        window.requestClose()
+        work.release()
+        try emptyTheDisk()
+
+        try pull(.item, event(until: "2026-03-09T02:00:00.000Z"))
+        model.reload()
+        window.reopen(try #require(model.state.lost.first))
+        #expect(window.open?.editor.value(.startsAt) == moved)
+        #expect(window.open?.editor.sends == false)
+    }
+
     // MARK: -
 
     @discardableResult

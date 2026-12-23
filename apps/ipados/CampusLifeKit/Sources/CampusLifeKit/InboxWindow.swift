@@ -72,13 +72,17 @@ public final class InboxWindow {
     /// Takes back the change of cell ("되돌리기").
     public func undo(_ cell: Cell) { update { $0.undo(cell) } }
 
-    /// Leaves at once when nothing changed; otherwise asks first.
+    /// Leaves at once when nothing changed; otherwise asks first. What is being stored is asked for already: it goes on, and
+    /// is lost to be opened again if it is not taken.
     public func requestClose() {
-        if editor?.isChanged == true { update { $0.asking = true } } else { close() }
+        if editor?.isChanged == true, editor?.saving != .storing { update { $0.asking = true } } else { close() }
     }
 
-    /// The answer "버리기": the changes go and the editor closes.
-    public func discard() { close() }
+    /// The answer "버리기": the changes go and the editor closes. None goes out after it, so one being stored is not
+    /// thrown away.
+    public func discard() {
+        if editor?.saving != .storing { close() }
+    }
 
     /// The answer "취소": the editor stays as it is.
     public func keepEditing() { update { $0.asking = false } }
@@ -90,9 +94,10 @@ public final class InboxWindow {
         if open == nil { close() }
     }
 
-    /// The window shows another section: an editor in which nothing was changed does not open again as it comes back.
+    /// The window shows another section: an editor in which nothing was changed does not open again as it comes back, nor
+    /// one being stored, whose failure would be told by nothing on screen.
     public func leave() {
-        if editor?.wasChanged == false { close() }
+        if editor?.wasChanged == false || editor?.saving == .storing { close() }
     }
 
     /// Accepts the card with the editor's changes; the editor closes once the Outbox takes them.
@@ -100,14 +105,34 @@ public final class InboxWindow {
         guard let open, !open.decided, !busy else { return }
         var asked = open.editor
         asked.saving = .storing
+        asked.asking = false
         editor = asked
-        model.accept(asked) { [weak self] ended in self?.ended(asked, ended) }
+        model.accept(asked) { [weak self] ended in self?.ended(asked, ended) ?? false }
     }
 
-    /// Closes the editor of asked once its accept is taken, or says that it was not.
-    private func ended(_ asked: AcceptEditor, _ ended: InboxModel.Ended) {
-        guard editor?.id == asked.id else { return }
-        if case .taken = ended { close() } else { update { $0.saving = .failed } }
+    /// Closes the editor of asked once its accept is taken, or says that it was not; false when it is not open here.
+    private func ended(_ asked: AcceptEditor, _ ended: InboxModel.Ended) -> Bool {
+        guard editor?.id == asked.id else { return false }
+        if case .taken = ended {
+            close()
+        } else {
+            update {
+                $0.saving = .failed
+                $0.misses += 1
+            }
+        }
+        return true
+    }
+
+    /// Opens an accept that was not taken once its editor had closed, here or in another window, as it was changed.
+    public func reopen(_ lost: LostAccept) {
+        guard open == nil, model.drop(lost) else { return }
+        editor = AcceptEditor(lost, over: model.state.shown?.card(lost.card.id))
+    }
+
+    /// Throws away one that is lost.
+    public func drop(_ lost: LostAccept) {
+        _ = model.drop(lost)
     }
 
     private func update(_ change: (inout AcceptEditor) -> Void) {
@@ -120,13 +145,14 @@ public final class InboxWindow {
 
     public func making(of capture: String) -> Making { makings[capture] ?? Making() }
 
-    /// A text field hands back the title it has as the user only enters it: that types nothing.
+    /// A text field hands back the title it has as the user only enters it: that types nothing. Nor does anything while the
+    /// Item is being made, as it goes with what is typed.
     public func type(_ title: String, for capture: String) {
-        if making(of: capture).title != title { makings[capture, default: Making()].typed = title }
+        if !model.state.pressed.contains(capture), making(of: capture).title != title { makings[capture, default: Making()].typed = title }
     }
 
     public func choose(_ kind: ItemKind, for capture: String) {
-        makings[capture, default: Making()].kind = kind
+        if !model.state.pressed.contains(capture) { makings[capture, default: Making()].kind = kind }
     }
 
     /// Makes the Item typed for capture; what was typed goes once it is made.
@@ -135,6 +161,27 @@ public final class InboxWindow {
         model.make(capture, title: making.title, kind: making.kind) { [weak self] made in
             if made { self?.makings[capture] = nil }
         }
+    }
+
+    /// A title typed for a capture that the Inbox does not show any more.
+    public struct Stray: Sendable, Hashable, Identifiable {
+        /// The capture's.
+        public let id: String
+        public let title: String
+    }
+
+    /// They stay until the user throws them away, and are back in their captures' rows if the Inbox shows those again.
+    public var strays: [Stray] {
+        guard let shown = model.state.shown else { return [] }
+        let there = Set(shown.captures.map(\.id)).union(model.state.pressed)
+        return makings.filter { !there.contains($0.key) && !$0.value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { Stray(id: $0.key, title: $0.value.title) }
+            .sorted { $0.id < $1.id }
+    }
+
+    /// Throws away the title typed for a capture that the Inbox does not show any more.
+    public func dropTitle(of capture: String) {
+        if strays.contains(where: { $0.id == capture }) { makings[capture] = nil }
     }
 
     /// Whether a title is typed for a capture that the Inbox shows, or is being typed again in the one focused.

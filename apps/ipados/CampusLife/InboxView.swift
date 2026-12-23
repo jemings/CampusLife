@@ -2,20 +2,34 @@ import CampusLifeKit
 import SwiftUI
 import Wire
 
-/// "Inbox": the cards that wait on the user, then the captures to classify, then what this device decided, each part
-/// drawn up to Inbox.shownRows with how many more there are.
+/// "Inbox": what was typed here and did not go out, then the cards that wait on the user, the captures to classify, and
+/// what this device decided, each part drawn up to Inbox.shownRows with how many more there are.
 struct InboxView: View {
     @ObservedObject var screen: InboxScreen
     @ObservedObject var window: InboxWindowScreen
+    let announcer: Announcer
     /// Opens a pdf_page in "Hub의 자료".
     let jump: (Locator) -> Void
     /// Opens the Item an accepted card made or changed.
     let toItem: (String) -> Void
     /// The capture whose title is being typed.
     @FocusState private var titled: String?
+    /// What is being thrown away, while that is asked.
+    @State private var dropping: LostAccept?
+    @State private var droppingTitle: InboxWindow.Stray?
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         List {
+            ForEach(screen.state.lost) { lost in
+                LostRow(
+                    text: Self.text(lost, takes: screen.state.takesAccept(lost.card.id)), name: "inbox.lost",
+                    onOpen: { window.reopen(lost) }, onDrop: { dropping = lost }
+                )
+            }
+            ForEach(window.strays) { stray in
+                LostRow(text: Self.text(stray), name: "inbox.stray", onDrop: { droppingTitle = stray })
+            }
             if screen.state.cards.isEmpty && screen.state.captures.isEmpty {
                 Text("검토할 것이 없습니다.").foregroundStyle(.secondary)
             }
@@ -30,7 +44,9 @@ struct InboxView: View {
             if !screen.state.captures.isEmpty {
                 Section("분류할 기록") {
                     ForEach(screen.state.captures.prefix(Inbox.shownRows), id: \.id) { capture in
-                        CaptureRow(window: window, capture: capture, titled: $titled)
+                        CaptureRow(
+                            window: window, capture: capture, isMaking: screen.state.pressed.contains(capture.id), titled: $titled
+                        )
                     }
                     more(screen.state.captures.count)
                 }
@@ -54,6 +70,52 @@ struct InboxView: View {
         .alert(notice ?? "", isPresented: noticed) {
             Button("확인") { screen.noticeSeen() }
         }
+        .asksToDrop("고친 내용을 버릴까요?", $dropping) { window.drop($0) }
+        .asksToDrop("적은 제목을 버릴까요?", $droppingTitle) { window.dropTitle(of: $0.id) }
+        // A line under the editor, or drawn while the app is behind, is told once it can be seen.
+        .onChange(of: isListSeen ? lines : [], initial: true) { _, lines in
+            for line in lines { announcer.tell(line.text, once: line.about) }
+        }
+        .onChange(of: phase == .active ? miss : nil, initial: true) { _, miss in
+            if let miss { announcer.tell(AcceptSheet.notSent, once: miss) }
+        }
+    }
+
+    /// Whether the list is what the user has before him.
+    private var isListSeen: Bool { phase == .active && window.open == nil }
+
+    /// A line over the list, by what it is about.
+    private struct Line: Equatable {
+        let about: AnyHashable
+        let text: String
+    }
+
+    private var lines: [Line] {
+        screen.state.lost.map { Line(about: $0.id, text: Self.text($0, takes: screen.state.takesAccept($0.card.id))) }
+            + window.strays.map { Line(about: $0, text: Self.text($0)) }
+    }
+
+    /// One failure of the accept in the editor open.
+    private struct Miss: Hashable {
+        let editor: String
+        let count: Int
+    }
+
+    private var miss: Miss? {
+        guard let editor = window.open?.editor, editor.misses > 0 else { return nil }
+        return Miss(editor: editor.id, count: editor.misses)
+    }
+
+    /// A changed accept that was not taken once its editor had closed; takes when its card takes an accept now.
+    static func text(_ lost: LostAccept, takes: Bool) -> String {
+        let title = CardRow.title(lost.card)
+        if takes { return "'\(title)'에 고친 수락을 보내지 못했습니다. 다시 열면 고친 것이 그대로 있습니다. 앱이 끝나면 사라집니다." }
+        return "'\(title)' 제안은 이미 결정되었거나 이 iPad에 없어 고친 수락을 보낼 수 없습니다. 다시 열면 고친 것을 볼 수 있습니다. 앱이 끝나면 사라집니다."
+    }
+
+    /// A title whose capture left. This device does not know whether it was classified, was deleted or did not come yet.
+    static func text(_ stray: InboxWindow.Stray) -> String {
+        "제목을 적던 기록이 이미 분류되었거나 이 iPad에 없어 '\(stray.title)' 항목을 만들지 않았습니다. 기록이 다시 보이면 제목도 돌아옵니다."
     }
 
     @ViewBuilder private func more(_ count: Int) -> some View {
@@ -63,9 +125,14 @@ struct InboxView: View {
     }
 
     private var notice: String? {
-        switch screen.state.notice {
+        Self.text(screen.state.notice)
+    }
+
+    static func text(_ notice: InboxModel.Notice?) -> String? {
+        switch notice {
         case nil: nil
         case .notTaken?: "그 사이 결정됐거나 사라진 제안이라 보내지 않았습니다."
+        case .notMade?: "그 사이 분류됐거나 이 iPad에 없는 기록이라 항목을 만들지 않았습니다."
         case .failed(let text)?: "보내지 못했습니다: \(text)"
         case .unread(let text)?: "Inbox를 읽지 못했습니다: \(text)"
         }
@@ -76,8 +143,9 @@ struct InboxView: View {
         Binding(get: { window.open != nil }, set: { if !$0 { window.close() } })
     }
 
+    /// Over the list alone: nothing is presented from under the editor, and a notice shown nowhere would count as seen.
     private var noticed: Binding<Bool> {
-        Binding(get: { screen.state.notice != nil }, set: { if !$0 { screen.noticeSeen() } })
+        Binding(get: { screen.state.notice != nil && window.open == nil }, set: { if !$0 { screen.noticeSeen() } })
     }
 }
 
@@ -215,6 +283,8 @@ struct Evidence: View {
 struct CaptureRow: View {
     @ObservedObject var window: InboxWindowScreen
     let capture: Wire.Capture
+    /// Its Item is being stored, as this window or another asked.
+    let isMaking: Bool
     let titled: FocusState<String?>.Binding
 
     var body: some View {
@@ -235,6 +305,7 @@ struct CaptureRow: View {
                     .accessibilityIdentifier("inbox.making.make")
                     .disabled(making.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .disabled(isMaking)
         }
     }
 
@@ -269,6 +340,7 @@ struct AcceptSheet: View {
                 ForEach(editor.form.cells, id: \.self) { cell in
                     row(cell)
                 }
+                .disabled(editor.saving == .storing)
                 switch editor.judged {
                 case .invalid(let cell, let rule)?:
                     Text("\(Self.name(cell)): \(rule.text)").foregroundStyle(.red)
@@ -279,8 +351,11 @@ struct AcceptSheet: View {
                 case .ok?:
                     EmptyView()
                 }
-                if editor.saving == .failed {
-                    Text("고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요.").foregroundStyle(.red)
+                if editor.saving == .storing {
+                    Text("저장하는 중").foregroundStyle(.secondary)
+                        .accessibilityIdentifier("accept.storing")
+                } else if editor.saving == .failed {
+                    Text(Self.notSent).foregroundStyle(.red)
                         .accessibilityIdentifier("accept.notSent")
                 } else if decided {
                     Text("그 사이 이 제안이 결정됐습니다. 고친 내용은 보낼 수 없습니다.").foregroundStyle(.red)
@@ -307,8 +382,10 @@ struct AcceptSheet: View {
             }
         }
         // Held on the sheet's root, around its NavigationStack.
-        .interactiveDismissDisabled(editor.isChanged)
+        .interactiveDismissDisabled(editor.isChanged && editor.saving != .storing)
     }
+
+    static let notSent = "고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요."
 
     private var asking: Binding<Bool> {
         Binding(get: { editor.asking }, set: { if !$0 { window.keepEditing() } })
