@@ -917,6 +917,7 @@ extension AgendaModelTests {
 
     /// The choice was made on a screen drawn before another device's value and waits to meet a conflict. The check after it
     /// is the last thing chosen, so it goes out too, and is what is taken back: to what its row showed, not the choice.
+    /// The Hub has 완료 from the first check by then, so the second changes nothing there. The rule does not look for that.
     @Test func aCheckAfterAChoiceOfAnOlderDrawingGoesOutAndIsTheOneToTakeBack() throws {
         try open(task(Self.task, "보고서", "planned"))
         let old = try drawn()

@@ -103,10 +103,13 @@ struct OwnPresses {
         // nothing.
         if !presses[index].changes, presses[index].undoes == nil {
             let on = presses[index].on, chosen = presses[index].wrote
-            let later = lastSent(since: on, before: index).flatMap { presses[index].over.isPress($0) ? nil : $0 }
+            let last = lastSent(since: on, before: index)
+            let later = last.flatMap { presses[index].over.isPress($0) ? nil : $0 }
+            // The value drawn is a choice only once this device wrote since.
+            let isChoice = on.value != chosen || last.map { !on.isPress($0) } ?? false
             if let later, presses[later].waits, presses[later].wrote == chosen {
                 presses[index].over = wrote(later)
-            } else if later != nil || on.value != chosen && shown != chosen {
+            } else if later != nil || isChoice && shown != chosen {
                 presses[index].over = on
                 presses[index].goesOut = true
             }
