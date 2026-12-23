@@ -85,7 +85,7 @@ class CampusTest {
     @Test
     fun `a term goes out as a create, an edit and a delete, and shows typed between them`() {
         val id = campus.addTerm("2026년 1학기", SPRING)
-        assertEquals(listOf(Campus.Term(id, "2026년 1학기", SPRING, pending = true)), timetable().terms)
+        assertEquals(listOf(Campus.Term(id, "2026년 1학기", SPRING, pending = true, mark = UserData.Mark(upto = 1))), timetable().terms)
         assertEquals(ItemKind.TERM to SPRING.toJson(), (sent().single() as CreateItem).data.let { it.kind to it.fields })
 
         val later = SPRING.copy(endsOn = LocalDay(LocalDate.of(2026, 6, 26), SEOUL))

@@ -28,18 +28,32 @@ import kotlinx.serialization.json.JsonPrimitive
  * contract refuses is refused here with an IllegalArgumentException, so it never waits in the Outbox to be rejected.
  */
 class Campus(private val data: UserData) {
-    data class Term(val id: String, val title: String, val fields: TermFields, val pending: Boolean)
+    /** A term as shown; [mark] is what an edit of it begins from, with the values shown ([UserData.Drawn]). */
+    data class Term(
+        val id: String,
+        val title: String,
+        val fields: TermFields,
+        val pending: Boolean,
+        val mark: UserData.Mark = UserData.Mark(),
+    )
 
-    data class Course(val id: String, val title: String, val fields: CourseFields, val pending: Boolean)
+    /** A course as shown, with its [mark] as a term has. */
+    data class Course(
+        val id: String,
+        val title: String,
+        val fields: CourseFields,
+        val pending: Boolean,
+        val mark: UserData.Mark = UserData.Mark(),
+    )
 
     /** Terms latest first, courses by title. Whether one missing here may still come from the Hub, [read] tells. */
     data class Timetable(val terms: List<Term>, val courses: List<Course>, val read: FeedRead = FeedRead.WHOLE)
 
     fun observe(): Flow<Timetable> = data.observeItems().map { items ->
         Timetable(
-            terms = items.mapNotNull { item -> typed<TermFields>(item, ItemKind.TERM)?.let { Term(item.id, item.title, it, item.pending) } }
+            terms = items.mapNotNull { item -> typed<TermFields>(item, ItemKind.TERM)?.let { Term(item.id, item.title, it, item.pending, item.mark) } }
                 .sortedWith(compareByDescending<Term> { it.fields.startsOn.date }.thenBy { it.title }),
-            courses = items.mapNotNull { item -> typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.pending) } }
+            courses = items.mapNotNull(::courseOf)
                 .sortedWith(compareBy<Course> { it.title }.thenBy { it.id }),
         )
     }
@@ -52,7 +66,7 @@ class Campus(private val data: UserData) {
     /** Sets the term shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editTerm(before: Term, title: String, fields: TermFields) {
         checkTerm(title, fields)
-        patch(before.id, changes(before.title, before.fields, title, fields, TermFields.serializer()))
+        patch(before.id, before.mark, changes(before.title, before.fields, title, fields, TermFields.serializer()))
     }
 
     fun addCourse(title: String, fields: CourseFields): String {
@@ -63,12 +77,15 @@ class Campus(private val data: UserData) {
     /** Sets the course shown as [before] to [title] and [fields]: only what differs from [before] goes out. */
     fun editCourse(before: Course, title: String, fields: CourseFields) {
         checkCourse(title, fields)
-        patch(before.id, changes(before.title, before.fields, title, fields, CourseFields.serializer()))
+        patch(before.id, before.mark, changes(before.title, before.fields, title, fields, CourseFields.serializer()))
     }
 
     /** The course shown as [id], if any. */
     fun course(id: String): Course? = data.items().firstOrNull { it.id == id }
-        ?.let { item -> typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.pending) } }
+        ?.let(::courseOf)
+
+    private fun courseOf(item: UserData.ItemView): Course? =
+        typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.pending, item.mark) }
 
     /** Deletes a term or a course. */
     fun remove(id: String) = data.delete(EntityRef(MutableEntity.ITEM, id))
@@ -92,9 +109,14 @@ class Campus(private val data: UserData) {
     /** A key of a patch: the value the user saw when the edit began, and the one they saved. */
     private class Change(val seen: JsonElement, val to: JsonElement)
 
-    /** Sends [changes], each checked at the Hub against what the user saw (D18), not what a pull showed since. */
-    private fun patch(id: String, changes: Map<String, Change>) =
-        data.patch(EntityRef(MutableEntity.ITEM, id), UserData.Drawn(changes.mapValues { it.value.seen })) { changes.mapValues { it.value.to } }
+    /**
+     * Sends [changes], begun on what the user saw with [mark]: each goes over this device's own edits since, and is checked
+     * at the Hub against what the user saw, not against what a pull showed since (D18, #239 decision 3).
+     */
+    private fun patch(id: String, mark: UserData.Mark, changes: Map<String, Change>) {
+        val drawn = UserData.Drawn(changes.mapValues { it.value.seen }, mark)
+        data.patch(EntityRef(MutableEntity.ITEM, id), drawn) { changes.mapValues { it.value.to } }
+    }
 
     /**
      * The title and the members [serializer] names that differ from what was shown when the edit began (D10: a patch
