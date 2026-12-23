@@ -14,7 +14,7 @@ import Wire
 /// from the earlier one, citing the PDF's second page (#16 PR8d); and a pasted memo that waits to be classified. A
 /// conflict.resolve it takes resolves the record in its feed, and a suggestion.accept or dismiss decides the
 /// Suggestion, an accept of a create_item making its Item, as the Hub does; the app shows the edits of the last accept
-/// it took (uitest.took). It takes a Blob's upload (open, chunks, finalize) and applies a capture.commit whose Blobs it
+/// it took (uitest.took), or what the pages written on hold (#17). It takes a Blob's upload (open, chunks, finalize) and applies a capture.commit whose Blobs it
 /// holds, feeding back the Capture, its Attachments and the Relations of its links (#16 PR6 6b). With -UITestHubTrouble
 /// it makes one trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to
 /// the Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body
@@ -126,6 +126,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private let trouble: Trouble?
     /// The edits of the last suggestion.accept taken, as JSON; empty before one.
     private var took = ""
+    /// What the last save of each page held.
+    private var written: [Int64: String] = [:]
     /// The extraction body whose first fetch is dropped, until it is.
     private var dropping: String?
 
@@ -279,6 +281,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             return ok(200, [
                 "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "contract_version": .integer(1),
                 "min_contract_version": .integer(1),
+                "applied_ops": .array(["layer.save", "layer.adopt", "layer.resolve"].map { .string($0) }),
             ])
         case ("POST", "/v1/devices/me/status"):
             return response(204, Data())
@@ -356,6 +359,19 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 return .object(["mutation_id": .string(id), "result": .string("retry"), "missing_blobs": .array(missing)])
             }
             commit(capture)
+        case .string("layer.save")?:
+            guard case .object(let layer)? = mutation["layer"] else { return refused(id, "schema") }
+            let blobs = ["drawing_blob", "strokes_blob", "target_blob_sha256"].compactMap { name -> String? in
+                if case .string(let sha)? = layer[name] { sha } else { nil }
+            }
+            let missing = blobs.filter { self.blobs[$0] == nil }
+            if !missing.isEmpty {
+                return .object(["mutation_id": .string(id), "result": .string("retry"), "missing_blobs": .array(missing.map { .string($0) })])
+            }
+            guard blobs.count == 3, let strokes = try? WireJSON.decode(Strokes.self, from: self.blobs[blobs[1]] ?? Data()) else {
+                return refused(id, "schema")
+            }
+            save(layer, strokes)
         case .string("conflict.resolve")?:
             if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
                case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
@@ -373,6 +389,23 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         let result: JSONValue = .object(["mutation_id": .string(id), "result": .string("applied")])
         results[id] = result
         return result
+    }
+
+    /// A layer as its last save left it, and what the app shows of all of them: each page with its number of strokes and the
+    /// two ends of the last one.
+    private func save(_ layer: [String: JSONValue], _ strokes: Strokes) {
+        guard case .string(let id)? = layer["id"], case .integer(let page)? = layer["page_number"] else { return }
+        var row = layer
+        row["author_device_id"] = .string(Self.deviceID)
+        row["rev"] = .integer(seq + 1)
+        row["has_ink"] = .bool(!strokes.strokes.isEmpty)
+        write("annotation_layer", id, row)
+        var said = "\(strokes.strokes.count)"
+        if let last = strokes.strokes.last?.points, let from = last.first, let to = last.last {
+            said += [from.x, from.y, to.x, to.y].map { String(format: " %.3f", $0) }.joined()
+        }
+        written[page] = said
+        took = written.keys.sorted().map { "p\($0) \(written[$0] ?? "")" }.joined(separator: ";")
     }
 
     private func refused(_ id: String, _ reason: String) -> JSONValue {
