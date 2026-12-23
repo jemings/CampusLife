@@ -328,16 +328,22 @@ final class LecturesAppTests {
                 "at \(playback.player?.currentTime().seconds ?? -1), marked at \(playback.shownMs)")
     }
 
-    /// The player is still where it was as it is asked to go elsewhere: the mark does not go back there.
-    @Test func aLineTappedIsMarkedAtOnceAndStaysSoWhileThePlayerGoesThere() throws {
+    /// The player is still where it was as it is asked to go elsewhere: the mark does not go back there. One not ready to
+    /// play yet is nowhere, so it is let come to where it was first.
+    @Test func aLineTappedIsMarkedAtOnceAndStaysSoWhileThePlayerGoesThere() async throws {
+        await Self.mediaWarmUp.value
         let playback = Playback()
-        playback.load(file: try copyWithoutExtension(), mediaType: "audio/mp4", at: 400)
+        playback.load(file: try copyWithoutExtension(seconds: 3), mediaType: "audio/mp4", at: 400)
         #expect(playback.shownMs == 400)
+        #expect(await eventually { playback.player?.currentItem?.status == .readyToPlay })
+        #expect(await eventually { abs((playback.player?.currentTime().seconds ?? 0) - 0.4) < 0.05 },
+                "at \(playback.player?.currentTime().seconds ?? -1)")
 
-        playback.play(from: 750)
+        playback.play(from: 2000)
 
-        #expect(playback.shownMs == 750)
+        #expect(playback.shownMs == 2000)
+        #expect(playback.player?.rate == 1)
         playback.follow()
-        #expect(playback.shownMs == 750)
+        #expect(playback.shownMs == 2000)
     }
 }

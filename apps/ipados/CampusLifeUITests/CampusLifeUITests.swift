@@ -1454,13 +1454,13 @@ final class CampusLifeUITests: XCTestCase {
         row.swipeLeft()
         let drop = button(app, "rejected.discard")
         expect(app, drop, "a swipe shows no 버리기")
+        // The row says it too, and is still there under the question.
+        let waits = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", Self.waiting))
+        let before = waits.count
         drop.tap()
         let discard = dropping(app, besides: "rejected.discard")
         expect(app, discard, "버리기 asks nothing")
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label == %@", Self.waiting)).firstMatch.exists,
-            "the question does not say that it goes again by itself"
-        )
+        XCTAssertGreaterThan(waits.count, before, "the question does not say that it goes again by itself")
         comes()
         // The pass the Item comes with; the list under the question may not be read meanwhile.
         _ = eventually(within: 8) { false }
