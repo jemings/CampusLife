@@ -566,6 +566,37 @@ final class HandwritingTests {
         #expect(try store.db.inkRows().map(\.op) == [layerSave, layerResolve])
     }
 
+    /// Two layers of this Device's on a page, neither a sibling of the other, hold the same strokes for a while.
+    @Test(arguments: [[], [7]], [false, true]) func whatIsWrittenGoesToTheLayerItBeganOnAndToNoOther(same: [Int], waits: Bool) throws {
+        try pull([layer("one", waits ? [1] : same), layer("two", [7, 8])])
+        if waits { _ = try write(same, from: Handwriting.Canvas(layerID: "one", strokes: strokes([1]))) }
+
+        let canvas = try write(same, from: Handwriting.Canvas(layerID: "two", strokes: strokes([7, 8])))
+
+        #expect(canvas == Handwriting.Canvas(layerID: "two", strokes: strokes(same)))
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes(same), strokes(same)])
+        #expect(try rows().last?.layer.id == "two" && rows().last?.baseStrokes == strokes([7, 8]))
+    }
+
+    @Test(arguments: [false, true]) func aLayerWithTheSameStrokesTakesNothingWrittenOnInAnother(passRuns: Bool) throws {
+        try pull([layer("one", [1]), layer("two", [7])])
+        _ = try write([7], from: Handwriting.Canvas(layerID: "one", strokes: strokes([1])))
+        let two = Handwriting.Canvas(layerID: "two", strokes: strokes([7]))
+
+        if passRuns {
+            try whileAPassRuns {
+                _ = try write([], from: two)
+                #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([7]), strokes([])])
+            }
+            try store.sync.queueWrittenInk()
+        } else {
+            #expect(try write([], from: two)?.layerID == "two")
+        }
+
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([7]), strokes([])])
+        #expect(try rows().map(\.layer.id) == ["one", "two"])
+    }
+
     /// The Hub had put the strokes into a sibling; the open canvas still names the root.
     @Test func whatIsWrittenOnGoesWhereTheWaitingSaveOfItsStrokesWent() throws {
         try pull([layer("root", [9]), layer("sibling", [1, 2], conflictOf: "root")])
@@ -790,6 +821,65 @@ final class HandwritingTests {
         #expect(try rows().count == 2)
     }
 
+    /// A resolve takes the layer that was not chosen from the feed too: what made the chosen one goes again after a restore.
+    @Test(arguments: [LayerKept.sibling, .both, .original]) func whatTheUserChoseGoesAgainAfterARestore(keep: LayerKept) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+
+        try choose(keep, [sibling, first.layerID])
+
+        try pull([
+            keep == .sibling ? gone(first.layerID) : layer(first.layerID, [1, 2]),
+            keep == .original ? gone(sibling) : layer(sibling, [1, 3]),
+        ])
+        #expect(try sentAgain() == [strokes([1]), strokes([1, 2]), strokes([1, 3])])
+    }
+
+    /// The save names the layer the canvas named, and the Hub went on with it in the sibling, of which no feed had told.
+    @Test(arguments: [false, true]) func whatWasWrittenOnInAnUntoldSiblingGoesAgainAfterItIsChosen(theFirstIsForgotten: Bool) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        if theFirstIsForgotten { try store.clock.advance(days: 1) }
+        _ = try write([1, 3, 4], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 3])))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3, 4], conflictOf: first.layerID)])
+        try choose(.sibling, [sibling, first.layerID])
+        if theFirstIsForgotten {
+            try store.clock.advance(days: 59)
+            try store.clock.advance(milliseconds: 1)
+            try store.sync.forgetSent()
+            #expect(try rows().map(\.layer.strokesBlob) == [strokes([1, 3, 4])])
+        }
+
+        try pull([gone(first.layerID), layer(sibling, [1, 3, 4])])
+
+        #expect(try rows().last?.layer.strokesBlob == strokes([1, 3, 4]))
+    }
+
+    /// The copy as seen became a sibling of an older copy, and the user chose it. The adopt goes again with it: without it
+    /// a Hub restored to before both draws the original beside the copy.
+    @Test func anAdoptGoesAgainAfterItsCopyAsSeenWasChosen() throws {
+        let (canvas, adopt) = try adopted([5])
+        try take(adopt)
+        try pull([layer("source", [5], by: Self.other, adoptedBy: canvas.layerID), layer(canvas.layerID, [5])])
+        try store.sync.epochChanged(F.epoch2)
+        try upload(); try take(adopt)
+        let seen = try #require(try store.batch().last)
+        try take(seen)
+        try pull([
+            layer("source", [4], by: Self.other, adoptedBy: canvas.layerID), layer(canvas.layerID, [4]),
+            layer(seen, [5], conflictOf: canvas.layerID),
+        ])
+        try choose(.sibling, [seen, canvas.layerID])
+
+        try pull([gone(canvas.layerID), layer(seen, [5])])
+
+        #expect(try store.db.inkRows().map(\.mutationID).prefix(2) == [adopt, seen])
+    }
+
     @Test func whatIsStillToGoOnAPurgedPDFStaysAndIsToldOf() throws {
         let first = try #require(try write([1], from: nil))
         try upload(); try takeAll()
@@ -899,6 +989,31 @@ final class HandwritingTests {
         let files = try written(strokes)
         let canvas = try ink.adopt(try #require(try ink.shown(on: page).layers.first), drawing: files.0, strokes: files.1)
         return (canvas, try #require(try store.db.inkRows().first { $0.op == layerAdopt }).mutationID)
+    }
+
+    /// Two windows write on from first, and the Hub makes the second a sibling. Gives its id.
+    private func twoWindows(from first: Handwriting.Canvas) throws -> String {
+        _ = try write([1, 2], from: first)
+        try upload(); try takeAll()
+        _ = try write([1, 3], from: first)
+        try upload()
+        let sibling = try #require(try store.batch().first)
+        try takeAll()
+        return sibling
+    }
+
+    /// The user chooses between the two layers, and the Hub takes it.
+    private func choose(_ keep: LayerKept, _ ids: [String]) throws {
+        let shown = try ink.shown(on: page).layers
+        let two = try ids.map { id in try #require(shown.first { $0.id == id }) }
+        try ink.resolve(two[0], two[1], keep: keep)
+        try takeAll()
+    }
+
+    /// The strokes of the saves a restored Hub gets again, as they are queued.
+    private func sentAgain() throws -> [String] {
+        try store.sync.epochChanged(F.epoch2)
+        return try store.db.inkRows(in: unsentStates).compactMap(\.savedLayer?.layer.strokesBlob)
     }
 
     private func upload() throws {
