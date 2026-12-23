@@ -306,8 +306,8 @@ extension StoreDatabase {
     }
 
     /// The ids that lead to a layer the feed has of page. A save ties the layer it names to the sibling it may have made (its
-    /// mutation_id). One that holds or was made from the strokes of a layer in the feed may be in that layer, though the save
-    /// that made it is forgotten. Strokes tie no save to another: every wholly erased page holds the same ones.
+    /// mutation_id). One that holds the strokes of a layer in the feed may be in that layer, though the save that made it is
+    /// forgotten. Strokes tie no save to another: every wholly erased page holds the same ones.
     private func reached(on page: InkPage) throws -> Set<String> {
         let layers = try cachedLayers(on: page)
         var ids = Set(layers.map(\.id))
@@ -315,7 +315,6 @@ extension StoreDatabase {
         var saves = try saves(on: page)
         while case let met = saves.filter({ save in
             ids.contains(save.layer.id) || ids.contains(save.mutationID) || strokes.contains(save.layer.strokesBlob)
-                || save.baseStrokes.map(strokes.contains) == true
         }), !met.isEmpty {
             met.forEach { ids.formUnion([$0.layer.id, $0.mutationID]) }
             let found = Set(met.map(\.mutationID))
