@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 /** The tag of the count of what waits on the user in the Inbox. */
 const val INBOX_BADGE = "inbox_badge"
@@ -120,18 +119,15 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
     val keys = lines.map { it.key }
     var had by rememberSaveable { mutableStateOf(keys) }
     val heights = remember { mutableStateMapOf<String, Int>() }
-    val outliving = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(keys) {
         val begins = (if (each) keys else keys.take(1)).firstOrNull { it !in had }
         heights.keys.retainAll(keys.toSet())
         if (begins != null) {
             val above = keys.takeWhile { it != begins }
             // Once it is laid out too, before which there is nothing to scroll to, and once the user has let go.
-            val to = snapshotFlow { (above + begins).map { heights[it] } }.first { null !in it }.filterNotNull().dropLast(1).sum()
-            outliving.launch {
-                snapshotFlow { scroll.isScrollInProgress }.first { !it }
-                scroll.scrollTo(to)
-            }
+            val (sizes) = snapshotFlow { (above + begins).map { heights[it] } to scroll.isScrollInProgress }
+                .first { (sizes, held) -> null !in sizes && !held }
+            scroll.scrollTo(sizes.filterNotNull().dropLast(1).sum())
         }
         // Only now: when another line leaves meanwhile this starts over, and still has to go there.
         had = keys

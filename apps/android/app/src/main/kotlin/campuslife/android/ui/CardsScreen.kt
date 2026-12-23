@@ -127,7 +127,6 @@ fun CardsScreen(
     }
     BackHandler(enabled = round != null && open == null, onBack = model::close)
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
-    androidx.compose.runtime.DisposableEffect(place) { onDispose { place.known = Recalls.Cited() } }
     if (answered != null) LaunchedEffect(place, rests, deck) { place.known = model.cited(rests) }
     Panes(
         layout,

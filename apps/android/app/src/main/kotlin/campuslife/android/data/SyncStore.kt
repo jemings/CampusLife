@@ -146,6 +146,8 @@ class SyncStore(
      * of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still remembers it.
      */
     fun forgetSent(): Int {
+        // While the delete that tells of it is here still.
+        db.outbox().removeRefusedCreatesOfDeleted(ANSWERED)
         return db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
     }
 
