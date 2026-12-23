@@ -95,7 +95,6 @@ data class LectureDetail(
         trashed -> NoCards.SESSION
         read != FeedRead.WHOLE -> NoCards.FEED
         lecture == null -> NoCards.SESSION
-        current != version -> NoCards.EARLIER
         else -> null
     }
 }

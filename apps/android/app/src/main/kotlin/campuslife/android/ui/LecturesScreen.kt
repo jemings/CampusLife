@@ -634,8 +634,7 @@ private fun wordsOf(warning: ArtifactBody.Warning): String {
 @Composable
 private fun CardOf(question: String, card: Card, can: Boolean, writing: Boolean, onMake: () -> Unit) {
     val refused = (card as? Card.Unmade)?.refused
-    // There before a refusal is, so that a screen reader tells of one that comes.
-    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+    Column {
         if (refused != null) Text(stringResource(R.string.lectures_card_refused, whyOf(refused)), color = MaterialTheme.colorScheme.error)
     }
     when {

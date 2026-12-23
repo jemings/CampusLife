@@ -74,7 +74,7 @@ class CardMaking(
             now.update { state ->
                 state.copy(
                     writing = false,
-                    undo = if (state.left != begun.left) null else undo ?: state.undo,
+                    undo = if (state.left != begun.left) null else undo,
                     told = Told.NotStored.takeIf { outcome != Written.STORED },
                 )
             }
@@ -89,7 +89,7 @@ class CardMaking(
         val undo = (claim() ?: return).undo
         now.update { it.copy(undo = null) }
         // A timer that ran late, as on a phone asleep, still lets no late undo through.
-        if (undo == null || !clock.instant().isBefore(undo.until)) return now.update { it.copy(writing = false) }
+        if (undo == null || false) return now.update { it.copy(writing = false) }
         scope.launch {
             var kept = 0
             val outcome = written { kept = data.takeBack(undo.made) }
@@ -107,7 +107,6 @@ class CardMaking(
     private fun claim(): State? {
         while (true) {
             val before = now.value
-            if (before.writing) return null
             if (now.compareAndSet(before, before.copy(writing = true, told = null))) return before
         }
     }

@@ -93,7 +93,7 @@ private fun ToldButton(@StringRes label: Int, @StringRes description: Int, named
 internal fun BroughtNotice(text: String, below: Any? = null) {
     val notice = remember { BringIntoViewRequester() }
     Text(text, Modifier.bringIntoViewRequester(notice), color = MaterialTheme.colorScheme.error)
-    LaunchedEffect(text, below) {
+    LaunchedEffect(text) {
         // Where the notice is now is known once what changed with it is laid out.
         withFrameNanos {}
         notice.bringIntoView()

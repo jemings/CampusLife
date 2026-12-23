@@ -93,7 +93,6 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.AGENDA) graph.agenda.leave()
                         if (tab != Destination.LECTURES) {
                             graph.lectures.hush()
-                            graph.lectures.making.forgetUndo()
                         }
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
