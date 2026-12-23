@@ -102,7 +102,7 @@ class EvidenceModel(
     player: Player,
     private val scope: CoroutineScope,
 ) : EvidenceActions {
-    /** Where a destination keeps the material open. */
+    /** Where a destination keeps the material open. It is read and changed from any thread, and not always holding the player's lock. */
     interface Kept {
         /** Whether one may be open: on "강의" only while a lecture is. */
         val takes: Boolean
@@ -113,7 +113,7 @@ class EvidenceModel(
         /** [material] as it changes. */
         val materials: Flow<OpenMaterial?>
 
-        /** [event] happened to it. */
+        /** [event] happened to it. What it changes is changed in one step (MutableStateFlow.update): two may come at once. */
         fun on(event: LectureEvent.OfMaterial)
     }
 
