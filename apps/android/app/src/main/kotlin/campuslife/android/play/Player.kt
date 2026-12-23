@@ -53,6 +53,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
     private var holder: Seat? = null
 
     init {
+        scope.launch { speaker.recording.collect { if (it) stop(Stop.RECORDING) } }
     }
 
     /** Whether this phone records now: nothing plays meanwhile. */
@@ -101,7 +102,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             synchronized(lock) {
                 if (now.value == null || source?.attempt == attempt) return
                 silence()
-                if (free()) open(file, attempt) else source = null
+                if (free()) open(file, attempt) else source = Source.Closed(file, attempt)
             }
         }
 
@@ -122,6 +123,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
         private fun leave() {
             stop(Stop.AWAY)
             val was = source
+            silence()
             source = was?.let { Source.Closed(it.file, it.attempt) }
         }
 
@@ -194,8 +196,10 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                 if (now.value == null) return
                 silence()
                 now.value = null
-                holder = null
-                speaker.focus.give()
+                if (holder === this) {
+                    holder = null
+                    speaker.focus.give()
+                }
             }
         }
 
@@ -257,7 +261,6 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
          * too (#179 decision 4).
          */
         private fun turn(was: Heard, wanted: Playing) {
-            if (wanted !is Playing.Silent) take()
             val why = when {
                 wanted is Playing.Silent -> null
                 speaker.recording.value -> Stop.RECORDING
