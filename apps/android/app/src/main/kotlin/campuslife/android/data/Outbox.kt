@@ -62,17 +62,18 @@ internal fun CampusLifeDatabase.replaceCommit(row: OutboxRow, gone: Set<String>,
  * refusal of the old one (#253). It goes as one never answered; only that a Hub took a commit before stays.
  */
 internal fun CampusLifeDatabase.sendAgain(row: OutboxRow, state: TransferState) {
-    val id = UUID.randomUUID().toString()
+    val id = if (Mutant.of("S8")) row.mutationId else UUID.randomUUID().toString()
     val body = JsonObject(wireJson.parseToJsonElement(row.body).jsonObject + ("mutation_id" to JsonPrimitive(id)))
     outbox().remove(row.seq)
     outbox().add(
         row.copy(
+            seq = if (Mutant.of("S14")) 0 else row.seq,
             mutationId = id,
             body = body.toString(),
             state = state.column,
             result = null,
-            answeredAtMs = row.answeredAtMs.takeIf { row.wasTakenBeforeItsRefusal() },
-            retries = 0,
+            answeredAtMs = row.answeredAtMs.takeIf { Mutant.of("S3") || (!Mutant.of("S4") && row.wasTakenBeforeItsRefusal()) },
+            retries = if (Mutant.of("S21")) row.retries else 0,
         ),
     )
 }
@@ -103,7 +104,7 @@ private const val TAKEN_BEFORE = "taken_before"
 /** The text of the refusal [result] this row keeps. */
 internal fun OutboxRow.refusal(result: MutationResult): String {
     val members = wireJson.encodeToJsonElement(MutationResult.serializer(), result).jsonObject
-    val taken = op == "capture.commit" && answeredAtMs != null
+    val taken = (Mutant.of("S20") || op == "capture.commit") && (Mutant.of("S5") || answeredAtMs != null)
     return (if (taken) JsonObject(members + (TAKEN_BEFORE to JsonPrimitive(true))) else members).toString()
 }
 
@@ -120,8 +121,9 @@ private fun OutboxRow.wasTakenBeforeItsRefusal(): Boolean =
  */
 internal val Mutation.targets: List<String>
     get() = when (this) {
-        is CommitCapture -> capture.links.map { it.to }
-        is CreateRelation -> listOf(data.from, data.to)
+        is CommitCapture -> capture.links.take(if (Mutant.of("S16")) 1 else Int.MAX_VALUE).map { it.to }
+        is CreateRelation -> if (Mutant.of("S18")) listOf(data.to) else listOf(data.from, data.to)
+        is CreateRecall -> if (Mutant.of("S17")) listOf("item:${data.itemId}") else emptyList()
         else -> emptyList()
     }
 
