@@ -153,6 +153,7 @@ class CitedEvidence(
     /** Another destination is shown, or another app: what plays here stops, and stays open. What is still looked up does not open. */
     fun hush() = synchronized(lock) {
         now.update { it.copy(asked = null) }
+        if (evidence.unname()) now.update { it.copy(open = before) }
         evidence.hush()
     }
 
