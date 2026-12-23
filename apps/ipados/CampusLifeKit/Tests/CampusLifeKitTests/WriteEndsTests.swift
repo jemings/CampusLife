@@ -438,6 +438,115 @@ extension AgendaModelTests {
         #expect(try row(Self.task).progress == .planned)
     }
 
+    /// 막힘, and 계획 again, chosen on one drawing of 계획 while another device's 취소 is at the Hub. 막힘 has lost to it as 계획 is
+    /// stored: nothing of this device is over 계획, but the Hub has another value, read here already or not.
+    @Test(arguments: [false, true]) func aChoiceOfTheValueDrawnGoesOutThoughTheOneBeforeItLost(isPulled: Bool) throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+
+        try choose(.planned, of: item, asTheOneBeforeItLoses: isPulled)
+
+        #expect(try sent() == [set("planned", "planned")])
+    }
+
+    /// 완료, 막힘, 완료 on one drawing: the Hub took the first, and 막힘 lost.
+    @Test(arguments: [false, true]) func aChoiceMadeAgainGoesOutThoughTheOneBetweenLost(isPulled: Bool) throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.setProgress(.completed, of: item)
+        work.idle()
+        try answerAll()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+
+        try choose(.completed, of: item, asTheOneBeforeItLoses: isPulled)
+
+        #expect(try sent() == [set("planned", "completed")])
+    }
+
+    /// Refused, 막힘 was no other device's doing: 계획 is at the Hub as far as this device knows.
+    @Test func aChoiceOfTheValueDrawnAfterARefusedOneIsNotSent() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try refuseAll()
+        window.setProgress(.planned, of: item)
+        work.idle()
+
+        #expect(try sent().isEmpty)
+    }
+
+    /// One that waits already sets what is chosen: pressed again on the old drawing, nothing more goes out. Once it has lost
+    /// too, the choice is made anew.
+    @Test(arguments: ["planned", "completed"]) func aChoicePressedAgainWhileItWaitsGoesOutOnce(chosen: String) throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        if chosen == "completed" {
+            window.setProgress(.completed, of: item)
+            work.idle()
+            try answerAll()
+        }
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try conflictAll()
+        let progress = try #require(ItemProgress(rawValue: chosen))
+
+        for _ in 1...3 { window.setProgress(progress, of: item) }
+        work.idle()
+        #expect(try sent() == [set("planned", chosen)])
+
+        try conflictAll()
+        window.setProgress(progress, of: item)
+        work.idle()
+        #expect(try sent() == [set("planned", chosen)])
+    }
+
+    /// A check that says again what waits is still the one to take back.
+    @Test func aCheckThatFindsItsValueWaitingIsTakenBack() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.close()
+        let row = try row(Self.task)
+        window.setProgress(.completed, of: item)
+        work.idle()
+        try answerAll()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try conflictAll()
+        window.setProgress(.completed, of: item)
+        window.check(row)
+        work.idle()
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent() == [set("planned", "completed"), set("completed", "planned")])
+    }
+
+    /// What another process of the app wrote is not a choice made on this one's drawing: its conflict record has it.
+    @Test func aChoiceOfTheValueDrawnAfterTheAppBeganAnewIsNone() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try conflictAll()
+        let clock = store.clock
+        let again = AgendaModel(data: UserData(db: store.db), work: work, now: { clock.now }, timer: timer)
+        again.reload()
+        work.idle()
+        guard case .here(let item) = again.state.shown(Self.task) else { throw StoreError.refused("the Item does not show") }
+        let window = again.window()
+
+        window.setProgress(.planned, of: item)
+        work.idle()
+        #expect(try sent().isEmpty)
+        window.setProgress(.inProgress, of: item)
+        work.idle()
+
+        #expect(try sent() == [set("planned", "in_progress")])
+    }
+
     /// With only its own refused write in the way there is nothing to say: the Hub has what was chosen.
     @Test func aChoiceTheHubHasAlreadyIsNotSent() throws {
         try open(task(Self.task, "보고서", "planned"))
@@ -618,6 +727,19 @@ extension AgendaModelTests {
     }
 
     // MARK: -
+
+    /// to pressed on item, and stored once the write that waits has lost to another device's 취소, which isPulled brings too.
+    private func choose(_ to: ItemProgress, of item: AgendaModel.ItemDrawn, asTheOneBeforeItLoses isPulled: Bool) throws {
+        gate.hold()
+        window.setProgress(to, of: item)
+        try conflictAll()
+        if isPulled {
+            try store.sync.beginPull()
+            try store.sync.applyPage(store.lastPage(cursor: rev + 1, [task(Self.task, "보고서", "cancelled")]))
+        }
+        gate.release()
+        work.idle()
+    }
 
     /// The progress to pressed over item in another window, meanwhile done, and its write ended so.
     private func write(_ to: String, over item: AgendaModel.ItemDrawn, ending end: End, meanwhile: () throws -> Void = {}) throws {
