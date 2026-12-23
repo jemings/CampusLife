@@ -368,14 +368,14 @@ private fun Page(
     // The place read is kept until the text it is in is here again: a list too short for it would lose it.
     val coming = detail == null || (version != null && (note == null || note.step is LecturesModel.Text.Coming))
     val body = (note?.step as? LecturesModel.Text.Shown)?.body
-    val made = cards?.takeIf { it.note.id == version?.id }?.cards
+    val made = cards?.of(version)
     val noCards = if (detail == null) NoCards.FEED else detail.noCardsOf(version)
     val read: (NoteVersion?) -> Unit = {
         actions.read(it)
         state.requestScrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }) + toldOf(writes, making), each = true)
+        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }) + toldOf(writes, open.session, making), each = true)
         val words = locatorWords()
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag(LECTURE_PAGE),
@@ -483,7 +483,7 @@ private fun toldOf(
 
 /** What the last press for cards led to, whatever part of the page shows. */
 @Composable
-private fun toldOf(writes: CardMaking.State, making: CardMaking): List<StatusLine> {
+private fun toldOf(writes: CardMaking.State, session: String, making: CardMaking): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp)
     return buildList {
         writes.undo?.let { undo ->
@@ -496,7 +496,7 @@ private fun toldOf(writes: CardMaking.State, making: CardMaking): List<StatusLin
                 },
             )
         }
-        writes.told?.let { told ->
+        writes.toldOn(session)?.let { told ->
             add(
                 StatusLine("cards:$told") {
                     val text = when (told) {
