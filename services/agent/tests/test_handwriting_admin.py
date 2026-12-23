@@ -116,6 +116,21 @@ async def test_every_pdf_with_handwriting_is_listed_once_the_last_saved_first_wi
     assert again[0][0] == named["a"] and broken == [200] * 3
 
 
+async def test_a_pdf_whose_layer_is_saved_again_goes_to_the_top_of_the_list(tmp_path, monkeypatch):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        bench, pad, layer = Bench(admin.core.db, admin.core.blobs), await add_device(admin.core.db), new_id()
+        first, second = await bench.pdf("first"), await bench.pdf("second")
+        for pdf in (first, second):
+            await attached(admin.core, pdf)
+        await saved_on(monkeypatch, bench, pad, 1, first, 1, layer=layer)
+        await saved_on(monkeypatch, bench, pad, 2, second, 1)
+        before = rows(parts((await client.get("/handwriting")).text)[1])
+        await saved_on(monkeypatch, bench, pad, 3, first, 1, 2, layer=layer, base=(1,))
+        listed = rows(parts((await client.get("/handwriting")).text)[1])
+    assert [[pdf for pdf, *_ in each] for each in (before, listed)] == [[second, first], [first, second]]
+
+
 async def test_a_pdf_only_handwriting_holds_is_listed_downloaded_and_purged(tmp_path):
     """After a restore from before its Capture no other page names it, and it would stay for good."""
     async with hub(tmp_path) as (client, admin):

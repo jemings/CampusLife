@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pypdfium2
 import pytest
-from blob_files import lose_file
+from blob_files import lose_file, once_stored
 from campuslife_contracts import validate
 from extract_harness import hub_with
 from fake_provider import imported
@@ -16,8 +16,7 @@ from test_host import serving, until
 from test_layer_history import long_after
 from test_policy import effective
 
-from campuslife_hub import backup, blobs, changes, fsck, overlays, purge
-from campuslife_hub.blobs import StoredBlob
+from campuslife_hub import artifacts, backup, changes, fsck, overlays, purge, results
 from campuslife_hub.core import open_core
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
@@ -100,6 +99,7 @@ async def test_a_hub_that_gains_the_renderer_or_a_new_one_draws_the_layers_it_ha
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         assert await one.hub.runner.catch_up() == 1
+        assert not await one.core.db.write(lambda tx: overlays.draw_again(tx, one.core.blobs, strokes)), "it waits its turn"
         await one.hub.settle()
         old = (await one.drawn())[strokes]
 
@@ -121,7 +121,7 @@ async def test_a_purge_takes_the_overlay_and_the_same_ink_on_the_pdf_added_again
         [row] = (await one.drawn()).values()
         done = await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
         assert done.finished and row["id"] in done.target.artifacts and not one.core.blobs.path_of(row["content_blob"]).exists()
-        assert await one.draw() == 0 and not await one.core.db.write(lambda tx: overlays.draw_again(tx, strokes))
+        assert await one.draw() == 0 and not await one.core.db.write(lambda tx: overlays.draw_again(tx, one.core.blobs, strokes))
 
         await imported(one.core, tmp_path, PDF, "local_only")
         await one.write(new_id(), 1)
@@ -205,18 +205,35 @@ async def test_an_overlay_whose_file_is_lost_is_drawn_again_at_the_next_maintena
         assert await one.hub.runner.catch_up() == 1
 
 
-async def test_a_lost_overlay_of_lost_strokes_is_tried_once(tmp_path):
+async def test_a_lost_overlay_of_lost_strokes_is_not_tried_until_the_strokes_are_back(tmp_path):
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         await one.draw()
+        data = one.core.blobs.path_of(strokes).read_bytes()
         lose_file(one.core.blobs, (await one.drawn())[strokes]["content_blob"])
         lose_file(one.core.blobs, strokes)
+        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+        assert [job.state for job in await one.hub.jobs("overlay")] == [JobState.SUCCEEDED]
+        one.core.blobs.path_of(strokes).write_bytes(data)
         assert await overlays.replace_lost(one.core.db, one.core.blobs) == 1
-        await one.hub.settle()
-        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
-        await one.hub.settle(retries=10)
-        assert [job.state for job in await one.hub.jobs("overlay")] == [JobState.SUCCEEDED, JobState.FAILED]
-        assert await overlays.replace_lost(one.core.db, one.core.blobs) == 0
+
+
+async def test_a_drawing_whose_file_went_before_its_record_is_not_done_but_made_again(tmp_path, monkeypatch):
+    """The same bytes were purged, wherever else they were, between the store and the record."""
+    async with writing(tmp_path) as one:
+        strokes = await one.write(new_id(), 1)
+        await overlays.plan(one.core.db)
+
+        async def gone(stored):
+            await purge.purge_blob(one.core.db, one.core.blobs, stored, hooks=one.core.purge_hooks)
+
+        with monkeypatch.context() as patch:
+            once_stored(patch, one.core.blobs, gone)
+            await one.hub.settle()
+        [waiting] = await one.hub.jobs("overlay")
+        await one.hub.settle(retries=1)
+        [job] = await one.hub.jobs("overlay")
+        assert (waiting.state, job.state) == (JobState.RETRY_WAIT, JobState.SUCCEEDED) and strokes in await one.drawn()
 
 
 @pytest.mark.parametrize("cancelling", [False, True], ids=["", "its handler cancelled"])
@@ -226,37 +243,40 @@ async def test_a_purge_between_storing_an_overlay_and_recording_it_leaves_no_fil
         strokes = await one.write(new_id(), 1)
         await overlays.plan(one.core.db)
         [job] = await one.hub.jobs("overlay")
-        put, write, made, stops = one.core.blobs.put_file, one.core.db.write, [], []
+        write, made, stops = one.core.db.write, [], []
 
-        async def purged_after(path):
-            made.append((await put(path)).sha256)
+        async def purged_after(stored):
+            made.append(stored)
             await purge.purge_blob(one.core.db, one.core.blobs, one.pdf, hooks=one.core.purge_hooks)
             if cancelling:
                 monkeypatch.setattr(one.core.db, "write", stopped_during)
-            return StoredBlob(made[0], 0)
 
         async def stopped_during(fn):
             monkeypatch.setattr(one.core.db, "write", write)
             stops.append(asyncio.create_task(one.hub.runner.cancel(job.id)))
             return await write(fn)
 
-        monkeypatch.setattr(one.core.blobs, "put_file", purged_after)
+        once_stored(monkeypatch, one.core.blobs, purged_after)
         await one.hub.runner.run_due()
         await asyncio.gather(*stops)
         assert len(stops) == cancelling and made and not one.core.blobs.path_of(made[0]).exists() and not one.core.blobs.path_of(strokes).exists()
         assert await one.drawn() == {} and await fsck.check(one.core) == []
 
 
-async def test_what_a_refused_record_leaves_stays_while_something_names_it(tmp_path, monkeypatch):
+async def test_what_a_refused_record_leaves_stays_while_something_names_it(tmp_path):
     """The same drawing, recorded before for strokes that stay."""
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         await one.draw()
-        content = (await one.drawn())[strokes]["content_blob"]
-        await one.core.db.write(lambda tx: blobs.let_go(tx, content))
-        await one.core.blobs.collect_let_go(content)
-        [(stored_at,)] = await one.core.db.read(lambda snap: snap.execute("SELECT stored_at FROM blobs WHERE sha256 = ?", (content,)).fetchall())
-        assert one.core.blobs.path_of(content).exists() and stored_at > blobs.LONG_COLLECTABLE
+        [job], content = await one.hub.jobs("overlay"), (await one.drawn())[strokes]["content_blob"]
+
+        def refuses(tx, stored):
+            assert stored == content
+            raise artifacts.InvalidArtifact("refused")
+
+        with pytest.raises(artifacts.InvalidArtifact):
+            await results.keep(one.hub.runner.context, one.core.blobs.path_of(content), refuses)
+        assert job.state is JobState.SUCCEEDED and one.core.blobs.path_of(content).exists() and await fsck.check(one.core) == []
 
 
 async def test_an_app_that_saves_adopts_or_settles_handwriting_gets_the_overlay_planned_and_the_runner_woken(tmp_path):

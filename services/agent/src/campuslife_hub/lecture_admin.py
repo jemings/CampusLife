@@ -24,6 +24,8 @@
   5), naming each Target with the policy shown and each Capture's value under the files as `Capture: <value> (명시값)`;
   one held stricter elsewhere (an open conflict, a Capture outside the session) says why. A lecture Capture's
   web_snapshot Attachment below cloud_allowed gets the form too, named as `링크 스냅샷: <value>` (#203 decision 6).
+- A note narrower than the one planning would write now, when that one is not coming: what it was written without, in
+  one line, and 다시 만들기 (lectures.lacking, #245 decision 4). Nothing is sent until it is pressed.
 - With no note job: why there is none (lectures.why_unplanned, #203 decision 1), 다시 만들기 when nothing holds it back. A job blocked for want of a
   provider or its adapter, or by one kept off the allow-list, points to the Providers page instead (decision 23).
 - Awaiting approval, on the session's page: 승인을 기다리는 입력 n개, the inputs the note waits for while their sends
@@ -39,7 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from typing import TYPE_CHECKING
@@ -76,6 +78,8 @@ CAPTURE_VALUE = "{n} Capture's own cloud_policy"
 CAPTURE_VALUES = "{n} Captures' own cloud_policies"
 FILE = "{n} recording, photo or file"
 FILES = "{n} recordings, photos and files"
+CALLED = {"audio_segment": "a recording", "photo": "a photo"}
+"""What an input without a name is called by its Attachment's role; any other is a file."""
 SNAPSHOT = "{n} link snapshot"
 SNAPSHOTS = "{n} link snapshots"
 
@@ -223,9 +227,12 @@ async def _body(admin: Admin, note: dict) -> dict | None:
         return None
 
 
+REGENERATE = "<button>다시 만들기</button>"
+
+
 def _regenerate_form(session_id: str, explained: str) -> str:
     return (f'<form method="post" action="/lectures/{escape(session_id)}/regenerate">{hidden("nonce", new_id())}'
-            f"<p><button>다시 만들기</button> <small>{explained}</small></p></form>")
+            f"<p>{REGENERATE} <small>{explained}</small></p></form>")
 
 
 def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.NoNote | None:
@@ -237,12 +244,80 @@ def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.No
     return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
-def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None) -> str:
+def _may_be_written(admin: Admin, snap: Snapshot, session_id: str) -> bool:
+    """Whether a note can be written now of what the session has, as 다시 만들기 would."""
+    return admin.gateway is not None and _why_unplanned(admin, snap, session_id) in (None, lectures.NoNote.UNPLANNED)
+
+
+def _named(inputs: Iterable[lectures.Input]) -> str:
+    """The inputs by their names, linked; one without a name, as phones send photos and recordings, by what it is
+    (CALLED). Escaped."""
+    return ", ".join(evidence.link({"original_filename": CALLED.get(each.attachment["role"], "a file"), **each.attachment}) for each in inputs)
+
+
+def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
+    """What the current note was written without though the session has it, and no note on its way reads it
+    (lectures.lacking), in one sentence; empty when it lacks nothing. Escaped."""
+    gateway = admin.gateway
+    if gateway is None:
+        return ""
+    takes = gateway.takes_in(snap, Capability.GENERATE)
+    lacks = lectures.lacking(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
+    if lacks is None:
+        return ""
+    without = []
+    if lacks.files:
+        without.append(f"without {_named(lacks.files)}, which the session has now")
+    if lacks.read_again:
+        without.append(f"without what was read of {_named(lacks.read_again)} since")
+    return f'<p class="warning">The note was written {", and ".join(without)}.</p>'
+
+
+def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *, button: bool = False) -> str:
+    """The inputs nothing was read of and nothing reads (lectures.not_read), why, and what reads them, but for those Held
+    back below speaks of; empty when there are none. Those the next plan of the session has read (NotRead.planned) are
+    said apart, with what brings that about: 다시 만들기 where the page has it (button). Escaped."""
+    gateway = admin.gateway
+    if gateway is None:
+        return ""
+
+    def said_below(job: Job | None) -> bool:
+        if job is None or job.state is not JobState.BLOCKED or job.job_type not in lectures.CAPABILITY:
+            return False
+        route = provider_settings.read(snap).routes.get(lectures.CAPABILITY[job.job_type])
+        return job.outcome_code is OutcomeCode.NOT_SET_UP or (
+            job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None
+            and not gateway.route_takes(snap, policy.effective_policy(snap, [job.subject_ref]), route))
+
+    def named(some: Sequence[lectures.NotRead]) -> str:
+        return f"Not read: {', '.join(f'{_named([each.input])} ({escape(each.why)})' for each in some)}."
+
+    left = [each for each in left if not said_below(each.job)]
+    said = []
+    if others := [each for each in left if not each.planned]:
+        said.append(named(others))
+        if any(each.holds or each.job is not None and not jobs.awaiting_approval(each.job) for each in others):
+            said[-1] += ' To have one read, Reprocess its Capture on the <a href="/">Captures page</a>.'
+        if any(each.holds for each in others):
+            said[-1] += " No new note is written until then."
+    if planned := [each for each in left if each.planned]:
+        by = "다시 만들기 is pressed" if button else 'its Capture is reprocessed on the <a href="/">Captures page</a>'
+        said.append(f"{named(planned)} {_plural(len(planned), 'Its provider reads it', 'Their providers read them')}, which costs, once {by}, "
+                    "another file is sent to this session or another reading of the session ends, as far as "
+                    f"{_plural(len(planned), 'its', 'their')} cloud_policy and the Providers page allow.")
+    return "".join(f'<p class="warning">{each}</p>' for each in said)
+
+
+def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectures.NoNote | None = None, lacks: str = "", unwritten: bool = False,
+              first: Sequence[lectures.Input] = ()) -> str:
     """Where the note job stands: 다시 만들기 once it is over, or what it waits for; with no job, why there is none
-    (why_none), with 다시 만들기 too when nothing holds the note back any more."""
+    (why_none), with 다시 만들기 too when nothing holds the note back any more. What the note there is lacks (lacks,
+    _lacking) comes before 다시 만들기, which is offered beside a job its policy held back too when there is any, or when
+    there is no note though one can be written now (unwritten). Its cost then counts the inputs it has read first
+    (first)."""
     if job is None and why_none is lectures.NoNote.UNPLANNED:
-        return ("<p>No note is planned yet, though nothing it waits for is left: an input it waited for left it (its policy "
-                "changed or it moved to another session), which plans nothing by itself.</p>"
+        return ("<p>No note is planned, though nothing it waits for is left: an input left the session's note (it was purged, its "
+                "policy changed, or it moved to another session) or its reading was cancelled, which plans nothing by itself.</p>" + lacks
                 + _regenerate_form(session_id, "Writes the note from what the session has now, one call to the note's provider."))
     if job is None and why_none is lectures.NoNote.HELD_BY_POLICY:
         return ("<p>No note is planned: what the session has read is held back from the note's provider by its policy, "
@@ -250,21 +325,26 @@ def _job_line(admin: Admin, session_id: str, job: Job | None, *, why_none: lectu
     if job is None:
         return ("<p>No note is planned yet: it is written once every recording and photo of the session has been read, "
                 'as the <a href="/jobs">Jobs page</a> shows.</p>')
+    again = lacks + _regenerate_form(
+        session_id,
+        "Writes the note again from the transcripts and photo descriptions the session has now, and costs another call to "
+        "the note's provider. "
+        + (f"Before that, {_named(first)} {_plural(len(first), 'is read by its provider', 'are read by their providers')}, as Not read below says, "
+           "which costs as well. The recordings heard before" if first else "The recordings")
+        + " are not heard again: to hear them again, Reprocess their Capture on the "
+        '<a href="/">Captures page</a>.',
+    )
     if job.state is JobState.BLOCKED:
         then = ('Approve it on the <a href="/approvals">Approvals page</a>' if jobs.awaiting_approval(job)
                 else 'Retry it on the <a href="/jobs">Jobs page</a> once that is dealt with')
         return (f'<p class="warning">The note job is blocked ({escape(job.outcome_code or "")}): '
-                f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>')
+                f'{escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}. {then}.</p>'
+                + (again if (lacks or unwritten) and jobs.waits(job, {OutcomeCode.POLICY_BLOCKED}) else lacks))
     if job.state in lectures.WRITING:
         return f"<p>A note is being written: its job is {escape(job.state)}.</p>"
     failed = (f'<p class="warning">The last note job {escape(job.state)}: {escape(admin.redactor.redact(job.error or "")[:ERROR_CHARS])}</p>'
               if job.state is not JobState.SUCCEEDED else "")
-    return failed + _regenerate_form(
-        session_id,
-        "Writes the note again from the transcripts and photo descriptions the session has now, and costs another call to "
-        "the note's provider. The recordings are not heard again: to hear them again, Reprocess their Capture on the "
-        '<a href="/">Captures page</a>.',
-    )
+    return failed + again
 
 
 def _awaiting(admin: Admin, snap: Snapshot, session_id: str) -> str:
@@ -464,7 +544,15 @@ def _session_page(admin: Admin, snap: Snapshot, seen: _Seen, body: dict | None, 
     if seen.shown is not None and seen.current is not None and seen.shown["id"] == seen.current["id"] and body is not None:
         parts.append(_fork_form(session.id, seen.shown))
         parts.append(_cards_form(snap, session.id, seen.shown, body))
-    parts.append(_job_line(admin, session.id, seen.job, why_none=_why_unplanned(admin, snap, session.id) if seen.job is None else None))
+    why_none = _why_unplanned(admin, snap, session.id) if seen.job is None else None
+    unwritten = seen.current is None and _may_be_written(admin, snap, session.id)
+    left: Sequence[lectures.NotRead] = ()
+    if admin.gateway is not None:
+        takes = admin.gateway.takes_in(snap, Capability.GENERATE)
+        left = lectures.not_read(snap, admin.runner.context.registry, session.id, takes=takes, blobs=admin.core.blobs)
+    stands = _job_line(admin, session.id, seen.job, why_none=why_none, lacks=_lacking(admin, snap, session.id), unwritten=unwritten,
+                       first=[each.input for each in left if each.planned])
+    parts += [stands, _not_read(admin, snap, left, button=REGENERATE in stands)]
     parts.append(_awaiting(admin, snap, session.id))
     parts.append(_held_back(admin, snap, session.id))
     files = list(dict.fromkeys(each.sha256 for each in lectures.session_inputs(snap, session.id) if each.is_file))
@@ -650,7 +738,8 @@ async def regenerate_form(request: Request, session_id: str) -> Response:
     )
     admin.runner.wake()
     if isinstance(done, lectures.NotRegenerated):
-        return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>"
+        left = await admin.core.db.read(lambda snap: _not_read(admin, snap, done.not_read))
+        return page("Not regenerated", f"<p>The note is not written again: {escape(done.reason)}.</p>{left}"
                     f'<p><a href="/lectures/{escape(session_id)}">Back to the session</a></p>', status=409)
     return RedirectResponse(f"/lectures/{session_id}", status_code=303)
 

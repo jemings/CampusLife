@@ -111,7 +111,7 @@ from campuslife_hub.blobs import BlobStore
 from campuslife_hub.core import open_core
 from campuslife_hub.local_import import import_files
 
-def crash(self, tx, stored, ending):
+def crash(self, tx, stored, *_):
     os._exit({CRASH})
 
 async def main(root, source):

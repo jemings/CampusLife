@@ -1085,6 +1085,60 @@ async def test_content_made_again_is_not_traced_to_what_the_same_content_that_we
     assert seen == {"d": [fork], "b": [], "e": []}
 
 
+async def test_a_note_is_not_named_for_a_file_whose_text_only_reads_as_the_one_it_was_made_of(db, device, blob_store, tmp_path):
+    """The note's Artifact went first and the text it read later, with its file: the purge that took the text ends what the
+    journal says of it, so the same text made of another file leads to no note (#245)."""
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abd"}
+    await commit_files(db, device, *files.values())
+    text = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"]], b"nothing on it")
+    answer = await made(db, blob_store, tmp_path, "write", f"blob:{files['b']}", [text["content_blob"], files["b"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": answer["id"]})
+    for name in "ba":
+        reached = await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))
+        assert [each.id for each in reached.dependents] == [fork]
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+    await made(db, blob_store, tmp_path, "see.d", f"blob:{files['d']}", [files["d"]], b"nothing on it")
+
+    assert (await db.read(lambda snap: purge.plan(snap, files["d"]))).dependents == ()
+
+
+async def test_a_note_of_content_two_artifacts_shared_is_not_named_for_a_file_whose_text_reads_as_theirs_did(db, device, blob_store, tmp_path):
+    """One of the two went, then the text it was made of; the note goes with the other, and is written down as made of what
+    both were: of the first one's text no more, as a purge took that (#245)."""
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abdef"}
+    await commit_files(db, device, *files.values())
+    text = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"]], b"nothing on it")
+    shared = await made(db, blob_store, tmp_path, "sum.b", f"blob:{files['b']}", [text["content_blob"], files["b"]], b"in short")
+    await made(db, blob_store, tmp_path, "sum.e", f"blob:{files['e']}", [files["e"]], b"in short")
+    answer = await made(db, blob_store, tmp_path, "write", f"blob:{files['f']}", [shared["content_blob"], files["f"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": answer["id"]})
+    for name in "ba":
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+    await made(db, blob_store, tmp_path, "see.d", f"blob:{files['d']}", [files["d"]], b"nothing on it")
+    seen = {}
+    for name in "ed":
+        seen[name] = [each.id for each in (await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))).dependents]
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+    assert seen == {"e": [fork], "d": []}
+
+
+async def test_a_job_that_awaits_approval_and_keeps_its_blobs_owes_no_end_hook_to_a_purge_of_its_subject(db, device, blob_store, tmp_path):
+    """Only a job the purge lets go of has ended there."""
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "ab"}
+    await commit_files(db, device, *files.values())
+    seen = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"]], b"a text")
+    waits, goes = [await db.write(lambda tx, inputs=inputs: jobs.enqueue(tx, JobSpec("write", f"artifact:{seen['id']}", inputs, {}), Pipeline("write-1")))
+                   for inputs in ((files["b"],), (files["a"],))]
+    for job in (waits, goes):
+        await db.write(lambda tx: jobs.claim(tx, ["write"], now=datetime.now(UTC)))
+        await db.write(lambda tx, job=job: jobs.finish(tx, job.id, jobs.Blocked(jobs.OutcomeCode.CONFIRMATION_REQUIRED, "asks")))
+    await purge.purge_blob(db, blob_store, files["a"], hooks=PurgeHooks())
+
+    after = await db.read(lambda snap: [jobs.is_released(jobs.get(snap, job.id)) for job in (waits, goes)])
+    assert (after, await db.read(jobs.owing_end_hooks)) == ([False, True], [goes.id])
+
+
 async def test_a_purge_of_another_file_does_not_end_what_an_earlier_one_wrote_of_content_that_is_left(db, device, blob_store, tmp_path):
     files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abex"}
     await commit_files(db, device, *files.values())

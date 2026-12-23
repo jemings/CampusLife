@@ -63,7 +63,7 @@ AWAITING_APPROVAL = frozenset({OutcomeCode.CONFIRMATION_REQUIRED, OutcomeCode.BU
 TRANSITIONS: Mapping[JobState, frozenset[JobState]] = {
     JobState.RUNNING: frozenset({JobState.PENDING, JobState.RETRY_WAIT}),
     JobState.RETRY_WAIT: frozenset({JobState.RUNNING}),
-    JobState.SUCCEEDED: frozenset({JobState.RUNNING}),
+    JobState.SUCCEEDED: frozenset({JobState.RUNNING, JobState.PENDING, JobState.RETRY_WAIT}),
     JobState.FAILED: frozenset({JobState.RUNNING}),
     JobState.BLOCKED: frozenset({JobState.RUNNING}),
     JobState.CANCELLED: frozenset({JobState.PENDING, JobState.RETRY_WAIT, JobState.RUNNING, JobState.BLOCKED}),
@@ -86,6 +86,9 @@ SKIPPED = "the user skipped this send instead of approving it"
 
 SUPERSEDED = "a later request took its place, so this one sends nothing"
 """The error of a job ended by `supersede`."""
+
+KEPT = "cancelled after its result was recorded: the result is kept, nothing more is planned from it, and any job queued along with it still runs"
+"""The error of a job ended by `keep`, which succeeded all the same."""
 
 
 @dataclass(frozen=True)
@@ -395,7 +398,7 @@ def finish(tx: Tx, job_id: str, result: Finished, *, now: datetime | None = None
     """A running job ends as result says; a job no longer running stays as it is. ValueError for a result
     outside Succeeded, Failed and Blocked with their outcome codes and error strings."""
     state, code, error, estimate = _recorded(result)
-    _change(tx, job_id, state, now, outcome_code=code, error=error, next_attempt_at=None, estimate=estimate)
+    _change(tx, job_id, state, now, sources={JobState.RUNNING}, outcome_code=code, error=error, next_attempt_at=None, estimate=estimate)
     return get(tx, job_id)
 
 
@@ -449,6 +452,12 @@ def retry(tx: Tx, job_id: str, *, now: datetime) -> Job:
     return get(tx, job_id)
 
 
+def try_now(tx: Tx, job_id: str, *, now: datetime) -> bool:
+    """A job that waits to be tried again is due now, its attempts kept; False, and nothing done, for any other."""
+    due = tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE id = ? AND state = ?", (instant(now), job_id, JobState.RETRY_WAIT.value))
+    return due.rowcount == 1
+
+
 def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
     """The jobs whose end hooks no runner has run yet, oldest first: those a restart failed, and those awaiting
     approval a purge released (owe_end_hooks)."""
@@ -466,12 +475,30 @@ def end_hooks_run(tx: Tx, job_id: str) -> None:
 
 
 def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
-    """A job not yet finished ends cancelled; a finished one, one awaiting approval among them, stays as it is.
-
-    A running job is cancelled through its runner, which stops it before calling this.
-    """
+    """A job not yet finished ends cancelled; a finished one, one awaiting approval among them, stays as it is. The
+    handler of a running one is then stopped by its runner (JobRunner.cancel)."""
     _change(tx, job_id, JobState.CANCELLED, now, sources=UNFINISHED, next_attempt_at=None)
     return get(tx, job_id)
+
+
+def partly_made(tx: Tx, job_id: str) -> None:
+    """The running job's result, being recorded in this transaction, is partial: its outcome_code says so from now on, for
+    a Cancel that ends the job before its handler can (keep). An end the handler gives writes its own (finish)."""
+    tx.execute("UPDATE processing_jobs SET outcome_code = ? WHERE id = ? AND state = ?", (OutcomeCode.PARTIAL.value, job_id, JobState.RUNNING.value))
+
+
+def keep(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
+    """A job not yet finished whose result is recorded ends succeeded when it is cancelled, its error KEPT (#245): the
+    result stands, which is what every reader of a succeeded job looks for, and partial where it was recorded as such
+    (partly_made). Its end hooks do not run, and it owes none."""
+    if _change(tx, job_id, JobState.SUCCEEDED, now, sources=UNFINISHED, error=KEPT, next_attempt_at=None, estimate=None):
+        end_hooks_run(tx, job_id)
+    return get(tx, job_id)
+
+
+def was_cancelled(job: Job) -> bool:
+    """Whether a Cancel ended the job, its result recorded (keep) or not (cancel); one skipped or superseded is too."""
+    return job.state is JobState.CANCELLED or job.state is JobState.SUCCEEDED and job.error == KEPT
 
 
 def skip(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:

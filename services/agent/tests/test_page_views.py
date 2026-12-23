@@ -17,9 +17,10 @@ from test_overlay_drawing import picture
 
 from campuslife_hub import admin as admin_module
 from campuslife_hub import jobs, overlays, page_views
-from campuslife_hub.extract import page_view
+from campuslife_hub.extract import framework, page_view
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.extract.running import ChildCrashed
+from campuslife_hub.item_form import in_display_zone
 from campuslife_hub.jobs import JobState
 from campuslife_hub.page_views import NoPicture
 from campuslife_hub.pipelines import build_registry
@@ -210,6 +211,56 @@ async def test_an_overlay_there_is_not_is_asked_for_again_beside_its_layer(tmp_p
             assert (await desk.client.post(path, headers=ORIGIN)).status_code == 404
 
 
+async def test_ink_whose_drawing_waits_to_be_tried_again_says_why_and_when_and_is_tried_at_once_when_asked(tmp_path, monkeypatch):
+    async with at_the_desk(tmp_path) as desk:
+        pdf, layer, runner, run_child = await desk.pdf(), new_id(), desk.admin.runner, framework.run_child
+
+        async def no_space(*_):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(framework, "run_child", no_space)
+        await desk.write(await named_device(desk, "pad"), layer, pdf, line(RED, TOP))
+        [waiting] = await overlay_jobs(desk)
+        text, colors = await desk.look(address(pdf))
+        [row] = re.findall(r"<li>.*?</li>", text)
+        said = f"the Hub could not draw it: OSError: [Errno 28] No space left on device; it tries again at {in_display_zone(waiting.next_attempt_at)}</span>"
+        assert (waiting.state, colors) == (JobState.RETRY_WAIT, ("none", "none")) and said in row and "yet to draw" not in row
+
+        monkeypatch.setattr(framework, "run_child", run_child)
+        assert await runner.run_due() == 0
+        assert await pressed(desk, text, "다시 그리기") == address(pdf)
+        assert await runner.run_due() == 1
+        [drawn] = await overlay_jobs(desk)
+        assert (drawn.id, drawn.state, drawn.attempts) == (waiting.id, JobState.SUCCEEDED, 2) and (await desk.look(address(pdf)))[1] == ("red", "none")
+
+
+@pytest.mark.parametrize("ended", ["lost", "failed", "waits"])
+async def test_ink_whose_strokes_are_gone_too_is_not_asked_for_again(tmp_path, monkeypatch, ended):
+    """There is nothing to draw it from."""
+    async with at_the_desk(tmp_path) as desk:
+        pdf, layer, core = await desk.pdf(), new_id(), desk.admin.core
+
+        async def no_space(*_):
+            raise OSError(28, "No space left on device")
+
+        if ended == "failed":
+            monkeypatch.setattr(overlays.overlay, "LIMITS", Limits(rendition_max_bytes=100))
+        elif ended == "waits":
+            monkeypatch.setattr(framework, "run_child", no_space)
+        strokes = await desk.write(await named_device(desk, "pad"), layer, pdf, line(RED, TOP))
+        found = await core.db.read(lambda snap: overlays.of_strokes(snap, [strokes]))
+        if ended == "lost":
+            lose_file(core.blobs, found[strokes].pdf)
+        before = await overlay_jobs(desk)
+        whole, _ = await desk.look(address(pdf))
+        lose_file(core.blobs, strokes)
+        text, colors = await desk.look(address(pdf))
+        sent = await desk.client.post(f"{address(pdf)}/layers/{layer}/again", headers=ORIGIN)
+
+        assert "다시 그리기" in whole and "다시 그리기" not in text and "the file of the strokes is missing too" in text and colors == ("none", "none")
+        assert sent.status_code == 303 and await overlay_jobs(desk) == before
+
+
 async def test_overlay_jobs_that_need_nothing_from_the_user_are_no_rows_of_jobs(tmp_path, monkeypatch):
     async with at_the_desk(tmp_path) as desk:
         monkeypatch.setattr(admin_module, "PAGE_ROWS", 3)
@@ -227,6 +278,7 @@ async def test_overlay_jobs_that_need_nothing_from_the_user_are_no_rows_of_jobs(
         purged = (await desk.client.get("/jobs")).text
     assert "<td>overlay</td>" not in purged and states == ["failed", "pending", "succeeded", "succeeded", "succeeded"]
     assert [each for each in types if each[0] == "overlay"] == [("overlay", "failed")] and len(types) == 3 and text.count("/retry") == 1
+    assert "A job that draws handwriting is listed only when it failed. The page the ink is on, under" in text and "shows the rest" not in text
 
 
 async def test_a_document_leads_to_the_rendition_its_ink_is_on(tmp_path):

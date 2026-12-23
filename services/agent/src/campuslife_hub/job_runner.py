@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import jobs
+from . import artifacts, jobs
 from .blobs import BlobStore
 from .db import Database, Tx
 from .ingest import INGEST, INGEST_PIPELINE, CaptureView, FileStatusOf, enqueue_held, run_ingest
@@ -375,14 +375,23 @@ class JobRunner:
         return ran
 
     async def cancel(self, job_id: str) -> Job:
-        """Stop the job if it runs here, within stop_grace, and end it cancelled, as a job that waits; a finished
-        job is left as it is."""
+        """Have the job's handler stopped if it runs here, before any wait for the database, so that it sends nothing more,
+        and end the job cancelled: whatever the handler does until it stops, within stop_grace, artifacts.record refuses
+        what it made. One that has its result recorded, in whatever unfinished state it is, keeps it and ends succeeded
+        (jobs.keep). No end hook runs either way, so nothing is planned, and nothing sent, by a Cancel or later because of
+        it. A finished job is left as it is."""
         running = self._running.get(job_id)
+        if running is not None and not running.cancel_requested.done():
+            running.cancel_requested.set_result(None)
+
+        def ended(tx: Tx) -> None:
+            end = jobs.keep if artifacts.recorded(tx, jobs.get(tx, job_id).job_key) else jobs.cancel
+            end(tx, job_id, now=self._clock())
+
+        await self.context.db.write(ended)
         if running is not None:
-            if not running.cancel_requested.done():
-                running.cancel_requested.set_result(None)
             await running.settled.wait()
-        return await self._record(lambda tx: jobs.cancel(tx, job_id, now=self._clock()))
+        return await self._record(lambda tx: jobs.get(tx, job_id))
 
     async def skip(self, job_id: str, skipping: Callable[[Job], bool] = lambda job: True) -> Job | None:
         """End the job cancelled without sending (jobs.skip, which moves only a job awaiting approval) when skipping,
