@@ -167,15 +167,14 @@ extension StoreDatabase {
         try outboxRows(entity: EntityName.annotationLayer.rawValue, entityID: id)
     }
 
-    /// The last save on page kept as sent.
-    func lastKeptSave(on page: InkPage) throws -> OutboxRow? {
+    /// The last save kept as sent in one of the layers ids.
+    func lastKeptSave(in ids: [String]) throws -> OutboxRow? {
         try outboxRows(
             """
-            WHERE \(isSave) AND state IN ('acked', 'pulling', 'settled') AND instr(body, ?1) > 0
-                AND \(ofLayer("target_blob_sha256")) = ?1 AND \(ofLayer("page_number")) = ?2
+            WHERE \(isSave) AND entity_id IN (\(placeholders(ids.count))) AND state IN ('acked', 'pulling', 'settled')
             ORDER BY seq DESC LIMIT 1
             """,
-            [.text(page.target), .integer(page.number)]
+            ids.map { .text($0) }
         ).first
     }
 

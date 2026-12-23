@@ -133,7 +133,7 @@ let answeredStates: [TransferState] = keptAsSentStates + [.rejected]
 /// The rows laid over the cache: not yet answered, or answered and not yet read back by a finished pull.
 let overlaidStates: [TransferState] = [.held, .pending, .acked, .pulling]
 
-private func placeholders(_ count: Int) -> String {
+func placeholders(_ count: Int) -> String {
     Array(repeating: "?", count: count).joined(separator: ", ")
 }
 

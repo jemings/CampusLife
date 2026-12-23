@@ -14,7 +14,7 @@ extension StoreDatabase {
             )
         }
         let rows = try inkRows(in: overlaidStates)
-        let kept = try lastKeptSave(on: page)
+        let kept = try lastKeptSave(in: layers.values.filter(\.isOwn).map(\.id))
         let unsentCopy = rows.last { row in
             row.isIn(unsentStates) && row.savedLayer.map { $0.isCopyAsSeen && InkPage($0.layer) == page } == true
         }
@@ -95,8 +95,10 @@ extension StoreDatabase {
     /// The rows of the refused saves the user is told of, the latest answer first: none that a later save, queued or only
     /// written, was made from.
     func refusedInkRows(written: [WrittenInk.Note] = []) throws -> [OutboxRow] {
+        let refused = try inkRows(in: [.rejected])
+        if refused.isEmpty { return [] }
         let superseded = try supersededInk()
-        return try inkRows(in: [.rejected])
+        return refused
             .filter { row in
                 guard let layer = row.savedLayer?.layer, !superseded.contains(row.seq) else { return false }
                 return !written.contains { $0.canvas == Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob) }
