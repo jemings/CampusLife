@@ -851,7 +851,46 @@ extension AgendaModelTests {
         #expect(presses.standing(.string("blocked"), drawing: 3) == .string("planned"))
     }
 
+    /// The value drawn is a choice once this device wrote since, also when it had put that value there itself: changed and
+    /// put back since, it goes out over another device's value that this screen has not drawn (D39).
+    @Test func aValueOfThisDevicePutBackSinceIsAChoice() {
+        var presses = OwnPresses()
+        write(&presses, 2, "blocked", on: "planned", drawing: 1)
+        presses.drew(.string("blocked"), read: 3)
+        write(&presses, 4, "completed", on: "blocked", drawing: 3)
+        presses.drew(.string("completed"), read: 5)
+        write(&presses, 6, "blocked", on: "completed", drawing: 5)
+        presses.drew(.string("cancelled"), read: 7)
+
+        presses.press(8, to: .string("blocked"), on: .string("blocked"), drawing: 3, undoes: nil)
+        let sent = presses.run(8, showing: .string("cancelled"))
+
+        #expect(sent?.from == .string("blocked") && sent?.to == .string("blocked"))
+    }
+
+    /// So it is when what put it back was "되돌리기".
+    @Test func aValueThatAnUndoPutBackIsAChoice() {
+        var presses = OwnPresses()
+        write(&presses, 2, "completed", on: "planned", drawing: 1)
+        presses.drew(.string("completed"), read: 3)
+        write(&presses, 4, "planned", on: "completed", drawing: 3, undoes: 2)
+        presses.drew(.string("cancelled"), read: 5)
+
+        presses.press(6, to: .string("planned"), on: .string("planned"), drawing: 1, undoes: nil)
+        let sent = presses.run(6, showing: .string("cancelled"))
+
+        #expect(sent?.from == .string("planned") && sent?.to == .string("planned"))
+    }
+
     // MARK: -
+
+    /// The press number, which runs and is taken by the Hub.
+    private func write(_ presses: inout OwnPresses, _ number: Int, _ to: String, on: String, drawing: Int, undoes: Int? = nil) {
+        presses.press(number, to: .string(to), on: .string(on), drawing: drawing, undoes: undoes)
+        #expect(presses.run(number, showing: .string(on)) != nil)
+        presses.stored(number, as: "\(number)")
+        presses.learn(["\(number)": .decided(MutationResult(mutationID: "\(number)", result: .applied).decided())], at: Self.progress, read: number + 1)
+    }
 
     /// to pressed on item, and stored once the write that waits has lost to another device's 취소, which isPulled brings too.
     private func choose(_ to: ItemProgress, of item: AgendaModel.ItemDrawn, asTheOneBeforeItLoses isPulled: Bool) throws {
