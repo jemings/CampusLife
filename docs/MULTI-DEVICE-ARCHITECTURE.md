@@ -199,6 +199,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 - 기기를 바꾸면 `layer.adopt`로 이어 씁니다. 예외적으로 `base_strokes`가 지금 strokes와 맞지 않으면 형제 레이어(`conflict_of`)로 보존하고 사용자가 고릅니다(D42).
 - payload는 PencilKit 원본과 `strokes.v1.json`(정규화 좌표) 두 가지입니다. overlay PDF는 Hub가 strokes로 렌더링합니다.
 - PPT·DOCX·HWP는 Hub가 만든 PDF 렌디션 위에 필기하며, 필기가 남아 있는 동안 새 렌디션보다 그 렌디션을 먼저 엽니다(D42).
+- Android는 PDF를 여는 모든 곳에서 Hub의 overlay를 쪽 위에 읽기 전용으로 보입니다. overlay는 다른 Hub 사본과 같은 길로 받고 지웁니다(D42).
 
 ## 7. iPadOS Native Study Client
 

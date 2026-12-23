@@ -112,6 +112,19 @@ internal object HubRows {
         return CachedRow("relation", id, 1, """{"id":"$id","from":"$from","type":"$type","to":"$to"}""")
     }
 
+    /** The handwriting [strokes] on page [page], from 1, of the PDF Blob [pdf]; with [ink] false all of it was erased. */
+    fun layer(at: Int, pdf: String, page: Int, strokes: String, ink: Boolean = true, conflictOf: Int? = null, adoptedBy: Int? = null) = CachedRow(
+        "annotation_layer",
+        id(at),
+        at.toLong(),
+        """{"id":"${id(at)}","target_blob_sha256":"$pdf","page_number":$page,"author_device_id":"${id(901)}","rev":1,
+            "drawing_blob":"${"dd".repeat(32)}","strokes_blob":"$strokes","has_ink":$ink""" +
+            conflictOf?.let { ""","conflict_of":"${id(it)}"""" }.orEmpty() + adoptedBy?.let { ""","adopted_by":"${id(it)}"""" }.orEmpty() + "}",
+    )
+
+    /** What the Hub drew of [strokes]. */
+    fun overlay(at: Int, strokes: String, content: String, on: String = "2026-03-02T05:00:00.000Z") = artifact(at, "overlay", "blob:$strokes", content, on)
+
     fun recall(at: Int, card: Int, rating: String, on: String) =
         CachedRow("recall", id(at), 1, """{"id":"${id(at)}","item_id":"${id(card)}","rating":"$rating","at":"$on"}""")
 

@@ -246,14 +246,15 @@ interface CacheDao {
     fun holding(entity: String, text: String): List<CachedRow>
 
     /**
-     * What "Hub의 자료" lists (#76 decision 2): the cached Attachments and Captures, and the Artifacts that may be
-     * renditions, again each time the cache changes. The JSON kotlinx wrote escapes no letter nor _, so a rendition holds
-     * "rendition" as is; another Artifact that holds it is passed over by its artifact_type.
+     * What "Hub의 자료" lists (#76 decision 2): the cached Attachments and Captures, the handwriting that chooses among
+     * renditions (#17 decision 14), and the Artifacts that may be renditions, again each time the cache changes. The JSON
+     * kotlinx wrote escapes no letter nor _, so a rendition holds "rendition" as is; another Artifact that holds it is
+     * passed over by its artifact_type.
      */
     @Query(
         """
         SELECT * FROM entity_cache
-            WHERE entity IN ('attachment', 'capture') OR (entity = 'artifact' AND instr(data, '"rendition"') > 0)
+            WHERE entity IN ('attachment', 'capture', 'annotation_layer') OR (entity = 'artifact' AND instr(data, '"rendition"') > 0)
         """,
     )
     fun observeMaterialRows(): Flow<List<CachedRow>>
@@ -325,6 +326,24 @@ interface CacheDao {
         """,
     )
     fun observeArtifactsOf(item: String, blobs: Collection<String>): Flow<List<CachedRow>>
+
+    /** The layers written on one of the PDF Blobs [pdfs], found as [attachmentsOf] finds. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'annotation_layer'
+            AND substr(data, instr(data, '"target_blob_sha256":"') + 22, 64) IN (:pdfs)
+        """,
+    )
+    fun layersOn(pdfs: Collection<String>): List<CachedRow>
+
+    /** The layers written on the PDF Blob [pdf], as [layersOn] finds them, again each time the cache changes. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'annotation_layer'
+            AND substr(data, instr(data, '"target_blob_sha256":"') + 22, 64) = :pdf
+        """,
+    )
+    fun observeLayersOn(pdf: String): Flow<List<CachedRow>>
 
     @Query("DELETE FROM entity_cache")
     fun clear()

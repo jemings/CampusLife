@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The file a screen opens for a Blob (#76 decision 5): the original kept here, else the copy fetched before, else one
@@ -85,6 +86,26 @@ class MaterialFiles(
         CLEARED,
     }
 
+    /** What came of asking for the [overlay] of a page's handwriting. */
+    sealed interface Overlay {
+        /** The overlay is [file], which may go before it is read as [Opened.Ready] tells. */
+        data class Here(val file: File) : Overlay
+
+        /** It is over [MOST_OVERLAY_BYTES]: none of it was kept. */
+        data object TooMuch : Overlay
+
+        data class Unavailable(val reason: Reason) : Overlay
+    }
+
+    /**
+     * How far an open goes for its Blob: [large] is the yes to a large one over a metered network, [most] the most bytes it
+     * may have, and [ahead] and [beside] are as [HubCopies.Fetch] has them.
+     */
+    private data class Terms(val large: Boolean, val most: Long = Long.MAX_VALUE, val ahead: Boolean = false, val beside: String? = null)
+
+    /** The Blob has more bytes than the open's [Terms.most]. */
+    private class TooMuch : RuntimeException("the Blob is larger than the open takes")
+
     /** A held lock, and how many opens hold or wait for it. */
     private class BlobLock(val mutex: Mutex = Mutex(), var holders: Int = 0)
 
@@ -117,8 +138,39 @@ class MaterialFiles(
             return@channelFlow
         }
         val job = coroutineContext.job
-        send(here(sha256) ?: locked(sha256) { opened(sha256, large, job) { trySend(it) } })
+        send(here(sha256) ?: locked(sha256) { opened(sha256, Terms(large), job) { trySend(it) } })
     }.conflate().flowOn(io)
+
+    /**
+     * Fetches [sha256], what the Hub drew of handwriting on the PDF [pdf], which never goes to make room for it. One fetched
+     * [ahead], for a page not on the screen, makes nothing else go either: with no room for it, it is unavailable. An
+     * overlay is never large enough to ask of over a metered network, as [MOST_OVERLAY_BYTES] is less than that.
+     */
+    suspend fun overlay(sha256: String, pdf: String, ahead: Boolean): Overlay = withContext(io) {
+        if (!isSha256(sha256)) return@withContext Overlay.Unavailable(Reason.DAMAGED)
+        val job = coroutineContext.job
+        val terms = Terms(large = true, most = MOST_OVERLAY_BYTES, ahead = ahead, beside = pdf)
+        val opened = try {
+            here(sha256) ?: locked(sha256) { opened(sha256, terms, job) {} }
+        } catch (more: TooMuch) {
+            return@withContext Overlay.TooMuch
+        }
+        when (opened) {
+            is Opened.Ready -> if (opened.file.length() > MOST_OVERLAY_BYTES) Overlay.TooMuch else Overlay.Here(opened.file)
+            is Opened.Unavailable -> Overlay.Unavailable(opened.reason)
+            is Opened.Large, is Opened.Progress -> error("an overlay ended as $opened")
+        }
+    }
+
+    /**
+     * The file of the overlay [sha256] when it is on this phone and not more than it draws; nothing is fetched. It may go
+     * before it is read, as [Opened.Ready] tells.
+     */
+    fun overlayHeld(sha256: String): File? =
+        if (isSha256(sha256)) here(sha256)?.file?.takeIf { it.length() <= MOST_OVERLAY_BYTES } else null
+
+    /** How many times the copies were cleared. */
+    fun clears(): Long = copies.clears
 
     /** The user's "clear downloaded material": the originals kept here stay. */
     fun clear() = copies.clear()
@@ -130,17 +182,17 @@ class MaterialFiles(
      * Fetches with the Hub [hub] names now, unless an open of the same Blob did meanwhile. A fetch a clear or a prune
      * took ([HubCopies.Taken]) is not fetched again: what is here opens, else why nothing does.
      */
-    private fun opened(sha256: String, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened {
+    private fun opened(sha256: String, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Opened {
         here(sha256)?.let { return it }
         val client = hub() ?: return Opened.Unavailable(Reason.NOT_PAIRED)
-        return fetched(client, sha256, large, job, progress)
+        return fetched(client, sha256, terms, job, progress)
             ?: here(sha256)
             ?: Opened.Unavailable(if (hub() == null) Reason.NOT_PAIRED else Reason.CLEARED)
     }
 
     /** Null when a clear or prune took the fetch on the way. */
-    private fun fetched(client: HubClient, sha256: String, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
-        copies.fetching(sha256) { fetch(client, it, large, job, progress) }
+    private fun fetched(client: HubClient, sha256: String, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Opened? = try {
+        copies.fetching(sha256, terms.ahead, terms.beside) { fetch(client, it, terms, job, progress) }
     } catch (taken: HubCopies.Taken) {
         null
     } catch (trouble: HubTrouble) {
@@ -173,11 +225,11 @@ class MaterialFiles(
      * Resumes the part from where it ends (D22). A part found not to start the Blob, by a 206 that starts elsewhere or
      * by its hash once whole, is dropped, and the Blob comes again from the start, once.
      */
-    private fun fetch(client: HubClient, fetch: HubCopies.Fetch, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Opened {
+    private fun fetch(client: HubClient, fetch: HubCopies.Fetch, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Opened {
         repeat(ATTEMPTS) {
             fetch.check()
             val from = fetch.partLength()
-            val step = when (val answer = client.blob(fetch.sha256, from) { write(fetch, from, it, large, job, progress) }) {
+            val step = when (val answer = client.blob(fetch.sha256, from) { write(fetch, from, it, terms, job, progress) }) {
                 is Answer.Ok -> answer.value
                 is Answer.Refused -> when (answer.status) {
                     RANGE_NOT_SATISFIABLE -> Step.Whole
@@ -200,13 +252,14 @@ class MaterialFiles(
     /**
      * Bytes from the start of the Blob are its start whatever was asked; others must continue the part. A fetch a clear
      * or prune took while the request was on its way ends here, before any question. A large rest over a metered
-     * network is left unread unless [large].
+     * network is left unread unless the [terms] take it, and so is a Blob of more bytes than they have.
      */
-    private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, large: Boolean, job: Job, progress: (Opened.Progress) -> Unit): Step {
+    private fun write(fetch: HubCopies.Fetch, from: Long, bytes: BlobBytes, terms: Terms, job: Job, progress: (Opened.Progress) -> Unit): Step {
         fetch.check()
+        if (bytes.size > terms.most) throw TooMuch()
         if (bytes.start != from && bytes.start != 0L) return Step.Elsewhere
         val toCome = bytes.size - bytes.start
-        if (!large && toCome > largeBytes && metered()) return Step.Large(toCome)
+        if (!terms.large && toCome > largeBytes && metered()) return Step.Large(toCome)
         if (!fetch.makeRoom(bytes.start, bytes.size)) return Step.NoRoom
         progress(Opened.Progress(bytes.start, bytes.size))
         return try {
@@ -243,14 +296,22 @@ class MaterialFiles(
 
     private class ConnectionLost(message: String?, cause: Throwable?) : IOException(message, cause)
 
-    private companion object {
-        const val UNAUTHORIZED = 401
-        const val NOT_FOUND = 404
-        const val RANGE_NOT_SATISFIABLE = 416
+    companion object {
+        /**
+         * The most bytes of an overlay this phone fetches and draws, 8 MiB. The app draws it in its own process, where a
+         * recording may run, and cannot stop midway. Measured with the Hub's renderer and PDFium on a PC, on synthetic
+         * handwriting: 8 MiB is about 6,900 strokes on one page, 0.8 s and 175 MiB; 29 MiB took 2.5 s and 582 MiB. A phone
+         * was not measured (#53).
+         */
+        const val MOST_OVERLAY_BYTES = 8L * 1024 * 1024
+
+        private const val UNAUTHORIZED = 401
+        private const val NOT_FOUND = 404
+        private const val RANGE_NOT_SATISFIABLE = 416
 
         /** The fetch that resumes the part, and one more from the start when the part turned out not to start the Blob. */
-        const val ATTEMPTS = 2
+        private const val ATTEMPTS = 2
 
-        const val BUFFER_BYTES = 64 * 1024
+        private const val BUFFER_BYTES = 64 * 1024
     }
 }
