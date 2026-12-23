@@ -234,16 +234,22 @@ public final class AgendaModel: @unchecked Sendable {
     /// create; of one that was not, only if it was kept as it was being stored.
     func recall(_ new: NewItem, ended: @escaping @Sendable (Written) -> Bool) {
         let data = data
-        work.perform({ try data.hasMade(from: new.seed) }, then: { [weak self] result in
+        let items = (try? ItemCreate.items(new.draft).get()) ?? []
+        work.perform({ try data.hasMade(items, from: new.seed) }, then: { [weak self] result in
             guard let self else { return }
             var isOver = false
             update { state in
                 isOver = over.contains(new.id)
                 state.lost.removeAll { $0.id == new.id }
             }
+            let wasStoring = new.saving == .storing
             // One the store cannot tell of may be saved again: it makes its Items once.
-            let written: Written = (try? result.get()) == true ? .stored : isOver ? .gone : .failed
-            if written != .failed || new.saving == .storing { end(new, written, ended) }
+            switch (try? result.get()) ?? nil {
+            case true?: end(new, .stored, ended)
+            // All that was typed was given to that save, or to the window that went on with it.
+            case false?: end(new, wasStoring || isOver ? .stored : .made, ended)
+            case nil: if isOver { end(new, .gone, ended) } else if wasStoring { end(new, .failed, ended) }
+            }
         })
     }
 

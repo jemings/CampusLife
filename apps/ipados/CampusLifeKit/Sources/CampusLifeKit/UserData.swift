@@ -60,29 +60,36 @@ public final class UserData: @unchecked Sendable {
     /// well, which tells one list from another here, and the Hub answers one that it knows without a look at the rest.
     func createAll(_ list: [ItemData], from seed: String) throws {
         let queued = try db.inTransaction {
-            let mutationIDs = try list.enumerated().map { derivedID(seed, "mutation/\(textHash(try jsonText($1)))", $0) }
-            if let last = try lastMade(from: seed) {
-                guard last < list.count, try mutationIDs.allSatisfy({ try db.outbox(mutationID: $0) != nil }) else { throw ItemCreate.Refusal.made }
+            if let isSame = try hasMade(list, from: seed) {
+                guard isSame else { throw ItemCreate.Refusal.made }
                 return false
             }
             for (index, data) in list.enumerated() {
-                _ = try queueCreate(data, id: Self.itemID(seed, index), mutationID: mutationIDs[index])
+                _ = try queueCreate(data, id: Self.itemID(seed, index), mutationID: try Self.mutationID(seed, index, data))
             }
             return !list.isEmpty
         }
         if queued { wrote() }
     }
 
-    /// Whether Items were made from seed: one of them is in the Outbox, whatever the Hub answered, or here.
-    func hasMade(from seed: String) throws -> Bool { try db.inTransaction { try lastMade(from: seed) != nil } }
-
-    /// The last place of an Item made from seed. Any may be gone, as one deleted for good.
-    private func lastMade(from seed: String) throws -> Int? {
-        let item = EntityName.item.rawValue
-        return try (0..<ItemCreate.repeatLimit).last { index in
-            let id = Self.itemID(seed, index)
-            return try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil
+    /// Whether seed made its Items, in the Outbox whatever the Hub answered, or here, from list; false too once the Outbox
+    /// forgot from what, and nil while it made none. Any of them may be gone, as one deleted for good.
+    func hasMade(_ list: [ItemData], from seed: String) throws -> Bool? {
+        try db.inTransaction {
+            let item = EntityName.item.rawValue
+            let last = try (0..<ItemCreate.repeatLimit).last { index in
+                let id = Self.itemID(seed, index)
+                return try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil
+            }
+            guard let last else { return nil }
+            return try last < list.count && list.enumerated().allSatisfy { index, data in
+                try db.outbox(mutationID: Self.mutationID(seed, index, data)) != nil
+            }
         }
+    }
+
+    private static func mutationID(_ seed: String, _ index: Int, _ data: ItemData) throws -> String {
+        derivedID(seed, "mutation/\(textHash(try jsonText(data)))", index)
     }
 
     private static func itemID(_ seed: String, _ index: Int) -> String { derivedID(seed, "item", index) }
