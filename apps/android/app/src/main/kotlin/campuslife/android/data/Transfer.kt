@@ -75,6 +75,12 @@ enum class OutboxEvent : TransferEvent {
     BLOBS_MISSING,
     BLOBS_GONE,
 
+    /**
+     * Copies a capture.commit names are gone from this device and others are not, and a Hub took it before: a commit of
+     * those left takes its place (#218 decision 7).
+     */
+    BLOBS_PARTLY_GONE,
+
     /** A capture.commit got its COMMIT_RETRIES-th retry answer in a row, its Blobs uploaded after each (D24). */
     RETRIES_SPENT,
     BLOBS_STORED,
@@ -112,6 +118,7 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (PENDING to OutboxEvent.REFUSED) to REJECTED,
     (PENDING to OutboxEvent.BLOBS_MISSING) to HELD,
     (PENDING to OutboxEvent.BLOBS_GONE) to REJECTED,
+    (PENDING to OutboxEvent.BLOBS_PARTLY_GONE) to HELD,
     (PENDING to OutboxEvent.RETRIES_SPENT) to REJECTED,
     (HELD to OutboxEvent.BLOBS_STORED) to PENDING,
     (HELD to OutboxEvent.BLOB_LOST) to REJECTED,

@@ -22,8 +22,8 @@ struct StorageView: View {
                     LabeledContent("지울 수 있는 원본", value: "\(plan.copies.count)개 · \(MaterialViewer.size(plan.bytes))")
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("storage.plan")
-                    if plan.notBackedUp > 0 {
-                        Text("Hub 백업에 들지 않은 원본 \(plan.notBackedUp)개는 저절로 지우지 않습니다. 노트북에서 백업을 실행하세요.")
+                    if !plan.notBackedUp.isEmpty {
+                        Text("Hub 백업에 들지 않은 원본 \(plan.notBackedUp.count)개는 저절로 지우지 않습니다. 노트북에서 백업을 실행하세요.")
                             .accessibilityIdentifier("storage.notBackedUp")
                     }
                 }
@@ -64,11 +64,11 @@ struct StorageView: View {
     static func warning(_ plan: LocalCleanup.Plan) -> String {
         if plan.copies.isEmpty { return "지울 원본이 없습니다." }
         var lines = ["원본 \(plan.copies.count)개(\(MaterialViewer.size(plan.bytes)))를 이 iPad에서 지웁니다."]
-        if plan.notBackedUp > 0 {
-            lines.append("그중 \(plan.notBackedUp)개는 아직 Hub 백업에 들지 않아 노트북에만 있습니다.")
+        if !plan.notBackedUp.isEmpty {
+            lines.append("그중 \(plan.notBackedUp.count)개는 아직 Hub 백업에 들지 않아 노트북에만 있습니다.")
         }
-        if plan.previousHubOnly > 0 {
-            lines.append("그중 \(plan.previousHubOnly)개는 이전 Hub에만 있습니다. 이 iPad는 그 Hub의 백업 여부를 모릅니다.")
+        if !plan.previousHubOnly.isEmpty {
+            lines.append("그중 \(plan.previousHubOnly.count)개는 이전 Hub에만 있습니다. 이 iPad는 그 Hub의 백업 여부를 모릅니다.")
         }
         return lines.joined(separator: "\n")
     }

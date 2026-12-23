@@ -63,7 +63,7 @@ Hub의 sync 리스너(`127.0.0.1:8730`, D22)는 모든 응답에 `CampusLife-Hub
 4. `POST /v1/blobs/uploads/{sha}/finalize`에서 Hub는 전체 sha256·size를 검증하고 같은 볼륨에서 원자 이동한 뒤 Blob을 등록합니다(200 `{sha256, size}`). 빠진 chunk가 있으면 409 `incomplete`(`missing_chunks`), 해시가 맞지 않으면 chunk를 폐기하고 409 `hash_mismatch`입니다. 이미 저장된 Blob의 finalize는 세션이 없어도 200이라 다시 보내도 됩니다. 올리는 동안 사용자가 그 Blob을 purge하면 세션이 끝나 chunk와 finalize가 404 `not_found`이고, 다시 올리려면 세션을 새로 엽니다.
 5. 모든 Blob이 올라가면 `capture.commit` Mutation을 보냅니다. 참조한 Blob 중 하나라도 없으면 `retry{missing_blobs}`가 오고, 모두 있으면 한 트랜잭션으로 Capture·Attachment·초기 ProcessingJob을 등록하고 `applied`(= ACK)를 돌려줍니다.
 6. 같은 `mutation_id`의 재전송은 `duplicate`(+`original`)입니다. 다른 `mutation_id`로 같은 capture_id + 같은 내용이 오면 `applied`(no-op), 다른 내용이면 HTTP 200 배치 응답 안의 `rejected{reason: id_reuse}`입니다(E7, E12).
-7. 로컬 원본은 ACK + Hub `backed_up_at` + 보존 기간이 지나야 정리합니다(D14).
+7. 로컬 원본은 ACK + Hub `backed_up_at` + 보존 기간이 지나야 정리합니다(D14). Hub가 즉시 purge한 파일의 원본은 이 조건 없이 다음 동기화 뒤에 지웁니다(D25).
 
 Hub에는 반쯤 도착한 Capture가 없습니다.
 
@@ -87,7 +87,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   4. 보관한 Mutation(§3.3)을 미전송 Mutation 앞에, 처음 보낸 순서대로 되돌립니다.
 - rejected 목록(§3.3)은 409 때 자동으로 다시 보내지 않습니다. 사용자가 보는 목록이고, 다시 보낼지는 사용자가 정합니다. Hub가 한 번 거부한 편집을 사용자 모르게 복원된 Hub에 적용하지 않기 위해서입니다.
 - 그 뒤 `since=0`부터 받고 Outbox를 다시 보냅니다. 복원된 Hub에 이미 있던 Mutation은 `duplicate`이고, 백업 뒤라서 잃은 것만 다시 판정됩니다. 경계는 복원된 Hub의 `applied_mutations`가 정합니다.
-- Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다.
+- Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다. 원본 일부를 기기에서 이미 지운 Capture는 남은 원본만으로 돌아옵니다(§3.3). 원본을 모두 지운 Capture와, 지운 원본은 돌아오지 않습니다.
 
 ### 3.3 Mutation과 충돌 (D18, D24)
 
@@ -102,13 +102,13 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
     - 즉시 purge한 엔터티에 온 patch.
     - 기록이 대상 Item과 함께 휴지통 만료로 tombstone이 된 뒤 같은 Mutation을 다시 보낸 경우. 해소된 기록만 만료로 가므로 잃는 값은 없습니다.
 - 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음). 배치는 Mutation마다 따로 적용되어 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값이 Item으로 성립하는지 먼저 확인합니다. 그러지 않으면 해소가 거부되어도 restore만 남습니다.
-- 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
+- 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. 예외로 `capture.commit`이 `retry`를 받으면, 앱은 그 원본을 올리기 전에 뒤의 Mutation을 먼저 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
-- 한 장치의 outbox는 FIFO라서 "Course 생성 → capture.commit" 같은 의존 순서가 자연스럽게 지켜집니다.
+- 한 장치의 outbox는 FIFO라서 "Course 생성 → capture.commit" 같은 의존 순서가 자연스럽게 지켜집니다. 다만 원본을 기다리는 `capture.commit`은 뒤의 Mutation이 앞지릅니다. 그래서 복원된 Hub에 원본을 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부됩니다. Capture는 돌아오지만 거부된 Relation은 다시 보내지 않습니다.
 
 **보낸 Mutation과 rejected 목록** (D24 결정 5·6, #3·#16이 구현):
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
-  - **보관:** `applied`, `conflict`, 그리고 `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
+  - **보관:** `applied`, `conflict`, `conflict_record_ids`가 있는 `rejected`(지워진 엔터티에 온 patch), 그리고 전에 Hub가 받은 `capture.commit`의 `rejected{id_reuse}`(아래 "일부만 남은 Capture"). Hub가 그 내용을 썼거나 기록에 남겼으므로, 복원된 Hub가 그것을 잃었을 때 다시 보내려고 보관합니다(§3.2). 기록이 있는 `rejected`를 rejected 목록으로 옮기면, 백업 뒤에 생긴 그 기록은 복원 뒤 되살릴 길이 없습니다.
   - **rejected 목록:** 그 밖의 `rejected`. 사용자가 볼 "확인 필요" 목록으로 옮기고 다음 Mutation으로 갑니다. 고친 내용은 새 mutation_id로 보냅니다.
     - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
     - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
@@ -118,11 +118,18 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 아래 경계 — 시작점 ≥ 적용: 60일보다 젊은 백업으로 복원해도 잃지 않으려면 장치가 적용 뒤 60일 동안 갖고 있어야 합니다(60일보다 오래된 세대로 복원할 때만 `beyond_resend` 경고가 나옵니다). 답은 적용 뒤에 오므로 이 경계를 지킵니다. 보낼 때 찍으면 Hub가 잠든 동안 닿지 못한 시도도 시작점이 되어, Hub가 d일 늦게 적용한 Mutation을 적용 뒤 60−d일만 갖습니다.
   - Hub가 새로 정한 답은 시작점을 그 시각으로 다시 둡니다. 복원된 Hub가 잃은 Mutation을 409 뒤 다시 받아 새로 적용하면 적용 시각이 그때이므로, 옛 시작점에서 세면 그 뒤의 젊은 백업으로 다시 복원했을 때 경고 없이 잃습니다.
   - `duplicate`는 Hub가 예전 결정을 기억한다는 뜻이라 시작점을 옮기지 않습니다. 응답을 잃은 뒤 다시 보내 받은 `duplicate`가 첫 답이면 그때가 시작점입니다. `duplicate`를 받을 때마다 새로 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
-  - 다른 Hub로 다시 pairing하면(사용자가 확인한 뒤, §3.2) 남은 Mutation의 시작점과 연속 `retry` 수를 지웁니다. 옛 Hub의 답은 새 Hub에 대해 뜻이 없습니다.
+  - 다른 Hub로 다시 pairing하면(사용자가 확인한 뒤, §3.2) 남은 Mutation의 시작점과 연속 `retry` 수를 지웁니다. 옛 Hub의 답은 새 Hub에 대해 뜻이 없습니다. 아직 보낼 `capture.commit`의 시작점만 남깁니다. 전에 Hub가 받았다는 증거이기 때문입니다(아래).
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
-  - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
+  - 올릴 원본이 기기에 없습니다. 아래의 "일부만 남은 Capture"는 예외입니다.
   - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+- **일부만 남은 Capture (#218, D25):** Hub가 전에 받은 `capture.commit`이 `retry{missing_blobs}`를 받았는데, 그 원본 가운데 일부가 기기에 없고 일부는 남아 있으면 남은 원본으로 보냅니다. 없는 것은 정리(D14, "공간 확보")나 Hub의 purge를 따라 지운 사본입니다.
+  - 없는 원본의 Attachment를 뺀 새 `capture.commit`(새 mutation_id)이 옛 commit의 Outbox 행을 그 자리에서 대신하고, 기기의 Capture도 그 Attachment를 잊습니다. 모두 한 트랜잭션이므로 도중에 죽거나 답을 잃어도 commit은 하나입니다. 녹음의 timeline은 그대로 둡니다. 그래서 Hub에는 그 구간을 purge한 녹음과 같은 모습으로 돌아옵니다.
+  - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다. 받은 commit이라도 연속 `retry`로 rejected 목록에 간 뒤 다른 Hub로 옮기면 시작점이 지워져, 원본 일부가 없을 때 받은 적 없는 commit처럼 다룹니다.
+  - 뺀 Attachment를 가리키는 Mutation은 Hub가 모르는 대상이라 평소처럼 거부됩니다(Relation은 `link_target_missing`으로 rejected 목록, patch는 ConflictRecord). 남은 Attachment를 가리키는 것도 commit보다 먼저 나가면 똑같이 거부됩니다(위의 FIFO 예외).
+  - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `rejected{id_reuse}`로 답합니다. 전에 Hub가 받은 `capture.commit`이면 이 답을 `applied`로 읽습니다. Capture의 id는 그 기기만 만들고 새 commit은 앞의 것보다 적게만 담으므로, Hub에는 같은 Capture가 같거나 더 온전하게 있기 때문입니다. 거기서 purge한 파일만 없을 수 있고, 기기는 평소처럼 그 purge를 따릅니다.
+    - 사본을 지워도 되는지는 이 답이 아니라 그 뒤에 받는 Hub의 행으로 정합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
+    - 받은 적 없는 commit의 `id_reuse`와 다른 이유의 거부는 그대로 rejected 목록으로 갑니다.
 - `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
@@ -164,7 +171,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 
 ### Android
 - 로컬 저장은 Room 하나입니다. 표는 계약 패키지의 참조 DDL `ddl/client.sql`(`meta`, `entity_cache`, `mutation_outbox`, `blob_transfer`, `local_capture`, `local_attachment`)과 같고, 단위 시험이 둘을 비교합니다(D25).
-- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
 - 녹음은 마이크 foreground service(`START_NOT_STICKY`)에서 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15). 프로세스가 죽은 녹음은 다음에 프로세스가 시작될 때 남은 것으로 봉인합니다.
 - Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
 - 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다. 15분 주기 pass와 변경 뒤에 요청하는 pass가 있습니다. 50 MB가 넘는 Blob은 사용자가 허락하지 않으면 요금제 없는 네트워크를 기다립니다(D7).
@@ -177,7 +184,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 
 ### iPadOS
 - 로컬 저장은 SQLite 하나입니다. 얇은 자체 래퍼가 계약 패키지의 참조 DDL `ddl/client.sql` 내장 사본을 실행하고, 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D37).
-- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, Android와 같은 D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, Android와 같은 D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
 - 수집은 파일 가져오기(`fileImporter`), 다른 앱의 "다음으로 열기", 붙여넣기입니다. 복사와 해시는 store 잠금 밖에서 하고, Capture 기록은 잠금 안의 트랜잭션 하나로 합니다. Share Extension은 #167이고, App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰며 DB와 토큰에는 닿지 않습니다(D37).
 - 백그라운드 URLSession은 파일 기반 업로드만 지원하므로, chunk를 임시 파일로 잘라 chunk마다 task를 만듭니다. chunk 파일은 디스크를 생각해 한 번에 4개까지 두고, chunk 하나로 끝나는 Blob은 원본 파일에서 바로 올립니다. 50 MB를 넘는 Blob의 chunk는 비싼 망과 저데이터 모드를 쓰지 않는 session으로 갑니다(D7, 이 기기 설정으로 풀 수 있음).
 - 날고 있는 chunk의 주인은 시스템의 task 목록이고, 완료는 Hub 업로드 세션의 `received`로 판정합니다. 로컬에는 `blob_transfer` 행만 둡니다. pass마다 `getAllTasks()`와 업로드 상태를 대조해, 지금 만들 요청과 다른 task(Hub URL, 토큰, session 종류, chunk 크기)는 취소하고 빠진 chunk만 다시 만듭니다. 사용자가 앱 전환기에서 강제 종료해 시스템이 취소한 task도 이 대조가 다시 넣습니다.

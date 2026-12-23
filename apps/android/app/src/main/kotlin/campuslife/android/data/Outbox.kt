@@ -21,6 +21,7 @@ import campuslife.wire.ResolveLayer
 import campuslife.wire.Restore
 import campuslife.wire.SaveLayer
 import campuslife.wire.wireJson
+import java.util.UUID
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -38,6 +39,20 @@ internal fun CampusLifeDatabase.enqueue(mutation: Mutation, state: TransferState
             state = state.column,
         ),
     )
+}
+
+/**
+ * Puts a new capture.commit, without the Attachments of the Blobs in [gone], in the place of the one in [row], and has
+ * its Capture forget them (#218 decision 7). It is the same row, so one commit is left wherever the process dies; the
+ * mutation_id is new, as a Hub remembers its answer to the old one.
+ */
+internal fun CampusLifeDatabase.replaceCommit(row: OutboxRow, gone: Set<String>, state: TransferState) {
+    val old = wireJson.decodeFromString(MutationSerializer, row.body)
+    check(old is CommitCapture) { "the Mutation ${row.mutationId} is no capture.commit" }
+    val left = old.capture.attachments.filterNot { it.blobSha256 in gone }
+    val commit = CommitCapture(UUID.randomUUID().toString(), old.capture.copy(attachments = left))
+    outbox().replace(row.seq, commit.mutationId, wireJson.encodeToString(MutationSerializer, commit), state.column)
+    for (sha256 in gone) captures().removeAttachments(row.entityId, sha256)
 }
 
 /**

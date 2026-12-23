@@ -13,6 +13,21 @@ extension StoreDatabase {
         )
     }
 
+    /// Puts a new capture.commit, without the Attachments of the Blobs in gone, in the place of the one in row, and has
+    /// its Capture forget them (#218 decision 7). It is the same row, so one commit is left wherever the process dies; the
+    /// mutation_id is new, as a Hub remembers its answer to the old one.
+    func replaceCommit(_ row: OutboxRow, without gone: Set<String>, state: TransferState) throws {
+        guard case .commitCapture(var commit) = try jsonValue(Mutation.self, from: row.body) else {
+            throw StoreError.corrupt("the Mutation \(row.mutationID) is no capture.commit")
+        }
+        commit.mutationID = newID()
+        commit.capture.attachments.removeAll { gone.contains($0.blobSHA256) }
+        try replaceOutbox(seq: row.seq, mutationID: commit.mutationID, body: try jsonText(Mutation.commitCapture(commit)), state: state)
+        for sha256 in gone {
+            try removeAttachments(captureID: row.entityID, sha256: sha256)
+        }
+    }
+
     /// Moves every held capture.commit on: to rejected when a Blob of it has no row left, since its copy is lost; to
     /// pending when its Blobs are all stored.
     func settleHeldCommits() throws {

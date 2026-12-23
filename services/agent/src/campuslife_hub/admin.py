@@ -734,6 +734,8 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         f"<p>Purging removes this file at once, without the trash, with everything made from it:</p><ul>{gone}</ul>"
         + (f'<p class="warning">{already_sent(sent)}: the purge removes it from this computer, not from the providers it went to.</p>' if sent else "")
         + f'<form method="post" action="/blobs/{escape(plan.blob)}/purge">{notes}'
+        '<p class="notice">이 파일을 담은 휴대폰과 iPad의 원본도 다음 동기화 때 지워집니다. 사용자가 따로 저장한 파일과 아직 보내지 않은 Capture는 남습니다. '
+        '동기화하지 않는 기기와 다른 Hub로 옮긴 기기의 원본도 남습니다.</p>'
         '<p class="notice">Backup generations on the backup drive still hold it and what was made from it; they leave the drive '
         f"as newer backups replace them (the newest {keep} are kept).</p><p><button>Purge now</button></p></form>",
     )
