@@ -193,7 +193,6 @@ class CardPlace(val scroll: ScrollState) {
 
         override fun of(ask: Excerpts.Ask, large: Boolean) =
             source.of(ask, large)
-                .filter { it != Excerpt.Coming }
                 .onEach {
                     when (it) {
                         is Excerpt.Unavailable, is Excerpt.Large, Excerpt.None -> said[ask] = it
