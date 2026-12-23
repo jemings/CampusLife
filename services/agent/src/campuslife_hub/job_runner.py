@@ -48,6 +48,8 @@ ERROR_MAX_CHARS = 2000
 
 PIPELINE_RETIRED = "pipeline retired"
 
+RECORDED_BEFORE_CANCEL = "cancelled after its result was recorded, which stands; it runs again to say how it ended"
+
 type Handler = Callable[[Job, JobContext], Awaitable[Finished]]
 type Planner = Callable[[CaptureView, JobContext], Awaitable[Iterable[JobSpec]]]
 type CatchUp = Callable[[JobContext], Awaitable[int]]
@@ -85,6 +87,7 @@ class JobRegistry:
         self._catch_ups: dict[str, CatchUp] = {}
         self._tools: dict[str, ToolStatus] = {}
         self._end_hooks: dict[str, list[EndHook]] = {}
+        self._cancel_hooks: dict[str, list[EndHook]] = {}
         self.handle(INGEST, INGEST_PIPELINE, run_ingest)
 
     def handle(self, job_type: str, pipeline: Pipeline, handler: Handler, *, timeout: timedelta = HANDLER_TIMEOUT) -> None:
@@ -167,6 +170,15 @@ class JobRegistry:
     def end_hooks(self, job_type: str) -> tuple[EndHook, ...]:
         """In the order they were given."""
         return tuple(self._end_hooks.get(job_type, ()))
+
+    def on_cancel(self, job_type: str, hook: EndHook) -> None:
+        """Run hook when a Cancel (JobRunner.cancel) ends a job of job_type, in the transaction that ends it, as on_end's
+        hooks run, which do not run then."""
+        self._cancel_hooks.setdefault(job_type, []).append(hook)
+
+    def cancel_hooks(self, job_type: str) -> tuple[EndHook, ...]:
+        """In the order they were given."""
+        return tuple(self._cancel_hooks.get(job_type, ()))
 
     def tool(self, name: str, status: ToolStatus) -> None:
         """Record what the composition root found of a converter's program: the converter is registered only when
@@ -316,7 +328,10 @@ class JobRunner:
         return ended
 
     def _end_hooks(self, tx: Tx, ended: Job) -> None:
-        for hook in self.context.registry.end_hooks(ended.job_type):
+        self._run(tx, ended, self.context.registry.end_hooks(ended.job_type))
+
+    def _run(self, tx: Tx, ended: Job, hooks: Iterable[EndHook]) -> None:
+        for hook in hooks:
             tx.execute("SAVEPOINT job_ended")
             try:
                 hook(tx, ended, self.context)
@@ -375,23 +390,26 @@ class JobRunner:
         return ran
 
     async def cancel(self, job_id: str) -> Job:
-        """End the job cancelled, then stop its handler if it runs here, within stop_grace: whatever the handler does until
-        then, artifacts.record refuses what it made. A finished job is left as it is, and so is a running one that has its
-        result recorded, which ends as its handler says."""
-        now = self._clock()
-
-        def ended(tx: Tx) -> Job:
-            job = jobs.get(tx, job_id)
-            return job if job.state is JobState.RUNNING and artifacts.recorded(tx, job.job_key) else jobs.cancel(tx, job_id, now=now)
-
-        job = await self.context.db.write(ended)
-        if job.state is JobState.RUNNING:
-            return job
+        """Have the job's handler stopped if it runs here, before any wait for the database, so that it sends nothing more,
+        and end the job cancelled, running its type's cancel hooks: whatever the handler does until it stops, within
+        stop_grace, artifacts.record refuses what it made. A finished job is left as it is. One that has its result
+        recorded, in whatever state it is, is not cancelled: its handler, stopped here, runs again at once, finds the result
+        and says how the job ends, as after a restart."""
         running = self._running.get(job_id)
+        if running is not None and not running.cancel_requested.done():
+            running.cancel_requested.set_result(None)
+
+        def ended(tx: Tx) -> None:
+            now, job = self._clock(), jobs.get(tx, job_id)
+            if artifacts.recorded(tx, job.job_key):
+                jobs.defer(tx, job_id, RECORDED_BEFORE_CANCEL, at=now, now=now)
+            elif (cancelled := jobs.cancel(tx, job_id, now=now)).state is not job.state:
+                self._run(tx, cancelled, self.context.registry.cancel_hooks(job.job_type))
+
+        await self.context.db.write(ended)
         if running is not None:
-            if not running.cancel_requested.done():
-                running.cancel_requested.set_result(None)
             await running.settled.wait()
+        self.wake()
         return await self._record(lambda tx: jobs.get(tx, job_id))
 
     async def skip(self, job_id: str, skipping: Callable[[Job], bool] = lambda job: True) -> Job | None:

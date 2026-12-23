@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from typing import TYPE_CHECKING
@@ -78,6 +78,8 @@ CAPTURE_VALUE = "{n} Capture's own cloud_policy"
 CAPTURE_VALUES = "{n} Captures' own cloud_policies"
 FILE = "{n} recording, photo or file"
 FILES = "{n} recordings, photos and files"
+CALLED = {"audio_segment": "a recording", "photo": "a photo"}
+"""What an input without a name is called by its Attachment's role; any other is a file."""
 SNAPSHOT = "{n} link snapshot"
 SNAPSHOTS = "{n} link snapshots"
 
@@ -239,6 +241,12 @@ def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.No
     return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
+def _named(inputs: Iterable[lectures.Input]) -> str:
+    """The inputs by their names, linked; one without a name, as phones send photos and recordings, by what it is
+    (CALLED). Escaped."""
+    return ", ".join(evidence.link({"original_filename": CALLED.get(each.attachment["role"], "a file"), **each.attachment}) for each in inputs)
+
+
 def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
     """What the current note was written without though the session has it, and no note on its way reads it
     (lectures.lacking), in one sentence; empty when it lacks nothing. Escaped."""
@@ -251,9 +259,9 @@ def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
         return ""
     without = []
     if lacks.files:
-        without.append(f"without {', '.join(evidence.link(each.attachment) for each in lacks.files)}, which the session has now")
+        without.append(f"without {_named(lacks.files)}, which the session has now")
     if lacks.read_again:
-        without.append(f"without what was read of {', '.join(evidence.link(each.attachment) for each in lacks.read_again)} since")
+        without.append(f"without what was read of {_named(lacks.read_again)} since")
     return f'<p class="warning">The note was written {", and ".join(without)}.</p>'
 
 

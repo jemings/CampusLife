@@ -18,6 +18,7 @@ import contextlib
 import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -39,6 +40,8 @@ from campuslife_contracts import validate
 from .clock import instant, now_instant
 from .db import Database, Snapshot, Tx
 from .devices import DeviceId
+
+log = logging.getLogger(__name__)
 
 COPY_CHUNK = 1024 * 1024
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
@@ -751,10 +754,12 @@ class BlobStore:
     async def _collect(self, sha256: str, cutoff: str) -> list[KeptLeftover]:
         return await self._take_out(sha256, lambda tx: self._is_due(tx, sha256, cutoff))
 
-    async def collect_let_go(self, sha256: str) -> list[KeptLeftover]:
-        """Collect one Blob now if it is due, as LONG_COLLECTABLE makes one."""
+    async def collect_let_go(self, sha256: str) -> None:
+        """Collect one Blob now if it is due, as LONG_COLLECTABLE makes one. One in use, whose file Windows does not move,
+        is logged and stays for the next collection."""
         async with self.removals:
-            return await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME))
+            for leftover in await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME)):
+                log.warning("left %s for a later clean-up: %s", leftover.path, leftover.reason)
 
     async def discard(self, sha256: str) -> list[KeptLeftover]:
         """Remove the file of a Blob whose row a purge deleted (U2); a Blob stored again since keeps its file.

@@ -65,7 +65,7 @@ from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .db import Snapshot, Tx
 from .extract import formats, png
-from .extract.framework import IDENTIFY
+from .extract.framework import IDENTIFY, attachment_source, identify_spec
 from .extract.framework import PLANNER as FILES_PLANNER
 from .extract.limits import Limits
 from .extract.protocol import Op
@@ -868,7 +868,8 @@ def note_job(runner: Tx | Snapshot, session_id: str, takes: Collection[str]) -> 
     """The note job of the session that its page, the summaries and 다시 만들기 speak of: the one that will send,
     however old, else the latest. One that rests over an input the note leaves out now (its policy is not one the note's
     provider takes, or it left the session) is that only when there is no other. One that gave way to another
-    (jobs.supersede) is none, even when no other is left."""
+    (jobs.supersede) is none, even when no other is left. It does not ask _standing, which knows no job over a note
+    that is neither there nor coming, one failed or turned away among them, and the page says how that one ended."""
     standing = [job for job in _notes_of(runner, session_id) if not jobs.is_released(job) and not jobs.is_superseded(job)]
     if sending := [job for job in standing if _will_send(job)]:
         return sending[-1]
@@ -929,8 +930,9 @@ def _takes_turn(tx: Tx, context: JobContext, job: Job) -> bool:
     """Whether the note, about to be sent, is still the one that stands, whatever ran it: its turn, an approval or a
     Retry (#233 decision 16). One that lacks something planning would read now ends here when the note with it is there
     (_standing) or comes as this one ends (follows); when neither, as the user turned that one away, this one is sent
-    (#245). One whose inputs a later job wrote a note of, or will, ends too. One that reads more than the session's note
-    may now is sent on to the gateway, which says why not."""
+    (#245). One whose inputs a later job wrote a note of, or will, ends too: _standing is not asked there, as it would
+    name this job itself, or an older note, over which the user may have run this one again. One that reads more than the
+    session's note may now is sent on to the gateway, which says why not."""
     session_id, mine = job.params["session"], set(job.params["inputs"])
     survey = _survey(tx, context.registry, session_id, takes=_gateway(context).takes_in(tx, Capability.GENERATE), blobs=context.blobs)
     note = _note_of(tx, session_id, survey, None)
@@ -1249,7 +1251,8 @@ def _note_let_go(tx: Tx, registry: JobRegistry, session_id: str, takes: Collecti
     having held it back (fact A of #8 PR4); one that is over makes way for the same note under nonce, as the current
     note is another (fact B). nonce is None for a session that only holds the same bytes as what was let go: the user
     asked for no note of it, so nothing that was sent there, or turned away, is sent again (_unread); its page says what
-    its note lacks (lacking)."""
+    its note lacks (lacking). Whether to send is not asked of _standing, for which any note there would do: the user who
+    pressed wants the current one to read what was let go."""
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
     if isinstance(note, NoNote):
         return None
@@ -1859,12 +1862,15 @@ class Lectures:
         registry.plan(PLANNER, self.plan)
         for job_type in (TRANSCRIBE, SEE, OCR, IDENTIFY, *self.files.extractors):
             registry.on_end(job_type, self.ended)
+        for job_type in (IDENTIFY, *self.files.extractors):
+            registry.on_cancel(job_type, self.cancelled)
         registry.on_end(NOTE, self.note_ended)
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
         """What the sessions the Capture is about need, but for the note: one that waits for nothing, every input being
         read already, is made the one that stands here (_settle, #245 decision 3), sent unless the user had it made
-        already (_asked_for). Nothing on a Hub without a provider gateway."""
+        already (_asked_for) or a file of its session is to be read again (_reads_again), whose end plans it then. Nothing
+        on a Hub without a provider gateway."""
         gateway = context.gateway
         if gateway is None:
             return []
@@ -1874,12 +1880,21 @@ class Lectures:
             for session_id in sessions_about(tx, view.attachments):
                 for spec in plan_session(tx, context.registry, session_id, takes=takes, blobs=context.blobs, reprocess=view.reprocess, captures={view.capture["id"]}):
                     if spec.job_type == NOTE:
-                        _settle(tx, spec, sends=not _asked_for(tx, spec))
+                        _settle(tx, spec, sends=not self._reads_again(tx, view, session_id) and not _asked_for(tx, spec))
                     else:
                         needed.append(spec)
             return needed
 
         return await context.db.write(planned)
+
+    def _reads_again(self, tx: Tx, view: CaptureView, session_id: str) -> bool:
+        """Whether this ingest, a Reprocess, queues the identify of one of the Capture's files about the session. The end of
+        that, or of the reading it picks, plans the session (ended, and cancelled for a Cancel), so that one Reprocess
+        sends one note, of what was read again. No such end comes for a photo or a segment whose job stands, being in an
+        earlier Capture too, nor for a file that another Capture had this Reprocess read before."""
+        return view.reprocess is not None and any(
+            _keyed(tx, jobs.job_key(identify_spec(source.sha256, view.reprocess), self.files.identify_pipeline)) is None
+            for each in view.attachments if (source := attachment_source(each)) is not None and session_id in sessions_about(tx, [each]))
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended, or a file's identify, reading or page reading, a restart's failure among those (its hook
@@ -1887,6 +1902,19 @@ class Lectures:
         approval (#189) ended with its Blob's Attachments and their links gone, so which sessions it was about is not
         known any more: every session is planned again, which plans nothing new where nothing changed (decision 3)."""
         _plan_again(tx, _all_sessions(tx) if jobs.is_released(job) else _sessions_of(tx, [job.subject_ref.removeprefix("blob:")]), job, context)
+
+    def cancelled(self, tx: Tx, job: Job, context: JobContext) -> None:
+        """A Cancel ended a file's identify or reading. When a Reprocess had it read again, the session's note was left to its
+        end (_reads_again), so it is planned here as there, but sent only when no note of the same files was read
+        (_was_read): what was read of them since is not worth another send to a user who says no, and the page says it
+        (lacking). A first reading left none: the user says with 다시 만들기 when it is to be written without the file."""
+        if REPROCESS not in job.params or context.gateway is None:
+            return
+        takes = context.gateway.takes_in(tx, Capability.GENERATE)
+        for session_id in _sessions_of(tx, [job.subject_ref.removeprefix("blob:")]):
+            note = queue_plan(tx, context.registry, session_id, takes=takes, blobs=context.blobs)
+            if isinstance(note, JobSpec):
+                _settle(tx, note, sends=not any(set(note.inputs) <= set(each.inputs) and _was_read(tx, each) for each in _notes_of(tx, session_id)))
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note came to rest without sending anything (_rests), as when an input's policy became stricter after it was
