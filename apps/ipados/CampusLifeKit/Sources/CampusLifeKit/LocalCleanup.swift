@@ -103,15 +103,26 @@ public final class LocalCleanup: @unchecked Sendable {
         }
     }
 
+    /// How many files sweepUnnamed deletes while nothing can be written.
+    static let sweptAtOnce = 100
+
     /// Deletes the copies no row names, as a process that died, or a delete that failed, leaves them; those a lost
-    /// database named stay (BlobFiles.keepUnnamed).
+    /// database named stay (BlobFiles.keepUnnamed). No row changes while the store is held, so of what was found unnamed
+    /// only the handwriting written since is asked for again, before each part goes.
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
         try gate.betweenPasses {
-            try files.written.locked {
-                let named = try db.namedBlobs(waiting: files.written.targets()).union(files.keptUnnamed())
-                return delete(try files.stored().subtracting(named))
+            let named = try db.namedBlobs(waiting: files.written.targets()).union(files.keptUnnamed())
+            let unnamed = try files.stored().subtracting(named).sorted()
+            var deleted: Set<String> = []
+            var left: [BlobFileFailure] = []
+            for start in stride(from: 0, to: unnamed.count, by: Self.sweptAtOnce) {
+                let part = Set(unnamed[start..<min(start + Self.sweptAtOnce, unnamed.count)])
+                let dropped = try files.written.locked { delete(part.subtracting(try files.written.targets())) }
+                deleted.formUnion(dropped.deleted)
+                left += dropped.left
             }
+            return Dropped(deleted: deleted, left: left)
         }
     }
 

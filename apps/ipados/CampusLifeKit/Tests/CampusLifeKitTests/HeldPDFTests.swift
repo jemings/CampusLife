@@ -105,6 +105,30 @@ final class HeldPDFTests {
         #expect(meanwhile.written.wait(timeout: .now() + 10) == .success)
     }
 
+    /// The sweep lets handwriting in between the parts it deletes, and asks again before each: a file found unnamed stays
+    /// once it is written on.
+    @Test func aFileWrittenOnWhileTheSweepRunsStays() throws {
+        final class Meanwhile: @unchecked Sendable { var write: (() -> Void)? }
+        let meanwhile = Meanwhile()
+        let files = BlobFiles(directory: store.files.directory) { file in
+            meanwhile.write?()
+            meanwhile.write = nil
+            try FileManager.default.removeItem(at: file)
+        }
+        let unnamed = try (0...LocalCleanup.sweptAtOnce).map { try files.put(InputStream(data: Data("\($0)".utf8))).sha256 }.sorted()
+        let last = try #require(unnamed.last)
+        let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
+        let drawn = strokes(1)
+        meanwhile.write = { _ = try? ink.save(drawn, drawing: Data("d".utf8), on: InkPage(target: last, number: 1), from: nil) }
+
+        let dropped = try LocalCleanup(
+            db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }
+        ).sweepUnnamed()
+
+        #expect(dropped.deleted == Set(unnamed.dropLast()))
+        #expect(files.has(last))
+    }
+
     /// The Hub forgot the upload of the PDF, as after a purge, while only what waits in its folder is on it: the Hub is asked
     /// for it before the bytes go again.
     @Test func thePDFOfWhatWaitsIsNotSentAgainUnasked() throws {
