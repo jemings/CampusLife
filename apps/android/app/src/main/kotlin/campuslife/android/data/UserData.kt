@@ -207,7 +207,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     }
 
     private fun overlay(row: JsonObject, set: Map<String, SetEntry>): JsonObject =
-        set.entries.fold(row.with(FIELDS, JsonObject((row[FIELDS] as? JsonObject).orEmpty() - "forked_from_block"))) { shown, (key, entry) ->
+        set.entries.fold(row) { shown, (key, entry) ->
             val field = key.removePrefix(FIELDS_PREFIX)
             if (field == key) {
                 shown.with(key, entry.to)
