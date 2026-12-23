@@ -115,6 +115,7 @@ class CardsScreenTest {
 
         press(text(R.string.cards_reveal))
 
+        waitFor(text(R.string.cards_evidence))
         for (each in hidden) compose.onNodeWithText(each).assertExists()
         compose.onNode(hasText(answer) and hasAnyAncestor(TOLD)).assertExists()
         compose.onNodeWithText(text(R.string.cards_reveal)).assertDoesNotExist()
@@ -507,6 +508,7 @@ class CardsScreenTest {
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
+        waitFor(text(R.string.cards_evidence))
         val evidence = compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3))
         evidence.assertIsEnabled()
         rate(R.string.cards_good, tomorrow())
@@ -715,6 +717,7 @@ class CardsScreenTest {
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
+        waitFor(text(R.string.cards_evidence))
 
         compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3)).performScrollTo().performClick()
         waitFor("page 3")

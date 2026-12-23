@@ -191,6 +191,8 @@ class EvidenceFoldTest {
 
             compose.runOnIdle { app.graph.cardCitations.cite(LISTENED, app.graph.cards.state.value.answered!!) }
             compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+            // Back is the evidence's once it is drawn, and until then the review's.
+            waitFor(app.getString(R.string.player_pause))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(TIMEOUT) { app.graph.cardCitations.evidence.material.value == null }
             allTold()
