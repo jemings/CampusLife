@@ -148,7 +148,7 @@ class CitedEvidence(
 
     /** Another destination is shown, or another app: what plays here stops, and stays open. What is still looked up does not open. */
     fun hush() = synchronized(lock) {
-        now.update { it.copy(asked = null) }
+        now.update { if (it.asked?.locator is Locator.MediaTime) it.copy(asked = null) else it }
         evidence.hush()
     }
 
