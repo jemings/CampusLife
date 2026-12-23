@@ -437,8 +437,6 @@ class MaterialsModel(
     override fun turned(attempt: Int, page: Int) = current.update { if (it?.shownAs(attempt) == true) it.copy(page = page) else it }
 
     private fun begin(session: Session) {
-        synchronized(lock) {
-        }
         refetched = false
         fetch(session)
     }
