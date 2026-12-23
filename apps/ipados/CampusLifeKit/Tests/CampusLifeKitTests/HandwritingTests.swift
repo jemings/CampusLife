@@ -256,6 +256,23 @@ final class HandwritingTests {
         #expect(try save(try #require(try store.batch().first)).layer.strokesBlob == strokes([5, 6]))
     }
 
+    /// The Hub is restored twice: the adopt gave way after the first, and nothing answers for it after the second.
+    @Test func theCopyAsSeenGoesAgainWithoutTheAdoptThatGaveWayAndWhatIsBehindItToo() throws {
+        let (canvas, adopt) = try adopted([5])
+        try refuse(adopt, .linkTargetMissing)
+        let copy = try #require(try store.batch().first)
+        try take(copy)
+        try pull([layer(canvas.layerID, [5])])
+        let next = try #require(try write([5, 6], from: canvas))
+        try upload()
+
+        try store.sync.epochChanged(F.epoch2)
+
+        #expect(try store.batch().first == copy)
+        try take(copy)
+        #expect(try save(try #require(try store.batch().first { $0 != copy })).layer.strokesBlob == next.strokes)
+    }
+
     @Test func anAdoptTheHubCannotReadGivesWayToo() throws {
         let (_, adopt) = try adopted([5])
         try store.sync.refuse(mutationID: adopt)
