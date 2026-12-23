@@ -225,7 +225,7 @@ final class InkScreen: NSObject, ObservableObject {
         guard mine == opening, mode == .writing else { return }
         isOpening = false
         switch started {
-        case .success(.ready(let from, let data)):
+        case .success(.ready(let from, drawing: let data)):
             do {
                 let drawing = try data.map { try PKDrawing(data: $0) } ?? PKDrawing()
                 works.desk.open(page, from: from)

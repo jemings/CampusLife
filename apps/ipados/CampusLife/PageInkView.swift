@@ -19,7 +19,7 @@ final class PageInkView: UIView {
 
     /// nil for a page that is not written on, as its box is empty.
     init?(page: PDFPage, number: Int64, in pdf: PDFView) {
-        guard let space = Self.space(of: page) else { return nil }
+        guard let space = PageInkView.space(of: page) else { return nil }
         self.number = number
         self.space = space
         self.page = page
