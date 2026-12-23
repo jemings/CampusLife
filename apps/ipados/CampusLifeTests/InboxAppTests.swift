@@ -132,13 +132,14 @@ final class InboxAppTests {
         #expect(try await app.eventually { host.presentedViewController != nil })
         try fillTheDisk()
 
+        let sheet = host.presentedViewController
         try await lose(card, in: other, title: nil)
         #expect(try await app.eventually { inbox.state.notice != nil })
-        #expect(try await !app.eventually(times: 20) { inbox.state.notice == nil || host.presentedViewController is UIAlertController })
+        #expect(try await !app.eventually(times: 20) { inbox.state.notice == nil || host.presentedViewController !== sheet })
         #expect(inbox.state.lost.isEmpty)
 
         window.close()
-        #expect(try await app.eventually { host.presentedViewController is UIAlertController })
+        #expect(try await app.eventually { host.presentedViewController is UIAlertController }, "\(String(describing: host.presentedViewController))")
         #expect(inbox.state.notice != nil)
     }
 
@@ -156,7 +157,7 @@ final class InboxAppTests {
         window.requestClose()
         release.signal()
 
-        #expect(try await app.eventually { host.presentedViewController is UIAlertController })
+        #expect(try await app.eventually { host.presentedViewController is UIAlertController }, "\(String(describing: host.presentedViewController))")
     }
 
     /// Another device classified the record: the window says so of the title typed there, once, and is free again.

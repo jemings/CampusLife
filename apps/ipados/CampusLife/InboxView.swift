@@ -17,6 +17,8 @@ struct InboxView: View {
     /// What is being thrown away, while that is asked.
     @State private var dropping: LostAccept?
     @State private var droppingTitle: InboxWindow.Stray?
+    /// The editor's sheet is on screen, for a moment longer than the editor is open.
+    @State private var isSheetUp = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -62,9 +64,13 @@ struct InboxView: View {
         .keepsText(while: window.isTitling(focused: titled))
         .navigationTitle("Inbox")
         .onAppear { screen.reload() }
-        .sheet(isPresented: editorOpen, onDismiss: { window.dismissed() }) {
+        .sheet(isPresented: editorOpen, onDismiss: {
+            isSheetUp = false
+            window.dismissed()
+        }) {
             if let open = window.open {
                 AcceptSheet(window: window, editor: open.editor, card: open.card, decided: open.decided)
+                    .onAppear { isSheetUp = true }
             }
         }
         .alert(notice ?? "", isPresented: noticed) {
@@ -82,7 +88,9 @@ struct InboxView: View {
     }
 
     /// Whether the list is what the user has before him.
-    private var isListSeen: Bool { phase == .active && window.open == nil }
+    private var isListSeen: Bool { phase == .active && !isCovered }
+
+    private var isCovered: Bool { window.open != nil || isSheetUp }
 
     /// A line over the list, by what it is about.
     private struct Line: Equatable {
@@ -143,9 +151,10 @@ struct InboxView: View {
         Binding(get: { window.open != nil }, set: { if !$0 { window.close() } })
     }
 
-    /// Over the list alone: nothing is presented from under the editor, and a notice shown nowhere would count as seen.
+    /// Over the list alone: UIKit drops an alert asked for while the sheet is still there, closing too, and does not show
+    /// it later.
     private var noticed: Binding<Bool> {
-        Binding(get: { screen.state.notice != nil && window.open == nil }, set: { if !$0 { screen.noticeSeen() } })
+        Binding(get: { screen.state.notice != nil && !isCovered }, set: { if !$0 { screen.noticeSeen() } })
     }
 }
 
