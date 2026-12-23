@@ -284,7 +284,7 @@ private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: 
         deck.due.isEmpty() -> {
             val (next, never) = when {
                 every -> R.string.cards_none_due to R.string.cards_never_due
-                else -> R.string.cards_none_due_of_course to R.string.cards_never_due
+                else -> R.string.cards_none_due_of_course to R.string.cards_never_due_of_course
             }
             Text(deck.nextOn?.let { stringResource(next, dayOf(it, deck.today)) } ?: stringResource(never))
         }

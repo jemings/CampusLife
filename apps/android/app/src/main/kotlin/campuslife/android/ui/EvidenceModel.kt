@@ -122,7 +122,6 @@ class EvidenceModel(
      * and the transcript are for it.
      */
     private val lock = player.lock
-    private val everyone = player
 
     private val refusal = MutableStateFlow<Refused?>(null)
 
@@ -263,7 +262,7 @@ class EvidenceModel(
     }
 
     /** The destination is left for another (#179 decision 4): what plays here stops, and another's sound does not. */
-    fun hush() = everyone.hush()
+    fun hush() = seat.stop(Stop.AWAY)
 
     /** What sounds as the window folds is kept where it is, though it does not rest there. */
     fun keepPlace() = synchronized(lock) { seat.heard.value?.let { rested(it.ms) } }
@@ -428,7 +427,6 @@ class EvidenceModel(
      */
     fun settle(here: Citable, deleted: Boolean) {
         synchronized(lock) {
-            if (deleted && kept.material?.place is Place.Time && !saving()) return close()
             val material = kept.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
             when (val blob = Subject.Cited.blobOf(material.key)) {
                 null -> here.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }

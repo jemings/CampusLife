@@ -210,7 +210,6 @@ class LecturesModel(
 
     /** What is open, for the process after this one ([restore]). */
     fun saved(): Bundle? = synchronized(lock) {
-        evidence.keepPlace()
         now.value?.toBundle(of = hub.value ?: restoredOf)
     }
 
