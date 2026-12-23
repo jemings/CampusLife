@@ -647,6 +647,7 @@ final class InboxModelTests {
         #expect(model.state.notice == nil)
         window.leave()
         #expect(window.open == nil)
+        #expect(model.state.lost.isEmpty)
     }
 
     /// Changed and typed back it stays as its window shows another section, as one that is changed does.
