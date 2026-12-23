@@ -38,6 +38,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -434,6 +435,7 @@ class CitedEvidenceTest {
         list.cite(Locator.Document(1, "ee".repeat(32)))
         eventually(list.state) { it.refused != null }
         sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
 
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
         reads.release()
@@ -459,6 +461,7 @@ class CitedEvidenceTest {
         eventually(list.state) { it.open?.locator == EvidenceRows.page }
         list.losesRows()
         sounds.sounding()!!.end()
+        assertNotEquals(Playing.Paused(Stop.GAP), list.evidence.heard.value?.playing)
 
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
         list.sounds(EvidenceRows.SECOND)
