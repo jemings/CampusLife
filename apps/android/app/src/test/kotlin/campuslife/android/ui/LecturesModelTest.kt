@@ -55,6 +55,7 @@ class LecturesModelTest {
     @get:Rule
     val folder = TemporaryFolder()
 
+    private val turns = Held()
     private lateinit var store: ModelStore
     private lateinit var rig: LecturesRig
     private lateinit var model: LecturesModel
@@ -72,7 +73,10 @@ class LecturesModelTest {
     }
 
     @After
-    fun close() = store.close()
+    fun close() {
+        turns.release()
+        store.close()
+    }
 
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
@@ -124,7 +128,6 @@ class LecturesModelTest {
     /** What follows the lecture open has no turn between the two presses, so it finds the same lecture open as before. */
     @Test
     fun `a lecture left and opened again at once has its note read again`() {
-        val turns = Held()
         val busy = rig.model(store.scope(turns))
         store.scope(Dispatchers.Default).let { screen -> for (flow in listOf(busy.list, busy.detail)) screen.shows(flow) }
         fun turnsUntil(holds: () -> Boolean) {
@@ -144,7 +147,6 @@ class LecturesModelTest {
         busy.open(lecture)
 
         turnsUntil { busy.note.value?.step is Text.Shown }
-        turns.release()
     }
 
     @Test
