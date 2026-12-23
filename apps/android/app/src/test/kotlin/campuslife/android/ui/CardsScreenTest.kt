@@ -497,15 +497,18 @@ class CardsScreenTest {
 
     @Test
     fun `while a rating is on its way to the store nothing takes another`() {
-        put(HubRows.flashcard(1, STACK))
+        put(HubRows.flashcard(1, STACK, refs = refs(3)))
         model = rig.model(store.scope(busy))
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
+        val evidence = compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3))
+        evidence.assertIsEnabled()
         rate(R.string.cards_good, tomorrow())
 
         compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_again_rating), tomorrow())).assertIsNotEnabled()
         compose.onNodeWithText(text(R.string.cards_skip)).assertIsNotEnabled()
+        evidence.assertIsNotEnabled()
 
         waitFor(text(R.string.cards_ended))
         assertEquals(1, rig.recorded().size)

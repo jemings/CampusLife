@@ -195,6 +195,23 @@ class CitedEvidenceTest {
         assertNull(sounds.sounding())
     }
 
+    @Test
+    fun `a recording still looked up as its destination is left does not sound after, and a page opens`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(EvidenceRows.time)
+        list.hush()
+        settle()
+        assertEquals(CitedEvidence.State(), list.state.value)
+        assertNull(list.evidence.heard.value)
+        assertEquals(0, sounds.made.size)
+
+        list.cite(EvidenceRows.page)
+        list.hush()
+        settle()
+        assertEquals(EvidenceRows.page, list.state.value.open?.locator)
+    }
+
     /** Runs what is held, with what the store's own threads bring to it. */
     private fun settle() = repeat(5) {
         held.runAll()

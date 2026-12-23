@@ -1,5 +1,7 @@
 package campuslife.android
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -21,14 +24,18 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.play.Sounds
+import campuslife.android.ui.CARDS_ROUND
 import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LIST_PANE
 import campuslife.android.ui.LecturesRig
+import campuslife.wire.MediaAnchor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -50,11 +57,10 @@ class EvidenceFoldTest {
     @Before
     fun put() {
         ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, openSound = sounds::open)))
-        val time = LecturesRig.time(id(20), 2_000, 3_000, capture = true)
         runBlocking(Dispatchers.IO) {
             LectureRows.put(app)
-            app.graph.db.cache().put(HubRows.suggestion(1, CITING, evidence = "[$time]"))
-            app.graph.db.cache().put(HubRows.flashcard(2, FRONT, refs = EvidenceRows.refs(time)))
+            app.graph.db.cache().put(HubRows.suggestion(1, CITING, evidence = "[$TIME]"))
+            app.graph.db.cache().put(HubRows.flashcard(2, FRONT, refs = EvidenceRows.refs(TIME)))
         }
     }
 
@@ -70,6 +76,61 @@ class EvidenceFoldTest {
         press(app.getString(R.string.cards_reveal))
         app.graph.cardCitations
     }
+
+    /** The review itself is drawn anew once its tab shows again, with evidence over it or not. */
+    @Test
+    fun `the place in a card is there again after another tab showed, with evidence over it and without`() {
+        val long = HubRows.flashcard(2, FRONT, explanation = "나중에 넣은 것이 먼저 나온다. ".repeat(200), refs = EvidenceRows.refs(TIME))
+        runBlocking(Dispatchers.IO) { app.graph.db.cache().put(long) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.CARDS)
+            press(app.getString(R.string.cards_start, 1))
+            press(app.getString(R.string.cards_reveal))
+            waitFor(app.getString(R.string.cards_how))
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(play()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(CARDS_ROUND).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 700f) }
+            compose.waitForIdle()
+            val place = scrolled()
+            assertTrue("$place", place > 0f)
+
+            compose.goTo(Destination.HOME)
+            compose.goTo(Destination.CARDS)
+            waitFor(app.getString(R.string.cards_how))
+            assertEquals(place, scrolled())
+
+            compose.runOnIdle { app.graph.cardCitations.cite(LISTENED, app.graph.cards.state.value.answered!!) }
+            compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+            compose.goTo(Destination.HOME)
+            compose.goTo(Destination.CARDS)
+            waitFor(app.getString(R.string.player_away))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(TIMEOUT) { app.graph.cardCitations.evidence.material.value == null }
+            waitFor(app.getString(R.string.cards_how))
+            assertEquals(place, scrolled())
+        }
+    }
+
+    /** What is pressed is looked up first, and by then the user may be gone. */
+    @Test
+    fun `a recording still looked up as the app is left does not sound after`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.INBOX)
+            waitFor(CITING)
+            scenario.onActivity {
+                // Nothing opens while this is held, so the app is left before the recording does.
+                synchronized(app.graph.player.lock) {
+                    app.graph.citations.cite(LISTENED)
+                    ReflectionHelpers.callInstanceMethod<Unit>(it, "onStop")
+                }
+            }
+            compose.waitUntil(TIMEOUT) { app.graph.citations.state.value.asked == null }
+            runBlocking { delay(500) }
+            assertEquals(emptyList<Sounds.Made>(), sounds.made)
+        }
+    }
+
+    private fun scrolled(): Float =
+        compose.onNodeWithTag(CARDS_ROUND).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
     /** Opens it from the card [shown] on [destination], which [begin] brings to where it is cited, and closes it there. */
     private fun stays(destination: Destination, shown: String, begin: () -> CitedEvidence) {
@@ -138,5 +199,7 @@ class EvidenceFoldTest {
         const val TIMEOUT = 10_000L
         const val CITING = "근거 있는 제안"
         const val FRONT = "스택은 무엇인가?"
+        val TIME = LecturesRig.time(id(20), 2_000, 3_000, capture = true)
+        val LISTENED = EvidenceRows.timeOf(MediaAnchor.Capture(id(20)), 2_000)
     }
 }

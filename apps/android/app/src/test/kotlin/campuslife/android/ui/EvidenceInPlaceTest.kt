@@ -258,6 +258,32 @@ class EvidenceInPlaceTest {
         }
     }
 
+    /** Pressed for before the feed was read to its end, of which the word then is (D40). */
+    @Test
+    fun `evidence that came with the pull is not called gone, and what did not come is`() {
+        val file = EvidenceRows.kinds.single { it.name == "파일" }
+        val row = EvidenceRows.rows.single { it.id == id(31) }
+        for (came in listOf(true, false)) {
+            store.db.cache().remove("attachment", id(31))
+            rig.feed.value = FeedRead.UNKNOWN
+            showInbox(ONE_PANE)
+            button(file).performScrollTo().performClick()
+            waitFor(text(R.string.lectures_cite_not_here))
+
+            if (came) store.db.cache().put(row)
+            compose.waitUntil(TIMEOUT) { cited.found.value?.files?.isNotEmpty() == came }
+            rig.feed.value = FeedRead.WHOLE
+            compose.waitUntil(TIMEOUT) { cited.found.value?.read == FeedRead.WHOLE }
+
+            waitForNo(text(R.string.lectures_cite_not_here))
+            if (!came) waitFor(text(R.string.cite_gone))
+            assertEquals(if (came) 0 else 1, compose.onAllNodesWithText(text(R.string.cite_gone)).fetchSemanticsNodes().size)
+        }
+        store.db.cache().put(row)
+        waitForNo(text(R.string.cite_gone))
+        open(file)
+    }
+
     @Test
     fun `a page and a time past the end say so, with the last page and the start`() {
         val past = listOf(LecturesRig.page(EvidenceRows.PDF, 99), LecturesRig.time(id(20), 500_000, 501_000, capture = true))

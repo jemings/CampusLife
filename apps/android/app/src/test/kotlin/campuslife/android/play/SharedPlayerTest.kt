@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +37,8 @@ class SharedPlayerTest {
 
     private val sounds = Sounds()
     private val recording = MutableStateFlow(false)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val uncaught = ConcurrentLinkedQueue<Throwable>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, thrown -> uncaught += thrown })
 
     /** Held shut, it keeps the file [SLOW] from being opened. */
     private val gate = CountDownLatch(1)
@@ -220,6 +223,25 @@ class SharedPlayerTest {
 
         assertEquals(60_000L, lecture.lengthMs())
         assertFalse("it is opened to play, and not for its length alone", sounds.made.last().closed)
+    }
+
+    /** Opened for its length alone, as another sounds: what cannot be read says so, and what is gone may be fetched yet. */
+    @Test
+    fun `a file that comes while the other sounds and does not play says so, and one that is gone does not`() {
+        val sounding = cards.plays()
+        sounds.unplayable += lecture.file.name
+        lecture.seat.begin(0, Playing.Paused())
+        lecture.seat.load(lecture.file, 1)
+        lecture.until(Playing.Unplayable())
+
+        sounds.unplayable.clear()
+        lecture.seat.begin(2_000, Playing.Paused())
+        lecture.seat.load(folder.root.resolve("gone"), 2)
+        shortly()
+        assertEquals(Playing.Paused(), lecture.seat.heard.value?.playing)
+        assertEquals(2_000L, lecture.seat.heard.value?.ms)
+        assertSame(sounding, cards.sounding())
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
     }
 
     @Test
