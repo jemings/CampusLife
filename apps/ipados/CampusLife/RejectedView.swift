@@ -98,6 +98,8 @@ struct RejectedView: View {
             if entry.waits { Text(Rejection.waiting) }
         }
         .onAppear { screen.reload() }
+        // What was said here and seen is not said again on return; what fails after that is.
+        .onDisappear { screen.failure = nil }
     }
 
     private var discardAsked: Binding<Bool> {

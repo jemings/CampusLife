@@ -1466,10 +1466,13 @@ final class CampusLifeUITests: XCTestCase {
         _ = eventually(within: 8) { false }
         discard.tap()
 
-        XCTAssertTrue(
-            showing(app, "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다.").waitForExistence(timeout: Self.wait), "nothing says that the link stays"
-        )
+        let said = showing(app, "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다.")
+        XCTAssertTrue(said.waitForExistence(timeout: Self.wait), "nothing says that the link stays")
         XCTAssertFalse(row.exists, "the link is still refused")
+        open(app, section: "notes")
+        open(app, section: "rejected")
+        expect(app, showing(app, "항목 만들기"), "확인 필요 does not come back")
+        XCTAssertFalse(said.exists, "what was seen and left is said again")
     }
 
     // MARK: 저장 공간 (#168)
