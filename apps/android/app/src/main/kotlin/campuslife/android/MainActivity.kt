@@ -39,9 +39,9 @@ import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
+import campuslife.android.ui.rememberCardPlace
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
-import campuslife.android.ui.rememberCardPlace
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
