@@ -411,7 +411,7 @@ internal fun Evidence(
     }
     if (sources == null) return
     Excerpts.ask(locator, snapshots, extractions)?.let { ask -> ExcerptOf(ask, sources) }
-    if (page == null) OpensCited(locator, opens, onCite)
+    if (page == null && locator !is Locator.WebSnapshot) OpensCited(locator, opens, onCite)
 }
 
 /**
