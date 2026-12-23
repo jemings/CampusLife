@@ -77,7 +77,7 @@ struct PairingView: View {
             }
         }
         .keepsText(while: draft.isTyped(focused: focused != nil))
-        .onChange(of: focused) { draft.left() }
+        .onChange(of: focused) { old, _ in if old != nil { draft.left() } }
         .onChange(of: screen.state, initial: true) { _, state in
             if state.notice == .paired, !state.busy, draft.sent { draft = PairingDraft() }
         }

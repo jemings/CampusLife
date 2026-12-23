@@ -28,7 +28,7 @@ public final class AgendaWindow: @unchecked Sendable {
         /// The presses whose failures were on the line here since "할 일" was entered.
         fileprivate var shown: Set<Int> = []
 
-        /// "할 일" said so.
+        /// "할 일" said so, and a window made again does not.
         fileprivate var isUnreadableSaid = false
         /// The text to keep for this window made again.
         public var kept: String? {
@@ -515,7 +515,7 @@ public final class AgendaWindow: @unchecked Sendable {
             // Saved again since it came back: that save tells.
             if open.saving == .storing, new.saving != .storing { return }
             let isOver = written == .stored || written == .gone
-            if isOver, open.draft == new.draft { return state.new = nil }
+            if isOver, open == new { return state.new = nil }
             if written == .gone { return }
             state.new = open.notStored(isOver ? .made : written)
             state.new?.misses += 1

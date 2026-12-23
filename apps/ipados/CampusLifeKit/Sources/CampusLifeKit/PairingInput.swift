@@ -77,8 +77,8 @@ public struct PairingDraft: Sendable, Equatable {
     public var code = "" { didSet { if code != oldValue { changed() } } }
     /// "연결" was pressed on them as they are.
     public var sent = false
-    /// Something was typed, cleared again or not, since the focus left them empty. Kept here, not in the view, which is made again as the window comes back
-    /// to it.
+    /// Something was typed, cleared again or not, since the focus last left one of them. Kept here, not in the view, which is
+    /// made again as the window comes back to it.
     private var wasTyped = false
 
     public init() {}
@@ -88,10 +88,8 @@ public struct PairingDraft: Sendable, Equatable {
     /// Whether the window stays with it, given whether one of its fields is focused: cleared, it is being typed again there.
     public func isTyped(focused: Bool) -> Bool { !isEmpty || wasTyped && focused }
 
-    /// The focus left one of its fields: left empty, nothing is being typed there.
-    public mutating func left() {
-        if isEmpty { wasTyped = false }
-    }
+    /// The focus left one of its fields: nothing is being typed there.
+    public mutating func left() { wasTyped = false }
 
     private mutating func changed() {
         sent = false
