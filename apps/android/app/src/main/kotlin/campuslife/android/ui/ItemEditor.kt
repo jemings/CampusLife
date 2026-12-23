@@ -37,7 +37,7 @@ class ItemEditor(
         val date: String,
         val time: String,
         val moveReminders: Boolean,
-        /** What the typing started from, as drawn: the save compares with it and goes over it (D18). */
+        /** What the typing started from, as drawn: the save goes over it (D18). */
         val drawn: Drawn,
         /**
          * Its save is being stored: until that write ends the draft takes no typing and no second save (#205).
@@ -148,18 +148,19 @@ class ItemEditor(
 
     /** What this draft makes of the due time and the reminders [now] holds. */
     private fun DueDraft.over(now: Drawn): ItemEdits.DueChange =
-        ItemEdits.dueChange(now.due, now.allDay, now.held, now.readable, date, time, moveReminders)
+        ItemEdits.dueChange(now.due, now.allDay, now.held, now.readable, date, time, moveReminders, began = drawn.due)
 
     /**
      * Saves the due time typed for [view] in one patch with the reminders it moves, as the Hub's Item form does, over
-     * what [startDue] drew; a due time left as drawn writes nothing and closes the typing. The reminders that move are those
-     * the save goes over as it is stored, which this device may have edited since.
+     * what [startDue] drew. What the fields say is what is saved: it is compared with the due time the save goes over as it is
+     * stored, which this device may have set since, and not with the one drawn; as it is there, nothing is written. The
+     * reminders that move are those the save goes over too.
      */
     fun saveDue(view: UserData.ItemView) {
         if (dueDraft.value?.saving == true) return
         when (val change = plan(view)) {
             null -> return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
-            ItemEdits.DueChange.Unchanged -> return cancelDue()
+            ItemEdits.DueChange.Unchanged -> Unit
             is ItemEdits.DueChange.Refused -> return refuse(view.id, change.why)
             is ItemEdits.DueChange.Saves -> refusalOf(change.move)?.let { return refuse(view.id, it) }
         }
@@ -170,14 +171,8 @@ class ItemEditor(
         var why: ItemEdits.Refusal? = null
         val seen = UserData.Drawn(mapOf(ItemEdits.DUE to drawn.dueJson, ItemEdits.REMINDERS to drawn.remindersJson), drawn.mark)
         write(view.id, seen, ended = { outcome ->
-            when {
-                why != null -> {
-                    dueDraft.compareAndSet(saving, draft)
-                    why?.let { refuse(view.id, it) }
-                }
-                outcome == Written.STORED -> dueDraft.compareAndSet(saving, null)
-                outcome.failed -> dueDraft.compareAndSet(saving, draft)
-            }
+            dueDraft.compareAndSet(saving, if (outcome == Written.STORED && why == null) null else draft)
+            why?.let { refuse(view.id, it) }
         }) { standing ->
             val dueJson = standing.getValue(ItemEdits.DUE)
             val now = drawn.copy(

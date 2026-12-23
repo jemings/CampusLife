@@ -503,7 +503,7 @@ class ItemScreenEditTest {
         model.editor.typeDue("2026-03-05", "11:00")
         model.editor.saveDue(drawn)
 
-        // Typing starts at what the screen draws, as on the iPad (#239): the first save is not drawn yet.
+        // Typing starts at what the screen draws (#239), where the iPad's starts at the first save: that is not drawn yet.
         model.editor.startDue(drawn)
         assertEquals("10:00", model.editor.due.value?.time)
         model.editor.typeDue("2026-03-05", "12:00")
@@ -629,8 +629,8 @@ class ItemScreenEditTest {
     }
 
     /**
-     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2). A second save of
-     * it would go out over the value drawn, not over the first save, and be a conflict with this device's own write.
+     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2): what is stored is what
+     * was typed as it was pressed.
      */
     @Test
     fun `a due time being stored takes no typing and no second save, and closes once it is stored`() {

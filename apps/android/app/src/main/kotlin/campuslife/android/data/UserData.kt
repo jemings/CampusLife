@@ -40,6 +40,12 @@ internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
 
 internal fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
 
+/**
+ * This device does not hold the row an edit names: gone for good, or out of the cache only until the feed is read again, as
+ * after a changed epoch (D24).
+ */
+internal class NotHeld(message: String) : IllegalArgumentException(message)
+
 /** One row a patch or delete names. */
 data class EntityRef(val entity: MutableEntity, val id: String)
 
@@ -97,28 +103,13 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     }
 
     /**
-     * Sets each key (a column or fields.<key>) to its value over what is shown now; JsonNull removes it. A key already at
-     * its value is left out.
-     */
-    fun patch(ref: EntityRef, changes: Map<String, JsonElement>) {
-        val queued = db.inTransaction {
-            changes.keys.forEach(::requireKey)
-            val shown = requireShown(ref).row
-            val set = changes.mapValues { (_, to) -> to.canonical() }
-                .filter { (key, to) -> valueAt(shown, key) != to }
-                .mapValues { (key, to) -> SetEntry(OwnWrites.heldAs(ref.entity, key, valueAt(shown, key)), to) }
-            queuePatch(ref, set)
-        }
-        if (queued != null) afterCommit(wrote)
-    }
-
-    /**
-     * An edit made on a screen that drew [drawn]: sets each key [changes] gives, one of [drawn]'s, to its value. What it goes
-     * over is worked out here, as it is stored ([OwnWrites]): this device's own writes since the drawing are followed, and
-     * another device's value is not, so the Hub answers that with a conflict (D18). [changes] is given the values the edit
-     * goes over, and gives null for no edit. A value that is there already is not sent; but one that another device's value
-     * took the place of since goes out over what the screen drew, for the Hub to keep it in a conflict. Returns the Mutation
-     * that sets what was chosen, this one or an earlier one of this device; null when no write of its own does.
+     * An edit made on a screen that drew [drawn]: sets each key [changes] gives (a column or fields.<key>), one of [drawn]'s,
+     * to its value; JsonNull removes it. What it goes over is worked out here, as it is stored ([OwnWrites]): this device's
+     * own writes since the drawing are followed, and another device's value is not, so the Hub answers that with a conflict
+     * (D18). [changes] is given the values the edit goes over, and gives null for no edit. A value that is there already is not
+     * sent; but one that another device's value took the place of since, or that comes after a write another device's value
+     * won over, goes out over what the screen drew, though it is the same, for the Hub to keep it in a conflict. Returns the
+     * Mutation that sets what was chosen, this one or an earlier one of this device; null when no write of its own does.
      */
     fun patch(ref: EntityRef, drawn: Drawn, changes: (Map<String, JsonElement>) -> Map<String, JsonElement>?): Wrote? {
         var queued: String? = null
@@ -137,13 +128,13 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                 val to = OwnWrites.seenOf(ref.entity, key, value)
                 val from = requireNotNull(over[key]) { "$key was not drawn" }
                 val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
-                val gone = OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to || own.lost(drawn.mark.by[key], key)
+                val gone = before != to && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
                 when {
                     from.value != to -> {
                         set[key] = SetEntry(from.value, value.canonical())
                         from.by?.let { standing[key] = it }
                     }
-                    before != to && gone -> set[key] = SetEntry(before, value.canonical())
+                    from.beyond || gone -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
             }
@@ -256,12 +247,19 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     /** Whether the row [ref] names is shown now, not deleted here or at the Hub; holding the transaction. */
     internal fun shows(ref: EntityRef): Boolean = shown(ref) != null
 
-    private fun requireShown(ref: EntityRef): Shown = requireNotNull(shown(ref)) { "${ref.entity.wireName()} ${ref.id} is not shown" }
+    private fun requireShown(ref: EntityRef): Shown {
+        val held = held(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this device")
+        require(!held.deleted) { "${ref.entity.wireName()} ${ref.id} is deleted" }
+        return held
+    }
 
-    private fun shown(ref: EntityRef): Shown? {
+    private fun shown(ref: EntityRef): Shown? = held(ref)?.takeUnless { it.deleted }
+
+    /** The row of [ref] as shown, a deleted one too; null when neither the cache nor this device's writes hold it. */
+    private fun held(ref: EntityRef): Shown? {
         val entity = ref.entity.wireName()
         val base = db.cache().get(entity, ref.id)?.data
-        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })?.takeUnless { it.deleted }
+        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })
     }
 
     private fun fold(base: String?, layers: List<Layer>): Shown? {

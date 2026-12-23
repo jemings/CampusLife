@@ -111,9 +111,6 @@ class WriteOrdersTest {
         /** What was chosen and got to the Hub, since it last kept another value, and what it kept another over, since the last choice. */
         private val everThere = HashSet<String>()
         private val recorded = HashSet<String>()
-
-        /** Whether the Hub kept a value that was not read since. */
-        private var unread = false
         private var last: String? = null
         private var drawing = 0
 
@@ -179,8 +176,8 @@ class WriteOrdersTest {
             checked = made.takeIf { check }
             presses += {
                 val from = there()
-                // What the screen showed already is a choice once something was chosen since, or the Hub kept another value.
-                if (showed != to || unread || chosen.values.any { it.at >= pressed }) {
+                // What the screen showed is a choice once something was stored since, or the Hub kept another value over it.
+                if (showed != to || chosen.values.any { it.at >= pressed }) {
                     last = to
                     recorded.clear()
                 }
@@ -251,7 +248,6 @@ class WriteOrdersTest {
                         choice.end = End.LOST
                         choice.at = drawing
                         conflicts += 1
-                        unread = true
                         everThere.clear()
                         recorded += choice.to
                     }
@@ -269,7 +265,6 @@ class WriteOrdersTest {
 
         private fun pull() {
             rev += 1
-            unread = false
             val row = wireJson.parseToJsonElement("""{"id":"$ITEM","kind":"task","schema_version":1,"title":"$hub","fields":{},"rev":$rev}""")
             sync.beginPull()
             val change = Change(EntityName.ITEM, ITEM, rev, false, row as JsonObject)

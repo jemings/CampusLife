@@ -21,8 +21,12 @@ import kotlinx.serialization.json.JsonPrimitive
  * throws [IllegalStateException]: what stands is then not known.
  */
 internal class OwnWrites(private val entity: MutableEntity, private val rows: List<OutboxRow>) {
-    /** What an edit goes over, and the write of this device that put it there; null for a value it did not write. */
-    class Over(val value: Seen, val by: String?)
+    /**
+     * What an edit goes over, and the write of this device that put it there; null for a value it did not write. [beyond] tells
+     * that a later write of this device is not gone over though the Hub did not refuse it: another device's value came between,
+     * so what the edit goes over need not be at the Hub.
+     */
+    class Over(val value: Seen, val by: String?, val beyond: Boolean = false)
 
     private enum class End { WAITS, TAKEN, LOST, REFUSED }
 
@@ -76,7 +80,8 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
             val without = if (write.end == End.WAITS) under(key, write) else write.from
             if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
         }
-        return over
+        val last = (listOfNotNull(shown) + since).lastOrNull { it.end != End.REFUSED }
+        return Over(over.value, over.by, beyond = last != null && last.id != over.by)
     }
 
     /** What [write] went over, and what that went over in turn as long as the Hub refused it: what is there without them. */
@@ -88,9 +93,6 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
             at = before
         }
     }
-
-    /** Whether the Hub kept another device's value of [key] over the write [id]. */
-    fun lost(id: String?, key: String): Boolean = writes(key).any { it.id == id && it.end == End.LOST }
 
     /** Whether the value the write [id] set at [key] is what the Hub has, or will as far as this device knows. */
     fun stands(id: String, key: String): Boolean = writes(key).any { it.id == id && it.stands }
