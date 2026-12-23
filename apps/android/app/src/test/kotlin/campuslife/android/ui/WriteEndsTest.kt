@@ -668,6 +668,28 @@ class WriteEndsTest {
         assertEquals(listOf(set("planned", "completed"), set("completed", "planned")), sent())
     }
 
+    /** That check is the waiting write, not the same value taken before: once the write has lost, there is nothing to take back. */
+    @Test
+    fun `a check that finds its value waiting ends as that one loses`() {
+        pull(task("planned"))
+        val (item, row) = drawn() to row()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        conflictAll(PROGRESS)
+        model.editor.setProgress(item, Progress.COMPLETED)
+        model.check(row)
+        idle()
+        conflictAll(PROGRESS)
+
+        model.undo()
+        idle()
+
+        assertEquals(emptyList<Any>(), sent())
+    }
+
     /** 끝냄 is pressed on the drawing of a write that lost, and waits over what that one went over, which was never at the Hub. */
     @Test
     fun `a choice of the value drawn goes out though one pressed on an older drawing waits to meet a conflict`() {
