@@ -606,13 +606,11 @@ extension StoreDatabase {
     /// Whether a local Capture other than captureID holds a file of sha256. One whose file the Hub purged does not: the next
     /// cleanup takes it.
     func attachmentNames(sha256: String, besides captureID: String) throws -> Bool {
-        try connection.rows(
-            "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ? AND capture_id <> ?) AS named",
-            [.text(sha256), .text(captureID)]
-        ).first?.integer("named") == 1
+        try keptAttachments(of: sha256).contains { $0.captureID != captureID && $0.standing != .purged }
     }
 
-    func keptAttachments() throws -> [KeptAttachment] {
+    /// Every Attachment made here, or those of sha256.
+    func keptAttachments(of sha256: String? = nil) throws -> [KeptAttachment] {
         try connection.rows(
             """
             SELECT a.sha256 AS sha256, a.capture_id AS capture_id,
@@ -620,8 +618,9 @@ extension StoreDatabase {
                     AND o.entity_id = a.capture_id ORDER BY o.seq DESC LIMIT 1) AS commit_state,
                 EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS capture_cached,
                 (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feed_row
-            FROM local_attachment a
-            """
+            FROM local_attachment a WHERE ?1 IS NULL OR a.sha256 = ?1
+            """,
+            [sha256.map(SQLValue.text) ?? .null]
         ).map { row in
             KeptAttachment(
                 sha256: try row.required("sha256"), captureID: try row.required("capture_id"),

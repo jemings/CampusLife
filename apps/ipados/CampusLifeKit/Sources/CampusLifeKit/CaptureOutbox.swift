@@ -53,7 +53,8 @@ public final class CaptureOutbox: @unchecked Sendable {
         let refusal: RefusalID
         /// It goes again by itself once the Items it is about are back.
         public let waits: Bool
-        /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays.
+        /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays, unless the Hub
+        /// purged it there.
         public let originals: Set<String>
         /// Those that handwriting alone holds: each goes as soon as no handwriting on this iPad needs it, and nothing asks then.
         public let inked: Set<String>
@@ -240,7 +241,8 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// LocalCleanup, #136), so no row names a file that is gone. They may be the only originals, so that transaction judges
     /// again whether the Capture is still refused as the user was asked: nothing goes when its commit went again, the Hub
     /// took it, or another original would go. The Relations to it stay for the user. A file whose delete fails stays, named
-    /// by nothing, until LocalCleanup.sweepUnnamed deletes it.
+    /// by nothing, until LocalCleanup.sweepUnnamed deletes it. One that a Capture whose file the Hub purged names too goes with
+    /// that one (LocalCleanup.auto).
     public func discardRejected(_ asked: Refused) throws -> Discarded {
         let captureID = asked.captureID
         return try gate.betweenPasses {
