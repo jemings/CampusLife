@@ -703,6 +703,26 @@ async def test_a_note_run_again_gives_its_place_to_the_one_a_purge_left_to_write
         assert it.sent == ["A not JSON", "A B C", "A C"] and await it.current() == "A C"
 
 
+async def test_a_note_run_again_gives_no_place_to_a_written_one_a_purge_took(tmp_path):
+    """The note of A, B and C read all there is to read, but it went with B, and the user turned that of A and C away."""
+    async with lecture(tmp_path) as it:
+        it.writes = NOT_JSON
+        await it.hub.settle()
+        it.writes = NOTE_JSON
+        for letter in "BC":
+            await it.add(letter)
+        await it.hub.settle()
+        await purged(it)
+        await confirm_sends(it.hub)
+        await written_again(it)
+        await it.hub.settle()
+        await refused(it)
+        await confirm_sends(it.hub, False)
+        await retried(it)
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A not JSON", "A B C", "A"] and await it.current() == "A"
+
+
 async def test_a_note_that_waits_gives_no_place_to_the_one_the_user_turned_away_when_a_reading_ends(tmp_path):
     async with lecture(tmp_path) as it:
         await turned_away(it, "skipped")
@@ -831,6 +851,26 @@ async def test_the_page_says_what_a_file_the_phone_let_go_adds_and_writes_it_onc
         assert [job.state for job in await it.notes()] == [JobState.SUCCEEDED, JobState.CANCELLED, JobState.SUCCEEDED]
     assert "written without" not in held, "B may not go"
     assert "The note was written without B.txt, which the session has now. 다시 만들기" in shown
+
+
+async def test_a_note_let_go_takes_the_place_of_a_wider_one_that_may_not_go(tmp_path):
+    """That of A, B and C waited for its approval as B and C were held back; B alone is let go."""
+    async with lecture(tmp_path) as it:
+        it.see = ["첫 쪽", "둘째 쪽"]
+        for letter in "BC":
+            await it.add(letter)
+        await it.plan()
+        await confirm_sends(it.hub)
+        await it.hub.settle()
+        for letter in "BC":
+            await patched(it.hub, it.files[letter]["id"], "cloud_allowed", "local_only")
+        await it.post(it.page, f"{it.page}/allow-cloud")
+        await it.hub.settle()
+        [waiting] = await it.awaiting()
+        assert await it.reads(waiting.params["inputs"]) == "A B"
+        await it.decide(waiting)
+        await it.hub.settle()
+        assert it.sent == ["A B"] and await it.current() == "A B"
 
 
 @pytest.mark.parametrize("confirms", [False, True], ids=["", "each send confirmed"])

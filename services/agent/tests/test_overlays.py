@@ -99,6 +99,7 @@ async def test_a_hub_that_gains_the_renderer_or_a_new_one_draws_the_layers_it_ha
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         assert await one.hub.runner.catch_up() == 1
+        assert not await one.core.db.write(lambda tx: overlays.draw_again(tx, one.core.blobs, strokes)), "it waits its turn"
         await one.hub.settle()
         old = (await one.drawn())[strokes]
 
