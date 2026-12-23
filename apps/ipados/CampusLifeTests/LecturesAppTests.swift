@@ -328,8 +328,9 @@ final class LecturesAppTests {
                 "at \(playback.player?.currentTime().seconds ?? -1), marked at \(playback.shownMs)")
     }
 
-    /// The player is still where it was as it is asked to go elsewhere: the mark does not go back there. One not ready to
-    /// play yet is nowhere, so it is let come to where it was first.
+    /// The mark is at the line tapped at once, and a look at the player right after does not move it. A player that is ready
+    /// names the place it was asked to go to at once, so this does not see whether the mark waits for the move to end:
+    /// PlayheadTests does.
     @Test func aLineTappedIsMarkedAtOnceAndStaysSoWhileThePlayerGoesThere() async throws {
         await Self.mediaWarmUp.value
         let playback = Playback()
