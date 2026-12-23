@@ -427,6 +427,7 @@ class EvidenceModel(
      */
     fun settle(here: Citable, deleted: Boolean) {
         synchronized(lock) {
+            if (deleted && kept.material?.place is Place.Time && !saving()) return close()
             val material = kept.material?.takeIf { opener.session.value == null && naming?.isActive != true } ?: return
             when (val blob = Subject.Cited.blobOf(material.key)) {
                 null -> here.files.firstOrNull { it.attachment.id == material.key && it.material is Material.Opens }
