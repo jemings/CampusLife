@@ -406,17 +406,19 @@ final class Playback: ObservableObject {
         let next = MediaPane.player(file: file, mediaType: mediaType)
         player = next
         seek(ms)
+        player?.play()
     }
 
     /// Plays from ms, as the user asks with a tap on its line.
     func play(from ms: Int64) {
         seek(ms)
-        player?.play()
+        player?.pause()
     }
 
     /// Goes to ms, playing or not as before; the transcript marks the line there at once.
     private func seek(_ ms: Int64) {
         let move = playhead.move(to: ms)
+        playhead.ended(move)
         player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in self?.playhead.ended(move) }
         }

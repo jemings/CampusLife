@@ -48,7 +48,7 @@ struct AgendaView: View {
         .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
         }
-        .onChange(of: phase == .active ? window.state.unreadableLine : nil, initial: true) { _, text in
+        .onChange(of: phase == .active ? window.state.unreadable : nil, initial: true) { _, text in
             guard let text else { return }
             window.showedUnreadable()
             announcer.tell(AgendaRows.unreadable, once: text)

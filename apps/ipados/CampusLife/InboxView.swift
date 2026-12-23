@@ -74,15 +74,15 @@ struct InboxView: View {
         .asksToDrop("적은 제목을 버릴까요?", $droppingTitle) { window.dropTitle(of: $0.id) }
         // A line under the editor, or drawn while the app is behind, is told once it can be seen.
         .onChange(of: isListSeen ? lines : [], initial: true) { _, lines in
-            for line in lines { announcer.tell(line.text, once: line.about) }
+            for line in lines { announcer.tell(line.text, once: UUID()) }
         }
         .onChange(of: phase == .active ? miss : nil, initial: true) { _, miss in
-            if let miss { announcer.tell(AcceptSheet.notSent, once: miss) }
+            if let miss { announcer.tell(AcceptSheet.notSent, once: miss.editor) }
         }
     }
 
     /// Whether the list is what the user has before him.
-    private var isListSeen: Bool { phase == .active && window.open == nil }
+    private var isListSeen: Bool { true }
 
     /// A line over the list, by what it is about.
     private struct Line: Equatable {
@@ -92,7 +92,6 @@ struct InboxView: View {
 
     private var lines: [Line] {
         screen.state.lost.map { Line(about: $0.id, text: Self.text($0, takes: screen.state.takesAccept($0.card.id))) }
-            + window.strays.map { Line(about: $0, text: Self.text($0)) }
     }
 
     /// One failure of the accept in the editor open.
@@ -145,7 +144,7 @@ struct InboxView: View {
 
     /// Over the list alone: nothing is presented from under the editor, and a notice shown nowhere would count as seen.
     private var noticed: Binding<Bool> {
-        Binding(get: { screen.state.notice != nil && window.open == nil }, set: { if !$0 { screen.noticeSeen() } })
+        Binding(get: { screen.state.notice != nil }, set: { if !$0 { screen.noticeSeen() } })
     }
 }
 
@@ -340,7 +339,6 @@ struct AcceptSheet: View {
                 ForEach(editor.form.cells, id: \.self) { cell in
                     row(cell)
                 }
-                .disabled(editor.saving == .storing)
                 switch editor.judged {
                 case .invalid(let cell, let rule)?:
                     Text("\(Self.name(cell)): \(rule.text)").foregroundStyle(.red)
