@@ -31,8 +31,10 @@ public final class Rejected: @unchecked Sendable {
     }
 
     /// The rejected rows, the latest answer first; one never answered, set aside by this device, after every answered one.
+    /// Of refused handwriting made one from another only the last is told of (Handwriting.refused).
     public func shown() throws -> [Entry] {
-        try db.outboxRows(in: [.rejected])
+        let superseded = try db.supersededInk()
+        return try db.outboxRows(in: [.rejected]).filter { !superseded.contains($0.seq) }
             .sorted { ($0.answeredAtMs ?? Int64.min, $0.seq) > ($1.answeredAtMs ?? Int64.min, $1.seq) }
             .map { row in
                 Entry(
@@ -42,7 +44,8 @@ public final class Rejected: @unchecked Sendable {
             }
     }
 
-    /// Drops the rejected row seq from the Outbox, a conflict.resolve with the restore queued with it; false when it is no
+    /// Drops the rejected row seq from the Outbox, a conflict.resolve with the restore queued with it, a layer.save with the
+    /// refused ones it was made from; false when it is no
     /// longer rejected, or is a capture.commit.
     @discardableResult
     public func discard(_ seq: Int64) throws -> Bool {
@@ -53,7 +56,11 @@ public final class Rejected: @unchecked Sendable {
             if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
                 try db.removeOutbox(seq: restore.seq)
             }
-            try db.removeOutbox(seq: seq)
+            if let save = row.savedLayer {
+                try db.removeRefusedSave(row, save)
+            } else {
+                try db.removeOutbox(seq: seq)
+            }
             return true
         }
     }
