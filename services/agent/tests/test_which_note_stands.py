@@ -6,6 +6,7 @@ import html
 import re
 from collections import Counter
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import pytest
 from blob_files import lose_file
@@ -1433,6 +1434,10 @@ async def reads_b(it):
     return note is not None and it.files["B"]["blob_sha256"] in next(job.inputs for job in await it.notes() if job.job_key == note["job_key"])
 
 
+async def b_is_reprocessed(it):
+    assert (await it.client.post(f"/captures/{await it.capture_of('B')}/reprocess", headers=ORIGIN)).status_code == 303
+
+
 FIRST_READINGS = [
     (a_text, INGEST), (a_text, "identify"), (a_text, "extract.text"), (a_pdf, "extract.pdf"), (a_scan, "extract.pdf"), (a_scan, OCR), (a_half_scan, OCR),
     (an_image_file, "identify"), (an_image_file, SEE), (a_photo, INGEST), (a_photo, SEE), (a_recording, INGEST), (a_recording, TRANSCRIBE),
@@ -1453,7 +1458,7 @@ async def test_cancelling_the_first_reading_of_a_file_names_it_as_not_read(tmp_p
         assert len(it.hub.provider.calls) == calls
         assert cancelled_at(kind, step) + UNTIL_THEN * (step == INGEST) in shown
         assert ("The note was written without B.pdf, which the session has now." in shown) is (kind is a_half_scan and beside)
-        assert (await it.client.post(f"/captures/{await it.capture_of('B')}/reprocess", headers=ORIGIN)).status_code == 303
+        await b_is_reprocessed(it)
         assert "Not read" not in said(await it.shown())
         await it.hub.settle(retries=2)
         assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
@@ -1505,6 +1510,30 @@ async def test_what_is_read_waits_or_is_held_back_is_not_named_as_not_read(tmp_p
         await it.hub.settle()
         shown = await it.shown()
         assert "Not read" not in shown and "클라우드 처리 허용" in shown
+
+
+@pytest.mark.parametrize("kind, step", [(a_text, INGEST), (a_text, "identify"), (a_text, "extract.text"), (a_scan, OCR), (a_photo, SEE)])
+async def test_a_file_an_earlier_reading_still_reads_is_not_named_when_the_later_one_is_cancelled(tmp_path, kind, step):
+    """The first waits to be tried again as a Reprocess reads the file again, and that one is cancelled."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await kind(it)
+        await up_to(it, step)
+        later = it.hub.clock() + timedelta(minutes=5)
+
+        def put_off(tx):
+            job = jobs.claim(tx, {step}, now=it.hub.clock())
+            jobs.defer(tx, job.id, "to be tried again", at=later, now=it.hub.clock())
+            return job.id
+
+        first = await it.hub.core.db.write(put_off)
+        await b_is_reprocessed(it)
+        while not (again := [job for job in await it.hub.jobs(step) if job.id != first and job.state is JobState.PENDING]):
+            assert await it.hub.runner.run_one() is not None
+        assert (await it.client.post(f"/jobs/{again[0].id}/cancel", headers=ORIGIN)).status_code == 303
+        assert "Not read" not in said(await it.shown())
+        await it.hub.settle(retries=9)
+        assert await reads_b(it) and "Not read" not in said(await it.shown())
 
 
 async def test_a_photo_the_allow_list_holds_back_is_not_named_as_not_read(tmp_path):
@@ -1585,10 +1614,6 @@ async def test_cancelling_a_reading_whose_result_is_recorded_sends_nothing_later
             assert (f"The note was written without {CALLED.get(kind, 'B.pdf')}, which the session has now." if beside else LEFT) in shown
             await pressed_twice(it)
             assert len(it.sent) == 1 and await reads_b(it)
-
-
-async def b_is_reprocessed(it):
-    assert (await it.client.post(f"/captures/{await it.capture_of('B')}/reprocess", headers=ORIGIN)).status_code == 303
 
 
 @pytest.mark.parametrize("then", [b_is_reprocessed, a_file_comes, restarted])
