@@ -186,7 +186,7 @@ struct NewItemSheet: View {
         case .untilBeforeFrom: "마지막 날이 첫 날보다 앞섭니다."
         case .tooMany: "반복이 \(ItemCreate.repeatLimit)개를 넘습니다. 기간을 줄이세요."
         case .noDay: "두 날짜 사이에 고른 요일이 없습니다."
-        case .made: "이미 저장한 항목입니다. Hub의 Item 화면에서 고치세요."
+        case .made: "이미 저장한 항목이라 지금 적은 것은 저장하지 않았습니다. Hub의 Item 화면에서 고치세요."
         }
     }
 

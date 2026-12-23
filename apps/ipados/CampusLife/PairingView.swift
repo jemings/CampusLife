@@ -77,7 +77,9 @@ struct PairingView: View {
             }
         }
         .keepsText(while: draft.isTyped(focused: focused != nil))
+        .onChange(of: focused) { old, _ in if old != nil { draft.left() } }
         // Going elsewhere with the focus in a field changes no focus here.
+        .onDisappear { draft.left() }
         .onChange(of: screen.state, initial: true) { _, state in
             if state.notice == .paired, !state.busy, draft.sent { draft = PairingDraft() }
         }

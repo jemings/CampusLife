@@ -30,7 +30,7 @@ extension View {
             question, isPresented: Binding(get: { dropping.wrappedValue != nil }, set: { if !$0 { dropping.wrappedValue = nil } }),
             titleVisibility: .visible, presenting: dropping.wrappedValue
         ) { lost in
-            Button("버리기", role: .destructive) { _ = lost }
+            Button("버리기", role: .destructive) { drop(lost) }
             Button("취소", role: .cancel) {}
         }
     }
