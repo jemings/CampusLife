@@ -52,6 +52,9 @@ import campuslife.android.R
 import campuslife.android.cards.Deck
 import campuslife.android.cards.Exam
 import campuslife.android.cards.StudyCard
+import campuslife.android.data.Excerpt
+import campuslife.android.data.ExcerptSource
+import campuslife.android.data.Excerpts
 import campuslife.android.data.Recalls
 import campuslife.android.lectures.Playing
 import campuslife.android.ui.CardsModel.Round
@@ -61,6 +64,8 @@ import campuslife.wire.RejectReason
 import java.io.Serializable
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 
 /** The tag of the list of "카드 복습". */
 const val CARDS_LIST = "cards-list"
@@ -161,7 +166,7 @@ fun CardsScreen(
                 open != null -> CitedPane(open, material, sources)
                 // Each card from its top.
                 round != null -> key(round.id, round.card) {
-                    Review(deck, round, answered, model, place.known, sources, place.scroll, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
+                    Review(deck, round, answered, model, place, sources, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
                 }
                 else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
             }
@@ -170,11 +175,22 @@ fun CardsScreen(
 }
 
 /**
- * The card asked about as it was left: where it is scrolled, and what is [known] of what it rests on. Without that the card
- * would be laid out short at first, and [scroll] cut to its end.
+ * The card asked about as it was left: where it is scrolled, and what was said of what it rests on. Without the latter the
+ * card would be laid out short at first, and [scroll] cut to its end.
  */
 class CardPlace(val scroll: ScrollState) {
-    var known by mutableStateOf(Recalls.Cited())
+    /** Null until it is read. */
+    var known by mutableStateOf<Recalls.Cited?>(null)
+
+    private val said = mutableMapOf<Excerpts.Ask, Excerpt>()
+
+    /** [source] for this card: an excerpt asked for again begins as it last was, and stays so until the answer. */
+    fun excerpts(source: ExcerptSource): ExcerptSource = object : ExcerptSource {
+        override fun kept(ask: Excerpts.Ask) = source.kept(ask) ?: said[ask]
+
+        override fun of(ask: Excerpts.Ask, large: Boolean) =
+            source.of(ask, large).filter { it != Excerpt.Coming }.onEach { said[ask] = it }
+    }
 }
 
 /** The place of the card asked about in the review that shows: each card from its top. */
@@ -374,14 +390,13 @@ private fun Review(
     round: Round,
     answered: String?,
     actions: CardsActions,
-    known: Recalls.Cited,
+    place: CardPlace,
     sources: EvidenceSources,
-    scroll: ScrollState,
     back: Boolean,
     phoneAhead: Boolean,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp).testTag(CARDS_ROUND),
+        Modifier.fillMaxSize().verticalScroll(place.scroll).padding(16.dp).testTag(CARDS_ROUND),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (back) TextButton(onClick = actions::close) { Text(stringResource(R.string.item_back)) }
@@ -398,7 +413,7 @@ private fun Review(
                 )
                 Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
             }
-            else -> Asked(deck, card, round, answered, actions, known, sources)
+            else -> Asked(deck, card, round, answered, actions, place, sources)
         }
     }
 }
@@ -424,9 +439,10 @@ private fun Asked(
     round: Round,
     answered: String?,
     actions: CardsActions,
-    known: Recalls.Cited,
+    place: CardPlace,
     sources: EvidenceSources,
 ) {
+    val known = place.known
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -437,7 +453,10 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
-    if (answered != null) RestsOn(card, known, sources, enabled = !round.storing) { sources.cited.cite(it, answered) }
+    if (answered != null && known != null) {
+        val asking = EvidenceSources(sources.cited, place.excerpts(sources.excerpts), sources.onPair, sources.onSettings, sources.viewer)
+        RestsOn(card, known, asking, enabled = !round.storing) { sources.cited.cite(it, answered) }
+    }
     val notOpened = refusalOf(sources.cited, answered)
     // A card a process before this one asked about is drawn with its refusal known already.
     val region = regionIsKnown()
