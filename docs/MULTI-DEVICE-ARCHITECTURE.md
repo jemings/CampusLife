@@ -87,7 +87,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   4. 보관한 Mutation(§3.3)을 미전송 Mutation 앞에, 처음 보낸 순서대로 되돌립니다.
 - rejected 목록(§3.3)은 409 때 자동으로 다시 보내지 않습니다. 사용자가 보는 목록이고, 다시 보낼지는 사용자가 정합니다. Hub가 한 번 거부한 편집을 사용자 모르게 복원된 Hub에 적용하지 않기 위해서입니다.
 - 그 뒤 `since=0`부터 받고 Outbox를 다시 보냅니다. 복원된 Hub에 이미 있던 Mutation은 `duplicate`이고, 백업 뒤라서 잃은 것만 다시 판정됩니다. 경계는 복원된 Hub의 `applied_mutations`가 정합니다.
-- Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다.
+- Hub에 없는 Capture도 이 경로로 돌아옵니다. 다시 보낸 `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고, 다시 보내면 `applied`가 됩니다. D3의 "Hub에 없는 Capture를 다시 올림"을 이 경로가 대신합니다. 원본 일부를 기기에서 이미 지운 Capture는 남은 원본만으로 돌아옵니다(§3.3). 원본을 모두 지운 Capture와, 지운 원본은 돌아오지 않습니다.
 
 ### 3.3 Mutation과 충돌 (D18, D24)
 
@@ -118,11 +118,16 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 아래 경계 — 시작점 ≥ 적용: 60일보다 젊은 백업으로 복원해도 잃지 않으려면 장치가 적용 뒤 60일 동안 갖고 있어야 합니다(60일보다 오래된 세대로 복원할 때만 `beyond_resend` 경고가 나옵니다). 답은 적용 뒤에 오므로 이 경계를 지킵니다. 보낼 때 찍으면 Hub가 잠든 동안 닿지 못한 시도도 시작점이 되어, Hub가 d일 늦게 적용한 Mutation을 적용 뒤 60−d일만 갖습니다.
   - Hub가 새로 정한 답은 시작점을 그 시각으로 다시 둡니다. 복원된 Hub가 잃은 Mutation을 409 뒤 다시 받아 새로 적용하면 적용 시각이 그때이므로, 옛 시작점에서 세면 그 뒤의 젊은 백업으로 다시 복원했을 때 경고 없이 잃습니다.
   - `duplicate`는 Hub가 예전 결정을 기억한다는 뜻이라 시작점을 옮기지 않습니다. 응답을 잃은 뒤 다시 보내 받은 `duplicate`가 첫 답이면 그때가 시작점입니다. `duplicate`를 받을 때마다 새로 세면 장치는 보관하는데 Hub는 결과를 잊은 Mutation이 생기고, 그 뒤 또 복원하면 다시 보낸 delete가 사용자가 그사이 휴지통에서 되돌린 Item을 다시 지울 수 있습니다.
-  - 다른 Hub로 다시 pairing하면(사용자가 확인한 뒤, §3.2) 남은 Mutation의 시작점과 연속 `retry` 수를 지웁니다. 옛 Hub의 답은 새 Hub에 대해 뜻이 없습니다.
+  - 다른 Hub로 다시 pairing하면(사용자가 확인한 뒤, §3.2) 남은 Mutation의 시작점과 연속 `retry` 수를 지웁니다. 옛 Hub의 답은 새 Hub에 대해 뜻이 없습니다. 아직 보낼 `capture.commit`의 시작점만 남깁니다. 전에 Hub가 받았다는 증거이기 때문입니다(아래).
   - `capture.commit`은 나이와 상관없이 그 원본을 보관하는 동안 보관합니다. commit은 이전 create와 비교하므로 늦게 다시 보내도 안전합니다. 원본을 정리하면(D14) 보관에서도 빠집니다.
 - `capture.commit`이 `retry{missing_blobs}`를 받으면 원본을 올리고 같은 mutation_id로 다시 보냅니다. 다음 경우에는 그 commit을 rejected 목록으로 옮기고 다음으로 갑니다.
-  - 올릴 원본이 이미 없습니다. D14 정리 뒤 복원된 Hub에 그 Blob이 없는 경우입니다.
+  - 올릴 원본이 기기에 없습니다. 아래의 "일부만 남은 Capture"는 예외입니다.
   - 업로드가 받아들여졌는데도 같은 commit이 연속으로 `retry`를 받습니다(참조 구현 `services/agent/tests/sim_device.py`는 3번). 연결 실패 같은 전송 실패는 이 수에 넣지 않고 backoff로 다룹니다.
+- **일부만 남은 Capture (#218, D25):** Hub가 전에 받은 `capture.commit`이 `retry{missing_blobs}`를 받았는데, 그 원본 가운데 일부가 기기에 없고 일부는 남아 있으면 남은 원본으로 보냅니다. 없는 것은 정리(D14, "공간 확보")나 Hub의 purge를 따라 지운 사본입니다.
+  - 없는 원본의 Attachment를 뺀 새 `capture.commit`(새 mutation_id)이 옛 commit의 Outbox 행을 그 자리에서 대신하고, 기기의 Capture도 그 Attachment를 잊습니다. 모두 한 트랜잭션이므로 도중에 죽거나 답을 잃어도 commit은 하나입니다. 녹음의 timeline은 그대로 둡니다. 그래서 Hub에는 그 구간을 purge한 녹음과 같은 모습으로 돌아옵니다.
+  - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다.
+  - 뺀 Attachment를 가리키는 Mutation은 Hub가 모르는 대상이라 평소처럼 거부됩니다(Relation은 `link_target_missing`으로 rejected 목록, patch는 ConflictRecord).
+  - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `id_reuse`로 거부합니다. commit은 rejected 목록으로 가고, 남은 원본은 지우지 않습니다. Hub에는 온전한 Capture가 있습니다.
 - `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
