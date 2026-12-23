@@ -34,7 +34,7 @@ public final class SyncStore {
 
     public static let maxBatch = 200
 
-    /// How many retry answers in a row a capture.commit gets, its Blobs uploaded, before it goes to the rejected list.
+    /// How many retry answers in a row a Mutation gets, its Blobs uploaded, before it goes to the rejected list.
     public static let commitRetries: Int64 = 3
 
     /// How long a settled Mutation is kept after its answer (D24); Android keeps the same.
@@ -43,6 +43,7 @@ public final class SyncStore {
     private let db: StoreDatabase
     private let files: BlobFiles
     private let copies: HubCopies
+    private let originals: Originals
     private let now: () -> Instant
 
     /// copies fetched from the Hub follow the feed this store pulls.
@@ -50,6 +51,7 @@ public final class SyncStore {
         self.db = db
         self.files = files
         self.copies = copies
+        originals = Originals(files: files, copies: copies)
         self.now = now
     }
 
@@ -111,6 +113,7 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
+        copies.hold(only: try db.inkTargets())
         copies.clear()
     }
 
@@ -164,7 +167,7 @@ public final class SyncStore {
     /// Blobs the Hub does not have yet, oldest first.
     public func uploads() throws -> [Upload] {
         try db.unstoredBlobs().map { row in
-            Upload(sha256: row.sha256, size: row.size, state: try TransferState.of(row.state), file: files.file(row.sha256))
+            Upload(sha256: row.sha256, size: row.size, state: try TransferState.of(row.state), file: originals.file(row.sha256))
         }
     }
 
@@ -209,6 +212,7 @@ public final class SyncStore {
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
         var named: Set<String>?
+        var targets: Set<String> = []
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
@@ -223,10 +227,14 @@ public final class SyncStore {
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
                 try sendAgainWhatFoundItsTargets()
-                if !copies.isEmpty { named = try opened() }
+                if !copies.isEmpty {
+                    targets = try db.inkTargets()
+                    named = try opened().union(targets)
+                }
             }
         }
         if let named {
+            copies.hold(only: targets)
             copies.prune(named: named)
         }
     }
@@ -253,13 +261,21 @@ public final class SyncStore {
         return try db.cached(entity: String(ref[..<colon]), id: String(ref[ref.index(after: colon)...])) != nil
     }
 
-    /// The Blobs a screen may open: each cached Attachment's, and each cached Artifact's body. A row this build cannot
+    /// The Blobs a screen may open: each cached Attachment's, each cached layer's drawing and strokes, and each cached
+    /// Artifact's body. A row this build cannot
     /// read names every sha256 its text holds, so their copies stay.
     private func opened() throws -> Set<String> {
         var named: Set<String> = []
         for row in try db.cachedRows(entity: EntityName.attachment.rawValue) {
             if let attachment = try? jsonValue(Attachment.self, from: row.data) {
                 named.insert(attachment.blobSHA256)
+            } else {
+                named.formUnion(Self.sha256s(in: row.data))
+            }
+        }
+        for row in try db.cachedRows(entity: EntityName.annotationLayer.rawValue) {
+            if let layer = try? jsonValue(AnnotationLayer.self, from: row.data) {
+                named.formUnion(InkBlobs(layer).payload)
             } else {
                 named.formUnion(Self.sha256s(in: row.data))
             }
@@ -312,14 +328,15 @@ public final class SyncStore {
         let from = try TransferState.of(row.state)
         let to = from.after(event)
         if to == from { return }
-        let missing = result.missingBlobs ?? []
+        let missing = Self.isAskedForBlobs(row) ? result.missingBlobs ?? [] : []
         switch event {
         case .blobsMissing:
             try db.retried(seq: row.seq, to: to, retries: row.retries + 1)
             for sha256 in missing {
-                try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
+                try db.addBlobIfAbsent(sha256: sha256, size: originals.size(sha256), state: .stored)
                 try moveBlob(sha256, .hubLostBlob)
             }
+            try db.settleHeld()
         case .blobsPartlyGone:
             let copies = try copies(captureID: row.entityID)
             try db.replaceCommit(row, without: copies.gone, state: to)
@@ -327,7 +344,7 @@ public final class SyncStore {
                 try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
             }
             try hubLost(missing)
-            try db.settleHeldCommits()
+            try db.settleHeld()
         case .blobsGone:
             try db.end(seq: row.seq, to: to, result: try jsonText(result))
             try hubLost(missing)
@@ -354,7 +371,7 @@ public final class SyncStore {
     /// way needs it.
     private func hubLost(_ missing: [String]) throws {
         for sha256 in missing {
-            if try files.has(sha256) || db.stillNeed(sha256: sha256) {
+            if try originals.has(sha256) || db.stillNeed(sha256: sha256) {
                 try moveBlob(sha256, .hubLostBlob)
             } else {
                 try db.removeBlob(sha256: sha256)
@@ -369,17 +386,25 @@ public final class SyncStore {
         return (left, named.subtracting(left))
     }
 
-    /// A capture.commit the Hub answers retry missing_blobs uploads them and goes again, unless a copy is gone or this
-    /// is its commitRetries-th retry answer in a row. An upload that fails meanwhile is no answer and keeps the commit
-    /// held, so it does not count. A Hub took one that has answered_at_ms, whose gone copies a purge or "공간 확보" took:
-    /// it goes on with those left (#218 decision 7).
-    private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) throws -> OutboxEvent? {
-        if row.entity != EntityName.capture.rawValue || missing.isEmpty { return nil }
-        if row.answeredAtMs != nil {
+    /// The Mutations whose retry missing_blobs names Blobs of this device's.
+    private static func isAskedForBlobs(_ row: OutboxRow) -> Bool {
+        row.op == "capture.commit" || row.op == layerSave
+    }
+
+    /// What a retry does to its Mutation. It uploads the Blobs the Hub asks for and goes again, unless this is its
+    /// commitRetries-th retry answer in a row or a copy is gone: then it is refused, and what is behind it goes on. An
+    /// upload that fails meanwhile is no answer and keeps it held, so it does not count.
+    ///
+    /// Only a capture.commit goes on without the copies that are gone, and only one that has answered_at_ms: a Hub took it,
+    /// and a purge or "공간 확보" took them (#218 decision 7). A layer.save never does: its drawing and strokes are the
+    /// handwriting, and without the PDF the Hub would hold handwriting on nothing (#17).
+    private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) throws -> OutboxEvent {
+        if row.op == "capture.commit", row.answeredAtMs != nil {
             let copies = try copies(captureID: row.entityID)
             if !copies.left.isEmpty && !copies.gone.isEmpty { return .blobsPartlyGone }
         }
-        if !missing.allSatisfy(files.has) { return .blobsGone }
+        let here = row.op == layerSave ? originals.has : files.has
+        if Self.isAskedForBlobs(row), !missing.allSatisfy(here) { return .blobsGone }
         if row.retries + 1 >= Self.commitRetries { return .retriesSpent }
         return .blobsMissing
     }
@@ -391,7 +416,7 @@ public final class SyncStore {
         if to == from { return }
         try db.moveBlob(sha256: sha256, to: to)
         if to == .stored {
-            try db.settleHeldCommits()
+            try db.settleHeld()
         }
     }
 
@@ -401,14 +426,13 @@ public final class SyncStore {
     private func lose(_ sha256: String) throws {
         let state = try db.blob(sha256: sha256)?.state
         if state == nil || state == TransferState.stored.column { return }
-        if try files.verify(sha256) {
+        if try originals.verifyOrDrop(sha256) {
             return try db.inTransaction { try moveBlob(sha256, .sessionLost) }
         }
-        try files.drop(sha256)
         try db.inTransaction {
             if try db.blob(sha256: sha256)?.state == TransferState.stored.column { return }
             try db.removeBlob(sha256: sha256)
-            try db.settleHeldCommits()
+            try db.settleHeld()
         }
     }
 

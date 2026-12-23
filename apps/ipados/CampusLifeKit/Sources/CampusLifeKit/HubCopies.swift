@@ -15,13 +15,15 @@ public func isSHA256(_ text: String) -> Bool {
 /// originals of BlobFiles: only this device's screens read them, and the Hub keeps the Blobs. A file's name is its whole
 /// state, so a restart, a cut download, an epoch change or another Hub leaves nothing to mend: `<sha256>` holds bytes
 /// that hashed to it, on the disk before the name was; `<sha256>.part` the first bytes of one being fetched; and
-/// `<sha256>.keep`, empty, the user's offline keep of that Blob, whether or not its copy is here yet.
+/// `<sha256>.keep`, empty, the user's offline keep of that Blob, whether or not its copy is here yet; and `<sha256>.ink`,
+/// empty, that a layer.save on its way or kept as sent was written on that PDF (#17).
 ///
 /// mostBytes bounds the copies and parts not kept; of those, the ones opened or written longest ago go first, and go
 /// too when the volume has no room for a fetch. A part a Fetch is writing never goes that way. A kept Blob's copy and
 /// part count toward no bound and never go to make room (#16 PR7, orchestrator decision 2026-12-07); the last page's
 /// prune takes them with their keep once no cached row names the Blob, and the user's clear or a move to another Hub
-/// takes them too (decision 2026-12-14).
+/// takes them too (decision 2026-12-14). The copy of a PDF with an .ink stays through all of these, a clear too: a
+/// restored Hub may ask this device for it, and without it refuses the handwriting.
 public final class HubCopies: @unchecked Sendable {
     /// What every operation of a taken Fetch throws: a clear, or a prune that dropped its part, came, and the fetch
     /// writes and keeps nothing more.
@@ -42,6 +44,7 @@ public final class HubCopies: @unchecked Sendable {
 
     static let part = ".part"
     static let keepMark = ".keep"
+    static let inkMark = ".ink"
 
     /// What the folder knows of a Fetch while it runs.
     private final class Writing {
@@ -248,10 +251,55 @@ public final class HubCopies: @unchecked Sendable {
             for state in writing.values {
                 state.take()
             }
+            let inked = marked(Self.inkMark)
             for file in files() {
+                if let sha256 = Self.blobName(file.name), inked.contains(sha256),
+                   !file.name.hasSuffix(Self.part), !file.name.hasSuffix(Self.keepMark) { continue }
                 delete(file.name)
             }
         }
+    }
+
+    /// Holds the copies of the PDFs in targets, and of no other, for the handwriting on them.
+    func hold(only targets: Set<String>) {
+        locked {
+            for sha256 in marked(Self.inkMark).subtracting(targets) { delete(sha256 + Self.inkMark) }
+            for sha256 in targets { try? hold(sha256) }
+        }
+    }
+
+    /// Holds the copy of the PDF sha256, when it is here, for the handwriting on it. The mark is on the disk before this
+    /// returns.
+    func hold(_ sha256: String) throws {
+        try locked {
+            guard holds(sha256), !marked(Self.inkMark).contains(sha256) else { return }
+            try mark(sha256, Self.inkMark)
+        }
+    }
+
+    /// Whether the copy of sha256 is here; unlike copy, this does not count as opening it.
+    func holds(_ sha256: String) -> Bool {
+        isSHA256(sha256) && locked { isFile(copyFile(sha256)) }
+    }
+
+    func file(_ sha256: String) -> URL {
+        copyFile(sha256)
+    }
+
+    func size(_ sha256: String) -> Int64 {
+        length(copyFile(sha256))
+    }
+
+    /// Whether the copy of sha256 is here and still holds those bytes; one that does not goes.
+    func verifyOrDrop(_ sha256: String) throws -> Bool {
+        guard holds(sha256) else { return false }
+        do {
+            if try Self.digest(of: copyFile(sha256)) == sha256 { return true }
+        } catch {
+            throw BlobFileFailure(sha256: sha256, reason: "\(error)")
+        }
+        locked { delete(sha256) }
+        return false
     }
 
     /// Whether the volume has less than roomMargin left. After a write, sync or name failed, this tells a full volume
@@ -265,13 +313,17 @@ public final class HubCopies: @unchecked Sendable {
     public func keep(_ sha256: String) throws {
         guard isSHA256(sha256) else { throw NotSHA256(name: sha256) }
         try locked {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let mark = directory.appending(path: sha256 + Self.keepMark, directoryHint: .notDirectory)
-            guard FileManager.default.createFile(atPath: mark.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: mark.path])
-            }
-            try syncDirectory()
+            try mark(sha256, Self.keepMark)
         }
+    }
+
+    private func mark(_ sha256: String, _ suffix: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let mark = directory.appending(path: sha256 + suffix, directoryHint: .notDirectory)
+        guard FileManager.default.createFile(atPath: mark.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: mark.path])
+        }
+        try syncDirectory()
     }
 
     /// Ends the keep of sha256: its copy, if any, goes as any other copy does from now on.
@@ -308,17 +360,22 @@ public final class HubCopies: @unchecked Sendable {
         return try body()
     }
 
-    /// The sha256 a file of the folder is of: a copy's name, a part's or a keep's without its suffix.
+    /// The sha256 a file of the folder is of: a copy's name, a part's or a mark's without its suffix.
     static func blobName(_ name: String) -> String? {
         var base = name
-        for suffix in [part, keepMark] where name.hasSuffix(suffix) {
+        for suffix in [part, keepMark, inkMark] where name.hasSuffix(suffix) {
             base = String(name.dropLast(suffix.count))
         }
         return isSHA256(base) ? base : nil
     }
 
     private func keptNow() -> Set<String> {
-        Set(files().compactMap { $0.name.hasSuffix(Self.keepMark) ? Self.blobName($0.name) : nil })
+        marked(Self.keepMark)
+    }
+
+    /// The Blobs that have a file of suffix here.
+    private func marked(_ suffix: String) -> Set<String> {
+        Set(files().compactMap { $0.name.hasSuffix(suffix) ? Self.blobName($0.name) : nil })
     }
 
     /// The room left once the fetches running have written the rest of what they made room for.
@@ -332,7 +389,7 @@ public final class HubCopies: @unchecked Sendable {
     /// Past mostBytes, the files not kept that may go go, oldest first.
     private func trim(opening sha256: String) {
         let all = files()
-        let keeps = keptNow()
+        let keeps = keptNow().union(marked(Self.inkMark))
         var bytes = all.filter { file in Self.blobName(file.name).map { !keeps.contains($0) } ?? true }.reduce(0) { $0 + $1.bytes }
         for file in spare(all, for: sha256) {
             if bytes <= mostBytes { return }
@@ -344,10 +401,10 @@ public final class HubCopies: @unchecked Sendable {
     /// The files that may go to make room for sha256, oldest first: none of its own, none of a kept Blob, no keep, and
     /// no part a fetch is writing.
     private func spare(_ files: [File], for sha256: String) -> [File] {
-        let keeps = keptNow()
+        let keeps = keptNow().union(marked(Self.inkMark))
         return files
             .filter { file in
-                if file.name.hasSuffix(Self.keepMark) { return false }
+                if file.name.hasSuffix(Self.keepMark) || file.name.hasSuffix(Self.inkMark) { return false }
                 guard let blob = Self.blobName(file.name) else { return true }
                 if blob == sha256 || keeps.contains(blob) { return false }
                 return !(file.name.hasSuffix(Self.part) && writing[blob] != nil)

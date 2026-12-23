@@ -334,27 +334,9 @@ extension StoreDatabase {
         )
     }
 
-    func heldWithEveryBlobStored() throws -> [OutboxRow] {
-        try connection.rows(
-            """
-            SELECT * FROM mutation_outbox WHERE state = 'held' AND NOT EXISTS (
-                SELECT 1 FROM local_attachment a LEFT JOIN blob_transfer b ON b.sha256 = a.sha256
-                WHERE a.capture_id = mutation_outbox.entity_id AND (b.state IS NULL OR b.state <> 'stored')
-            ) ORDER BY seq
-            """
-        ).map(outboxRow)
-    }
-
-    func heldWithLostBlob() throws -> [OutboxRow] {
-        try connection.rows(
-            """
-            SELECT * FROM mutation_outbox WHERE state = 'held' AND EXISTS (
-                SELECT 1 FROM local_attachment a
-                WHERE a.capture_id = mutation_outbox.entity_id
-                    AND NOT EXISTS (SELECT 1 FROM blob_transfer b WHERE b.sha256 = a.sha256)
-            ) ORDER BY seq
-            """
-        ).map(outboxRow)
+    /// Every row of entity, whatever its state.
+    func outboxRows(entity: String) throws -> [OutboxRow] {
+        try connection.rows("SELECT * FROM mutation_outbox WHERE entity = ? ORDER BY seq", [.text(entity)]).map(outboxRow)
     }
 
     func outboxRows(in states: [TransferState]) throws -> [OutboxRow] {
@@ -582,11 +564,12 @@ extension StoreDatabase {
         }
     }
 
-    /// Whether any local Capture holds a file of sha256.
+    /// Whether a local Capture holds a file of sha256, or handwriting here is made of it.
     func attachmentNames(sha256: String) throws -> Bool {
-        try connection.rows(
+        let held = try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
         ).first?.integer("named") == 1
+        return try held || inkBlobs().contains(sha256)
     }
 
     func keptAttachments() throws -> [KeptAttachment] {
@@ -610,14 +593,20 @@ extension StoreDatabase {
 
     /// The sha256 of every Blob a row names.
     func namedBlobs() throws -> Set<String> {
-        Set(
+        let rows = Set(
             try connection.rows("SELECT sha256 FROM local_attachment UNION SELECT sha256 FROM blob_transfer")
                 .map { try $0.required("sha256") }
         )
+        return try rows.union(inkBlobs())
     }
 
-    /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256.
+    /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256, or a layer.save held
+    /// or pending names it.
     func stillNeed(sha256: String) throws -> Bool {
+        try captureStillNeeds(sha256: sha256) || inkStillNeeds(sha256: sha256)
+    }
+
+    func captureStillNeeds(sha256: String) throws -> Bool {
         try connection.rows(
             """
             SELECT EXISTS (

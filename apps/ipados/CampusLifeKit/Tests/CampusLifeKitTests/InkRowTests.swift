@@ -98,9 +98,11 @@ final class InkRowTests {
 
         try store.sync.onUpload(sha256: sha(Self.slides), event: .copyLost)
 
-        #expect(try store.state(of: save) == .rejected)
         #expect(try store.sync.uploads().isEmpty)
         #expect(store.copies.copy(sha(Self.slides)) == nil)
+        #expect(try store.batch() == [save], "the Hub is asked whether it still lacks the PDF")
+        try store.retry(save, missing: [sha(Self.slides)])
+        #expect(try store.state(of: save) == .rejected)
     }
 
     @Test func thePDFOfASaveOnItsWayOrKeptStaysThoughNoRowOfTheFeedNamesIt() throws {
@@ -199,7 +201,7 @@ final class InkRowTests {
 
     private func layerRow() throws -> Change {
         Change(entity: .annotationLayer, id: Self.layer, rev: 1, deleted: false, data: [
-            "target_blob_sha256": .string(sha(Self.slides)), "page_number": .integer(1), "author_device_id": .string(newID()),
+            "id": .string(Self.layer), "rev": .integer(1), "target_blob_sha256": .string(sha(Self.slides)), "page_number": .integer(1), "author_device_id": .string(newID()),
             "drawing_blob": .string(sha(Self.drawing)), "strokes_blob": .string(sha(Self.strokes)), "has_ink": .bool(true),
         ])
     }

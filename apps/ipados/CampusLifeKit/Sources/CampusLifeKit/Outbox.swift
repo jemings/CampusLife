@@ -42,14 +42,16 @@ extension StoreDatabase {
         )
     }
 
-    /// Moves every held capture.commit on: to rejected when a Blob of it has no row left, since its copy is lost; to
-    /// pending when its Blobs are all stored.
-    func settleHeldCommits() throws {
-        for row in try heldWithLostBlob() {
-            try move(seq: row.seq, to: TransferState.held.after(.blobLost))
-        }
-        for row in try heldWithEveryBlobStored() {
-            try move(seq: row.seq, to: TransferState.held.after(.blobsStored))
+    /// Moves every held Mutation on: to rejected when a Blob it names has no row left, since its copy is lost; to pending
+    /// when they are all stored.
+    func settleHeld() throws {
+        for row in try outboxRows(in: [.held]) {
+            let blobs = try blobsNamed(by: row).map { try blob(sha256: $0)?.state }
+            if blobs.contains(nil) {
+                try move(seq: row.seq, to: TransferState.held.after(.blobLost))
+            } else if blobs.allSatisfy({ $0 == TransferState.stored.column }) {
+                try move(seq: row.seq, to: TransferState.held.after(.blobsStored))
+            }
         }
     }
 }

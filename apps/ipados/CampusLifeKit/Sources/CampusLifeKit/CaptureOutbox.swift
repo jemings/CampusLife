@@ -302,7 +302,7 @@ public final class CaptureOutbox: @unchecked Sendable {
         commit.attachments = attachments
         commit.timeline = timeline
         try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
-        try db.settleHeldCommits()
+        try db.settleHeld()
         return true
     }
 
