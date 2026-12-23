@@ -29,7 +29,6 @@ import campuslife.android.lectures.next
 import campuslife.android.lectures.noteOf
 import campuslife.android.lectures.place
 import campuslife.android.play.Player
-import campuslife.android.play.Speaker
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
@@ -125,14 +124,14 @@ internal fun opens(locator: Locator): Jump? = Jump.of(locator) { null }
  * pruned nor the cache read again takes it from the reader. A purge does, whatever screen shows, and a move to another Hub
  * ([moves], as SyncStore counts them) closes all. [fetch] is MaterialFiles.open; [materials] makes the model
  * that opens this session's files, given the shelf to find them on, and holds how far each came; which one is open and
- * where in it is [open]'s. A recording open is one of its parts at a time, played with [speaker]. [named] is
+ * where in it is [open]'s. A recording open is one of its parts at a time, played at the app's [player]. [named] is
  * MaterialShelf.named; [cards] makes cards of the note read. The work runs in [scope], off the main thread in the app.
  */
 class LecturesModel(
     private val data: Lectures,
     private val fetch: (sha256: String, large: Boolean) -> Flow<Opened>,
     private val named: (sha256: String) -> MaterialShelf.Named,
-    private val speaker: Speaker,
+    player: Player,
     materials: (Flow<List<MaterialShelf.Entry>>) -> MaterialsModel,
     moves: StateFlow<Int>,
     cards: CardMaker,
@@ -190,10 +189,10 @@ class LecturesModel(
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
     /**
-     * Guards [now] with what goes with it: the material [opener] has open is the one of [now], [player] plays it, and the
+     * Guards [now] with what goes with it: the material [opener] has open is the one of [now], [seat] plays it, and the
      * jobs and the texts are for it.
      */
-    private val lock = Any()
+    private val lock = player.lock
 
     private val reader = ArtifactText(fetch, data::observePurged, scope, lock) { version ->
         now.value?.let { on(LectureEvent.NoteShown(it.session, version)) }
@@ -214,10 +213,7 @@ class LecturesModel(
     /** How far the material open came; null while none is, or the one that was is not found again yet. */
     val material: StateFlow<MaterialsModel.Session?> get() = opener.session
 
-    private val player: Player = Player(
-        speaker,
-        scope,
-        lock,
+    private val seat: Player.Seat = player.seat(
         object : Player.Owner {
             override fun rests(ms: Long) = rested(ms)
 
@@ -228,10 +224,10 @@ class LecturesModel(
     )
 
     /** How the recording open plays; null while none is. */
-    val heard: StateFlow<Player.Heard?> get() = player.heard
+    val heard: StateFlow<Player.Heard?> get() = seat.heard
 
     /** Whether this phone records now: nothing plays meanwhile. */
-    val recording: StateFlow<Boolean> get() = speaker.recording
+    val recording: StateFlow<Boolean> = player.recording
 
     private val spoken = ArtifactText(fetch, data::observePurged, scope, lock)
     private val spokenOf = MutableStateFlow<Spoken?>(null)
@@ -273,7 +269,7 @@ class LecturesModel(
     /** What is open, for the process after this one ([restore]). */
     fun saved(): Bundle? = synchronized(lock) {
         // What sounds as the window folds is saved where it is, though it does not rest there.
-        player.heard.value?.let { rested(it.ms) }
+        seat.heard.value?.let { rested(it.ms) }
         now.value?.toBundle(of = hub.value ?: restoredOf)
     }
 
@@ -393,9 +389,9 @@ class LecturesModel(
         synchronized(lock) {
             val session = opener.session.value
             val open = session?.step is Step.Showing && session.subject.key == subject.key && now.value?.material?.key == subject.key
-            if (!open || player.heard.value == null) return view(subject, material, Playing.Waiting())
+            if (!open || seat.heard.value == null) return view(subject, material, Playing.Waiting())
             refusal.value = null
-            player.playFrom((material.place as Place.Time).ms)
+            seat.playFrom((material.place as Place.Time).ms)
         }
     }
 
@@ -409,40 +405,40 @@ class LecturesModel(
     override fun play() {
         synchronized(lock) {
             val blob = playedBlob() ?: return
-            val why = (player.heard.value?.playing as? Playing.Paused)?.why
+            val why = (seat.heard.value?.playing as? Playing.Paused)?.why
             val of = recordingOf(blob)
             // What follows a gap may be here by now.
             val next = if (why == Stop.GAP) of?.next(blob) else null
             when {
                 why == Stop.END && of != null -> listen(of)
                 of != null && next is Next.Part -> turnTo(next.blob, 0, of, Playing.Waiting())
-                why == Stop.END || why == Stop.GAP -> player.playFrom(0)
-                else -> player.play()
+                why == Stop.END || why == Stop.GAP -> seat.playFrom(0)
+                else -> seat.play()
             }
         }
     }
 
-    override fun pause() = player.pause()
+    override fun pause() = seat.pause()
 
     override fun seek(ms: Long) {
-        player.seek(ms)
+        seat.seek(ms)
     }
 
-    override fun playFrom(ms: Long) = player.playFrom(ms)
+    override fun playFrom(ms: Long) = seat.playFrom(ms)
 
     override fun goTo(ms: Long) {
         synchronized(lock) {
             val blob = playedBlob() ?: return
             val of = recordingOf(blob) ?: return
-            val at = of.place(ms) ?: return player.nowhere()
+            val at = of.place(ms) ?: return seat.nowhere()
             if (at.blob == blob) return seek(at.offsetMs)
-            val rests = player.heard.value?.playing is Playing.Silent
+            val rests = seat.heard.value?.playing is Playing.Silent
             turnTo(at.blob, at.offsetMs, of, if (rests) Playing.Paused() else Playing.Waiting())
         }
     }
 
-    /** The screen went from what plays (#179 decision 4): to the back, or to another destination. */
-    fun hush() = player.stop(Stop.AWAY)
+    /** Another destination is shown (#179 decision 4): what plays here stops, and another's sound does not. */
+    fun hush() = seat.stop(Stop.AWAY)
 
     private fun rested(ms: Long) {
         now.value?.material?.let { on(LectureEvent.Rested(it.key, ms)) }
@@ -454,7 +450,7 @@ class LecturesModel(
         val of = recordingOf(blob)
         // Nothing follows a file; and of a recording whose rows are not here nothing tells.
         val next = of?.next(blob) ?: if (now.value?.material?.taken == null) Next.End else Next.Unknown
-        player.ended(next)
+        seat.ended(next)
         if (of != null && next is Next.Part) turnTo(next.blob, 0, of, Playing.Waiting(goingOn = true))
     }
 
@@ -466,16 +462,16 @@ class LecturesModel(
 
     private fun recordingOf(blob: String): LectureRecording? = detail.value?.recordings?.firstOrNull { it.holds(blob) }
 
-    /** Holding [lock]: [player] is given the file the material open came as, or told that there is none. */
+    /** Holding [lock]: [seat] is given the file the material open came as, or told that there is none. */
     private fun hand() {
         synchronized(lock) {
             val session = opener.session.value
             when (val step = session?.takeIf { it.purpose == Purpose.View && playedBlob() != null }?.step) {
-                is Step.Showing -> player.load(step.file, step.attempt)
-                is Step.Unavailable -> player.notHere()
-                is Step.Large -> player.questioned()
+                is Step.Showing -> seat.load(step.file, step.attempt)
+                is Step.Unavailable -> seat.notHere()
+                is Step.Large -> seat.questioned()
                 is Step.Fetching -> Unit
-                else -> player.drop()
+                else -> seat.drop()
             }
         }
     }
@@ -523,7 +519,7 @@ class LecturesModel(
     override fun export(subject: Subject) {
         synchronized(lock) {
             if (saving() || now.value == null) return
-            player.pause()
+            seat.pause()
             naming?.cancel()
             val shown = now.value?.material?.takeIf { it.key == subject.key }
             on(LectureEvent.MaterialOpened(shown ?: OpenMaterial(subject.key, subject.name)))
@@ -538,17 +534,17 @@ class LecturesModel(
     }
 
     override fun fetchLarge() = synchronized(lock) {
-        player.agreed()
+        seat.agreed()
         opener.fetchLarge()
     }
 
     override fun retry() {
         synchronized(lock) {
-            val was = player.heard.value
-            if (was?.playing == Playing.Paused(Stop.NEXT)) player.goOn()
+            val was = seat.heard.value
+            if (was?.playing == Playing.Paused(Stop.NEXT)) seat.goOn()
             // A purge took the player with the file.
             val place = now.value?.material?.place
-            if (was == null && place is Place.Time) player.begin(place.ms, Playing.Paused())
+            if (was == null && place is Place.Time) seat.begin(place.ms, Playing.Paused())
             opener.retry()
         }
     }
@@ -586,7 +582,7 @@ class LecturesModel(
     private fun closing() {
         naming?.cancel()
         counting?.cancel()
-        player.drop()
+        seat.drop()
         opener.close()
     }
 
@@ -642,7 +638,7 @@ class LecturesModel(
             refusal.value = null
             on(LectureEvent.MaterialOpened(material))
             val place = material.place
-            if (place is Place.Time) player.begin(place.ms, playing) else player.drop()
+            if (place is Place.Time) seat.begin(place.ms, playing) else seat.drop()
             opener.view(subject, (place as? Place.InPages)?.likely ?: 0)
             if (place is Place.Slide && place.counted == null) count(place.deck)
         }

@@ -50,6 +50,7 @@ import campuslife.android.link.SentSecrets
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
 import campuslife.android.play.PlatformSound
+import campuslife.android.play.Player
 import campuslife.android.play.Speaker
 import campuslife.android.record.AndroidRecordingClock
 import campuslife.android.record.MediaSegmentRecorder
@@ -287,7 +288,7 @@ class AppGraph(
             Lectures(db, items, store.feed),
             materials::open,
             MaterialShelf(db)::named,
-            speaker,
+            player,
             ::materialsModel,
             store.moves,
             CardMaker(db, items, store.feed) { link.wrote() },
@@ -296,11 +297,11 @@ class AppGraph(
         )
     }
 
-    /** What the recordings of "강의" play with; nothing plays while [recordings] records, a paused recording too. */
-    private val speaker: Speaker by lazy {
+    /** The app's one player, whatever destination plays (#236 decision 10); nothing plays while [recordings] records, a paused recording too. */
+    val player: Player by lazy {
         val recording = recordings.state.map { it != Recordings.State.Idle }
             .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.Eagerly, recordings.state.value != Recordings.State.Idle)
-        Speaker(openSound, AndroidSoundFocus(context), recording)
+        Player(Speaker(openSound, AndroidSoundFocus(context), recording), CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
