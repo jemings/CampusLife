@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CaptureOutbox.CaptureTransfer
 import campuslife.android.data.CaptureOutbox.Incoming
 import campuslife.android.data.CaptureOutbox.NewFile
@@ -51,15 +52,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.ParameterizedRobolectricTestRunner
 
 /**
  * What the Hub refused for a target it did not hold goes again once the feed has every one (#253), case for case with
  * the iPad's SentAgainTests. After a restore link_target_missing says "not yet": the target comes back with the device
  * that made it, or with this one's originals.
  */
-@RunWith(ParameterizedRobolectricTestRunner::class)
-class SentAgainTest(private val mutant: String) {
+@RunWith(AndroidJUnit4::class)
+class SentAgainTest {
     @get:Rule
     val folder = TemporaryFolder()
 
@@ -72,7 +72,6 @@ class SentAgainTest(private val mutant: String) {
 
     @Before
     fun open() {
-        Mutant.on = mutant
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
         files = BlobFiles(folder.newFolder("blobs"))
@@ -83,10 +82,7 @@ class SentAgainTest(private val mutant: String) {
     }
 
     @After
-    fun close() {
-        Mutant.on = ""
-        db.close()
-    }
+    fun close() = db.close()
 
     // What goes again, and when.
 
@@ -553,11 +549,7 @@ class SentAgainTest(private val mutant: String) {
 
     private fun item(id: String, vararg data: Pair<String, JsonPrimitive>) = row(EntityName.ITEM, id).copy(data = JsonObject(data.toMap()))
 
-    companion object {
-        @JvmStatic
-        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun mutants(): List<Array<Any>> = (0..21).map { arrayOf("S$it") }
-
+    private companion object {
         const val HUB_ID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
         const val EPOCH = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
         const val RESTORED_EPOCH = "1e2d3c4b-5a69-4788-9a0b-c1d2e3f4a5b6"

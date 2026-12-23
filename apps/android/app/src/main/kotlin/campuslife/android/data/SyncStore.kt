@@ -83,7 +83,7 @@ class SyncStore(
         }
         for (row in unsent) {
             db.outbox().remove(row.seq)
-            db.outbox().add(row.copy(seq = 0, retries = if (Mutant.of("S12")) row.retries else 0))
+            db.outbox().add(row.copy(seq = 0, retries = 0))
         }
     }
 
@@ -186,7 +186,6 @@ class SyncStore(
     fun applyPage(page: ChangesPage) {
         db.inTransaction { cache(page) }
         if (page.hasMore) return
-        if (Mutant.of("S11")) db.inTransaction { sendAgainWhatFoundItsTargets() }
         reading.value = FeedRead.WHOLE
         copies.prune(::opened)
     }
@@ -220,10 +219,9 @@ class SyncStore(
                 db.cache().put(CachedRow(change.entity.value, change.id, change.rev, data.toString()))
             }
         }
-        if (page.hasMore && Mutant.of("S10")) sendAgainWhatFoundItsTargets()
         if (page.hasMore) return
         moveAll(TransferState.PULLING, OutboxEvent.PULL_DONE)
-        if (!Mutant.of("S11")) sendAgainWhatFoundItsTargets()
+        sendAgainWhatFoundItsTargets()
     }
 
     /**
@@ -234,12 +232,8 @@ class SyncStore(
      */
     private fun sendAgainWhatFoundItsTargets() {
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
-            val targets = row.missesTargets()
-            if (targets.isEmpty()) continue
-            val back = if (Mutant.of("S1")) true else if (Mutant.of("S2")) targets.any(::isCached) else targets.all(::isCached)
-            if (!back) continue
-            val last = db.outbox().lastOf(row.entity, row.entityId)
-            if (!Mutant.of("S6") && (if (Mutant.of("S7")) last?.seq != row.seq else last?.op == "delete")) continue
+            if (row.missesTargets().let { it.isEmpty() || !it.all(::isCached) }) continue
+            if (db.outbox().lastOf(row.entity, row.entityId)?.op == "delete") continue
             db.sendAgain(row, TransferState.REJECTED.after(OutboxEvent.TARGETS_BACK))
         }
     }
@@ -249,23 +243,18 @@ class SyncStore(
      * this build cannot read gives none: thrown here, it would stop every pull.
      */
     private fun OutboxRow.missesTargets(): List<String> = try {
-        val kept = result?.let { wireJson.decodeFromString(MutationResult.serializer(), it) }
-        val refusal = if (Mutant.of("S15")) kept else kept?.decided()
-        if (refusal?.reason != RejectReason.LINK_TARGET_MISSING && !Mutant.of("S9")) {
+        val refusal = result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided() }
+        if (refusal?.reason != RejectReason.LINK_TARGET_MISSING) {
             emptyList()
         } else {
             wireJson.decodeFromString(MutationSerializer, body).targets
         }
     } catch (unreadable: IllegalArgumentException) {
-        if (Mutant.of("S13")) throw unreadable
         emptyList()
     }
 
     /** Whether the cache holds the row [ref], "entity:id", names. */
-    private fun isCached(ref: String): Boolean {
-        val found = db.cache().get(ref.substringBefore(':'), ref.substringAfter(':')) ?: return false
-        return !(Mutant.of("S19") && "deleted_at" in found.data)
-    }
+    private fun isCached(ref: String): Boolean = db.cache().get(ref.substringBefore(':'), ref.substringAfter(':')) != null
 
     private fun answer(result: MutationResult) {
         val row = db.outbox().byMutationId(result.mutationId) ?: return
@@ -325,7 +314,7 @@ class SyncStore(
      * with at least the files of [row], but those purged there (#218).
      */
     private fun takenBefore(row: OutboxRow, reason: RejectReason?): Boolean =
-        row.answeredAtMs != null && reason == RejectReason.ID_REUSE
+        row.op == "capture.commit" && row.answeredAtMs != null && reason == RejectReason.ID_REUSE
 
     /**
      * Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its
