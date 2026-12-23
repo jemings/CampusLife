@@ -498,6 +498,85 @@ extension AgendaModelTests {
         #expect(try sent() == [set("completed", "planned")])
     }
 
+    /// 막힘 and 계획 of one drawing were both taken, and another device's 취소 is read here since: 계획 chosen again is said again.
+    @Test func aChoiceOfTheValueDrawnGoesOutAgainOverAnotherDevicesValueSince() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try answerAll()
+        window.setProgress(.planned, of: item)
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "cancelled"))
+        window.setProgress(.planned, of: item)
+        work.idle()
+
+        #expect(try sent() == [set("planned", "planned")])
+    }
+
+    /// That check is the waiting write: once it has lost there is nothing to take back.
+    @Test func aCheckThatFindsItsValueWaitingEndsAsThatOneLoses() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.close()
+        let row = try row(Self.task)
+        window.setProgress(.completed, of: item)
+        work.idle()
+        try answerAll()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try conflictAll()
+        window.setProgress(.completed, of: item)
+        window.check(row)
+        work.idle()
+        try conflictAll()
+        window.undoCheck()
+        work.idle()
+
+        #expect(try sent().isEmpty)
+    }
+
+    /// The value a new drawing shows, chosen after a write before that drawing lost, is no choice.
+    @Test func theValueDrawnAfterALostWriteIsNoChoice() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try conflictAll()
+        try pull(task(Self.task, "보고서", "cancelled"))
+        window.setProgress(.cancelled, of: try drawn())
+        work.idle()
+
+        #expect(try sent().isEmpty)
+    }
+
+    /// Nothing of this device since the drawing: the value drawn is no choice, though another device's is here.
+    @Test func theValueDrawnIsNoChoiceThoughAnotherDevicesIsHere() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        try pull(task(Self.task, "보고서", "cancelled"))
+        window.setProgress(.planned, of: item)
+        work.idle()
+
+        #expect(try sent().isEmpty)
+    }
+
+    /// Nor when the value drawn is this device's own.
+    @Test func aValueOfThisDeviceDrawnIsNoChoiceThoughAnotherDevicesIsHere() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.blocked, of: try drawn())
+        work.idle()
+        try answerAll()
+        model.reload()
+        work.idle()
+        let item = try drawn()
+        try pull(task(Self.task, "보고서", "cancelled"))
+        window.setProgress(.blocked, of: item)
+        work.idle()
+
+        #expect(try sent().isEmpty)
+    }
+
     /// Refused, 막힘 was no other device's doing: 계획 is at the Hub as far as this device knows.
     @Test func aChoiceOfTheValueDrawnAfterARefusedOneIsNotSent() throws {
         try open(task(Self.task, "보고서", "planned"))

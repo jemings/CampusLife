@@ -647,6 +647,41 @@ class WriteEndsTest {
         assertEquals(listOf(set("planned", "completed")), sent())
     }
 
+    /** 막힘 and 계획 of one drawing were both taken, and another device's 취소 is read here since: 계획 chosen again is said again, once. */
+    @Test
+    fun `a choice of the value drawn goes out again over another device's value since`() {
+        pull(task("planned"))
+        val item = drawn()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.PLANNED)
+        idle()
+        answerAll()
+        pull(task("cancelled"))
+
+        repeat(2) { model.editor.setProgress(item, Progress.PLANNED) }
+        idle()
+
+        assertEquals(listOf(set("planned", "planned")), sent())
+    }
+
+    /** Nothing of this device since the drawing of its own 막힘: that value is no choice, though another device's is here. */
+    @Test
+    fun `the value drawn is no choice though another device's is here, unless this device wrote since`() {
+        pull(task("planned"))
+        model.editor.setProgress(drawn(), Progress.BLOCKED)
+        idle()
+        answerAll()
+        val item = drawn()
+        pull(task("cancelled"))
+
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+
+        assertEquals(emptyList<Any>(), sent())
+    }
+
     /** A check that says again what waits is still the one to take back. */
     @Test
     fun `a check that finds its value waiting is taken back`() {
