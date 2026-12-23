@@ -292,7 +292,7 @@ class SyncStore(
      */
     private fun missingBlobsEvent(row: OutboxRow, missing: List<String>): OutboxEvent? = when {
         row.entity != EntityName.CAPTURE.value || missing.isEmpty() -> null
-        partlyGone(row.entityId) -> OutboxEvent.BLOBS_PARTLY_GONE
+        row.answeredAtMs != null && partlyGone(row.entityId) -> OutboxEvent.BLOBS_PARTLY_GONE
         !missing.all(files::has) -> OutboxEvent.BLOBS_GONE
         row.retries + 1 >= COMMIT_RETRIES -> OutboxEvent.RETRIES_SPENT
         else -> OutboxEvent.BLOBS_MISSING

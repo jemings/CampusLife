@@ -21,9 +21,10 @@ extension StoreDatabase {
             throw StoreError.corrupt("the Mutation \(row.mutationID) is no capture.commit")
         }
         commit.mutationID = newID()
+        commit.capture.attachments.removeAll { gone.contains($0.blobSHA256) }
         try replaceOutbox(seq: row.seq, mutationID: commit.mutationID, body: try jsonText(Mutation.commitCapture(commit)), state: state)
         for sha256 in gone {
-            try addBlobIfAbsent(sha256: sha256, size: 0, state: .waiting)
+            try removeAttachments(captureID: row.entityID, sha256: sha256)
         }
     }
 

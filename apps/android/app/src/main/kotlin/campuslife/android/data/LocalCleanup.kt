@@ -94,7 +94,7 @@ class LocalCleanup(
      * again.
      */
     fun free(plan: Plan): Int = drop { row ->
-        when (standing(row)) {
+        row.sha256 in plan.copies && when (standing(row)) {
             Standing.Unsent -> false
             Standing.PreviousHubOnly -> row.sha256 in plan.previousHubOnly
             Standing.NotBackedUp -> row.sha256 in plan.notBackedUp

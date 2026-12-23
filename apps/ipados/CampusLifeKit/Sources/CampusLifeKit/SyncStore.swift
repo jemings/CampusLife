@@ -315,8 +315,10 @@ public final class SyncStore {
     /// way needs it.
     private func hubLost(_ missing: [String]) throws {
         for sha256 in missing {
-            do {
+            if try files.has(sha256) || db.stillNeed(sha256: sha256) {
                 try moveBlob(sha256, .hubLostBlob)
+            } else {
+                try db.removeBlob(sha256: sha256)
             }
         }
     }
@@ -334,7 +336,7 @@ public final class SyncStore {
     /// it goes on with those left (#218 decision 7).
     private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) throws -> OutboxEvent? {
         if row.entity != EntityName.capture.rawValue || missing.isEmpty { return nil }
-        do {
+        if row.answeredAtMs != nil {
             let copies = try copies(captureID: row.entityID)
             if !copies.left.isEmpty && !copies.gone.isEmpty { return .blobsPartlyGone }
         }

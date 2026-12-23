@@ -93,6 +93,7 @@ public final class LocalCleanup: @unchecked Sendable {
     public func free(_ plan: Plan) throws -> Dropped {
         try drop { attachment in
             let sha256 = attachment.sha256
+            guard plan.copies.contains(sha256) else { return false }
             switch attachment.standing {
             case .unsent: return false
             case .previousHubOnly: return plan.previousHubOnly.contains(sha256)
