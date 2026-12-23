@@ -1410,6 +1410,13 @@ final class HandwritingTests {
         }
     }
 
+    /// Its strokes are another Device's, whatever files are here: the Hub's look of them is what every screen draws.
+    @Test func anothersLayerIsDrawnFromTheOverlayThoughItsDrawingIsHere() throws {
+        _ = try write([1], on: InkPage(target: page.target, number: 2), from: nil)
+        try pull([layer("a", [1], by: Self.other), overlay("drawn", of: [1])])
+        #expect(try ink.ink(on: page).layers.map(\.look) == [.overlay(Self.sha("drawn"))])
+    }
+
     /// The files of an answered save go after their time: the layer is drawn as any other then.
     @Test func ownHandwritingWhoseFilesAreGoneIsDrawnFromTheOverlay() throws {
         try pull([layer("a", [1]), overlay("drawn", of: [1])])
@@ -1455,12 +1462,19 @@ final class HandwritingTests {
     @Test(arguments: [#"{"v":2,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[]}"#,
                       #"{"v":1,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[],"notes":[]}"#])
     func aCanvasDoesNotStartOnWhatANewerAppWrote(newer: String) throws {
+        for isHere in [false, true] { try aCanvasDoesNotStart(on: newer, isHere: isHere) }
+    }
+
+    private func aCanvasDoesNotStart(on newer: String, isHere: Bool) throws {
         var change = layer("a", [1])
         change.data?["strokes_blob"] = .string(Self.sha(newer))
         try pull([change])
         let files = try written([1])
         try Data(newer.utf8).write(to: files.1)
 
+        if isHere {
+            for file in [files.0, files.1] { _ = try store.files.put(try #require(InputStream(url: file))) }
+        }
         #expect(try ink.start(on: page) { sha256 in .ready(sha256 == self.drawing([1]) ? files.0 : files.1) } == .newer)
         #expect(try inkRows() == 0)
     }

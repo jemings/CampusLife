@@ -37,6 +37,17 @@ public final class InkPages: @unchecked Sendable {
         public var showsBefore = false
         public var conflicts = 0
         public var refused = 0
+
+        public init(
+            layers: [Drawn] = [], own: String? = nil, missing: Missing? = nil, showsBefore: Bool = false, conflicts: Int = 0, refused: Int = 0
+        ) {
+            self.layers = layers
+            self.own = own
+            self.missing = missing
+            self.showsBefore = showsBefore
+            self.conflicts = conflicts
+            self.refused = refused
+        }
     }
 
     /// Called with a page on the screen as it changed, on the thread that changed it.
@@ -53,13 +64,15 @@ public final class InkPages: @unchecked Sendable {
     private let open: Open
     private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let lock = NSRecursiveLock()
+    /// Held from a read to its telling, so an older read never comes after a newer one. Not held while a file is fetched.
+    private let reads = NSRecursiveLock()
     private var shown: [Int64: Shown] = [:]
     private var onScreen: Set<Int64> = []
     private var failed: [String: MaterialFiles.Reason] = [:]
     private var isFetching = false
     private var isClosed = false
 
-    /// The reads and fetches run on run, off the caller's thread. read and file are Handwriting's; open is MaterialFiles.open.
+    /// The reads and fetches run on run, off the caller's thread, a read beside a fetch. read and file are Handwriting's; open is MaterialFiles.open.
     public init(
         target: String, read: @escaping @Sendable (InkPage) throws -> PageInk, file: @escaping @Sendable (String) -> URL?,
         open: @escaping Open, run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
@@ -106,6 +119,8 @@ public final class InkPages: @unchecked Sendable {
 
     private func readAnew(_ numbers: [Int64]) {
         for number in numbers {
+            reads.lock()
+            defer { reads.unlock() }
             // A read that failed leaves the page as it was; the next pass reads it again.
             guard let ink = try? read(InkPage(target: target, number: number)) else { continue }
             locked {

@@ -124,12 +124,12 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
 
     // MARK: what could not be saved
 
-    /// The pages of the PDF target whose handwriting is only in memory because a save failed.
-    public func troubles(of target: String) -> [UnsavedInk] {
+    /// The pages of the PDF target, or of any, whose handwriting is only in memory because a save failed.
+    public func troubles(of target: String? = nil) -> [UnsavedInk] {
         lock.lock()
         defer { lock.unlock() }
-        return pages.compactMap { page, entry in entry.trouble.flatMap { page.target == target ? UnsavedInk(page: page, trouble: $0) : nil } }
-            .sorted { $0.page.number < $1.page.number }
+        return pages.compactMap { page, entry in entry.trouble.flatMap { target == nil || page.target == target ? UnsavedInk(page: page, trouble: $0) : nil } }
+            .sorted { ($0.page.target, $0.page.number) < ($1.page.target, $1.page.number) }
     }
 
     /// Tries again to save what could not be.
@@ -139,10 +139,10 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         for page in pages.keys.sorted(by: { $0.number < $1.number }) where pages[page]?.trouble != nil { want(page) }
     }
 
-    /// The user lets go of what could not be saved of target.
-    public func drop(_ target: String) {
+    /// The user lets go of what could not be saved of the pages asked about.
+    public func drop(_ asked: [UnsavedInk]) {
         lock.lock()
-        for page in pages.keys where page.target == target && pages[page]?.trouble != nil {
+        for page in asked.map(\.page) where pages[page]?.trouble != nil {
             pages[page]?.latest = nil
             pages[page]?.trouble = nil
             waiting.removeAll { $0 == page }

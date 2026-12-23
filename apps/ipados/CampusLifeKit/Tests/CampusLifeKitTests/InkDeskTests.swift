@@ -159,7 +159,8 @@ final class InkDeskTests: @unchecked Sendable {
         desk.keep("2", on: InkPage(target: "u", number: 1))
         runAll()
 
-        desk.drop("t")
+        #expect(desk.troubles().count == 2)
+        desk.drop(desk.troubles(of: "t"))
 
         fails = nil
         desk.again()
@@ -184,11 +185,24 @@ final class InkDeskTests: @unchecked Sendable {
 
         #expect(!desk.take(two, putDown: { true }))
         isDrawing = false
-        #expect(desk.take(two, putDown: { true }))
+        var askedTwo = false
+        let putDownTwo = {
+            askedTwo = true
+            return true
+        }
+        #expect(desk.take(two, putDown: putDownTwo))
         #expect(asked == 2)
 
         desk.release(one)
-        #expect(desk.take(one, putDown: { true }), "the window that has it is asked, and puts it down")
+        #expect(desk.take(one, putDown: { true }))
+        #expect(askedTwo, "a window that had not the pen let go of nothing")
+    }
+
+    @Test func aPenLetGoOfIsTakenWithoutAsking() {
+        let (one, two) = (UUID(), UUID())
+        #expect(desk.take(one, putDown: { false }))
+        desk.release(one)
+        #expect(desk.take(two, putDown: { true }))
     }
 
     /// The strokes the first window hands over as it puts the pen down are what the second starts with.

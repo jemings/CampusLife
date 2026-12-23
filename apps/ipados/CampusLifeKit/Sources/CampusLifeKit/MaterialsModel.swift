@@ -23,6 +23,14 @@ public final class MaterialsModel: @unchecked Sendable {
             case .cited(_, let name): name
             }
         }
+
+        /// The Blob that opens for viewing, which handwriting on it belongs to; nil when nothing does.
+        public var viewedBlob: String? {
+            switch self {
+            case .shelved(let entry): entry.viewedBlob
+            case .cited(let blob, _): blob
+            }
+        }
     }
 
     /// Where an open stands, as the screen shows it.
