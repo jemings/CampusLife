@@ -226,7 +226,7 @@ class SyncStore(
             MutationOutcome.CONFLICT ->
                 if (decided.appliedFields.isNullOrEmpty()) OutboxEvent.CONFLICTED else OutboxEvent.PARTLY_APPLIED
             MutationOutcome.REJECTED -> when {
-                takenBefore(row, decided.reason) -> OutboxEvent.APPLIED
+                takenBefore(row, result.reason) -> OutboxEvent.APPLIED
                 decided.conflictRecordIds.isNullOrEmpty() -> OutboxEvent.REFUSED
                 else -> OutboxEvent.RECORDED
             }
@@ -252,9 +252,6 @@ class SyncStore(
             OutboxEvent.BLOBS_PARTLY_GONE -> {
                 val (left, gone) = copies(row.entityId)
                 db.replaceCommit(row, gone.toSet(), to)
-                for (sha256 in left) {
-                    db.blobs().addIfAbsent(BlobRow(sha256, files.file(sha256).length(), TransferState.STORED.column))
-                }
                 hubLost(missing)
                 db.settleHeldCommits()
             }
@@ -274,7 +271,7 @@ class SyncStore(
      * with at least the files of [row], but those purged there (#218).
      */
     private fun takenBefore(row: OutboxRow, reason: RejectReason?): Boolean =
-        row.op == "capture.commit" && row.answeredAtMs != null && reason == RejectReason.ID_REUSE
+        row.op == "capture.commit" && reason == RejectReason.ID_REUSE
 
     /**
      * Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its

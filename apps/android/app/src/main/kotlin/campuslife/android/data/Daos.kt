@@ -45,7 +45,7 @@ interface OutboxDao {
     /** Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms). */
     @Query(
         """
-        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL, retries = 0
+        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL, retries = 0, answered_at_ms = NULL
         WHERE seq = :seq
         """,
     )
@@ -95,7 +95,7 @@ interface OutboxDao {
     @Query(
         """
         UPDATE mutation_outbox SET retries = 0, answered_at_ms =
-            CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
+            CASE WHEN state IN ('held', 'pending') THEN answered_at_ms END
         """,
     )
     fun forgetAnswers()
