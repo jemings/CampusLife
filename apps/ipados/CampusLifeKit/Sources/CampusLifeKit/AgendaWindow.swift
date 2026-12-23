@@ -505,19 +505,20 @@ public final class AgendaWindow: @unchecked Sendable {
         }
     }
 
-    /// Closes the form of new once stored, unless it was typed on since it came back, or says that it is not and lets it take
+    /// Closes the form of new once stored, or says why it is not, as when it was typed on since it came back, and lets it take
     /// typing again; false when it is not open here.
     private func ended(_ new: NewItem, _ written: AgendaModel.Written) -> Bool {
         var isOpen = false
         update { state in
             guard let open = state.new, open.id == new.id else { return }
             isOpen = true
-            if written == .stored || written == .gone {
-                if open == new { state.new = nil }
-            } else {
-                state.new = open.notStored(written)
-                state.new?.misses += 1
-            }
+            // Saved again since it came back: that save tells.
+            if open.saving == .storing, new.saving != .storing { return }
+            let isOver = written == .stored || written == .gone
+            if isOver, open.draft == new.draft { return state.new = nil }
+            if written == .gone { return }
+            state.new = open.notStored(isOver ? .made : written)
+            state.new?.misses += 1
         }
         return isOpen
     }

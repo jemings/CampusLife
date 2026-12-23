@@ -225,6 +225,7 @@ struct AgendaRows: View {
     /// A new Item not stored, whose form has closed: by its title, and how many a repeat was to make.
     static func text(_ lost: NewItem) -> String {
         let many = lost.draft.repeats ? lost.count.map { " \($0)개를" } ?? "" : ""
+        if let refusal = lost.refusal { return "새 항목 '\(lost.draft.title)': \(NewItemSheet.why(refusal))" }
         return "새 항목 '\(lost.draft.title)'\(many) 저장하지 못했습니다. 앱이 끝나면 사라지니 다시 열어 만드세요."
     }
 

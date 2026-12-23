@@ -55,25 +55,34 @@ public final class UserData: @unchecked Sendable {
 
     /// Creates the Items of list in one transaction, all or none, and tells of it once: a repeat's are queued together, and
     /// the alarms planned once (#117 decision 7). Each has its id from seed and its place, so made again however much later it
-    /// is the same Item, and queued already it is not queued again. The Mutation's id is from what it says as well: the Hub
-    /// answers one that it knows as it did before, without a look at what it holds now, but refuses another for an Item made
-    /// from something else (id_reuse).
+    /// is the same Item. Where seed made some already, the same list queues nothing and another is refused whole: the Hub
+    /// would refuse the Items it has one by one (id_reuse), and make the others. The Mutation's id is from what it says as
+    /// well, which tells one list from another here, and the Hub answers one that it knows without a look at the rest.
     func createAll(_ list: [ItemData], from seed: String) throws {
         let queued = try db.inTransaction {
-            var queued = false
-            for (index, data) in list.enumerated() {
-                let mutationID = derivedID(seed, "mutation/\(textHash(try jsonText(data)))", index)
-                if try queueCreate(data, id: Self.itemID(seed, index), mutationID: mutationID) { queued = true }
+            let mutationIDs = try list.enumerated().map { derivedID(seed, "mutation/\(textHash(try jsonText($1)))", $0) }
+            if let last = try lastMade(from: seed) {
+                guard last < list.count, try mutationIDs.allSatisfy({ try db.outbox(mutationID: $0) != nil }) else { throw ItemCreate.Refusal.made }
+                return false
             }
-            return queued
+            for (index, data) in list.enumerated() {
+                _ = try queueCreate(data, id: Self.itemID(seed, index), mutationID: mutationIDs[index])
+            }
+            return !list.isEmpty
         }
         if queued { wrote() }
     }
 
-    /// Whether Items were made from seed: the first is in the Outbox, whatever the Hub answered, or here.
-    func hasMade(from seed: String) throws -> Bool {
-        let item = EntityName.item.rawValue, id = Self.itemID(seed, 0)
-        return try db.inTransaction { try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil }
+    /// Whether Items were made from seed: one of them is in the Outbox, whatever the Hub answered, or here.
+    func hasMade(from seed: String) throws -> Bool { try db.inTransaction { try lastMade(from: seed) != nil } }
+
+    /// The last place of an Item made from seed. Any may be gone, as one deleted for good.
+    private func lastMade(from seed: String) throws -> Int? {
+        let item = EntityName.item.rawValue
+        return try (0..<ItemCreate.repeatLimit).last { index in
+            let id = Self.itemID(seed, index)
+            return try db.lastOutbox(entity: item, entityID: id) != nil || db.cached(entity: item, id: id) != nil
+        }
     }
 
     private static func itemID(_ seed: String, _ index: Int) -> String { derivedID(seed, "item", index) }
