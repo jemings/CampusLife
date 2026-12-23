@@ -55,6 +55,24 @@ class LecturesListedTest {
         assertNull(left(note("a", 4), FeedRead.UNKNOWN))
     }
 
+    /** #236 decision 7. One in the trash is known to be there, whatever of the feed is here; one that is not here, only once all is. */
+    @Test
+    fun `no card is made of a lecture that is gone, nor of a note that is not the current one, and why is told`() {
+        fun why(gone: Boolean = false, trashed: Boolean = false, read: FeedRead = FeedRead.WHOLE, of: NoteVersion? = note("b", 5)): NoCards? {
+            val lecture = lecture("s1", "2026-03-02", null).takeUnless { gone || trashed }
+            return LectureDetail("s1", lecture, trashed, current = note("b", 5), read = read).noCardsOf(of)
+        }
+
+        assertNull(why())
+        assertEquals(NoCards.SESSION, why(gone = true))
+        assertEquals(NoCards.EARLIER, why(of = note("a", 4)))
+        for (read in listOf(FeedRead.UNKNOWN, FeedRead.AGAIN)) {
+            assertEquals(NoCards.FEED, why(read = read))
+            assertEquals(NoCards.FEED, why(gone = true, read = read))
+            assertEquals(NoCards.SESSION, why(trashed = true, read = read))
+        }
+    }
+
     private fun note(id: String, day: Int) = NoteVersion(id, "ab".repeat(32), Instant.parse("2026-03-0${day}T05:00:00Z"))
 
     private fun status(summary: String?, hasNote: Boolean = false) =

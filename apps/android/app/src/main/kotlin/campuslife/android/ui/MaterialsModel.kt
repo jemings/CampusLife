@@ -238,6 +238,10 @@ class MaterialsModel(
     @Volatile
     private var largeYes: String? = null
 
+    /** How many times the copies were cleared as the user was asked of a large Blob. */
+    @Volatile
+    private var clearsAsked = 0L
+
     init {
         val begun = moves.value
         scope.launch { moves.dropWhile { it == begun }.collect { close() } }
@@ -255,23 +259,35 @@ class MaterialsModel(
 
     /**
      * What is here shows apart from what is fetched: a request to a Hub asleep ends only with its timeout, also when its
-     * document was closed, and the next fetch waits for that, so no two run at once.
+     * document was closed, and the next fetch waits for that, so no two run at once. The way to the Hub is followed apart
+     * too, so a document does not say meanwhile that its handwriting comes over a metered network.
      */
     private suspend fun followInk(from: InkSource) = coroutineScope {
         val documents = current.map(::documentOf).distinctUntilChanged()
+        val route = MutableStateFlow<Told?>(null)
         launch { documents.collectLatest { if (it != null) followWritten(it, from) } }
-        launch { documents.collectLatest { if (it != null) followWanted(it, from) } }
+        launch { documents.collectLatest { if (it != null) followRoute(it, from, route) } }
+        launch { documents.collectLatest { if (it != null) followWanted(it, from, route) } }
     }
+
+    /** The [route] to the Hub, as [document] was told of it. */
+    private data class Told(val document: Document, val route: Route)
 
     private suspend fun followWritten(document: Document, from: InkSource) = coroutineScope {
         launch { of(document) { ink.seen(page) }.distinctUntilChanged().collect { it.forEach(from.seen) } }
         feed.over(from.pages(document.pdf)) { pages, read -> pages to read }.collect { (pages, read) -> rewrite(document, from, pages, read) }
     }
 
-    private suspend fun followWanted(document: Document, from: InkSource) = coroutineScope {
-        val route = from.routes.distinctUntilChanged().stateIn(this)
-        // Undispatched, so the first want already knows whether the network is metered.
-        launch(start = CoroutineStart.UNDISPATCHED) { route.collect { now -> change(document) { ink, _ -> ink.rerouted(now.metered) } } }
+    private suspend fun followRoute(document: Document, from: InkSource, route: MutableStateFlow<Told?>) =
+        from.routes.distinctUntilChanged().collect { now ->
+            route.value = Told(document, now)
+            change(document) { ink, _ -> ink.rerouted(now) }
+        }
+
+    private suspend fun followWanted(document: Document, from: InkSource, route: StateFlow<Told?>) {
+        // So the first want already knows whether the network is metered; what is told since is not taken back.
+        route.first { it?.document == document }
+        change(document) { ink, _ -> route.value?.let { ink.rerouted(it.route) } ?: ink }
         while (true) bring(document, from, route, of(document) { ink.wanted(page) }.first())
     }
 
@@ -289,7 +305,7 @@ class MaterialsModel(
      * Fetches the overlay [want] names; whatever comes of it, it is not wanted again by itself, unless the way to the Hub
      * became another while none was found.
      */
-    private suspend fun bring(document: Document, from: InkSource, route: StateFlow<Route>, want: Ink.Want) {
+    private suspend fun bring(document: Document, from: InkSource, route: StateFlow<Told?>, want: Ink.Want) {
         val over = route.value
         val came = from.fetch(want.overlay, document.pdf, want.aheadSince)
         change(document) { ink, page ->
@@ -298,7 +314,7 @@ class MaterialsModel(
                 Overlay.TooMuch -> ink.tooMuch(want.overlay)
                 is Overlay.Unavailable -> {
                     val now = route.value
-                    if (came.reason == Reason.OFFLINE && now != over) ink.rerouted(now.metered) else ink.unavailable(want, came.reason, page)
+                    if (came.reason == Reason.OFFLINE && now != null && now != over) ink.rerouted(now.route) else ink.unavailable(want, came.reason, page)
                 }
             }
         }
@@ -415,7 +431,9 @@ class MaterialsModel(
         val now = current.value ?: return
         if (now.step !is Step.Large) return
         largeYes = blobOf(now)
-        fetch(now)
+        // A clear since the question took nothing of a document that had seen none before it.
+        val since = ink?.clears?.invoke() ?: 0L
+        fetch(if (now.ink.clears == clearsAsked) now.copy(ink = now.ink.copy(clears = since)) else now)
     }
 
     override fun retry() {
@@ -472,7 +490,10 @@ class MaterialsModel(
                     when (opened) {
                         is Opened.Progress -> Step.Fetching(opened)
                         is Opened.Unavailable -> Step.Unavailable(opened.reason)
-                        is Opened.Large -> Step.Large(opened.bytes)
+                        is Opened.Large -> {
+                            clearsAsked = ink?.clears?.invoke() ?: 0L
+                            Step.Large(opened.bytes)
+                        }
                         is Opened.Ready -> when (session.purpose) {
                             Purpose.View -> Step.Showing(opened.file, attempts.incrementAndGet())
                             Purpose.Export -> Step.Choosing

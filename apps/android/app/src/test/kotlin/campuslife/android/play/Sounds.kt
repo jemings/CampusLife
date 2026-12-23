@@ -6,7 +6,12 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+
+/** The seat of [owner], the one destination there is, at a player of its own; [lock] is the player's. */
+@Suppress("TestFunctionName", "UNUSED_PARAMETER")
+internal fun Player(speaker: Speaker, scope: CoroutineScope, lock: Any, owner: Player.Owner): Player.Seat = Player(speaker, scope).seat(owner)
 
 /** What a recording plays with in a test: files that make no sound and move only when told to, and the phone's sound. */
 internal class Sounds : SoundFocus {

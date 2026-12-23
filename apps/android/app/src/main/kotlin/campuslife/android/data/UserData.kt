@@ -13,8 +13,6 @@ import campuslife.wire.Patch
 import campuslife.wire.Restore
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
-import campuslife.wire.textColumns
-import campuslife.wire.textHash
 import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
 import java.util.UUID
@@ -40,7 +38,13 @@ internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
     return id
 }
 
-private fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
+internal fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
+
+/**
+ * This device does not hold the row an edit names: gone for good, or out of the cache only until the feed is read again, as
+ * after a changed epoch (D24).
+ */
+internal class NotHeld(message: String) : IllegalArgumentException(message)
 
 /** One row a patch or delete names. */
 data class EntityRef(val entity: MutableEntity, val id: String)
@@ -51,8 +55,30 @@ data class EntityRef(val entity: MutableEntity, val id: String)
  * each write that queued a Mutation, once it is queued.
  */
 class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit = {}) {
+    /**
+     * What this device had written of an Item as it was read: the [newest] Mutation it kept of it, null for none, and at
+     * each key that shows a write of its own laid over the Hub's value the Mutation that wrote it. They are ids and no
+     * places in the Outbox, as a changed epoch gives a Mutation another place (D24).
+     */
+    data class Mark(val newest: String? = null, val by: Map<String, String> = emptyMap())
+
+    /** The values a screen drew at the keys an edit reads or sets, JsonNull for absent, and the [mark] of what it drew them from. */
+    data class Drawn(val values: Map<String, JsonElement>, val mark: Mark = Mark())
+
+    /**
+     * The Mutation [mutationId] that set what an edit chose, and at each key the write of this device it went [over], if one;
+     * [over] is null for an earlier Mutation, which had set the value already.
+     */
+    class Wrote internal constructor(val mutationId: String, internal val over: Map<String, String>?)
+
     /** An Item as shown; [pending] while a Mutation of it has not been answered. */
-    data class ItemView(val id: String, val kind: ItemKind, val row: JsonObject, val pending: Boolean) {
+    data class ItemView(
+        val id: String,
+        val kind: ItemKind,
+        val row: JsonObject,
+        val pending: Boolean,
+        val mark: Mark = Mark(),
+    ) {
         val title: String get() = row.getValue("title").jsonPrimitive.content
 
         fun typedFields(): ItemFields = ItemFields.read(kind, row["fields"]?.jsonObject ?: JsonObject(emptyMap()))
@@ -77,12 +103,69 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     }
 
     /**
-     * Sets each key (a column or fields.<key>) to its value; JsonNull removes it. A key in [seen] goes out with the
-     * value the user saw there, JsonNull for absent, as its from (D18), so a value another device wrote since is a
-     * conflict at the Hub; any other key goes out over what is shown now. A key already at its value is left out.
+     * An edit made on a screen that drew [drawn]: sets each key [changes] gives (a column or fields.<key>), one of [drawn]'s,
+     * to its value; JsonNull removes it. What it goes over is worked out here, as it is stored ([OwnWrites]): this device's
+     * own writes since the drawing are followed, and another device's value is not, so the Hub answers that with a conflict
+     * (D18). [changes] is given the values the edit goes over, and gives null for no edit. A value that is there already is not
+     * sent; but one that another device's value took the place of since, or that comes after a write another device's value
+     * won over, goes out over what the screen drew, though it is the same, for the Hub to keep it in a conflict. It does not
+     * while the last write of this device waits to set the same. Returns the Mutation that sets what was chosen, this one or
+     * an earlier one of this device; null when no write of its own does.
      */
-    fun patch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement> = emptyMap()) {
-        if (db.inTransaction { queuePatch(ref, changes, seen) }) afterCommit(wrote)
+    fun patch(ref: EntityRef, drawn: Drawn, changes: (Map<String, JsonElement>) -> Map<String, JsonElement>?): Wrote? {
+        var queued: String? = null
+        val made = db.inTransaction {
+            val shown = requireShown(ref).row
+            val own = ownWrites(ref)
+            val over = drawn.values.mapValues { (key, value) ->
+                requireKey(key)
+                own.over(key, OwnWrites.seenOf(ref.entity, key, value), drawn.mark)
+            }
+            val wanted = changes(over.mapValues { (key, from) -> (from.value as? Seen.Value)?.from ?: drawn.values.getValue(key) })
+            val set = LinkedHashMap<String, SetEntry>()
+            val standing = HashMap<String, String>()
+            var there: String? = null
+            for ((key, value) in wanted.orEmpty()) {
+                val to = OwnWrites.seenOf(ref.entity, key, value)
+                val from = requireNotNull(over[key]) { "$key was not drawn" }
+                val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
+                // The value drawn is a choice only once this device wrote since.
+                val isChoice = before != to || (from.by != null && from.by != drawn.mark.by[key])
+                val gone = isChoice && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
+                when {
+                    from.value != to -> {
+                        set[key] = SetEntry(from.value, value.canonical())
+                        from.by?.let { standing[key] = it }
+                    }
+                    from.beyond != null && from.beyond.waiting == to -> there = from.beyond.id
+                    from.beyond != null || gone -> set[key] = SetEntry(before, value.canonical())
+                    else -> there = from.by
+                }
+            }
+            queued = queuePatch(ref, set)
+            queued?.let { Wrote(it, standing) } ?: there?.let { Wrote(it, null) }
+        }
+        if (queued != null) afterCommit(wrote)
+        return made
+    }
+
+    /**
+     * Puts back at [key] what the write [made] of the row went over, as it is there now: this device's value under it if
+     * that stands, else what the Hub has. A write that does not stand, as it was refused or met a conflict, has nothing to
+     * take back.
+     */
+    fun takeBack(ref: EntityRef, made: Wrote, key: String) {
+        val queued = db.inTransaction {
+            requireShown(ref)
+            val (from, to) = ownWrites(ref).back(made, key) ?: return@inTransaction null
+            if (from == to) null else queuePatch(ref, mapOf(key to SetEntry(from, (to as Seen.Value).from)))
+        }
+        if (queued != null) afterCommit(wrote)
+    }
+
+    /** Whether what [made] set at [key] of the row stands, as it changes: not once the Hub refused it or kept another value. */
+    fun observeStands(ref: EntityRef, made: Wrote, key: String): Flow<Boolean> = db.outbox().observeMutation(made.mutationId).map { row ->
+        row == null || runCatching { OwnWrites(ref.entity, listOf(row)).stands(row.mutationId, key) }.getOrDefault(false)
     }
 
     fun delete(ref: EntityRef) {
@@ -129,25 +212,17 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      */
     fun observeConflicted(): Flow<Map<String, Set<String>>> = db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map(::lostKeys)
 
-    /** Holding the transaction; false when every key was already at its value and nothing was queued. */
-    private fun queuePatch(ref: EntityRef, changes: Map<String, JsonElement>, seen: Map<String, JsonElement>): Boolean {
-        for (key in changes.keys) require(SET_KEY.matches(key) && key != FIELDS) { "$key is not a set key" }
-        require(changes.keys.containsAll(seen.keys)) { "a seen value for a key not set" }
-        val shown = requireShown(ref).row
-        val hashed = textColumns[ref.entity].orEmpty()
-        val set = changes
-            .mapValues { (_, to) -> to.canonical() }
-            .mapValues { (key, to) -> (seen[key]?.canonical() ?: valueAt(shown, key)) to to }
-            .filter { (_, change) -> change.first != change.second }
-            .mapValues { (key, change) ->
-                val (from, to) = change
-                val check = if (key in hashed) Seen.TextHash(textOf(from)?.let(::textHash)) else Seen.Value(from.withExactNumbers())
-                SetEntry(check, to)
-            }
-        if (set.isEmpty()) return false
-        db.enqueue(Patch(UUID.randomUUID().toString(), ref.entity, ref.id, set), TransferState.PENDING)
-        return true
+    private fun requireKey(key: String) = require(SET_KEY.matches(key) && key != FIELDS) { "$key is not a set key" }
+
+    /** Queues a patch of [set] and returns its id, null for none; holding the transaction. */
+    private fun queuePatch(ref: EntityRef, set: Map<String, SetEntry>): String? {
+        if (set.isEmpty()) return null
+        val id = UUID.randomUUID().toString()
+        db.enqueue(Patch(id, ref.entity, ref.id, set), TransferState.PENDING)
+        return id
     }
+
+    private fun ownWrites(ref: EntityRef) = OwnWrites(ref.entity, db.outbox().keptOf(ref.entity.wireName(), ref.id))
 
     private fun shownItems(layers: List<ItemLayer>): List<ItemView> =
         layers.groupBy { it.id }.mapNotNull { (id, rows) -> heldOf(id, rows).item }
@@ -155,9 +230,11 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
     /** The Item [id] of its cached row and the outbox rows over it, all in [rows]. */
     private fun heldOf(id: String, rows: List<ItemLayer>): Held {
         val base = rows.firstOrNull { it.state == null }?.json
-        val shown = fold(base, rows.mapNotNull { row -> row.state?.let { Layer(row.json, it, row.result) } })
-        val item = shown?.takeUnless { it.deleted }
-            ?.let { ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending) }
+        val shown = fold(base, rows.mapNotNull { row -> row.state?.takeIf { it != NEWEST_OF_ITEM }?.let { Layer(row.json, it, row.result) } })
+        val item = shown?.takeUnless { it.deleted }?.let {
+            val mark = Mark(rows.firstOrNull { row -> row.state == NEWEST_OF_ITEM }?.json, it.by)
+            ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending, mark)
+        }
         return Held(item, trashed = shown?.deleted == true)
     }
 
@@ -168,37 +245,51 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
             result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().conflictedFields }.orEmpty()
     }
 
-    private class Shown(val row: JsonObject, val deleted: Boolean, val pending: Boolean)
+    /** [by] holds at each key a patch laid over the cache set the Mutation that did. */
+    private class Shown(val row: JsonObject, val deleted: Boolean, val pending: Boolean, val by: Map<String, String>)
 
     /** Whether the row [ref] names is shown now, not deleted here or at the Hub; holding the transaction. */
     internal fun shows(ref: EntityRef): Boolean = shown(ref) != null
 
-    private fun requireShown(ref: EntityRef): Shown = requireNotNull(shown(ref)) { "${ref.entity.wireName()} ${ref.id} is not shown" }
+    private fun requireShown(ref: EntityRef): Shown {
+        val held = held(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this device")
+        require(!held.deleted) { "${ref.entity.wireName()} ${ref.id} is deleted" }
+        return held
+    }
 
-    private fun shown(ref: EntityRef): Shown? {
+    private fun shown(ref: EntityRef): Shown? = held(ref)?.takeUnless { it.deleted }
+
+    /** The row of [ref] as shown, a deleted one too; null when neither the cache nor this device's writes hold it. */
+    private fun held(ref: EntityRef): Shown? {
         val entity = ref.entity.wireName()
         val base = db.cache().get(entity, ref.id)?.data
-        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })?.takeUnless { it.deleted }
+        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })
     }
 
     private fun fold(base: String?, layers: List<Layer>): Shown? {
         var row = base?.let { wireJson.parseToJsonElement(it).jsonObject }
         var deleted = row?.get(DELETED_AT).let { it != null && it != JsonNull }
         var pending = false
+        var by = emptyMap<String, String>()
         for (layer in layers) {
             when (val mutation = wireJson.decodeFromString(MutationSerializer, layer.body)) {
                 is CreateItem -> {
                     row = created(mutation)
                     deleted = false
+                    by = emptyMap()
                 }
-                is Patch -> row = row?.let { overlay(it, mutation.set - layer.conflicted().toSet()) }
+                is Patch -> {
+                    val set = mutation.set - layer.conflicted().toSet()
+                    row = row?.let { overlay(it, set) }
+                    by = by + set.keys.associateWith { mutation.mutationId }
+                }
                 is Delete -> deleted = true
                 is Restore -> deleted = false
                 else -> Unit
             }
             if (layer.state in UNANSWERED) pending = true
         }
-        return row?.let { Shown(it, deleted, pending) }
+        return row?.let { Shown(it, deleted, pending, by) }
     }
 
     private fun created(create: CreateItem): JsonObject {
@@ -221,8 +312,6 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         val value = if (field == key) row[key] else (row[FIELDS] as? JsonObject)?.get(field)
         return value ?: JsonNull
     }
-
-    private fun textOf(value: JsonElement): String? = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun JsonObject.with(key: String, value: JsonElement): JsonObject =
         JsonObject(if (value == JsonNull) this - key else this + (key to value))
@@ -255,5 +344,5 @@ internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {
 }
 
 /** The Hub kept another device's value of [key]: a conflict that names it, or that wrote only other keys. */
-private fun MutationResult.lost(key: String): Boolean =
+internal fun MutationResult.lost(key: String): Boolean =
     result == MutationOutcome.CONFLICT && (conflictedFields?.contains(key) ?: (appliedFields?.contains(key) != true))

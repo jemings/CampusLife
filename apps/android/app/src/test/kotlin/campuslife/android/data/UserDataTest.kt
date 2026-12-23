@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemEdits
+import campuslife.wire.CaptureCommit
 import campuslife.wire.Change
 import campuslife.wire.ChangesPage
+import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
 import campuslife.wire.Delete
@@ -19,10 +22,13 @@ import campuslife.wire.Mutation
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import campuslife.wire.Patch
 import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
+import campuslife.wire.textHash
 import campuslife.wire.wireJson
 import java.io.File
 import java.text.Normalizer
@@ -133,7 +139,7 @@ class UserDataTest {
         val one = broken.create(course("자료구조"))
         val more = broken.createAll(listOf(course("선형대수"), course("확률과 통계")))
         val found = broken.findOrCreate(course("운영체제")) { it.title == "운영체제" }
-        broken.patch(ref(one), mapOf("title" to JsonPrimitive("자료구조론")))
+        edit(one, mapOf("title" to JsonPrimitive("자료구조론")), broken)
         broken.delete(ref(found))
 
         assertEquals(mapOf(one to "자료구조론") + more.zip(listOf("선형대수", "확률과 통계")), shown().associate { it.id to it.title })
@@ -170,7 +176,7 @@ class UserDataTest {
     @Test
     fun `an applied patch shows until the next pull finishes, then the Hub's row shows`() {
         val id = cached(title = "A")
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
         answer(MutationOutcome.APPLIED)
 
         sync.beginPull()
@@ -185,7 +191,7 @@ class UserDataTest {
     fun `a patch applied after a pull began stays shown through that pull and leaves with the next`() {
         val id = cached(title = "A")
         sync.beginPull()
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
         answer(MutationOutcome.APPLIED)
 
         sync.applyPage(page(hasMore = false))
@@ -198,7 +204,7 @@ class UserDataTest {
     @Test
     fun `a pull cut short by a crash finishes with the next one`() {
         val id = cached(title = "A")
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
         answer(MutationOutcome.APPLIED)
         sync.beginPull()
         sync.applyPage(page(item(id, title = "C"), hasMore = true))
@@ -213,7 +219,7 @@ class UserDataTest {
     @Test
     fun `a conflict takes the patch off at once and the Hub's row shows`() {
         val id = cached(title = "A")
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
         val mutationId = sync.nextBatch().single().mutationId
 
         sync.onResults(
@@ -235,7 +241,7 @@ class UserDataTest {
     @Test
     fun `a conflict keeps the keys the Hub wrote until the next pull and shows the Hub's row for the rest`() {
         val id = cached(title = "A", fields = CourseFields(room = "1"))
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B"), "fields.room" to JsonPrimitive("2")))
+        edit(id, mapOf("title" to JsonPrimitive("B"), "fields.room" to JsonPrimitive("2")))
         val mutationId = sync.nextBatch().single().mutationId
 
         sync.onResults(
@@ -252,7 +258,7 @@ class UserDataTest {
         val shown = shown().single()
         assertEquals(Triple("B", CourseFields(room = "1"), false), Triple(shown.title, shown.typedFields(), shown.pending))
 
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("C")))
+        edit(id, mapOf("title" to JsonPrimitive("C")))
         assertEquals(mapOf("title" to SetEntry(Seen.Value(JsonPrimitive("B")), JsonPrimitive("C"))), (sent().single() as Patch).set)
         answer(MutationOutcome.APPLIED)
 
@@ -265,7 +271,7 @@ class UserDataTest {
     @Test
     fun `a rejected patch comes off what is shown`() {
         val id = cached(title = "A")
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
 
         answer(MutationOutcome.REJECTED, RejectReason.OWNER)
 
@@ -277,8 +283,8 @@ class UserDataTest {
     fun `a patch sends what was shown as from`() {
         val id = cached(title = "A", fields = CourseFields(room = "301"))
 
-        items.patch(
-            ref(id),
+        edit(
+            id,
             mapOf("title" to JsonPrimitive("B"), "fields.room" to JsonNull, "fields.instructor" to JsonPrimitive("김교수")),
         )
 
@@ -306,7 +312,7 @@ class UserDataTest {
         val card = Item(id = id, kind = ItemKind.FLASHCARD, schemaVersion = 1, title = "스택은?", fields = fields, rev = rev)
         pull(Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), card).jsonObject))
 
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("큐는?")))
+        edit(id, mapOf("title" to JsonPrimitive("큐는?")))
 
         assertEquals(setOf("title"), (sent().single() as Patch).set.keys)
         assertEquals("큐는?" to fields as JsonElement?, shown().single().let { it.title to it.row["fields"] })
@@ -315,8 +321,8 @@ class UserDataTest {
     @Test
     fun `a patch made before the one before it is answered compares with that one`() {
         val id = cached(title = "A")
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("C")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("C")))
 
         assertEquals(
             listOf(
@@ -333,8 +339,8 @@ class UserDataTest {
         val withBody = cached(title = "A", body = "abc")
         val withoutBody = cached(title = "Z")
 
-        items.patch(ref(withBody), mapOf("body" to JsonPrimitive("abcd")))
-        items.patch(ref(withoutBody), mapOf("body" to JsonPrimitive("new")))
+        edit(withBody, mapOf("body" to JsonPrimitive("abcd")))
+        edit(withoutBody, mapOf("body" to JsonPrimitive("new")))
 
         assertEquals(
             listOf(Seen.TextHash("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), Seen.TextHash(null)),
@@ -346,7 +352,7 @@ class UserDataTest {
     fun `a value already shown is not sent again`() {
         val id = cached(title = "A")
 
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("A")))
+        edit(id, mapOf("title" to JsonPrimitive("A")))
 
         assertEquals(emptyList<Mutation>(), sent())
         assertEquals(false, shown().single().pending)
@@ -358,7 +364,7 @@ class UserDataTest {
         val data = """{"id":"$id","kind":"course","schema_version":1,"title":"A","fields":{"credits":$CREDITS},"rev":1}"""
         pull(wireJson.decodeFromString(Change.serializer(), """{"entity":"item","id":"$id","rev":1,"deleted":false,"data":$data}"""))
 
-        items.patch(ref(id), mapOf("fields.credits" to JsonPrimitive(3)))
+        edit(id, mapOf("fields.credits" to JsonPrimitive(3)))
 
         val body = sync.nextBatch().single().body
         assertTrue(body, body.contains(""""from":$CREDITS"""))
@@ -370,7 +376,7 @@ class UserDataTest {
         val id = cached(title = "A")
 
         items.create(ItemData(kind = ItemKind.NOTE, title = decomposed, fields = JsonObject(emptyMap())))
-        items.patch(ref(id), mapOf("title" to JsonPrimitive(decomposed)))
+        edit(id, mapOf("title" to JsonPrimitive(decomposed)))
 
         val (create, patch) = sent()
         assertEquals("자료구조", (create as CreateItem).data.title)
@@ -392,7 +398,7 @@ class UserDataTest {
     fun `what is not shown cannot be patched or deleted`() {
         val missing = ref(UUID.randomUUID().toString())
 
-        assertThrows(IllegalArgumentException::class.java) { items.patch(missing, mapOf("title" to JsonPrimitive("B"))) }
+        assertThrows(IllegalArgumentException::class.java) { items.patch(missing, UserData.Drawn(mapOf("title" to JsonPrimitive("A")))) { mapOf("title" to JsonPrimitive("B")) } }
         assertThrows(IllegalArgumentException::class.java) { items.delete(missing) }
         assertEquals(emptyList<Mutation>(), sent())
     }
@@ -433,7 +439,7 @@ class UserDataTest {
         )
         for (value in values) {
             assertThrows(value.content, IllegalArgumentException::class.java) {
-                items.patch(ref(id), mapOf("fields.credits" to value))
+                edit(id, mapOf("fields.credits" to value))
             }
             val fields = JsonObject(mapOf("credits" to value))
             assertThrows(value.content, IllegalArgumentException::class.java) {
@@ -482,7 +488,7 @@ class UserDataTest {
     fun `items lists what is shown now`() {
         val hubs = cached(title = "A")
         items.create(course("B"))
-        items.patch(ref(hubs), mapOf("title" to JsonPrimitive("C")))
+        edit(hubs, mapOf("title" to JsonPrimitive("C")))
 
         assertEquals(shown(), items.items())
         assertEquals(setOf("B", "C"), items.items().map { it.title }.toSet())
@@ -494,14 +500,59 @@ class UserDataTest {
         items = UserData(db) { queued += sync.nextBatch().size }
 
         val id = items.create(course("A"))
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("A")))
-        items.patch(ref(id), mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("A")))
+        edit(id, mapOf("title" to JsonPrimitive("B")))
         items.findOrCreate(course("C")) { it.title == "B" }
         items.findOrCreate(course("C")) { it.title == "C" }
         items.delete(ref(id))
 
         assertEquals(listOf(1, 2, 3, 4), queued)
     }
+
+    /**
+     * A capture.commit that waits can be put anew in its row under another id, once a Hub had taken it (#218). An edit reads
+     * the patches of its own Item alone (#239), so it goes over the same write before and after, were the ids the same.
+     */
+    @Test
+    fun `an edit goes over its Item's own writes, whatever becomes of a commit that waits among them`() {
+        val id = cached("A")
+        val drawn = drawn(id)
+        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("B")) }
+        val capture = CaptureCommit(id, Instant.parse("2026-03-02T01:00:00Z"), Origin(OriginType.CAMERA), links = emptyList(), attachments = emptyList())
+        val taken = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+        db.enqueue(CommitCapture(taken, capture), TransferState.PENDING)
+        db.outbox().decided(db.outbox().byMutationId(taken)!!.seq, TransferState.PENDING.column, "{", 1)
+
+        db.replaceCommit(db.outbox().byMutationId(taken)!!, emptySet(), TransferState.PENDING)
+        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("C")) }
+
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("B")), JsonPrimitive("C")), (sent().last() as Patch).set["title"])
+        assertEquals(3, sent().size)
+        assertEquals(null, db.outbox().byMutationId(taken))
+    }
+
+    /** What an edit of an x-text column goes over is named by its hash (E11). */
+    @Test
+    fun `a second edit of a body made on one drawing goes over the first`() {
+        val id = cached("A", body = "abc")
+        val drawn = UserData.Drawn(mapOf("body" to JsonPrimitive("abc")), items.item(id)!!.mark)
+
+        items.patch(ref(id), drawn) { mapOf("body" to JsonPrimitive("abcd")) }
+        items.patch(ref(id), drawn) { mapOf("body" to JsonPrimitive("abcde")) }
+
+        assertEquals(
+            listOf("abc", "abcd").map { Seen.TextHash(textHash(it)) },
+            sent().map { (it as Patch).set.getValue("body").seen },
+        )
+    }
+
+    /** An edit of the Item [id] on a screen that shows it as it is now, [data] storing it. */
+    private fun edit(id: String, changes: Map<String, JsonElement>, data: UserData = items) {
+        val view = data.item(id)!!
+        data.patch(ref(id), UserData.Drawn(changes.keys.associateWith { ItemEdits.valueOf(view.row, it) }, view.mark)) { changes }
+    }
+
+    private fun drawn(id: String): UserData.Drawn = items.item(id)!!.let { UserData.Drawn(mapOf("title" to it.row.getValue("title")), it.mark) }
 
     private fun course(title: String) = ItemData(kind = ItemKind.COURSE, title = title, fields = JsonObject(emptyMap()))
 

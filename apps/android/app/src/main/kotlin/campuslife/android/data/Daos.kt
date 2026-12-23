@@ -104,6 +104,21 @@ interface OutboxDao {
     @Query("DELETE FROM mutation_outbox WHERE state IN (:states) AND op <> 'capture.commit'")
     fun removeInExceptCommits(states: List<String>)
 
+    /**
+     * Removes each refused create whose row's last Mutation is a delete: the refusal has no end and the delete has, so it
+     * would go to a Hub again once the delete is forgotten. A capture.commit is no create (D24).
+     */
+    @Query(
+        """
+        DELETE FROM mutation_outbox WHERE state = 'rejected' AND op = 'create' AND 'delete' = (
+            SELECT since.op FROM mutation_outbox since
+            WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
+            ORDER BY since.seq DESC LIMIT 1
+        )
+        """,
+    )
+    fun removeRefusedCreatesOfDeleted()
+
     /** Removes the capture.commit of a Capture whose originals are gone from this device (MULTI-DEVICE §3.3). */
     @Query("DELETE FROM mutation_outbox WHERE entity = 'capture' AND entity_id = :captureId")
     fun removeCommitsOf(captureId: String)
@@ -127,6 +142,9 @@ interface OutboxDao {
         UNION ALL
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND state IN ('held', 'pending', 'acked', 'pulling')
+        UNION ALL
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+            WHERE entity = 'item' GROUP BY entity_id
         ORDER BY seq, id
         """,
     )
@@ -138,6 +156,9 @@ interface OutboxDao {
         UNION ALL
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND state IN ('held', 'pending', 'acked', 'pulling')
+        UNION ALL
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+            WHERE entity = 'item' GROUP BY entity_id
         ORDER BY seq, id
         """,
     )
@@ -156,6 +177,14 @@ interface OutboxDao {
         """,
     )
     fun lastOf(entity: String, entityId: String): OutboxRow?
+
+    /** The Mutations this device keeps of one row, whatever became of them, in the order queued. */
+    @Query("SELECT * FROM mutation_outbox WHERE entity = :entity AND entity_id = :entityId ORDER BY seq")
+    fun keptOf(entity: String, entityId: String): List<OutboxRow>
+
+    /** The Mutation [mutationId] as it is sent and answered; null once this device forgot it. */
+    @Query("SELECT * FROM mutation_outbox WHERE mutation_id = :mutationId")
+    fun observeMutation(mutationId: String): Flow<OutboxRow?>
 
     /** The answers the Outbox keeps of the Mutations of [entity], whatever their state, in the order queued, as they change. */
     @Query("SELECT seq, entity_id AS id, body, result FROM mutation_outbox WHERE entity = :entity AND result IS NOT NULL ORDER BY seq")
@@ -193,11 +222,17 @@ interface OutboxDao {
     fun reaches(anchor: String): Boolean
 }
 
+/** The state of the [ItemLayer] that is no layer: it tells how far this device had written as the Item was read. */
+internal const val NEWEST_OF_ITEM = "newest"
+
 private const val ITEM_LAYERS_OF = """
         SELECT id, data AS json, 0 AS seq, NULL AS state, NULL AS result FROM entity_cache WHERE entity = 'item' AND id = :id
         UNION ALL
         SELECT entity_id AS id, body AS json, seq, state, result FROM mutation_outbox
             WHERE entity = 'item' AND entity_id = :id AND state IN ('held', 'pending', 'acked', 'pulling')
+        UNION ALL
+        SELECT entity_id AS id, mutation_id AS json, MAX(seq) AS seq, 'newest' AS state, NULL AS result FROM mutation_outbox
+            WHERE entity = 'item' AND entity_id = :id GROUP BY entity_id
         ORDER BY seq
         """
 
@@ -235,7 +270,10 @@ data class EntityAnswer(val seq: Long, val id: String, val body: String, val res
 /** A cached recall. */
 data class RecallRow(val id: String, val json: String)
 
-/** A cached item row (state null) or one of the outbox rows laid over it, in the order they apply. */
+/**
+ * A cached item row (state null) or one of the outbox rows laid over it, in the order they apply; or, its state
+ * [NEWEST_OF_ITEM], the last Mutation this device keeps of the Item, whatever became of it, its id in [json].
+ */
 data class ItemLayer(val id: String, val json: String, val seq: Long, val state: String?, val result: String?)
 
 @Dao

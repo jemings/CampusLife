@@ -11,12 +11,14 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CardMaker
 import campuslife.android.data.CardMaker.Card
 import campuslife.android.data.UserData
+import campuslife.android.lectures.NoteVersion
 import campuslife.android.ui.CardMaking.Told
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.wire.CreateItem
 import campuslife.wire.MutationSerializer
 import campuslife.wire.wireJson
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +27,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -125,6 +131,35 @@ class CardMakingTest {
     }
 
     @Test
+    fun `되돌리기 goes by itself after a while, and the timer of one press leaves the next one's`() {
+        val time = TestCoroutineScheduler()
+        val clock = TestClock { Instant.parse("2026-03-04T01:00:00Z").plusMillis(time.currentTime) }
+        val timed = CardMaking(
+            CardMaker(store.db, UserData(store.db), rig.feed),
+            flowOf(making.shown.value!!.note),
+            clock,
+            store.scope(UnconfinedTestDispatcher(time)),
+        )
+        fun pass(ms: Long) {
+            time.advanceTimeBy(ms)
+            time.runCurrent()
+        }
+        store.scope(Dispatchers.Default).shows(timed.shown)
+        eventually(timed.shown) { it != null }
+
+        timed.make("a")
+        pass(9_000)
+        timed.make("b")
+        val second = timed.state.value.undo
+        pass(CardMaking.UNDO_FOR.toMillis() - 9_000 + 1)
+        assertNotNull(second)
+        assertSame(second, timed.state.value.undo)
+
+        pass(9_000)
+        assertNull(timed.state.value.undo)
+    }
+
+    @Test
     fun `leaving the lecture ends the taking back, of a card still being stored too`() {
         make("a")
         model.leave()
@@ -158,6 +193,16 @@ class CardMakingTest {
     }
 
     @Test
+    fun `the cards of a version of the note are none of another version's`() {
+        val shown = making.shown.value!!
+        fun version(at: Int) = NoteVersion(id(at), NOTE, Instant.parse("2026-03-04T01:00:00Z"))
+
+        assertSame(shown.cards, shown.of(version(41)))
+        assertNull(shown.of(version(42)))
+        assertNull(shown.of(null))
+    }
+
+    @Test
     fun `a taking back the store does not take is told of, and the card stays`() {
         make("a")
         store.fillDisk()
@@ -165,6 +210,8 @@ class CardMakingTest {
         making.undo()
 
         eventually(making.state) { it.told == Told.NotTakenBack && !it.writing }
+        assertEquals(Told.NotTakenBack, making.state.value.toldOn(id(1)))
+        assertNull(making.state.value.toldOn(id(2)))
         assertEquals(listOf("create"), ops())
         making.dismissTold()
         assertNull(making.state.value.told)
