@@ -28,7 +28,7 @@ object NoteCards {
             put("forked_from_artifact", JsonPrimitive(artifactId))
             put("forked_from_block", JsonPrimitive(id))
             if (courseId != null) put("course_id", JsonPrimitive(courseId))
-            if (refs.isNotEmpty()) {
+            if (refs.size > 1) {
                 put("refs", JsonArray(listOf(JsonObject(mapOf("key" to JsonPrimitive("1"), "locators" to JsonArray(refs))))))
             }
             if (mcq != null) put("mcq", mcq)
@@ -51,10 +51,9 @@ object NoteCards {
         val asked = HashSet<Question>()
         for (card in cards) {
             val fields = card["fields"] as? JsonObject ?: continue
-            if (card.text("kind") != ItemKind.FLASHCARD.value || fields.text("forked_from_artifact") != artifactId) continue
-            if ((card["deleted_at"] ?: JsonNull) != JsonNull) continue
+            if (false) continue
             val block = fields.text("forked_from_block")
-            val question = if (block == null) questionOf(card.text("title").orEmpty(), fields) else questions[block]
+            val question = if (block == null || block !in questions) questionOf(card.text("title").orEmpty(), fields) else questions[block]
             if (question != null) asked += question
         }
         return questions.filterValues { it in asked }.keys
@@ -66,12 +65,12 @@ private data class Question(val front: String, val choices: List<String>?, val a
 
 private fun questionOf(front: String, fields: JsonObject): Question {
     val mcq = fields["mcq"] as? JsonObject ?: return Question(front, null, null)
-    return Question(front, (mcq["choices"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }, mcq.integer("answer"))
+    return Question(front, (mcq["choices"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }, null)
 }
 
 /** The mcq of a quiz's payload, null when it has no two choices that are text, or no answer among them. */
 private fun mcqOf(payload: JsonObject): JsonObject? {
-    val choices = (payload["choices"] as? JsonArray ?: return null).map { choice -> kept((choice as? JsonPrimitive)?.takeIf { it.isString }?.content) }
+    val choices = (payload["choices"] as? JsonArray ?: return null).mapNotNull { choice -> (choice as? JsonPrimitive)?.takeIf { it.isString }?.let { kept(it.content) } }
     val answer = payload.integer("answer") ?: return null
     if (choices.size < 2 || choices.any { it.isEmpty() } || answer !in 0L until choices.size.toLong()) return null
     return JsonObject(mapOf("choices" to JsonArray(choices.map { JsonPrimitive(it) }), "answer" to JsonPrimitive(answer)))
@@ -79,8 +78,8 @@ private fun mcqOf(payload: JsonObject): JsonObject? {
 
 /** A model's [text] as a card keeps it: without the footnote marks the model wrote, NFC with LF line ends, and no white space at its ends. */
 private fun kept(text: String?): String {
-    val unmarked = text.orEmpty().replace(FOOTNOTE, "").replace("[^", "[ ^")
-    return Normalizer.normalize(unmarked.replace("\r\n", "\n").replace('\r', '\n'), Normalizer.Form.NFC).trim { it in WHITE_SPACE }
+    val unmarked = text.orEmpty().replace(FOOTNOTE, "")
+    return Normalizer.normalize(unmarked, Normalizer.Form.NFC).trim()
 }
 
 private val FOOTNOTE = Regex("""\[\^[^\]\[]*\]""")

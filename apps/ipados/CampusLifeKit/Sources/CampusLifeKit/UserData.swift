@@ -28,7 +28,7 @@ public final class UserData: @unchecked Sendable {
         }
 
         public var fields: [String: JSONValue] {
-            if case .object(let fields)? = row["fields"] { return fields }
+            if case .object(let fields)? = row["fields"] { return fields.filter { $0.key != "forked_from_block" } }
             return [:]
         }
     }
