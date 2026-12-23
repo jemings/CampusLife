@@ -217,7 +217,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 
 주요 화면:
 - #16이 만든 것:
-  - `NavigationSplitView` 사이드바: Inbox, 수집, 강의, Hub의 자료, 노트, 충돌, 확인 필요, 알림, Hub 연결, 동기화. 창마다 고른 줄과 자료 화면의 과목·문서·쪽을 `SceneStorage`로 보존합니다.
+  - `NavigationSplitView` 사이드바: Inbox, 할 일(#176), 수집, 강의, Hub의 자료, 노트, 충돌, 확인 필요, 알림, Hub 연결, 동기화, 저장 공간. 창마다 고른 줄과 자료 화면의 과목·문서·쪽을 `SceneStorage`로 보존합니다.
   - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진으로 갑니다. 녹음 재생 옆에 그 세그먼트의 전사가 있습니다.
 - 이어서 할 것:
   - 3-pane study workspace(중앙 PDF viewer, 우측 AI 노트·근거 inspector, 하단 transcript timeline), 키보드, 포인터, 접근성: #178

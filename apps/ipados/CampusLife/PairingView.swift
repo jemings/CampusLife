@@ -1,25 +1,15 @@
 import CampusLifeKit
 import SwiftUI
 
-/// The address and the code typed in one window, kept there while it shows another section and gone once they paired.
-struct PairingDraft: Equatable {
-    var hubURL = "" { didSet { if hubURL != oldValue { sent = false } } }
-    var code = "" { didSet { if code != oldValue { sent = false } } }
-    /// "연결" was pressed on them as they are.
-    var sent = false
-
-    var isEmpty: Bool { hubURL.isEmpty && code.isEmpty }
-}
-
 /// Pairing with the Hub: the QR code the Hub shows, or its address and code typed, and a new token for the Device.
 struct PairingView: View {
     @ObservedObject var screen: PairingScreen
     @Binding var draft: PairingDraft
-    /// Something was typed here since the fields were entered, cleared again or not.
-    @State private var typed = false
-    @FocusState private var typing: Bool
+    @FocusState private var focused: Field?
     @State private var scanning = false
     @State private var scannerTrouble: String?
+
+    private enum Field { case hubURL, code }
 
     var body: some View {
         Form {
@@ -59,13 +49,13 @@ struct PairingView: View {
             }
             Section("직접 입력") {
                 TextField("Hub 주소", text: $draft.hubURL)
-                    .focused($typing)
+                    .focused($focused, equals: .hubURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .accessibilityIdentifier("pairing.url")
                 TextField("코드 (4자 8묶음)", text: $draft.code)
-                    .focused($typing)
+                    .focused($focused, equals: .code)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
@@ -86,13 +76,10 @@ struct PairingView: View {
                 }
             }
         }
-        .keepsText(while: !draft.isEmpty || typing && typed)
-        .onChange(of: draft) { _, draft in typed = !draft.isEmpty || typed && typing }
+        .keepsText(while: draft.isTyped(focused: focused != nil))
+        .onChange(of: focused) { old, _ in if old != nil { draft.left() } }
         .onChange(of: screen.state, initial: true) { _, state in
-            if state.notice == .paired, !state.busy, draft.sent {
-                typed = false
-                draft = PairingDraft()
-            }
+            if state.notice == .paired, !state.busy, draft.sent { draft = PairingDraft() }
         }
         .navigationTitle("Hub 연결")
         .confirmationDialog(

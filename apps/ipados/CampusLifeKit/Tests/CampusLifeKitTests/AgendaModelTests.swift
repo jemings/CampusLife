@@ -246,21 +246,6 @@ final class AgendaModelTests {
         #expect(try sent() == [set("planned", "completed"), set("blocked", "completed")])
     }
 
-    /// 되돌리기 after another window took the check back goes over that write.
-    @Test func undoAfterAnotherWindowsUncheckGoesOverThatWrite() throws {
-        try pull(task(Self.task, "보고서", "in_progress"))
-        let second = model.window()
-        window.check(try row(Self.task))
-        work.idle()
-        second.uncheck(try row(Self.task))
-        work.idle()
-
-        window.undoCheck()
-        work.idle()
-
-        #expect(try sent() == [set("in_progress", "completed"), set("completed", "planned"), set("planned", "in_progress")])
-    }
-
     @Test func threeTapsOfARowNotDrawnAgainAskForOneThing() throws {
         try pull(task(Self.task, "보고서", "completed"))
         let drawn = try row(Self.task)
@@ -282,10 +267,11 @@ final class AgendaModelTests {
         second.check(try row(Self.task))
         work.idle()
         let drawn = try row(Self.task)
+        let item = try self.drawn()
         gate.hold()
 
         window.uncheck(drawn)
-        second.undoCheck()
+        second.setProgress(.inProgress, of: item)
         window.uncheck(drawn)
         gate.release()
         work.idle()
@@ -982,7 +968,9 @@ final class AgendaModelTests {
     }
 
     /// What the Hub sent, stored and read by the model.
-    func pull(_ changes: Change...) throws {
+    func pull(_ changes: Change...) throws { try pull(changes) }
+
+    func pull(_ changes: [Change]) throws {
         rev = changes.map(\.rev).max() ?? rev
         try store.sync.beginPull()
         try store.sync.applyPage(store.lastPage(cursor: rev, changes))

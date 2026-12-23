@@ -443,6 +443,156 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
     }
 
+    // MARK: a new Item
+
+    /// The form of a new Item open over the list, with title typed.
+    func typeNew(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let add = button(app, "agenda.new")
+        expect(app, add, "nothing makes a new Item")
+        add.tap()
+        let field = element(app, "new.title")
+        expect(app, field, "the form does not open")
+        field.tap()
+        field.typeText(title)
+        return field
+    }
+
+    /// The row of the list with both texts.
+    func row(_ app: XCUIApplication, _ title: String, _ when: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@ AND label CONTAINS %@", "agenda.row.", title, when
+        )).firstMatch
+    }
+
+    /// The switch itself: a tap in the middle of its row is on the label.
+    func turnOn(_ app: XCUIApplication, _ identifier: String) {
+        let toggle = app.switches[identifier]
+        expect(app, toggle, "no switch \(identifier)")
+        toggle.switches.firstMatch.tap()
+    }
+
+    /// #176 PR3: a task due today and a weekly event, each made from the list and shown there.
+    func testATaskAndAWeeklyEventAreMadeFromTheList() {
+        let app = launch()
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+        turnOn(app, "new.dated")
+        expect(app, element(app, "new.start"), "a task with a due time shows none to pick")
+        button(app, "new.save").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        expect(app, row(app, "report", "마감 · 2026-03-05 10:00"), "no task due at the next hour is on the list")
+
+        _ = typeNew(app, "club")
+        app.buttons["행사"].tap()
+        turnOn(app, "new.repeats")
+        button(app, "new.save").tap()
+        let trouble = element(app, "new.trouble")
+        expect(app, trouble, "the form does not say that a weekday is missing")
+        XCTAssertTrue(trouble.label.contains("요일"), trouble.label)
+        // Thursday, the day it is.
+        element(app, "new.weekday.4").tap()
+        let count = reveal(app, element(app, "new.count"))
+        expect(app, count, "the form does not say how many it makes")
+        XCTAssertTrue(count.label.contains("1개"), count.label)
+        XCTAssertTrue(gone(trouble), "the form still says that a weekday is missing")
+        button(app, "new.save").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        expect(app, row(app, "club", "2026-03-05 09:00 ~ 2026-03-05 10:00"), "no event from its start to its end is on the list")
+    }
+
+    /// #176 decision 3: what is typed goes only as the user says so.
+    func testANewItemBeingTypedIsNotSwipedAwayAndItsCloseAsksFirst() {
+        let app = launch()
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+
+        pullDown(app, sheet: "새 항목")
+        XCTAssertFalse(eventually(within: 5) { !title.exists }, "the form was swiped away")
+        element(app, "new.close").tap()
+        let discard = showing(app, "버리기")
+        expect(app, discard, "the form closes without asking")
+        discard.tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        XCTAssertFalse(showing(app, "report").exists, "what was thrown away was made")
+    }
+
+    /// #205: a save that fails after its form was closed is said over the list, which opens the form again as it was typed.
+    func testANewItemThatFailsAfterItsFormWasClosedIsOpenedAgainFromTheList() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "agenda")
+        let title = typeNew(app, "report")
+        comes()
+        button(app, "new.save").tap()
+        expect(app, element(app, "new.saving"), "the save does not wait for the pass")
+        XCTAssertFalse(button(app, "new.save").isEnabled, "it can be saved again while it is being stored")
+        element(app, "new.close").tap()
+        XCTAssertTrue(gone(title), "the form does not close")
+        comes()
+
+        let lost = element(app, "agenda.lost")
+        expect(app, lost, "the new Item that failed was never said")
+        XCTAssertTrue(lost.label.contains("report"), lost.label)
+        button(app, "agenda.lost.open").tap()
+        expect(app, title, "the form does not open again")
+        XCTAssertEqual(title.value as? String, "report")
+        XCTAssertTrue(gone(lost), "it is still said to be lost")
+        let trouble = element(app, "new.trouble")
+        expect(app, trouble, "the form opened again does not say that it is not stored")
+        comes()
+        button(app, "new.save").tap()
+        XCTAssertTrue(gone(trouble), "the failure before is still said while it is being stored")
+        comes()
+        expect(app, trouble, "the form does not say that it failed again")
+        XCTAssertEqual(title.value as? String, "report")
+    }
+
+    /// The form is the window's, kept as the system ends the app in the background.
+    func testANewItemBeingTypedComesBackAsTheSystemMakesTheWindowAgain() {
+        let app = launch()
+        let title = element(app, "new.title")
+        let back = relaunched(app, showing: title) {
+            open(app, section: "agenda")
+            _ = typeNew(app, "report")
+        }
+        XCTAssertTrue(back, "the form did not come back")
+        XCTAssertEqual(title.value as? String, "report")
+
+        // The state kept last is what the next test's window opens with.
+        let closed = relaunched(app, showing: showing(app, "https://fake-hub.invalid")) {
+            if title.exists {
+                element(app, "new.close").tap()
+                let discard = showing(app, "버리기")
+                expect(app, discard, "the form closes without asking")
+                discard.tap()
+            }
+            XCTAssertTrue(gone(title), "the form does not close")
+            open(app, section: "link")
+        }
+        XCTAssertTrue(closed, "the window does not come back")
+        open(app, section: "agenda")
+        expect(app, element(app, "agenda.new"), "the list does not come back")
+        XCTAssertFalse(eventually(within: 5) { title.exists }, "the form thrown away is still kept")
+        open(app, section: "link")
+    }
+
+    /// #205: a due time being stored takes no second save, and the edit closes once it is.
+    func testADueTimeBeingStoredCannotBeSavedAgain() {
+        let app = launch(later: "pass")
+        editDue(app)
+        pick(app, day: 6)
+        _ = moved(app)
+        let save = button(app, "edit.save")
+        XCTAssertTrue(save.isEnabled, "the due time picked cannot be saved")
+
+        comes()
+        save.tap()
+        XCTAssertTrue(eventually { save.exists && !save.isEnabled }, "it can be saved again while it is being stored")
+        XCTAssertFalse(eventually(within: 3) { !save.exists }, "the edit closed before it was stored")
+        comes()
+
+        XCTAssertTrue(gone(save), "the edit does not close")
+    }
+
     /// #176 PR2: the progress and the reminders, each edited where it shows.
     func testATasksProgressAndRemindersAreEditedOnItsScreen() {
         let app = launch()
@@ -635,6 +785,19 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "link")
         expect(app, address, "\"Hub 연결\" does not come back")
         XCTAssertEqual(address.value as? String, "other-hub.invalid")
+
+        // Cleared to be typed again, it holds the window for as long as it is being typed.
+        address.tap()
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "other-hub.invalid".count))
+        XCTAssertTrue(eventually { !((address.value as? String) ?? "").contains("other") }, "the address is not cleared")
+        expect(app, app.keyboards.firstMatch, "the address is no longer being typed")
+        comes()
+        expect(app, element(app, "window.waiting"), "the window does not say an Item waits")
+        XCTAssertFalse(element(app, "item.title").waitForExistence(timeout: 5), "the way took the window from the address")
+
+        // Left empty, it holds it no more, though the next field is entered.
+        element(app, "pairing.code").tap()
+        expect(app, element(app, "item.title"), "the empty address still holds the window")
     }
 
     /// #219 review 9: another device decides the card whose proposal is being changed here: the changes stay in front of
@@ -695,6 +858,26 @@ final class CampusLifeUITests: XCTestCase {
         expect(app, discard, "the editor does not ask")
         discard.tap()
         expect(app, element(app, "item.title"), "the way was lost")
+    }
+
+    /// An accept editor in which nothing was changed has nothing to lose either: the way takes the window, and the editor is
+    /// not open as the user comes back.
+    func testAnEditorWithNothingChangedIsGoneAsTheUserComesBackToTheInbox() {
+        let app = launch(later: "tap")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+
+        comes()
+
+        expect(app, element(app, "item.title"), "the reminder does nothing")
+        XCTAssertTrue(gone(title), "the editor stays over the Item")
+        open(app, section: "inbox")
+        expect(app, edit, "the Inbox does not come back")
+        XCTAssertFalse(title.waitForExistence(timeout: 5), "the editor opened again by itself")
     }
 
     /// #219 review 2: a note merely open has nothing to lose.

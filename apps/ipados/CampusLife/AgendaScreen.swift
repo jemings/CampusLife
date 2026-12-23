@@ -2,14 +2,14 @@ import CampusLifeKit
 import Foundation
 import Wire
 
-/// "할 일" as every window shows it alike (#176 decision 1): the list, today, and a check that was not stored. What a
-/// window has of its own is in the AgendaWindowScreen it makes here.
+/// "할 일" as every window shows it alike (#176 decision 1): the list, today, and what was not stored. What a window has of
+/// its own is in the AgendaWindowScreen it makes here.
 @MainActor
 final class AgendaScreen: ObservableObject {
     @Published private(set) var state: AgendaModel.State
     private let model: AgendaModel
     private let time: any BackgroundTime
-    /// The time asked for while a check waits to be stored, so leaving the app does not stop it at once.
+    /// The time asked for while a write waits to be stored, so leaving the app does not stop it at once.
     private var held: AskedTime?
 
     init(model: AgendaModel, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check")) {
@@ -30,7 +30,7 @@ final class AgendaScreen: ObservableObject {
     /// Reads the Items again, as after a pass.
     func reload() { model.reload() }
 
-    /// Reads today again, as the app comes to the front or the clock is set. A check that still waits asks for time anew,
+    /// Reads today again, as the app comes to the front or the clock is set. A write that still waits asks for time anew,
     /// as the system may have taken back what it gave.
     func lookAgain() {
         held?.end()
@@ -43,7 +43,7 @@ final class AgendaScreen: ObservableObject {
     /// Takes the model's state as it is now, not the one a change came with: a later change may have come first.
     private func take() {
         state = model.state
-        if state.storing.isEmpty {
+        if !state.isStoring {
             held?.end()
             held = nil
         } else if held == nil {
@@ -52,8 +52,8 @@ final class AgendaScreen: ObservableObject {
     }
 }
 
-/// One window of "할 일": the Item it has open, what is being edited there and the check it may take back, which no other
-/// window's change.
+/// One window of "할 일": the Item it has open, what is being edited there, the form of a new Item and the check it may take
+/// back, which no other window's change.
 @MainActor
 final class AgendaWindowScreen: ObservableObject {
     @Published private(set) var state: AgendaWindow.State
@@ -88,11 +88,12 @@ final class AgendaWindowScreen: ObservableObject {
         take()
     }
 
-    /// The list drew line under it.
-    func showed(_ line: AgendaWindow.Line?) {
-        window.showed(line)
-        take()
-    }
+    /// The list drew line under it. Told while a frame is drawn, as screenReader(isOn:): what it changes comes in a later turn,
+    /// as a newer state taken in here would change the line again in that frame, which SwiftUI may leave out.
+    func showed(_ line: AgendaWindow.Line?) { window.showed(line) }
+
+    /// It drew that the form kept cannot be read, likewise.
+    func showedUnreadable() { window.showedUnreadable() }
 
     /// The system made this window again: it opens the Item it had open, unless one is open by now.
     func restore(_ itemID: String?) {
@@ -100,10 +101,7 @@ final class AgendaWindowScreen: ObservableObject {
         open(itemID)
     }
 
-    func screenReader(isOn: Bool) {
-        window.screenReader(isOn: isOn)
-        take()
-    }
+    func screenReader(isOn: Bool) { window.screenReader(isOn: isOn) }
 
     func check(_ row: AgendaList.Row) {
         window.check(row)
@@ -166,6 +164,50 @@ final class AgendaWindowScreen: ObservableObject {
     func removeReminder(_ at: Instant, of item: AgendaModel.ItemDrawn) {
         window.removeReminder(at, of: item)
         take()
+    }
+
+    func startNew() {
+        window.startNew()
+        take()
+    }
+
+    func fill(_ change: (inout ItemCreate.Draft) -> Void) {
+        window.fill(change)
+        take()
+    }
+
+    func addNewReminder() {
+        window.addNewReminder()
+        take()
+    }
+
+    func saveNew() {
+        window.saveNew()
+        take()
+    }
+
+    func closeNew() {
+        window.closeNew()
+        take()
+    }
+
+    func reopen(_ lost: NewItem) {
+        window.reopen(lost)
+        take()
+    }
+
+    func drop(_ lost: NewItem) { window.drop(lost) }
+
+    /// The system made this window again: the form it kept as text opens, unless it was stored by then.
+    func restore(new text: String?) {
+        guard let text else { return }
+        window.restore(text)
+        take()
+    }
+
+    /// Ends what the sheet is open for: an edit, or else the form of a new Item under it.
+    func closeSheet() {
+        if state.due != nil || state.reminder != nil { cancelEdit() } else { closeNew() }
     }
 
     /// Ends the edit of the due time or of a reminder, whichever is open.
