@@ -9,7 +9,7 @@ struct TransferTableTests {
     let outboxStates: [TransferState] = [.held, .pending, .acked, .pulling, .settled, .rejected, .previousHub]
 
     /// Android's TRANSITIONS as written in apps/android/app/src/main/kotlin/campuslife/android/data/Transfer.kt:99-127
-    /// (main dabe3e0), one entry per line there, and the one #218 added.
+    /// (main dabe3e0), one entry per line there, and those #218 and #253 added.
     static let android: [(TransferState, TransferEvent, TransferState)] = [
         (.waiting, .blob(.sessionOpened), .uploading),  // Transfer.kt:99
         (.retryWait, .blob(.sessionOpened), .uploading),  // :100
@@ -37,6 +37,7 @@ struct TransferTableTests {
         (.acked, .outbox(.epochChanged), .pending),  // :121
         (.pulling, .outbox(.epochChanged), .pending),  // :122
         (.settled, .outbox(.epochChanged), .pending),  // :123
+        (.rejected, .outbox(.targetsBack), .pending),  // #253
         (.rejected, .outbox(.hubChanged), .pending),  // :124
         (.acked, .outbox(.hubChanged), .previousHub),  // :125
         (.pulling, .outbox(.hubChanged), .previousHub),  // :126
@@ -44,7 +45,7 @@ struct TransferTableTests {
     ]
 
     @Test func everyStateAndEventMovesAsAndroidsTableSaysAndAPairItDoesNotListStays() {
-        #expect(Self.android.count == 30)
+        #expect(Self.android.count == 31)
         for state in TransferState.allCases {
             for event in events {
                 let listed = Self.android.first { $0.0 == state && $0.1 == event }?.2
@@ -85,12 +86,18 @@ struct TransferTableTests {
         }
     }
 
-    @Test func onlyAChangedEpochOrHubTakesARowOutOfSettledAndOnlyAChangedHubOutOfRejected() {
+    @Test func onlyAChangedEpochOrHubTakesARowOutOfSettledAndOnlyTargetsThatAreBackOrAChangedHubOutOfRejected() {
         for event in events where event != .outbox(.epochChanged) && event != .outbox(.hubChanged) {
             #expect(TransferState.settled.after(event) == .settled, "\(event)")
         }
-        for event in events where event != .outbox(.hubChanged) {
+        for event in events where event != .outbox(.targetsBack) && event != .outbox(.hubChanged) {
             #expect(TransferState.rejected.after(event) == .rejected, "\(event)")
+        }
+    }
+
+    @Test func targetsThatAreBackSendARefusedMutationAgainAndMoveNoOtherRow() {
+        for state in blobStates + outboxStates {
+            #expect(state.after(.targetsBack) == (state == .rejected ? .pending : state), "\(state)")
         }
     }
 

@@ -22,6 +22,8 @@ import campuslife.wire.Restore
 import campuslife.wire.SaveLayer
 import campuslife.wire.wireJson
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -56,6 +58,26 @@ internal fun CampusLifeDatabase.replaceCommit(row: OutboxRow, gone: Set<String>,
 }
 
 /**
+ * Sends the Mutation of a rejected [row] again, in its old place and under a new mutation_id, as a Hub remembers its
+ * refusal of the old one (#253). It goes as one never answered; only that a Hub took a commit before stays.
+ */
+internal fun CampusLifeDatabase.sendAgain(row: OutboxRow, state: TransferState) {
+    val id = UUID.randomUUID().toString()
+    val body = JsonObject(wireJson.parseToJsonElement(row.body).jsonObject + ("mutation_id" to JsonPrimitive(id)))
+    outbox().remove(row.seq)
+    outbox().add(
+        row.copy(
+            mutationId = id,
+            body = body.toString(),
+            state = state.column,
+            result = null,
+            answeredAtMs = row.answeredAtMs.takeIf { row.wasTakenBeforeItsRefusal() },
+            retries = 0,
+        ),
+    )
+}
+
+/**
  * Moves every held capture.commit on: to rejected when a Blob of it has no row left, since its copy is
  * lost; to pending when its Blobs are all stored (decision 6).
  */
@@ -71,6 +93,37 @@ internal fun CampusLifeDatabase.settleHeldCommits() {
 /** The result that decided a Mutation: for a duplicate, the one the Hub decided when the Mutation first reached it. */
 internal fun MutationResult.decided(): MutationResult =
     if (result == MutationOutcome.DUPLICATE) original ?: this else this
+
+/**
+ * The member the device adds to the refusal it keeps of a capture.commit that a Hub took before it: the refusal writes
+ * answered_at_ms, which said so until then (#218 decision 7).
+ */
+private const val TAKEN_BEFORE = "taken_before"
+
+/** The text of the refusal [result] this row keeps. */
+internal fun OutboxRow.refusal(result: MutationResult): String {
+    val members = wireJson.encodeToJsonElement(MutationResult.serializer(), result).jsonObject
+    val taken = op == "capture.commit" && answeredAtMs != null
+    return (if (taken) JsonObject(members + (TAKEN_BEFORE to JsonPrimitive(true))) else members).toString()
+}
+
+/**
+ * Whether a Hub took this refused capture.commit before it was refused. One that an earlier build left refused does not
+ * tell, and counts as one no Hub took.
+ */
+private fun OutboxRow.wasTakenBeforeItsRefusal(): Boolean =
+    result?.let { wireJson.parseToJsonElement(it) as? JsonObject }?.get(TAKEN_BEFORE) == JsonPrimitive(true)
+
+/**
+ * The rows, by "entity:id", that the Hub looks up before it takes a Mutation which goes again once they are back (#253):
+ * a capture.commit's links and both ends of a Relation. Empty for every other Mutation: a refused one stays for the user.
+ */
+internal val Mutation.targets: List<String>
+    get() = when (this) {
+        is CommitCapture -> capture.links.map { it.to }
+        is CreateRelation -> listOf(data.from, data.to)
+        else -> emptyList()
+    }
 
 private fun target(mutation: Mutation): Pair<String, String> = when (mutation) {
     is CommitCapture -> EntityName.CAPTURE.value to mutation.capture.id

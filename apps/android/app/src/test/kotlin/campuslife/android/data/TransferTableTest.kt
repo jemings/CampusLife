@@ -39,9 +39,15 @@ class TransferTableTest {
     }
 
     @Test
-    fun `only a changed epoch or Hub takes a row out of settled, and only a changed Hub out of rejected`() {
+    fun `only a changed epoch or Hub takes a row out of settled, and only targets that are back or a changed Hub out of rejected`() {
         for (event in events - OutboxEvent.EPOCH_CHANGED - OutboxEvent.HUB_CHANGED) assertEquals("$event", SETTLED, SETTLED.after(event))
-        for (event in events - OutboxEvent.HUB_CHANGED) assertEquals("$event", REJECTED, REJECTED.after(event))
+        for (event in events - OutboxEvent.TARGETS_BACK - OutboxEvent.HUB_CHANGED) assertEquals("$event", REJECTED, REJECTED.after(event))
+    }
+
+    @Test
+    fun `targets that are back send a refused Mutation again and move no other row`() {
+        assertEquals(PENDING, REJECTED.after(OutboxEvent.TARGETS_BACK))
+        for (state in blobStates + outboxStates - REJECTED) assertEquals("$state", state, state.after(OutboxEvent.TARGETS_BACK))
     }
 
     @Test

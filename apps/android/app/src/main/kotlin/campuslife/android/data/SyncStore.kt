@@ -7,6 +7,7 @@ import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
+import campuslife.wire.MutationSerializer
 import campuslife.wire.RejectReason
 import campuslife.wire.SENT_RETENTION_DAYS
 import campuslife.wire.wireJson
@@ -63,8 +64,10 @@ class SyncStore(
     /**
      * The Hub answered 409 epoch_changed, as after a restore (D24): the cache goes, the feed is read from 0 under
      * [epoch], and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its
-     * first order. The restored Hub then tells which it still has (duplicate) from those it lost. The rejected list
-     * stays as it is: whether to send a refused Mutation again is the user's to decide (MULTI-DEVICE §3.2).
+     * first order. The restored Hub then tells which it still has (duplicate) from those it lost. An unsent
+     * capture.commit counts its retry answers afresh, as the restored Hub gave none of them. The rejected list stays as
+     * it is: what it holds for a missing target goes again once the feed has it ([applyPage]), and whether to send any
+     * other again is the user's to decide (MULTI-DEVICE §3.2).
      */
     fun epochChanged(epoch: String) {
         reading.value = FeedRead.AGAIN
@@ -80,7 +83,7 @@ class SyncStore(
         }
         for (row in unsent) {
             db.outbox().remove(row.seq)
-            db.outbox().add(row.copy(seq = 0))
+            db.outbox().add(row.copy(seq = 0, retries = 0))
         }
     }
 
@@ -177,7 +180,8 @@ class SyncStore(
      * Writes one changes page over entity_cache and moves the cursor; the last page finishes the pull.
      * Rows of every entity are kept, so a later version reads the ones this version does not without a since=0.
      * Once the cache holds the whole feed again, the copies of Blobs no row opens go: that is how a purge reaches them.
-     * Before that, as after an epoch change, the cache does not tell.
+     * Before that, as after an epoch change, the cache does not tell. What was refused for a missing target goes again
+     * with the last page, once the cache has the target (#253).
      */
     fun applyPage(page: ChangesPage) {
         db.inTransaction { cache(page) }
@@ -215,8 +219,42 @@ class SyncStore(
                 db.cache().put(CachedRow(change.entity.value, change.id, change.rev, data.toString()))
             }
         }
-        if (!page.hasMore) moveAll(TransferState.PULLING, OutboxEvent.PULL_DONE)
+        if (page.hasMore) return
+        moveAll(TransferState.PULLING, OutboxEvent.PULL_DONE)
+        sendAgainWhatFoundItsTargets()
     }
+
+    /**
+     * Sends each capture.commit and Relation again that the Hub refused with link_target_missing and whose every target
+     * the cache now holds: after a restore a target comes back with the device that made it, or later from this one
+     * (#253). The Hub judges it anew. A target in the trash is there for the Hub too, and a purged one leaves no row, so
+     * what can never be taken is not asked for again. One whose row the user deleted since stays, whatever its targets.
+     */
+    private fun sendAgainWhatFoundItsTargets() {
+        for (row in db.outbox().inState(TransferState.REJECTED.column)) {
+            if (row.missesTargets().let { it.isEmpty() || !it.all(::isCached) }) continue
+            if (db.outbox().lastOf(row.entity, row.entityId)?.op == "delete") continue
+            db.sendAgain(row, TransferState.REJECTED.after(OutboxEvent.TARGETS_BACK))
+        }
+    }
+
+    /**
+     * The targets of a Mutation refused with link_target_missing, empty for one refused otherwise. A result or a body
+     * this build cannot read gives none: thrown here, it would stop every pull.
+     */
+    private fun OutboxRow.missesTargets(): List<String> = try {
+        val refusal = result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided() }
+        if (refusal?.reason != RejectReason.LINK_TARGET_MISSING) {
+            emptyList()
+        } else {
+            wireJson.decodeFromString(MutationSerializer, body).targets
+        }
+    } catch (unreadable: IllegalArgumentException) {
+        emptyList()
+    }
+
+    /** Whether the cache holds the row [ref], "entity:id", names. */
+    private fun isCached(ref: String): Boolean = db.cache().get(ref.substringBefore(':'), ref.substringAfter(':')) != null
 
     private fun answer(result: MutationResult) {
         val row = db.outbox().byMutationId(result.mutationId) ?: return
@@ -259,12 +297,14 @@ class SyncStore(
                 db.settleHeldCommits()
             }
             OutboxEvent.RETRIES_SPENT -> db.outbox().end(row.seq, to.column, encode(result))
-            else ->
+            else -> {
+                val kept = if (event == OutboxEvent.REFUSED) row.refusal(result) else encode(result)
                 if (result.result == MutationOutcome.DUPLICATE) {
-                    db.outbox().remembered(row.seq, to.column, encode(result), clock.millis())
+                    db.outbox().remembered(row.seq, to.column, kept, clock.millis())
                 } else {
-                    db.outbox().decided(row.seq, to.column, encode(result), clock.millis())
+                    db.outbox().decided(row.seq, to.column, kept, clock.millis())
                 }
+            }
         }
     }
 

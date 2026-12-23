@@ -609,10 +609,10 @@ async def test_a_recording_that_comes_back_without_a_segment_is_what_the_purge_o
         await assert_nothing_lost(hub, phone)
 
 
-async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_and_the_rest_is_sent_on(tmp_path):
+async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_and_the_rest_comes_back(tmp_path):
     """#218 decision 7: an edit of the Attachment that is gone goes to a ConflictRecord, as of any row the Hub does not
-    hold. The Relation of the one that came back is refused too, though its Capture did: the apps send what follows a
-    commit that waits for its originals before it, and a refused Relation is not sent again."""
+    hold, and its Relation stays refused. The Relation of the one that came back is refused too at first, as the apps send
+    what follows a commit that waits for its originals before it, and goes again once its Attachment is back (#253)."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         course = phone.create_item("course", "자료구조", {})
@@ -632,7 +632,8 @@ async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_
 
         await restored_and_approved(hub, phone)
 
-        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(each, "link_target_missing") for each in about]
+        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(about[0], "link_target_missing")]
+        assert ("relation", about[1]["id"]) in phone.cache and ("relation", about[0]["id"]) not in phone.cache
         assert sorted(phone.open_records()) == sorted(edit["mutation_id"] for edit in edits)
         assert ("attachment", left) in phone.cache and ("item", homework) in phone.cache
         await assert_nothing_lost(hub, phone)
@@ -666,6 +667,266 @@ async def test_a_capture_comes_back_each_time_though_a_hub_that_has_all_of_it_go
             assert phone.results[phone.sent[-1].mutation["mutation_id"]]["reason"] == "id_reuse"
             assert {row["blob_sha256"] for (entity, _), row in phone.cache.items() if entity == "attachment"} == {gone, left}
             assert list(phone.originals) == [left]
+
+
+def note_of(device, capture_id):
+    """What a user does in the Inbox: a note, and the evidence Relation from it to the Capture it is made of."""
+    note = device.create_item("note", "칠판 정리", {})
+    return device.relate(f"item:{note}", "evidence", f"capture:{capture_id}")["id"]
+
+
+def lecture_of(device):
+    fields = {"course_id": device.hub.new_id(), "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}}
+    return device.create_item("lecture_session", "자료구조 3주차", fields)
+
+
+async def restored_all_dormant(hub, *devices):
+    """Restore the Hub and approve every device at once, so that the test says who syncs first."""
+    await hub.restore()
+    for device in devices:
+        await hub.approve(device)
+
+
+async def test_a_note_of_a_capture_keeps_its_evidence_when_the_hub_is_restored_to_before_both(tmp_path):
+    """#253: the commit waits for its original, so the Relation reaches the Hub before its Capture and is refused. That is
+    "not yet": it goes again, under a new mutation_id, once the feed has the Capture."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await hub.back_up()
+        photo = phone.capture(b"synthetic whiteboard photo")
+        await settle(phone)
+        evidence_of_note = note_of(phone, photo["capture"]["id"])
+        await settle(phone)
+
+        for _ in range(2):
+            await restored_all_dormant(hub, phone)
+            await settle(phone)
+
+            assert ("relation", evidence_of_note) in await hub.feed()
+            assert phone.rejected == []
+            await assert_nothing_lost(hub, phone)
+
+
+async def test_a_note_of_another_devices_capture_and_a_capture_of_its_lecture_come_back_whoever_syncs_first(tmp_path):
+    """#253: the phone made the lecture and took the photo; the tablet made the note of the photo and recorded the lecture.
+    The tablet is back first, so the Hub knows neither: the Relation and the capture.commit stay refused, and are not sent
+    over and over, until the phone has been back."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        lecture = lecture_of(phone)
+        photo = phone.capture(b"synthetic whiteboard photo")["capture"]["id"]
+        await settle(phone, tablet)
+        evidence_of_note = note_of(tablet, photo)
+        recording = tablet.capture(b"synthetic recording", about=lecture)["capture"]
+        note_of_recording = note_of(tablet, recording["id"])
+        await settle(tablet, phone)
+
+        await restored_all_dormant(hub, phone, tablet)
+        await settle(tablet)
+        refused = [(mutation.get("id", recording["id"]), refusal["reason"]) for mutation, refusal in tablet.rejected]
+        assert sorted(refused) == sorted((each, "link_target_missing") for each in (evidence_of_note, recording["id"], note_of_recording))
+        received = len(hub.received)
+        for _ in range(3):
+            await settle(tablet)
+        assert len(hub.received) == received
+
+        await settle(phone)
+        await settle(tablet, phone)
+
+        feed = await hub.feed()
+        assert {("relation", evidence_of_note), ("capture", recording["id"]), ("relation", note_of_recording)} <= set(feed)
+        assert ("relation", f"attachment:{recording['attachments'][0]['id']}|about|item:{lecture}") in feed
+        assert tablet.rejected == []
+        await assert_nothing_lost(hub, phone, tablet)
+
+
+async def test_a_relation_goes_again_only_once_both_its_ends_are_back(tmp_path):
+    """#253: the note is the phone's, the photo the tablet's, the Relation between them the Watch's."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet, watch = await paired(hub, "Fold8", "iPad", "Watch")
+        await hub.back_up()
+        note = phone.create_item("note", "칠판 정리", {})
+        photo = tablet.capture(b"synthetic whiteboard photo")["capture"]["id"]
+        await settle(phone, tablet, watch)
+        relation = watch.relate(f"item:{note}", "evidence", f"capture:{photo}")
+        await settle(watch)
+
+        await restored_all_dormant(hub, phone, tablet, watch)
+        await settle(watch)
+        await settle(phone)
+        await settle(watch)
+        assert [mutation for mutation, _ in watch.rejected] == [relation]
+        await settle(tablet)
+        await settle(watch, phone, tablet)
+
+        assert watch.rejected == [] and ("relation", relation["id"]) in await hub.feed()
+        await assert_nothing_lost(hub, phone, tablet, watch)
+
+
+async def test_a_target_in_the_trash_takes_the_relation_again_and_one_purged_does_not(tmp_path):
+    """#253: the Hub takes a Relation to an Item in the trash, and none to what a purge took."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        trashed = phone.create_item("note", "휴지통에 갈 노트", {})
+        photo = phone.capture(b"synthetic photo to purge")
+        await settle(phone, tablet)
+        purged = photo["capture"]["attachments"][0]
+        course = tablet.create_item("course", "자료구조", {})
+        to_trashed = tablet.relate(f"item:{trashed}", "about", f"item:{course}")
+        to_purged = tablet.relate(f"attachment:{purged['id']}", "about", f"item:{course}")
+        await settle(tablet, phone)
+        phone.delete("item", trashed)
+        await settle(phone)
+
+        await restored_all_dormant(hub, phone, tablet)
+        await settle(tablet)
+        assert [mutation for mutation, _ in tablet.rejected] == [to_trashed, to_purged]
+        await settle(phone)
+        await hub.purge(purged["blob_sha256"])
+        await settle(tablet)
+
+        feed = await hub.feed()
+        assert "deleted_at" in feed[("item", trashed)] and ("relation", to_trashed["id"]) in feed
+        assert [mutation for mutation, _ in tablet.rejected] == [to_purged]
+        received = len(hub.received)
+        await settle(tablet)
+        assert len(hub.received) == received
+        await assert_nothing_lost(hub, tablet)
+
+
+async def test_a_relation_sent_again_whose_target_was_purged_meanwhile_is_refused_again_and_stays(tmp_path):
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        photo = phone.capture(b"synthetic photo to purge")
+        await settle(phone, tablet)
+        attachment = photo["capture"]["attachments"][0]
+        course = tablet.create_item("course", "자료구조", {})
+        relation = tablet.relate(f"attachment:{attachment['id']}", "about", f"item:{course}")
+        await settle(tablet)
+        await restored_all_dormant(hub, phone, tablet)
+        await settle(tablet)
+        await settle(phone)
+        assert await tablet.pull()
+        assert [mutation["id"] for mutation in tablet.outbox] == [relation["id"]]
+
+        await hub.purge(attachment["blob_sha256"])
+        await settle(tablet)
+
+        assert [(mutation["id"], refusal["reason"]) for mutation, refusal in tablet.rejected] == [(relation["id"], "link_target_missing")]
+        received = len(hub.received)
+        await settle(tablet)
+        assert len(hub.received) == received
+        await assert_nothing_lost(hub, tablet)
+
+
+async def test_a_relation_the_user_deleted_after_it_was_made_is_not_made_again(tmp_path):
+    """#253: after a restore the create is refused and the delete applied; the Capture's return revives nothing."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await hub.back_up()
+        photo = phone.capture(b"synthetic whiteboard photo")
+        await settle(phone)
+        relation = note_of(phone, photo["capture"]["id"])
+        await settle(phone)
+        phone.delete("relation", relation)
+        await settle(phone)
+
+        await restored_all_dormant(hub, phone)
+        await settle(phone)
+
+        feed = await hub.feed()
+        assert ("capture", photo["capture"]["id"]) in feed and ("relation", relation) not in feed
+
+
+async def test_a_capture_is_not_refused_however_often_a_restore_comes_before_its_commit_ends(tmp_path, monkeypatch):
+    """#253: each time the original goes up and the connection is cut before the commit goes again. The retry answers of
+    the Hubs before the last restore say nothing of the uploads to the one there is now."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        await hub.back_up()
+        photo = phone.capture(b"synthetic whiteboard photo")
+        await settle(phone)
+        send, upload, uploads = phone._synced, phone._upload, []
+
+        async def uploading(sha, data):
+            await upload(sha, data)
+            uploads.append(hub.restores)
+
+        async def cut_after_the_upload(method, path, **request):
+            if hub.restores in uploads:
+                raise httpx.ConnectError("synthetic: the phone left coverage")
+            return await send(method, path, **request)
+
+        monkeypatch.setattr(phone, "_upload", uploading)
+        monkeypatch.setattr(phone, "_synced", cut_after_the_upload)
+        for _ in range(RETRIES + 1):
+            await restored_all_dormant(hub, phone)
+            with pytest.raises(httpx.ConnectError):
+                await phone.sync()
+        assert uploads == list(range(1, RETRIES + 2))
+        monkeypatch.setattr(phone, "_synced", send)
+        await settle(phone)
+
+        assert phone.rejected == [] and ("capture", photo["capture"]["id"]) in await hub.feed()
+
+
+async def test_a_capture_a_hub_took_before_its_lecture_was_lost_is_still_known_as_taken_when_it_goes_again(tmp_path):
+    """#253 with #218 decision 7: the Hub took the whole Capture, an original was purged, and a Hub restored to before the
+    lecture refused the rest. A later backup holds the whole Capture and answers id_reuse to the rest sent again, which is
+    the Capture it has: a refusal in between does not make it a commit no Hub took."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        lecture = lecture_of(phone)
+        await settle(phone, tablet)
+        photos = tablet.capture(b"synthetic photo 1", b"synthetic photo 2", about=lecture)
+        await settle(tablet, phone)
+        await hub.back_up()
+        before, whole = generations(hub.drive)
+        gone, left = shas_of(photos)
+        await hub.purge(gone)
+        await settle(tablet, phone)
+        del tablet.originals[gone]
+        await hub.restore(before)
+        for device in (phone, tablet):
+            await hub.approve(device)
+        await settle(tablet)
+        [(rest, refusal)] = tablet.rejected
+        assert (len(rest["capture"]["attachments"]), refusal["reason"]) == (1, "link_target_missing")
+
+        await hub.restore(whole)
+        for device in (phone, tablet):
+            await hub.approve(device)
+        await settle(tablet)
+
+        assert tablet.rejected == []
+        [kept] = [kept.mutation for kept in tablet.sent if kept.mutation["op"] == "capture.commit"]
+        assert tablet.results[kept["mutation_id"]]["reason"] == "id_reuse" and kept["capture"] == rest["capture"]
+
+
+async def test_a_capture_no_hub_took_is_not_known_as_taken_for_having_been_refused(tmp_path):
+    """The other half: its refusal is an answer of the Hub, but no Hub has it. An original lost after it is an accident."""
+    async with sim_hub(tmp_path) as hub:
+        phone, tablet = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        lecture = lecture_of(phone)
+        await settle(phone, tablet)
+        await restored_all_dormant(hub, phone, tablet)
+        photos = tablet.capture(b"synthetic photo 1", b"synthetic photo 2", about=lecture)
+        await settle(tablet)
+        assert [refusal["reason"] for _, refusal in tablet.rejected] == ["link_target_missing"]
+        await settle(phone)
+        await tablet.pull()
+        [again] = tablet.outbox
+        assert again["mutation_id"] != photos["mutation_id"] and again["capture"] == photos["capture"]
+        del tablet.originals[shas_of(photos)[0]]
+
+        await tablet._take([again], [{"mutation_id": again["mutation_id"], "result": "retry", "missing_blobs": shas_of(photos)}])
+
+        assert [mutation for mutation, _ in tablet.rejected] == [again]
 
 
 async def test_a_capture_that_reuses_the_id_of_another_is_refused_when_no_hub_took_it(tmp_path):
@@ -788,6 +1049,81 @@ async def test_devices_editing_offline_in_any_order_lose_nothing(tmp_path, seed)
 async def test_devices_lose_nothing_across_a_restore_at_any_point(tmp_path, seed):
     """What the devices sent after the backup comes back, and the invariants hold of the restored Hub."""
     await run_seed(tmp_path, seed, restoring=True)
+
+
+class Cut(httpx.ConnectError):
+    """The connection a synthetic device loses."""
+
+
+def cutting(send, rng):
+    """send, cut before one of the next requests reaches the Hub, or after it with the answer lost."""
+    left, reached = rng.randrange(6), rng.random() < 0.5
+
+    async def cut(method, path, **request):
+        nonlocal left
+        left -= 1
+        if left < 0:
+            if reached:
+                await send(method, path, **request)
+            raise Cut("synthetic: the phone left coverage")
+        return await send(method, path, **request)
+
+    return cut
+
+
+async def a_cut_sync(rng, device):
+    send = device._send
+    device._send = cutting(send, rng)
+    try:
+        await device.sync()
+    except Cut:
+        pass
+    finally:
+        device._send = send
+
+
+@pytest.mark.parametrize("seed", range(80))
+async def test_devices_lose_no_capture_and_no_link_across_restores_in_any_order(tmp_path, seed):
+    """#253: two devices take photos, some of them about a lecture either made, and make notes of the Captures they see,
+    while the Hub is backed up and restored to any of its generations, syncs are cut and answers lost. Once both have
+    synced a few times more, all they made is on the Hub, nothing is refused and nothing waits to be sent."""
+    rng = random.Random(seed)
+    made = set()
+    async with sim_hub(tmp_path, seed=seed) as hub:
+        both = await paired(hub, "Fold8", "iPad")
+        await hub.back_up()
+        for number in range(30):
+            device = rng.choice(both)
+            match rng.choices(["capture", "lecture", "note", "sync", "cut", "back up", "restore"], weights=[5, 2, 6, 12, 6, 2, 3])[0]:
+                case "capture":
+                    lectures = sorted(identifier for (entity, identifier), row in device.cache.items() if entity == "item" and row["kind"] == "lecture_session")
+                    about = rng.choice(lectures) if lectures and rng.random() < 0.5 else None
+                    made.add(("capture", device.capture(b"synthetic photo %d" % number, about=about)["capture"]["id"]))
+                case "lecture":
+                    made.add(("item", lecture_of(device)))
+                case "note":
+                    noted = {relation.rsplit("|", 1)[1] for entity, relation in made if entity == "relation"}
+                    captures = sorted(identifier for entity, identifier in device.cache if entity == "capture" and f"capture:{identifier}" not in noted)
+                    if captures:
+                        made.add(("relation", note_of(device, rng.choice(captures))))
+                case "sync":
+                    await device.sync()
+                case "cut":
+                    await a_cut_sync(rng, device)
+                case "back up":
+                    hub.clock.advance(minutes=1)
+                    await hub.back_up()
+                case "restore":
+                    await hub.restore(rng.choice(generations(hub.drive)))
+                    for each in both:
+                        await hub.approve(each)
+        for _ in range(3):
+            await settle(*rng.sample(both, 2), rounds=6)
+
+        assert made - set(await hub.feed()) == set()
+        for device in both:
+            assert device.rejected == [] and device.outbox == [], device.name
+        await assert_nothing_lost(hub, *both)
 
 
 @pytest.mark.parametrize("restoring", [False, True])

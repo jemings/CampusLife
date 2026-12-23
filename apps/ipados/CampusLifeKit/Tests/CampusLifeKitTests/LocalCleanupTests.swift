@@ -631,7 +631,6 @@ final class LocalCleanupTests {
         let id = sent.capture.id
         try lacks(id, [F.abcSHA])
         let rest = try commit(id)
-        let asked = try cleanup().plan()
 
         try refuse(rest, .idReuse)
 
@@ -639,7 +638,6 @@ final class LocalCleanupTests {
         #expect(try store.sync.backlog().rejectedMutations == 0)
         try store.clock.advance(days: 400)
         #expect(try cleanup().auto().deleted == [])
-        #expect(try cleanup().free(asked).deleted == [])
         #expect(try cleanup().plan().notBackedUp == [F.nist448SHA])
 
         try pull(whole(sent))
@@ -649,6 +647,34 @@ final class LocalCleanupTests {
         #expect(try cleanup().plan().notBackedUp == [F.nist448SHA])
         #expect(try captures.recent().map(\.transfer) == [.committed])
         #expect(files.has(F.nist448SHA))
+    }
+
+    /// The dialog was open since before the restore, when the copy left was in a backup: it said nothing of "노트북에만 있음".
+    @Test func aPlanMadeBeforeTheRestoreTakesNoCopyItDidNotWarnOf() throws {
+        let id = try partlyPurged().capture.id
+        try lacks(id, [F.abcSHA, F.nist448SHA])
+        try store.storeBlob(F.nist448SHA)
+        try settle(id)
+        let rest = try commit(id)
+        try backedUp(id, backup)
+        let asked = try cleanup().plan()
+        #expect(asked.copies == [F.nist448SHA] && asked.notBackedUp.isEmpty)
+
+        try store.sync.epochChanged(F.epoch)
+        try refuse(rest, .idReuse)
+
+        #expect(try cleanup().free(asked).deleted == [])
+    }
+
+    @Test func anIDReuseOfAnyOtherMutationAHubTookIsRefusedAsBefore() throws {
+        let item = try store.create("자료구조")
+        try store.answer(item, .applied)
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+
+        try store.sync.onResults([MutationResult(mutationID: item, result: .rejected, reason: .idReuse)])
+
+        #expect(try store.state(of: item) == .rejected)
     }
 
     @Test func theAnswerOfAHubThatHasTheWholeCaptureCountsWhenItComesAsADuplicate() throws {
