@@ -210,6 +210,8 @@ class CardMakingTest {
         making.undo()
 
         eventually(making.state) { it.told == Told.NotTakenBack && !it.writing }
+        assertEquals(Told.NotTakenBack, making.state.value.toldOn(id(1)))
+        assertNull(making.state.value.toldOn(id(2)))
         assertEquals(listOf("create"), ops())
         making.dismissTold()
         assertNull(making.state.value.told)
