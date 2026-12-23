@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -45,6 +46,7 @@ import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.FeedRead
+import campuslife.android.data.OutboxRow
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
@@ -188,6 +190,152 @@ class LecturesScreenTest {
 
         onPage(answer)
         onPage("마지막에 넣은 것이 먼저다.")
+    }
+
+    /** Of #236 decisions 5 and 6: the button is where the question is, and what was made can be taken back right after. */
+    @Test
+    fun `a question is made a card where it is asked, which is then told, and taken back`() {
+        questions()
+        openLecture(ONE_PANE)
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+        onPage(text(R.string.lectures_cards_on_hub))
+        onPage(text(R.string.lectures_question, "큐는?"))
+        compose.onAllNodesWithText(text(R.string.lectures_card_make)).assertCountEquals(2)
+
+        pressNamedOnPage(text(R.string.lectures_card_make_named, "큐는?"))
+
+        waitFor(text(R.string.lectures_card_made_unsent))
+        compose.onNodeWithContentDescription(text(R.string.lectures_card_make_named, "큐는?")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.lectures_card_make_named, "스택은?")).assertExists()
+        waitFor(text(R.string.lectures_cards_make_all, 1))
+        val told = hasText(text(R.string.lectures_cards_made, 1))
+        compose.onNode(told and hasAnyAncestor(TOLD)).assertIsDisplayed()
+
+        compose.onNodeWithText(text(R.string.agenda_undo)).performClick()
+
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+        waitUntil { compose.onAllNodes(told).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(text(R.string.agenda_undo)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `all that are left are made at once, and with none left nothing offers to`() {
+        questions()
+        openLecture(TWO_PANES)
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+
+        press(text(R.string.lectures_cards_make_all, 2))
+
+        waitUntil { compose.onAllNodesWithText(text(R.string.lectures_card_made_unsent)).fetchSemanticsNodes().size == 2 }
+        compose.onNodeWithText(text(R.string.lectures_cards_made, 2)).assertIsDisplayed()
+        compose.onAllNodesWithText("카드로 만들기", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a card the Hub refused says so on its question, told as it comes, and can be made again`() {
+        questions()
+        openLecture(TWO_PANES)
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+        pressNamedOnPage(text(R.string.lectures_card_make_named, "스택은?"))
+        waitFor(text(R.string.lectures_card_made_unsent))
+        val row = store.db.outbox().inState("pending").single()
+
+        store.db.outbox().decided(row.seq, "rejected", """{"mutation_id":"${row.mutationId}","result":"rejected","reason":"schema"}""", 1)
+
+        val why = text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_schema))
+        waitFor(why)
+        compose.onNode(hasText(why) and hasAnyAncestor(TOLD)).assertExists()
+        compose.onNodeWithText(text(R.string.lectures_card_made_unsent)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_cards_make_all, 2)).assertExists()
+
+        pressNamedOnPage(text(R.string.lectures_card_again_named, "스택은?"))
+
+        waitFor(text(R.string.lectures_card_made_unsent))
+        compose.onNodeWithText(why).assertDoesNotExist()
+    }
+
+    @Test
+    fun `why a card was refused is said as the Hub said it, or that it is not known`() {
+        questions()
+        refused("a", """{"mutation_id":"${id(801)}","result":"rejected","reason":"not_canonical"}""", 1)
+        refused("b", null, 2)
+        openLecture(TWO_PANES)
+
+        waitFor(text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_other, "not_canonical")))
+        waitFor(text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_unknown)))
+    }
+
+    /** #236 decision 7; what is made already is told all the same. */
+    @Test
+    fun `no card is made while the feed is not whole, of an earlier note, or for a lecture in the trash, and why is said`() {
+        questions()
+        put(card(60, "a"))
+        rig.feed.value = FeedRead.UNKNOWN
+        openLecture(TWO_PANES)
+        fun none(why: Int) {
+            waitFor(text(why))
+            waitFor(text(R.string.lectures_card_made))
+            compose.onAllNodesWithText("카드로 만들기", substring = true).assertCountEquals(0)
+        }
+        none(R.string.lectures_cards_not_whole)
+        rig.feed.value = FeedRead.AGAIN
+        none(R.string.lectures_cards_not_whole)
+
+        rig.feed.value = FeedRead.WHOLE
+        waitFor(text(R.string.lectures_cards_make_all, 1))
+        put(HubRows.note(42, 1, NEWER, "2026-03-03T05:00:00.000Z"))
+        none(R.string.lectures_cards_earlier)
+
+        store.db.cache().remove("artifact", id(42))
+        waitFor(text(R.string.lectures_cards_make_all, 1))
+        put(HubRows.lecture(1, TITLE, course = 5, deleted = true))
+        none(R.string.lectures_cards_no_session)
+    }
+
+    @Test
+    fun `a note with no question says nothing of cards`() {
+        lectureWith(block("a", "앞 노드를 알면 삽입은 O(1)이다."))
+        openLecture(TWO_PANES)
+        waitFor("앞 노드를 알면 삽입은 O(1)이다.")
+        waitUntil { model.making.shown.value != null }
+
+        compose.onNodeWithText(text(R.string.lectures_cards_on_hub)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `cards the store does not take are told of above the note, until that is closed`() {
+        questions()
+        openLecture(TWO_PANES)
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+        store.fillDisk()
+
+        press(text(R.string.lectures_cards_make_all, 2))
+
+        waitFor(text(R.string.lectures_cards_not_stored))
+        compose.onNodeWithText(text(R.string.agenda_undo)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_cards_make_all, 2)).assertExists()
+        compose.onNodeWithContentDescription(text(R.string.told_dismiss_named, text(R.string.lectures_cards_named))).performClick()
+        waitUntil { compose.onAllNodesWithText(text(R.string.lectures_cards_not_stored)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** The question "스택은?" is the block "a", and "큐는?" the block "b". */
+    private fun questions() = lectureWith(block("p", "본문"), block("a", "스택은?", "question"), block("b", "큐는?", "question"))
+
+    /** A card of the block [block] the Hub has. */
+    private fun card(at: Int, block: String) = CachedRow("item", id(at), 1, """{"id":"${id(at)}","kind":"flashcard","schema_version":1,"title":"카드","rev":1,"fields":${forked(block)}}""")
+
+    private fun forked(block: String) = """{"forked_from_artifact":"${id(41)}","forked_from_block":"$block"}"""
+
+    /** The Hub refused the card this phone made of the block [block], and answered [result]. */
+    private fun refused(block: String, result: String?, at: Int) {
+        val body = """{"mutation_id":"${id(800 + at)}","op":"create","entity":"item","id":"${id(810 + at)}","data":{"kind":"flashcard","title":"카드","fields":${forked(block)}}}"""
+        store.db.outbox().add(OutboxRow(mutationId = id(800 + at), op = "create", entity = "item", entityId = id(810 + at), body = body, state = "rejected", result = result))
+    }
+
+    private fun pressNamedOnPage(description: String) {
+        compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasContentDescription(description))
+        compose.onNodeWithContentDescription(description).performClick()
+        compose.waitForIdle()
     }
 
     @Test
@@ -927,6 +1075,9 @@ class LecturesScreenTest {
         val NEXT = "b2".repeat(32)
         val PHOTO = "b3".repeat(32)
         val SPOKEN = "b4".repeat(32)
+
+        /** What a screen reader tells of as it changes. */
+        val TOLD = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
         val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
     }
 }
