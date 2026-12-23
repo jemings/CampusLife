@@ -112,7 +112,7 @@ public final class SyncStore {
         try db.inTransaction {
             try db.clearMeta()
             try db.clearCache()
-            for adopt in try db.inkRows() where !mutated && adopt.op == layerAdopt && adopt.isIn(unsentStates + [.rejected]) {
+            for adopt in try db.inkRows() where adopt.op == layerAdopt && adopt.isIn(unsentStates + [.rejected]) {
                 for row in try db.copiesAsSeen(of: adopt.entityID) {
                     try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.copyMayDiffer))
                 }
@@ -215,7 +215,7 @@ public final class SyncStore {
         let asked = try db.inkRows().filter { row in
             try row.state == TransferState.held.column && row.retries > 0 && db.blobsNamed(by: row).contains(sha256)
         }
-        guard !asked.isEmpty, try mutated || !db.captureStillNeeds(sha256: sha256), let blob = try db.blob(sha256: sha256) else { return false }
+        guard !asked.isEmpty, try !db.captureStillNeeds(sha256: sha256), let blob = try db.blob(sha256: sha256) else { return false }
         for row in asked {
             try db.retried(seq: row.seq, to: .held, retries: row.retries - 1)
         }
@@ -424,7 +424,7 @@ public final class SyncStore {
         if row.op == layerAdopt {
             try db.adoptAnswered(row, refused: to == .rejected, remembered: result.result == .duplicate)
         }
-        if !mutated, event == .applied, let save = row.savedLayer {
+        if event == .applied, let save = row.savedLayer {
             try db.removeRefusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes)
         }
     }
@@ -432,7 +432,7 @@ public final class SyncStore {
     /// The Hub lost the Blobs of the save in row, so most likely those of the later saves of its page too: they go up in the
     /// same round. One refusal at a time, a page of many saves would take a pass for each to come back.
     private func uploadInkBehind(_ row: OutboxRow) throws {
-        guard !mutated, row.op == layerSave else { return }
+        guard row.op == layerSave else { return }
         let names = row.inkNames
         for later in try db.inkRows() where later.seq > row.seq && later.isIn([.pending]) && !later.inkNames.isDisjoint(with: names) {
             guard let save = later.savedLayer else { continue }

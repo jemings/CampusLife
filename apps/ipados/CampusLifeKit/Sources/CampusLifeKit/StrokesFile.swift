@@ -64,7 +64,7 @@ extension Strokes {
     }
 
     private static func place(_ number: Double) throws -> Double {
-        (min(max(try finite(number), -farthest), farthest) * 100_000).rounded(mutated ? .down : .toNearestOrAwayFromZero) / 100_000
+        (min(max(try finite(number), -farthest), farthest) * 100_000).rounded() / 100_000
     }
 
     private static func length(_ number: Double) throws -> Double {

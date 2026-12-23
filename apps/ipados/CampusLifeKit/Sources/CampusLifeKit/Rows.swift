@@ -396,7 +396,6 @@ extension StoreDatabase {
     /// Removes each create the Hub refused whose row a later delete, answered too, is of: the delete is forgotten in time
     /// and the refused create is not, which would then make again what the user deleted (#256).
     func forgetRefusedCreatesDeletedSince() throws {
-        if mutated { return }
         try connection.run(
             """
             DELETE FROM mutation_outbox WHERE op = 'create' AND state = 'rejected' AND EXISTS (
@@ -610,7 +609,7 @@ extension StoreDatabase {
             try connection.rows("SELECT sha256 FROM local_attachment UNION SELECT sha256 FROM blob_transfer")
                 .map { try $0.required("sha256") }
         )
-        return mutated ? rows : try rows.union(inkBlobs())
+        return try rows.union(inkBlobs())
     }
 
     /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256, or a layer.save held

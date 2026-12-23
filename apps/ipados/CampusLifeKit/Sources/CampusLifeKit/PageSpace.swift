@@ -53,7 +53,7 @@ public struct PageSpace: Sendable, Hashable {
         let u = (point.x - box.left) / box.width
         let v = (box.top - point.y) / box.height
         switch rotation {
-        case 90: return mutated ? Point(x: v, y: 1 - u) : Point(x: 1 - v, y: u)
+        case 90: return Point(x: 1 - v, y: u)
         case 180: return Point(x: 1 - u, y: 1 - v)
         case 270: return Point(x: v, y: 1 - u)
         default: return Point(x: u, y: v)
