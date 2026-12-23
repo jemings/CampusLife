@@ -170,9 +170,9 @@ final class HeldPDFTests {
     }
 
     /// The PDF is a rendition of a file. Two Artifacts may hold the same bytes, and one of them is purged with its file.
-    @Test func theBytesThatAnotherArtifactStillNamesStay() throws {
-        try fetch()
-        try pull([artifact("one"), artifact("two")])
+    @Test(arguments: [Bytes.copy, .original]) func theBytesThatAnotherArtifactStillNamesStay(bytes: Bytes) throws {
+        try hold(bytes)
+        try pull([artifact("one"), artifact("two")] + purge(bytes))
         try refusedInk(.schema)
 
         try pull([gone(.artifact, "one")])
