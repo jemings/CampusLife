@@ -103,8 +103,11 @@ class LecturesModel(
 
     /** Why what was pressed opened nothing. */
     enum class Refused {
-        /** What it names is not among the session's here. */
+        /** What it names is not here, and the feed not read to its end: it may come yet (D40). */
         NOT_HERE,
+
+        /** What it names is not among the session's, or the Hub's where it is cited elsewhere, in the whole feed. */
+        GONE,
 
         /** None of the recording is here. */
         NO_RECORDING,
@@ -151,7 +154,7 @@ class LecturesModel(
     val making: CardMaking = CardMaking(cards, notes(), clock, scope)
 
     /** The material open and what plays: [OpenLecture.material] is where it is kept, and [evidence] alone changes that. */
-    private val evidence: EvidenceModel = EvidenceModel(
+    internal val evidence: EvidenceModel = EvidenceModel(
         detail,
         object : EvidenceModel.Kept {
             override val takes: Boolean get() = now.value != null
@@ -296,7 +299,7 @@ class LecturesModel(
 
     override fun readTranscriptAgain() = evidence.readTranscriptAgain()
 
-    override fun placed(slide: Place.Slide, pages: Int) = evidence.placed(slide, pages)
+    override fun placed(place: Place.InPages, pages: Int) = evidence.placed(place, pages)
 
     override fun dismissRefused() = evidence.dismissRefused()
 

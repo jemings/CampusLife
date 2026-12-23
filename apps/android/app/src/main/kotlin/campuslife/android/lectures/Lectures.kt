@@ -2,6 +2,7 @@ package campuslife.android.lectures
 
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
+import campuslife.wire.Locator
 import campuslife.wire.Material
 import campuslife.wire.Recording
 import java.time.Instant
@@ -65,7 +66,19 @@ interface Citable {
     val files: List<MaterialShelf.Entry>
     val photos: List<LecturePhoto>
     val recordings: List<LectureRecording>
+
+    /** How much of the feed the rows are of: one missing is gone only when that is the whole (D40). */
+    val read: FeedRead
 }
+
+/** What evidence at the Locators [of], cited elsewhere than in a lecture's note, opens from. */
+data class CitedRows(
+    override val files: List<MaterialShelf.Entry>,
+    override val photos: List<LecturePhoto>,
+    override val recordings: List<LectureRecording>,
+    override val read: FeedRead,
+    val of: Set<Locator>,
+) : Citable
 
 /** The page of one session, as far as the rows here tell. */
 data class LectureDetail(
@@ -85,8 +98,7 @@ data class LectureDetail(
     override val recordings: List<LectureRecording> = emptyList(),
     /** Whether a recording of the session is on this device that the Hub was not sent yet. */
     val unsent: Boolean = false,
-    /** How much of the feed the rows are of: one missing is gone only when that is the whole. */
-    val read: FeedRead,
+    override val read: FeedRead,
 ) : Citable {
     /**
      * The latest note, to go to from [version], the one read, which the Hub purged when [purged]; null when there is none

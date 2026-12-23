@@ -106,18 +106,20 @@ interface OutboxDao {
 
     /**
      * Removes each refused create whose row's last Mutation is a delete: the refusal has no end and the delete has, so it
-     * would go to a Hub again once the delete is forgotten. A capture.commit is no create (D24).
+     * would go to a Hub again once the delete is forgotten. A capture.commit is no create (D24). Of the deletes, those in
+     * the states [deletes]: where an answer is written any, and at the last page of a pull and on a move to another Hub only
+     * those answered, as a pending one is still to be sent.
      */
     @Query(
         """
         DELETE FROM mutation_outbox WHERE state = 'rejected' AND op = 'create' AND 'delete' = (
-            SELECT since.op FROM mutation_outbox since
+            SELECT CASE WHEN since.state IN (:deletes) THEN since.op END FROM mutation_outbox since
             WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
             ORDER BY since.seq DESC LIMIT 1
         )
         """,
     )
-    fun removeRefusedCreatesOfDeleted()
+    fun removeRefusedCreatesOfDeleted(deletes: List<String> = TransferState.entries.map { it.column })
 
     /** Removes the capture.commit of a Capture whose originals are gone from this device (MULTI-DEVICE §3.3). */
     @Query("DELETE FROM mutation_outbox WHERE entity = 'capture' AND entity_id = :captureId")
@@ -359,6 +361,18 @@ interface CacheDao {
         """,
     )
     fun attachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): List<CachedRow>
+
+    /** [attachmentsOf], again each time the cache changes. */
+    @Query(
+        """
+        SELECT * FROM entity_cache WHERE entity = 'attachment' AND (
+            id IN (:ids)
+            OR substr(data, instr(data, '"capture_id":"') + 14, 36) IN (:captures)
+            OR substr(data, instr(data, '"blob_sha256":"') + 15, 64) IN (:blobs)
+        ) ORDER BY id
+        """,
+    )
+    fun observeAttachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): Flow<List<CachedRow>>
 
     /** The Artifacts about the Item [item] (item:<id>) or one of [blobs] (blob:<sha256>), found as [attachmentsOf] finds. */
     @Query(
