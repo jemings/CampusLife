@@ -53,8 +53,17 @@ class CitedEvidence(
     /** The evidence at [locator], as [under] cites it. */
     data class Cited(val under: String, val locator: Locator)
 
-    /** What was pressed: [open], of which [material] is where it is; [asked], still looked up; and [refused], which opened nothing. */
-    data class State(val open: Cited? = null, val material: OpenMaterial? = null, val asked: Cited? = null, val refused: Cited? = null) {
+    /**
+     * What was pressed: [open], of which [material] is where it is; [before], open when that was pressed, and still what
+     * plays until that has opened; [asked], still looked up; and [refused], which opened nothing.
+     */
+    data class State(
+        val open: Cited? = null,
+        val material: OpenMaterial? = null,
+        val before: Cited? = null,
+        val asked: Cited? = null,
+        val refused: Cited? = null,
+    ) {
         /** What of [session] may show with [under]: evidence only what [under] cites, and an original being saved whatever does. */
         fun shown(session: Session?, under: String?): Session? =
             session?.takeIf { it.purpose == Purpose.Export || materialUnder(under)?.key == it.subject.key }
@@ -62,7 +71,7 @@ class CitedEvidence(
         /** The material open, when [under] cites it. */
         fun materialUnder(under: String?): OpenMaterial? = material.takeIf { under != null && open?.under == under }
 
-        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, asked?.locator, refused?.locator)
+        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, before?.locator, asked?.locator, refused?.locator)
     }
 
     private val now = MutableStateFlow(State())
@@ -84,7 +93,8 @@ class CitedEvidence(
             override val materials: Flow<OpenMaterial?> = now.map { it.material }
 
             override fun on(event: LectureEvent.OfMaterial) = now.update {
-                it.copy(open = it.open.takeIf { event != LectureEvent.MaterialClosed }, material = it.material.after(event))
+                val left = if (event == LectureEvent.MaterialClosed) it.copy(open = null, before = null) else it
+                left.copy(material = it.material.after(event))
             }
         },
         data,
@@ -99,9 +109,6 @@ class CitedEvidence(
     private val lock = player.lock
 
     private var looking: Job? = null
-
-    /** What [State.open] was before the page that waits for its file's name. */
-    private var before: Cited? = null
 
     init {
         val begun = moves.value
@@ -129,10 +136,10 @@ class CitedEvidence(
             val was = now.value
             if (was.asked != ask) return
             val opens = ask.under == cites() && !evidence.saving()
+            val before = if (evidence.isNaming) was.before else was.open
             // At once, as [found] is of these: without either it would have no rows to open from.
-            now.update { if (opens) it.copy(open = ask, asked = null) else it.copy(asked = null) }
+            now.update { if (opens) it.copy(open = ask, before = before, asked = null) else it.copy(asked = null) }
             if (!opens) return
-            if (!evidence.isNaming) before = was.open
             evidence.cite(ask.locator)
             if (evidence.refused.value != null) now.update { it.copy(open = was.open, refused = ask) }
         }
@@ -153,7 +160,7 @@ class CitedEvidence(
     /** Another destination is shown, or another app: what plays here stops, and stays open. What is still looked up does not open. */
     fun hush() = synchronized(lock) {
         now.update { it.copy(asked = null) }
-        if (evidence.unname()) now.update { it.copy(open = before) }
+        if (evidence.unname()) now.update { it.copy(open = it.before, before = null) }
         evidence.hush()
     }
 

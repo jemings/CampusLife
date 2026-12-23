@@ -266,7 +266,7 @@ class EvidenceModel(
 
     /** Opens the part [blob] of [of] at [ms], [playing] as it is to. */
     private fun turnTo(blob: String, ms: Long, of: LectureRecording, playing: Playing) =
-        view(Subject.Cited(blob, null), materialOf(blob, ms, of), playing)
+        view(Subject.Cited(blob, null), materialOf(blob, ms, of), playing, within = true)
 
     private fun materialOf(blob: String, ms: Long, of: LectureRecording) =
         OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(ms), taken = Taken(of.at))
@@ -518,12 +518,13 @@ class EvidenceModel(
 
     /**
      * Opens [subject] as [material] has it: one a process before had open keeps all that was known of it, and a recording
-     * among them rests, as [playing] is.
+     * among them rests, as [playing] is. A page pressed that waits for its file's name does not open any more, but when
+     * this is only another part [within] the recording open.
      */
-    private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused()) {
+    private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused(), within: Boolean = false) {
         synchronized(lock) {
             if (saving() || !kept.takes) return
-            naming?.cancel()
+            if (!within) naming?.cancel()
             refusal.value = null
             kept.on(LectureEvent.MaterialOpened(material))
             val place = material.place
