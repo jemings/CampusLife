@@ -121,8 +121,9 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertEqual(page.label, "2 / 3쪽")
     }
 
-    /// #16 PR8d: 강의 → the session → its AI note, the model's text as written → a citation of the recording plays it
-    /// beside its transcript, the line heard there marked, and a tap on another line plays from it.
+    /// #16 PR8d, #239 decision 9: 강의 → the session → its AI note, the model's text as written → a citation of the
+    /// recording opens it there, silent, beside its transcript, the line there marked; a tap on a line plays from it, and
+    /// the mark goes on with what is heard.
     func testALectureNotesEvidencePlaysTheRecordingBesideItsTranscript() {
         let app = launch("seeded")
         open(app, section: "lectures")
@@ -147,10 +148,16 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { cited.value as? String == "지금" }, "the line heard at 0:01 is not marked: \(String(describing: cited.value))")
         XCTAssertNotEqual(first.value as? String, "지금", "the recording opened at its start, not at the citation")
 
+        // Were it playing, the third line (from 0:02) would be marked by now.
         let third = element(app, "transcript.line.2")
+        XCTAssertFalse(eventually(within: 4) { cited.value as? String != "지금" }, "the recording played as it opened")
+
         third.tap()
-        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on a line did not play from it")
+        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on a line did not go to it")
         XCTAssertNotEqual(cited.value as? String, "지금")
+        first.tap()
+        XCTAssertTrue(eventually { third.value as? String != "지금" }, "a tap on the first line did not go to it")
+        XCTAssertTrue(eventually { third.value as? String == "지금" }, "a tap on the first line did not play on to the third")
     }
 
     /// Opens 강의, its session, and waits for the session's AI note.

@@ -270,8 +270,8 @@ final class LecturesAppTests {
     // MARK: playing a copy without an extension (decision 10)
 
     /// A short AAC recording made as the test runs, saved as the copies are: named by its sha256, no extension.
-    func copyWithoutExtension() throws -> URL {
-        let data = UITestHub.recordingData(seconds: 1)
+    func copyWithoutExtension(seconds: Int = 1) throws -> URL {
+        let data = UITestHub.recordingData(seconds: seconds)
         try #require(!data.isEmpty)
         let file = directory.appending(path: String(repeating: "9", count: 64), directoryHint: .notDirectory)
         try data.write(to: file)
@@ -308,29 +308,36 @@ final class LecturesAppTests {
         #expect(player.currentItem?.status != .failed, "\(String(describing: player.currentItem?.error))")
     }
 
-    /// #16 PR8d review row 1: the player itself is where a load at an offset and a seek put it, not only the mark.
-    @Test func aLoadAtAnOffsetAndASeekPutThePlayerThere() async throws {
+    /// #16 PR8d review row 1, #239 decision 9: the player itself is where a load at an offset puts it, not only the mark,
+    /// and silent; a line tapped plays from there.
+    @Test func aLoadAtAnOffsetIsSilentThereAndALineTappedPlays() async throws {
         await Self.mediaWarmUp.value
         let playback = Playback()
-        playback.load(file: try copyWithoutExtension(), mediaType: "audio/mp4", at: 400)
+        playback.load(file: try copyWithoutExtension(seconds: 3), mediaType: "audio/mp4", at: 400)
 
         #expect(await eventually { playback.player?.currentItem?.status == .readyToPlay })
         #expect(await eventually { abs((playback.player?.currentTime().seconds ?? 0) - 0.4) < 0.05 },
                 "at \(playback.player?.currentTime().seconds ?? -1)")
+        #expect(playback.player?.rate == 0)
+        #expect(playback.player?.timeControlStatus == .paused)
 
-        playback.seek(750)
+        playback.play(from: 200)
 
-        #expect(await eventually { abs((playback.player?.currentTime().seconds ?? 0) - 0.75) < 0.05 },
-                "at \(playback.player?.currentTime().seconds ?? -1)")
+        #expect(playback.player?.rate == 1)
+        #expect(await eventually { playback.follow(); return playback.shownMs > 450 },
+                "at \(playback.player?.currentTime().seconds ?? -1), marked at \(playback.shownMs)")
     }
 
-    @Test func aSeekMarksItsTimeAtOnce() throws {
+    /// The player is still where it was as it is asked to go elsewhere: the mark does not go back there.
+    @Test func aLineTappedIsMarkedAtOnceAndStaysSoWhileThePlayerGoesThere() throws {
         let playback = Playback()
         playback.load(file: try copyWithoutExtension(), mediaType: "audio/mp4", at: 400)
         #expect(playback.shownMs == 400)
 
-        playback.seek(750)
+        playback.play(from: 750)
 
+        #expect(playback.shownMs == 750)
+        playback.follow()
         #expect(playback.shownMs == 750)
     }
 }
