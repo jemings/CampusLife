@@ -87,7 +87,7 @@ SKIPPED = "the user skipped this send instead of approving it"
 SUPERSEDED = "a later request took its place, so this one sends nothing"
 """The error of a job ended by `supersede`."""
 
-KEPT = "cancelled after its result was recorded: the result is kept, and nothing was planned from it"
+KEPT = "cancelled after its result was recorded: the result is kept, nothing more is planned from it, and a job queued along with it still runs"
 """The error of a job ended by `keep`, which succeeded all the same."""
 
 
@@ -481,10 +481,17 @@ def cancel(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     return get(tx, job_id)
 
 
+def partly_made(tx: Tx, job_id: str) -> None:
+    """The running job's result, being recorded in this transaction, is partial: its outcome_code says so from now on, for
+    a Cancel that ends the job before its handler can (keep). An end the handler gives writes its own (finish)."""
+    tx.execute("UPDATE processing_jobs SET outcome_code = ? WHERE id = ? AND state = ?", (OutcomeCode.PARTIAL.value, job_id, JobState.RUNNING.value))
+
+
 def keep(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     """A job not yet finished whose result is recorded ends succeeded when it is cancelled, its error KEPT (#245): the
-    result stands, which is what every reader of a succeeded job looks for. Its end hooks do not run, and it owes none."""
-    if _change(tx, job_id, JobState.SUCCEEDED, now, sources=UNFINISHED, outcome_code=None, error=KEPT, next_attempt_at=None, estimate=None):
+    result stands, which is what every reader of a succeeded job looks for, and partial where it was recorded as such
+    (partly_made). Its end hooks do not run, and it owes none."""
+    if _change(tx, job_id, JobState.SUCCEEDED, now, sources=UNFINISHED, error=KEPT, next_attempt_at=None, estimate=None):
         end_hooks_run(tx, job_id)
     return get(tx, job_id)
 

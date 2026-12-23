@@ -175,7 +175,14 @@ async def run_on_blob(
             return unsafe(str(error))
         except bodies.Rejected as error:
             return Failed(f"the child's result breaks the contract: {error}")
-        await results.keep(context, stored, record)
+
+        def recorded(tx: Tx, content: str) -> object:
+            made_of_it = record(tx, content)
+            if judged.partial:
+                jobs.partly_made(tx, job.id)
+            return made_of_it
+
+        await results.keep(context, stored, recorded)
         return Succeeded(OutcomeCode.PARTIAL if judged.partial else None)
     finally:
         shutil.rmtree(work, ignore_errors=True)

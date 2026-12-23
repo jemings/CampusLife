@@ -669,6 +669,9 @@ class _Unmade:
     """Whether that step is the reading of a PDF's scanned pages, its text being extracted."""
     holds: bool = False
     """Whether the note waits for it: no job of that step has ended, so none is there or one is yet to end."""
+    planned: bool = False
+    """Whether planning queues that step itself (_Survey.planned), so that the next plan of the session has its provider
+    read it. The one place that decides it is _survey."""
 
 
 @dataclass(frozen=True)
@@ -766,7 +769,7 @@ def _survey(
                     if job is None:
                         planned.append(reading)
                         settled = False
-                        unmade.append(_Unmade(each, scanned=True, holds=True))
+                        unmade.append(_Unmade(each, scanned=True, holds=True, planned=True))
                         continue
                 if holds_note(runner, job, takes):
                     settled, busy = False, True
@@ -797,7 +800,7 @@ def _survey(
             if job is None:
                 planned.append(spec)
                 settled = False
-                unmade.append(_Unmade(each, holds=True))
+                unmade.append(_Unmade(each, holds=True, planned=True))
                 continue
         if holds_note(runner, job, takes):
             settled, busy = False, True
@@ -1016,6 +1019,9 @@ class NotRead:
     """The job its reading stopped at; None when none did, there being no reader for it, or nothing having asked for one."""
     holds: bool
     """Whether no new note is written until it is read."""
+    planned: bool
+    """Whether the next plan of the session queues its reading: 다시 만들기, another file or the end of another reading has
+    its provider read it, which costs. Only a Reprocess of its Capture reads any other."""
     partly: bool
     """Whether the rest of it is read: a PDF with text and scanned pages."""
 
@@ -1023,7 +1029,7 @@ class NotRead:
 def not_read(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> tuple[NotRead, ...]:
     """The session's inputs nothing was read of and nothing reads, as when the user cancelled their reading at any step
     of it, or it failed: the one place that knows them, for the session's page and 다시 만들기 (#245). A Reprocess of
-    their Capture reads them. One the note leaves out by its policy is not among them: the page names those held back."""
+    their Capture has them read, and for those planned so does what comes next (NotRead.planned). One the note leaves out by its policy is not among them: the page names those held back."""
     survey = _survey(runner, registry, session_id, takes=takes, blobs=blobs)
     return tuple(found for each in survey.unmade if (found := _not_read(runner, registry, blobs, each)) is not None)
 
@@ -1056,7 +1062,7 @@ def _not_read(runner: Tx | Snapshot, registry: JobRegistry, blobs: BlobStore, un
     else:
         why = f"you skipped {reading}" if stopped.error == jobs.SKIPPED else f"{reading} was cancelled"
     text = artifacts.current(runner, subject, EXTRACTION) if unmade.scanned else None
-    return NotRead(each, why, stopped, unmade.holds, text is not None and _holds_text(blobs.path_of(text["content_blob"])))
+    return NotRead(each, why, stopped, unmade.holds, unmade.planned, text is not None and _holds_text(blobs.path_of(text["content_blob"])))
 
 
 def awaiting_inputs(runner: Tx | Snapshot, session_id: str, *, takes: Collection[str]) -> int:
@@ -1118,7 +1124,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     an input's end later plans no second one (why_unplanned). An input's job the session still needs
     is queued (queue_plan); nothing is started while the session's note job is WRITING, unless that rests on a policy
     (_rests) and so gives way, or while an input is still being read (NoNote.READING), the job just queued among them,
-    or is to be read by a Reprocess alone (not_read); and the answer says why, as the session page does."""
+    or is read by a Reprocess alone (NotRead.planned); and the answer says why, as the session page does."""
     standing = note_job(tx, session_id, takes)
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs, regenerate=None if standing is None else nonce)
     if note is NoNote.READING:
@@ -1851,6 +1857,8 @@ async def _recorded(
         if stands is not None and not stands(tx):
             return False
         artifact = artifacts.record(tx, job, artifact_type, content, route=route)
+        if _ended(job, body).outcome_code is OutcomeCode.PARTIAL:
+            jobs.partly_made(tx, job.id)
         if then is not None:
             then(tx, artifact)
         return True
