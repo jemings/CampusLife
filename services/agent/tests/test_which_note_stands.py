@@ -884,17 +884,19 @@ async def test_the_page_says_what_a_file_the_phone_let_go_adds_and_writes_it_onc
     assert "The note was written without B.txt, which the session has now. 다시 만들기" in shown
 
 
-async def test_a_note_let_go_takes_the_place_of_a_wider_one_that_may_not_go(tmp_path):
-    """That of A, B and C waited for its approval as B and C were held back; B alone is let go."""
+@pytest.mark.parametrize("before", [planned, failed_unsent], ids=["", "it failed before it sent anything"])
+async def test_a_note_let_go_takes_the_place_of_a_wider_one_that_may_not_go(tmp_path, monkeypatch, before):
+    """That of A, B and C waited for its approval as B was held back and C left the session, held back too or unlinked; B
+    is let go. A note of A and B that failed runs again, though its job is older than the wider one's."""
     async with lecture(tmp_path) as it:
-        it.see = ["첫 쪽", "둘째 쪽"]
-        for letter in "BC":
-            await it.add(letter)
-        await it.plan()
+        await before(it, monkeypatch)
         await confirm_sends(it.hub)
+        await it.add("C")
         await it.hub.settle()
-        for letter in "BC":
-            await patched(it.hub, it.files[letter]["id"], "cloud_allowed", "local_only")
+        [wider] = await it.awaiting()
+        assert await it.reads(wider.params["inputs"]) == "A B C"
+        await tightened(it)
+        await (unlinked(it, "C") if before is failed_unsent else patched(it.hub, it.files["C"]["id"], "cloud_allowed", "local_only"))
         await it.post(it.page, f"{it.page}/allow-cloud")
         await it.hub.settle()
         [waiting] = await it.awaiting()
