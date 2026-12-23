@@ -6,7 +6,7 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row once the user
-/// says yes, a file whose lecture comes back while that is asked, a link that waits for its Item dropped, the original of a
+/// says yes, a file and a link whose target comes back while that is asked, a link dropped from its sheet, the original of a
 /// sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, a
 /// check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a title whose record
 /// another device classified.
@@ -1408,10 +1408,9 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(eventually { row.exists && row.label.contains("보냄") }, "the file is not sent: \(row.label)")
     }
 
-    /// The Item made of a record is refused, and so is the link from it to the record: "확인 필요" says that the link waits,
-    /// and "버리기" on the sheet that shows it asks once the sheet has gone, and says so again (#253).
-    func testALinkThatWaitsForItsItemSaysSoAndIsDroppedFromItsSheet() {
-        let app = launch("seeded", trouble: "misses-items")
+    /// "확인 필요" with the link from an Item to the record it was made of, both refused: the Item, and so the link that
+    /// waits for it. Its row says so.
+    func refusedLink(_ app: XCUIApplication) -> XCUIElement {
         open(app, section: "inbox")
         let title = element(app, "inbox.making.title")
         expect(app, title, "the memo is not in the Inbox")
@@ -1424,22 +1423,53 @@ final class CampusLifeUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "연결 만들기")).firstMatch
         expect(app, row, "the link is not in 확인 필요")
         XCTAssertTrue(row.label.contains(Self.waiting), "the row does not say that it waits: \(row.label)")
+        return row
+    }
 
+    /// "버리기" on the sheet that shows a link asks once the sheet has gone, and drops the link alone (#253).
+    func testALinkIsDroppedFromItsSheetOnceTheUserSaysYes() {
+        let app = launch("seeded", trouble: "misses-items")
+        let row = refusedLink(app)
         row.tap()
         let sheet = app.navigationBars["연결 만들기"]
         expect(app, sheet, "the link does not open")
-        sheet.buttons["버리기"].tap()
+        button(app, "rejected.discard").tap()
         XCTAssertTrue(gone(sheet), "the sheet does not go")
-        let question = showing(app, "이 변경을 버릴까요?")
-        expect(app, question, "버리기 on the sheet asks nothing")
+
+        let discard = dropping(app, besides: "rejected.discard")
+        expect(app, discard, "버리기 on the sheet asks nothing")
+        discard.tap()
+
+        XCTAssertTrue(gone(row), "the link dropped stays")
+        XCTAssertTrue(showing(app, "항목 만들기").exists, "the Item goes with it")
+    }
+
+    /// The Item comes back while the drop of its link is asked: the question says that the link goes again by itself, and
+    /// once it did, a yes does not drop it, and the list says so (#253).
+    func testALinkWhoseItemComesBackWhileItsDropIsAskedIsSaidToStay() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items"]
+        app.launch()
+        let row = refusedLink(app)
+        row.swipeLeft()
+        let drop = button(app, "rejected.discard")
+        expect(app, drop, "a swipe shows no 버리기")
+        drop.tap()
+        let discard = dropping(app, besides: "rejected.discard")
+        expect(app, discard, "버리기 asks nothing")
         XCTAssertTrue(
             app.staticTexts.matching(NSPredicate(format: "label == %@", Self.waiting)).firstMatch.exists,
             "the question does not say that it goes again by itself"
         )
-        app.buttons["버리기"].firstMatch.tap()
+        comes()
+        // The pass the Item comes with; the list under the question may not be read meanwhile.
+        _ = eventually(within: 8) { false }
+        discard.tap()
 
-        XCTAssertTrue(gone(row), "the link dropped stays")
-        XCTAssertTrue(showing(app, "항목 만들기").exists, "the Item goes with it")
+        XCTAssertTrue(
+            showing(app, "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다.").waitForExistence(timeout: Self.wait), "nothing says that the link stays"
+        )
+        XCTAssertFalse(row.exists, "the link is still refused")
     }
 
     // MARK: 저장 공간 (#168)

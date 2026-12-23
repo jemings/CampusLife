@@ -40,6 +40,7 @@ struct RejectedView: View {
                 .swipeActions {
                     if entry.discardable {
                         Button("버리기", role: .destructive) { discarding = entry }
+                            .accessibilityIdentifier("rejected.discard")
                     }
                 }
             }
@@ -83,6 +84,7 @@ struct RejectedView: View {
                                 next = entry
                                 viewing = nil
                             }
+                            .accessibilityIdentifier("rejected.discard")
                         }
                     }
                 }
