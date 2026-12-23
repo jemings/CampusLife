@@ -304,6 +304,8 @@ class LecturesModel(
             if (saving()) return
             leave()
             on(LectureEvent.Opened(lecture.id, lecture.title))
+            // Opened again before what follows it saw it left, it is no change there, and its rows do not come again.
+            detail.value?.takeIf { it.id == lecture.id }?.let(::settle)
         }
     }
 
