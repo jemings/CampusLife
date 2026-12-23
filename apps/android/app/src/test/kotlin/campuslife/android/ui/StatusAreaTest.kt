@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -51,6 +55,30 @@ class StatusAreaTest {
         compose.waitForIdle()
 
         compose.runOnIdle { lines += StatusLine("new") { Text("new") } }
+
+        compose.onNodeWithText("new").assertIsDisplayed()
+    }
+
+    /** As "되돌리기" that goes while the line of a write that failed is not laid out yet (#236). */
+    @Test
+    fun `a line that begins is in sight though another leaves before the area went to it`() {
+        val lines = mutableStateListOf(
+            StatusLine("goes") { Text("goes", Modifier.height(50.dp)) },
+            StatusLine("long") { Text("long", Modifier.fillMaxWidth().height(300.dp)) },
+        )
+        var laidOut by mutableStateOf(true)
+        val held = Modifier.layout { measurable, room ->
+            if (!laidOut) return@layout layout(0, 0) {}
+            val placed = measurable.measure(room)
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        }
+        compose.setContent { Column(Modifier.height(200.dp).then(held)) { StatusArea(lines.toList(), each = true) } }
+        compose.waitForIdle()
+
+        compose.runOnIdle { laidOut = false }
+        compose.runOnIdle { lines += StatusLine("new") { Text("new") } }
+        compose.runOnIdle { lines.removeAt(0) }
+        compose.runOnIdle { laidOut = true }
 
         compose.onNodeWithText("new").assertIsDisplayed()
     }
