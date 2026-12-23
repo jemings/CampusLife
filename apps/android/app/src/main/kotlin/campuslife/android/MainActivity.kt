@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     val lecturesList = rememberLazyListState()
                     val lecture by graph.lectures.open.collectAsStateWithLifecycle()
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
+                    val cardPlace = rememberCardPlace(graph.cards)
                     val alone = Modifier.besideHinge(layout.hinge)
                     when (tab) {
                         Destination.HOME -> {
@@ -170,6 +171,7 @@ class MainActivity : ComponentActivity() {
                                 onSettings = { tab = Destination.SETTINGS },
                             ),
                             list = cardsList,
+                            place = cardPlace,
                             onOpenItem = ::openItem,
                         )
                     }

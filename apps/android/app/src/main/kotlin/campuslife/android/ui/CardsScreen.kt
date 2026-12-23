@@ -72,7 +72,8 @@ const val CARDS_ROUND = "cards-round"
 /**
  * "카드 복습" (#66): the cards due today, those often got wrong and the exams to come, of one course or of all, and beside
  * them or in their place the review going on. [sources] open what a card rests on over the review, once its answer shows
- * and never before (#236 decision 9). [list] is where the list is scrolled.
+ * and never before (#236 decision 9). [list] is where the list is scrolled, and [place] where the card asked about is: the
+ * caller keeps both while another tab shows, as evidence stays open meanwhile.
  */
 @Composable
 fun CardsScreen(
@@ -81,6 +82,7 @@ fun CardsScreen(
     sources: EvidenceSources,
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
+    place: ScrollState = rememberCardPlace(model),
     onOpenItem: (String) -> Unit = {},
 ) {
     val shown by model.deck.collectAsStateWithLifecycle()
@@ -125,8 +127,7 @@ fun CardsScreen(
         }
     }
     BackHandler(enabled = round != null && open == null, onBack = model::close)
-    // Kept while evidence covers the review, so that it is there again as it was left, at the place it was left at.
-    val scroll = rememberSaveable(round?.id, round?.card, saver = ScrollState.Saver) { ScrollState(0) }
+    // Kept while evidence covers the review, so that it is there again as it was left.
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
     val known by produceState(Recalls.Cited(), rests, deck) { value = model.cited(rests) }
     Panes(
@@ -162,12 +163,20 @@ fun CardsScreen(
                 open != null -> CitedPane(open, material, sources)
                 // Each card from its top.
                 round != null -> key(round.id, round.card) {
-                    Review(deck, round, answered, model, known, sources, scroll, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
+                    Review(deck, round, answered, model, known, sources, place, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
                 }
                 else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
             }
         },
     )
+}
+
+/** Where the card asked about in the review that shows is scrolled: each card from its top. */
+@Composable
+fun rememberCardPlace(model: CardsModel): ScrollState {
+    val state by model.state.collectAsStateWithLifecycle()
+    val round = state.round?.takeIf { state.open }
+    return rememberSaveable(round?.id, round?.card, saver = ScrollState.Saver) { ScrollState(0) }
 }
 
 /** A review pressed for: of the cards due of [course], or of all; with [every], of those not due too. */
