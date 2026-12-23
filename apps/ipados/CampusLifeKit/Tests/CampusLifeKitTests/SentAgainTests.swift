@@ -211,6 +211,77 @@ final class SentAgainTests {
         #expect(try store.batch().first == again.mutationID && store.batch().last == restore)
     }
 
+    // MARK: a refused create the user deleted since
+
+    /// The delete is forgotten after its retention and the refused create never was: once its ends were back the Relation
+    /// the user deleted came again.
+    @Test(arguments: [false, true])
+    func aRelationTheUserDeletedStaysDeletedOnceItsDeleteIsForgotten(theDeleteIsAnsweredFirst: Bool) throws {
+        let made = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        let deleted = try delete(.relation, made.id)
+        let refusals = [(made.mutationID, MutationOutcome.rejected), (deleted, .applied)]
+        for (mutation, outcome) in theDeleteIsAnsweredFirst ? refusals.reversed() : refusals {
+            try answer(mutation, outcome)
+        }
+        try pull([])
+        try store.clock.advance(days: SyncStore.sentRetentionDays + 1)
+        #expect(try store.sync.forgetSent() == 1)
+
+        try pull([item(Self.note), row(.capture, Self.photo)])
+
+        #expect(try store.batch().isEmpty)
+        #expect(try store.db.outboxRows(in: TransferState.allCases).isEmpty)
+    }
+
+    @Test func aRefusedCreateOfAnyEntityGoesOnceTheHubAnsweredItsDelete() throws {
+        for (create, entity, id) in try someCreates() {
+            try store.db.enqueue(create, state: .pending)
+            try answer(create.mutationID, .rejected, .schema)
+            #expect(try store.state(of: create.mutationID) == .rejected)
+            let deleted = try delete(entity, id)
+            #expect(try store.state(of: create.mutationID) == .rejected, "the user may still be told of it")
+
+            try answer(deleted, .rejected, .linkTargetMissing)
+
+            #expect(try store.state(of: create.mutationID) == nil, "\(entity)")
+            #expect(try store.state(of: deleted) == .rejected, "\(entity)")
+        }
+    }
+
+    @Test func aRefusedCreateStaysWithoutALaterDeleteOfItsId() throws {
+        let lone = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        let earlier = try delete(.relation, "item:\(Self.course)|evidence|capture:\(Self.photo)")
+        let again = try relation("item:\(Self.course)", "capture:\(Self.photo)")
+        let other = try delete(.relation, "item:\(Self.lecture)|evidence|capture:\(Self.photo)")
+        for mutation in [lone.mutationID, again.mutationID] { try answer(mutation, .rejected, .linkTargetMissing) }
+        for mutation in [earlier, other] { try answer(mutation, .applied) }
+
+        #expect(try store.state(of: lone.mutationID) == .rejected)
+        #expect(try store.state(of: again.mutationID) == .rejected, "made after the delete")
+    }
+
+    @Test func aCreateTheHubTookStaysAsSentThoughItWasDeletedSince() throws {
+        let made = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        try answer(made.mutationID, .applied)
+        try answer(try delete(.relation, made.id), .applied)
+
+        #expect(try store.state(of: made.mutationID) == .acked)
+    }
+
+    /// An earlier build left both, the delete already settled.
+    @Test func aRefusedCreateAnEarlierBuildLeftGoesBeforeItsDeleteIsForgotten() throws {
+        let made = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        let deleted = try delete(.relation, made.id)
+        let rows = try store.db.outboxRows(in: [.pending])
+        try store.db.decided(seq: rows[0].seq, to: .rejected, result: #"{"reason":"link_target_missing"}"#, nowMs: 1)
+        try store.db.decided(seq: rows[1].seq, to: .settled, result: "{}", nowMs: 1)
+
+        try store.sync.forgetSent()
+
+        #expect(try store.state(of: made.mutationID) == nil)
+        #expect(try store.state(of: deleted) == nil)
+    }
+
     // MARK: how it goes
 
     @Test func itGoesInItsOldPlaceAheadOfWhatWasMadeSince() throws {
@@ -397,6 +468,30 @@ final class SentAgainTests {
     }
 
     // MARK: helpers
+
+    private func delete(_ entity: MutableEntity, _ id: String) throws -> String {
+        let delete = Delete(mutationID: newID(), entity: entity, id: id)
+        try store.db.enqueue(.delete(delete), state: .pending)
+        return delete.mutationID
+    }
+
+    private func answer(_ mutationID: String, _ outcome: MutationOutcome, _ reason: RejectReason? = nil) throws {
+        let refused = outcome == .rejected ? reason ?? .linkTargetMissing : nil
+        try store.sync.onResults([MutationResult(mutationID: mutationID, result: outcome, reason: refused)])
+    }
+
+    /// A create of each entity a delete names too, with the row's id.
+    private func someCreates() throws -> [(Mutation, MutableEntity, String)] {
+        let item = CreateItem(mutationID: newID(), id: newID(), data: store.course("자료구조"))
+        let tagID = newID()
+        let tag = ##"{"op":"create","entity":"tag","mutation_id":"\##(newID())","id":"\##(tagID)","data":{"name":"시험","color":"#ff0000"}}"##
+        let ends = RelationData(from: "item:\(Self.note)", type: .evidence, to: "capture:\(Self.photo)")
+        let relation = CreateRelation(mutationID: newID(), id: "\(ends.from)|evidence|\(ends.to)", data: ends)
+        return [
+            (.createItem(item), .item, item.id),
+            (try WireJSON.decode(Mutation.self, from: Data(tag.utf8)), .tag, tagID), (.createRelation(relation), .relation, relation.id),
+        ]
+    }
 
     /// A Relation this device made, waiting to go.
     private func relation(_ from: String, _ to: String) throws -> CreateRelation {
