@@ -158,9 +158,8 @@ class CardMaker(
         return if (current?.content == note.id) items.item(note.session)?.takeIf { it.kind == ItemKind.LECTURE_SESSION } else null
     }
 
-    /** The Items this phone made that the Hub refused, but those taken back before it answered. */
+    /** The Items this phone made that the Hub refused; one taken back before it answered has left the Outbox ([SyncStore.onResults]). */
     private fun refusals(): List<Refused> = creates(TransferState.REJECTED).mapNotNull { row ->
-        if (db.outbox().lastOf(ITEM, row.entityId)?.op == DELETE) return@mapNotNull null
         val create = wireJson.decodeFromString(MutationSerializer, row.body) as? CreateItem ?: return@mapNotNull null
         val reason = row.result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().reason }
         Refused(row.seq, rowOf(create.data), Refusal(reason))
@@ -173,7 +172,6 @@ class CardMaker(
         val ITEM = EntityName.ITEM.value
         val RECALL = EntityName.RECALL.value
         const val CREATE = "create"
-        const val DELETE = "delete"
 
         /** What of an Item a user writes; the rest of its row is the Hub's. */
         val WRITTEN = setOf("title", "body", "starts_at", "due_at", "ends_at", "all_day", "fields")

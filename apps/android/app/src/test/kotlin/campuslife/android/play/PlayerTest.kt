@@ -9,7 +9,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -90,6 +92,27 @@ class PlayerTest {
         assertNull(sounds.sounding())
         assertEquals(Playing.Paused(Stop.HEADPHONES), player.heard.value?.playing)
         assertNull(sounds.lost)
+    }
+
+    /** Who hears that it stopped looks at once where it rests, as LecturesListenTest does, and does not hold the player's lock. */
+    @Test
+    fun `where it rests is kept before its silence is told of`() {
+        val restedThen = MutableStateFlow<Pair<Playing, Long?>?>(null)
+        scope.launch(Dispatchers.Unconfined) {
+            player.heard.filterNotNull().collect { restedThen.value = it.playing to rested.lastOrNull() }
+        }
+        fun toldOf(playing: Playing) = runBlocking { withTimeout(10_000) { restedThen.first { it?.first == playing } } }!!.second
+        val file = folder.newFile()
+        sounds.lengths[file.name] = 10_000
+
+        player.begin(50_000, Playing.Waiting())
+        player.load(file, 1)
+        assertEquals("past the end of its file it rests at its start", 0L, toldOf(Playing.Paused(Stop.PAST_END)))
+
+        player.playFrom(2_000)
+        sounding().atMs = 4_000
+        player.stop(Stop.AWAY)
+        assertEquals(4_000L, toldOf(Playing.Paused(Stop.AWAY)))
     }
 
     @Test

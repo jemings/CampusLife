@@ -104,6 +104,21 @@ interface OutboxDao {
     @Query("DELETE FROM mutation_outbox WHERE state IN (:states) AND op <> 'capture.commit'")
     fun removeInExceptCommits(states: List<String>)
 
+    /**
+     * Removes each refused create whose row's last Mutation is a delete: the refusal has no end and the delete has, so it
+     * would go to a Hub again once the delete is forgotten. A capture.commit is no create (D24).
+     */
+    @Query(
+        """
+        DELETE FROM mutation_outbox WHERE state = 'rejected' AND op = 'create' AND 'delete' = (
+            SELECT since.op FROM mutation_outbox since
+            WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
+            ORDER BY since.seq DESC LIMIT 1
+        )
+        """,
+    )
+    fun removeRefusedCreatesOfDeleted()
+
     /** Removes the capture.commit of a Capture whose originals are gone from this device (MULTI-DEVICE §3.3). */
     @Query("DELETE FROM mutation_outbox WHERE entity = 'capture' AND entity_id = :captureId")
     fun removeCommitsOf(captureId: String)

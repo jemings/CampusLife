@@ -318,6 +318,29 @@ class LecturesScreenTest {
         waitUntil { compose.onAllNodesWithText(text(R.string.lectures_cards_not_stored)).fetchSemanticsNodes().isEmpty() }
     }
 
+    /** It says to press again, which on another lecture would make other cards. */
+    @Test
+    fun `what the store did not take is told on its own lecture alone`() {
+        questions()
+        put(HubRows.lecture(2, "4주차", course = 5))
+        openLecture(ONE_PANE)
+        waitFor(text(R.string.lectures_cards_make_all, 2))
+        store.fillDisk()
+        press(text(R.string.lectures_cards_make_all, 2))
+        waitFor(text(R.string.lectures_cards_not_stored))
+
+        compose.runOnUiThread { back.onBackPressed() }
+        waitFor("4주차")
+        press("4주차")
+        waitFor(text(R.string.lectures_note_none))
+        compose.onNodeWithText(text(R.string.lectures_cards_not_stored)).assertDoesNotExist()
+
+        compose.runOnUiThread { back.onBackPressed() }
+        waitFor(TITLE)
+        press(TITLE)
+        waitFor(text(R.string.lectures_cards_not_stored))
+    }
+
     /** The question "스택은?" is the block "a", and "큐는?" the block "b". */
     private fun questions() = lectureWith(block("p", "본문"), block("a", "스택은?", "question"), block("b", "큐는?", "question"))
 

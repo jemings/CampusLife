@@ -134,6 +134,7 @@ class SyncStore(
         val row = db.outbox().byMutationId(mutationId) ?: return@inTransaction
         val to = TransferState.of(row.state).after(OutboxEvent.UNSENDABLE)
         if (to.column != row.state) db.outbox().move(row.seq, to.column)
+        db.outbox().removeRefusedCreatesOfDeleted()
     }
 
     /**
@@ -168,7 +169,11 @@ class SyncStore(
     /** The Mutation the next batch starts with. */
     fun firstPending(): String? = db.outbox().pending(1).firstOrNull()?.mutationId
 
-    fun onResults(results: List<MutationResult>) = db.inTransaction { results.forEach(::answer) }
+    /** A create refused and its row's delete may be answered in either order, so what the two leave is looked at after each batch. */
+    fun onResults(results: List<MutationResult>) = db.inTransaction {
+        results.forEach(::answer)
+        db.outbox().removeRefusedCreatesOfDeleted()
+    }
 
     /** Marks the start of a pull: Mutations applied before it leave the overlay when it finishes (decision 5). */
     fun beginPull() {
