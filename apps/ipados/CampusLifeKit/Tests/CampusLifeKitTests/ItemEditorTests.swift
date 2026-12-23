@@ -915,9 +915,9 @@ extension AgendaModelTests {
         #expect(says(window) == nil)
     }
 
-    /// The choice was made on a screen drawn before another device's value, so the check after it still goes over the check
-    /// before it and changes nothing: that is no reason to take back the choice.
-    @Test func aCheckThatChangedNothingAfterAChoiceOfAnOlderDrawingIsNotOfferedToTakeBack() throws {
+    /// The choice was made on a screen drawn before another device's value and waits to meet a conflict. The check after it
+    /// is the last thing chosen, so it goes out too, and is what is taken back: to what its row showed, not the choice.
+    @Test func aCheckAfterAChoiceOfAnOlderDrawingGoesOutAndIsTheOneToTakeBack() throws {
         try open(task(Self.task, "보고서", "planned"))
         let old = try drawn()
         window.close()
@@ -930,12 +930,13 @@ extension AgendaModelTests {
         window.check(row)
         gate.release()
         work.idle()
-        #expect(says(window) == nil)
+        #expect(says(window) == .stored("보고서"))
 
         window.undoCheck()
         work.idle()
 
-        #expect(try sent() == [set("inbox", "completed"), set("planned", "blocked")])
+        let choices = [set("inbox", "completed"), set("planned", "blocked"), set("inbox", "completed")]
+        #expect(try sent() == choices + [set("completed", "inbox")])
     }
 
     /// A choice the Hub refused is as if it was never made: the check before it is the last act again.

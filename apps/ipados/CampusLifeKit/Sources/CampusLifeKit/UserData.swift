@@ -122,8 +122,9 @@ public final class UserData: @unchecked Sendable {
 
     /// Sets each key (a column or fields.<key>) to its value; null removes it. A key in seen goes out with the value
     /// the user saw there, null for absent, as its from (D18), so a value another device wrote since is a conflict at
-    /// the Hub; any other key goes out over what is shown now. A key already at its value is left out. Gives the id of
-    /// the Mutation queued, nil when nothing was left to queue. Throws StoreError.gone when ref is not shown.
+    /// the Hub, also when it is the value set; any other key goes out over what is shown now, and is left out when that is
+    /// its value already. Gives the id of the Mutation queued, nil when nothing was left to queue. Throws StoreError.gone
+    /// when ref is not shown.
     @discardableResult
     public func patch(_ ref: EntityRef, _ changes: [String: JSONValue], seen: [String: JSONValue] = [:]) throws -> String? {
         for key in changes.keys where key.wholeMatch(of: #/[a-z][a-z_]*|fields\.[a-z][a-z_]*/#) == nil || key == fieldsKey {
@@ -139,7 +140,7 @@ public final class UserData: @unchecked Sendable {
             for (key, change) in changes {
                 let to = try change.canonical()
                 let from = try seen[key]?.canonical() ?? Self.value(at: key, in: shown)
-                if from == to { continue }
+                if seen[key] == nil, from == to { continue }
                 let check: SetEntry.Seen
                 if hashed.contains(key) {
                     if case .string(let text) = from { check = .textHash(textHash(text)) } else { check = .textHash(nil) }

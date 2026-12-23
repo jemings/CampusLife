@@ -466,6 +466,38 @@ extension AgendaModelTests {
         #expect(try sent() == [set("planned", "completed")])
     }
 
+    /// 계획 was taken after 막힘 lost, and another device's value read here since: 계획 chosen again is said again.
+    @Test func aChoiceTakenAlreadyGoesOutAgainOverAnotherDevicesValueSince() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        let item = try drawn()
+        window.setProgress(.blocked, of: item)
+        work.idle()
+        try conflictAll()
+        window.setProgress(.planned, of: item)
+        work.idle()
+        try answerAll()
+        try pull(task(Self.task, "보고서", "cancelled"))
+        window.setProgress(.planned, of: item)
+        work.idle()
+
+        #expect(try sent() == [set("planned", "planned")])
+    }
+
+    /// The write the screen drew has lost, and the value the Hub kept instead is not here yet.
+    @Test func aChoiceOfTheOldValueGoesOutThoughTheValueOfTheHubIsNotHere() throws {
+        try open(task(Self.task, "보고서", "planned"))
+        window.setProgress(.completed, of: try drawn())
+        work.idle()
+        let item = try drawn()
+        gate.hold()
+        window.setProgress(.planned, of: item)
+        try conflictAll()
+        gate.release()
+        work.idle()
+
+        #expect(try sent() == [set("completed", "planned")])
+    }
+
     /// Refused, 막힘 was no other device's doing: 계획 is at the Hub as far as this device knows.
     @Test func aChoiceOfTheValueDrawnAfterARefusedOneIsNotSent() throws {
         try open(task(Self.task, "보고서", "planned"))
@@ -708,6 +740,20 @@ extension AgendaModelTests {
 
         #expect(presses.undo?.press == 3)
         #expect(presses.undo?.putsBack == .string("planned"))
+    }
+
+    /// A press of two keys that writes the other alone: what the Hub makes of that says nothing of this key.
+    @Test func aKeyLeftOutOfAMutationHasNoPartInItsEnd() {
+        var presses = OwnPresses()
+        presses.press(2, to: .string("planned"), on: .string("planned"), drawing: 1, undoes: nil)
+        #expect(presses.run(2, showing: .string("planned")) == nil)
+        presses.stored(2, as: "other key")
+        let lost = MutationResult(mutationID: "other key", result: .conflict, appliedFields: []).decided()
+        presses.learn(["other key": .decided(lost)], at: Self.progress, read: 3)
+
+        presses.press(4, to: .string("planned"), on: .string("planned"), drawing: 1, undoes: nil)
+
+        #expect(presses.run(4, showing: .string("planned")) == nil)
     }
 
     /// A read asked for before a press shows what stood before it, though the press is made as the read lands.

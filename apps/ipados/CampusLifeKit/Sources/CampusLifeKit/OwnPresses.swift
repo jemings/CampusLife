@@ -51,12 +51,16 @@ struct OwnPresses {
         var over: Stood
         var wrote: JSONValue
         var hasRun = false
+        /// It ran and has something to write.
+        var goesOut = false
         /// Once it is stored; nil for one that changed nothing.
         var mutation: String?
         var isAnswered = false
         var end: End?
 
         var changes: Bool { over.value != wrote }
+        /// Its Mutation has no answer yet.
+        var waits: Bool { goesOut && !isAnswered && end == nil }
     }
 
     private var presses: [Press] = []
@@ -88,18 +92,37 @@ struct OwnPresses {
         expect(presses.count - 1)
     }
 
-    /// The press number runs, with shown on the key now: what its Mutation goes over and writes, the same value twice for
-    /// nothing to write.
+    /// The press number runs, with shown on the key now: what its Mutation goes over and writes, which may be one value, or
+    /// nil for nothing to write.
     mutating func run(_ number: Int, showing shown: JSONValue) -> (from: JSONValue, to: JSONValue)? {
         guard let index = presses.lastIndex(where: { $0.number == number }) else { return nil }
-        // What the user chose is what would be here had nothing happened, but another device's value is. Left out it would be
-        // lost without a word, so it goes out over what the user saw. A 되돌리기 chose nothing.
-        if !presses[index].changes, presses[index].undoes == nil, shown != presses[index].wrote, writer(of: shown, before: index) == nil {
-            presses[index].over = presses[index].on
+        presses[index].goesOut = presses[index].changes
+        // What the user chose is what it goes over already. That is at the Hub, or will be, unless a later write of this
+        // device is not gone over, as another device's value came between, or that value is here. Left out the choice would
+        // be lost without a word, so it goes out over what the user saw, though that be the same (D39). A 되돌리기 chose
+        // nothing.
+        if !presses[index].changes, presses[index].undoes == nil {
+            let on = presses[index].on, chosen = presses[index].wrote
+            let later = lastSent(since: on, before: index).flatMap { presses[index].over.isPress($0) ? nil : $0 }
+            if let later, presses[later].waits, presses[later].wrote == chosen {
+                presses[index].over = wrote(later)
+            } else if later != nil || on.value != chosen && shown != chosen {
+                presses[index].over = on
+                presses[index].goesOut = true
+            }
         }
         presses[index].hasRun = true
         expectAll()
-        return (presses[index].over.value, presses[index].wrote)
+        return presses[index].goesOut ? (presses[index].over.value, presses[index].wrote) : nil
+    }
+
+    /// The last press before end that went out and was not refused, of the one a screen drew as on and those since.
+    private func lastSent(since on: Stood, before end: Int) -> Int? {
+        let first = switch on.by {
+        case .press(let index): index
+        case .hub(let drawing): presses.firstIndex { $0.since > drawing } ?? end
+        }
+        return presses[..<end].indices.dropFirst(first).last { presses[$0].goesOut && presses[$0].end != .undone }
     }
 
     /// The press number was stored as mutation, nil when it changed nothing.

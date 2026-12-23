@@ -22,11 +22,14 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 internal class OwnWrites(private val entity: MutableEntity, private val rows: List<OutboxRow>) {
     /**
-     * What an edit goes over, and the write of this device that put it there; null for a value it did not write. [beyond] tells
-     * that a later write of this device is not gone over though the Hub did not refuse it: another device's value came between,
-     * so what the edit goes over need not be at the Hub.
+     * What an edit goes over, and the write of this device that put it there; null for a value it did not write. [beyond] is
+     * the last write of this device when that is not gone over though the Hub did not refuse it: another device's value came
+     * between, so what the edit goes over need not be at the Hub.
      */
-    class Over(val value: Seen, val by: String?, val beyond: Boolean = false)
+    class Over(val value: Seen, val by: String?, val beyond: Beyond? = null)
+
+    /** The write [id], and the value it is [waiting] to set; null once it is answered. */
+    class Beyond(val id: String, val waiting: Seen?)
 
     private enum class End { WAITS, TAKEN, LOST, REFUSED }
 
@@ -81,7 +84,8 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
             if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
         }
         val last = (listOfNotNull(shown) + since).lastOrNull { it.end != End.REFUSED }
-        return Over(over.value, over.by, beyond = last != null && last.id != over.by)
+        if (last == null || last.id == over.by) return over
+        return Over(over.value, over.by, Beyond(last.id, if (last.end == End.WAITS) last.to else null))
     }
 
     /** What [write] went over, and what that went over in turn as long as the Hub refused it: what is there without them. */
