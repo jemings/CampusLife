@@ -66,6 +66,33 @@ final class HeldPDFTests {
         #expect(try store.sync.uploads().map(\.sha256) == [F.abcSHA], "the Hub asks for it and gets it")
     }
 
+    /// Between the question of a cleanup and the deletion nothing is written, so no file goes that was just written on.
+    @Test func nothingIsWrittenWhileACleanupDeletes() throws {
+        final class Meanwhile: @unchecked Sendable {
+            var write: () -> Void = {}
+            let written = DispatchSemaphore(value: 0)
+            var waited: DispatchTimeoutResult?
+        }
+        let meanwhile = Meanwhile()
+        let files = BlobFiles(directory: store.files.directory) { file in
+            Thread.detachNewThread {
+                meanwhile.write()
+                meanwhile.written.signal()
+            }
+            meanwhile.waited = meanwhile.written.wait(timeout: .now() + 0.3)
+            try FileManager.default.removeItem(at: file)
+        }
+        let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
+        let (page, drawn) = (page, strokes(1))
+        meanwhile.write = { _ = try? ink.save(drawn, drawing: Data("d".utf8), on: page, from: nil) }
+        _ = try files.put(InputStream(data: Data(F.abc.utf8)))
+
+        try LocalCleanup(db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }).sweepUnnamed()
+
+        #expect(meanwhile.waited == .timedOut)
+        #expect(meanwhile.written.wait(timeout: .now() + 10) == .success)
+    }
+
     // MARK: purged after its handwriting was refused
 
     enum Bytes: String, CaseIterable { case copy, original, originalOfACapture }
@@ -172,6 +199,8 @@ final class HeldPDFTests {
         #expect(isHere)
 
         try refuse(.deleted)
+        try pull([], hasMore: true)
+        #expect(try store.db.inkTargets(waiting: []) == [F.abcSHA], "a later page may name it")
         try pull([attachment("of-another-file", of: "another", F.nist448SHA)])
         try cleanUp()
 
@@ -238,6 +267,8 @@ final class HeldPDFTests {
         try cleanUp()
 
         #expect(isHere == (result?.contains("deleted") != true))
+        try pull([attachment("again", of: "another")])
+        try pull([gone(.attachment, "again")])
         #expect(try ink.refused().count == 1)
     }
 
