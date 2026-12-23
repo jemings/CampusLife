@@ -84,8 +84,11 @@ class WriteOrdersTest {
 
     private enum class End { WAITS, TAKEN, REFUSED, LOST }
 
-    private class Choice(val from: String, val to: String, val saw: Set<String>) {
+    private class Choice(val from: String, val to: String, val saw: Set<String>, drawing: Int) {
         var end = End.WAITS
+
+        /** The drawing on the screen as it was stored, and then as the Hub kept another value. */
+        var at = drawing
         val stands get() = end == End.WAITS || end == End.TAKEN
     }
 
@@ -104,8 +107,15 @@ class WriteOrdersTest {
         /** The plain account: what was chosen and stored, by the Mutation that carries it, in order. */
         private val chosen = LinkedHashMap<String, Choice>()
         private val saw = HashSet<String>()
+
+        /** What was chosen and got to the Hub, since it last kept another value, and what it kept another over, since the last choice. */
         private val everThere = HashSet<String>()
-        private var lastPressed: String? = null
+        private val recorded = HashSet<String>()
+
+        /** Whether the Hub kept a value that was not read since. */
+        private var unread = false
+        private var last: String? = null
+        private var drawing = 0
 
         private val presses = ArrayDeque<() -> Unit>()
         private var checked: Array<UserData.Wrote?>? = null
@@ -137,8 +147,8 @@ class WriteOrdersTest {
             if (exact) {
                 if (!ended) assertEquals(told(), there(), hub)
             } else {
-                val last = lastPressed ?: return
-                assertTrue(told("$last is lost"), hub == last || last in everThere || chosen.values.any { it.to == last && it.end == End.LOST })
+                val last = last ?: return
+                assertTrue(told("$last is lost"), hub == last || last in everThere || last in recorded)
             }
         }
 
@@ -163,11 +173,17 @@ class WriteOrdersTest {
         private fun press(to: String, exact: Boolean, check: Boolean = false) {
             val on = UserData.Drawn(mapOf(KEY to JsonPrimitive(shown())), drawn.mark)
             val seen = saw.toSet()
-            if (shown() != to) lastPressed = to
+            val showed = shown()
+            val pressed = drawing
             val made = arrayOfNulls<UserData.Wrote>(1)
             checked = made.takeIf { check }
             presses += {
                 val from = there()
+                // What the screen showed already is a choice once something was chosen since, or the Hub kept another value.
+                if (showed != to || unread || chosen.values.any { it.at >= pressed }) {
+                    last = to
+                    recorded.clear()
+                }
                 store(from.takeIf { it != to }, to, seen, exact) { made[0] = items.patch(REF, on) { mapOf(KEY to JsonPrimitive(to)) } }
             }
         }
@@ -175,9 +191,9 @@ class WriteOrdersTest {
         private fun undo(exact: Boolean) {
             val made = checked ?: return
             checked = null
-            lastPressed = null
             val seen = saw.toSet()
             presses += {
+                last = null
                 // A check that wrote nothing is taken back as the one before it is, which WriteEndsTest asks.
                 made[0]?.takeIf { it.over != null }?.let { wrote ->
                     val check = chosen.getValue(wrote.mutationId)
@@ -199,7 +215,7 @@ class WriteOrdersTest {
             }
             val queued = waiting().filter { it.mutationId !in before }
             for (patch in queued) {
-                chosen[patch.mutationId] = Choice(patch.from(), patch.to(), seen)
+                chosen[patch.mutationId] = Choice(patch.from(), patch.to(), seen, drawing)
                 log += "${patch.from()}>${patch.to()}"
             }
             if (!exact) return
@@ -233,7 +249,11 @@ class WriteOrdersTest {
                             ended = true
                         }
                         choice.end = End.LOST
+                        choice.at = drawing
                         conflicts += 1
+                        unread = true
+                        everThere.clear()
+                        recorded += choice.to
                     }
                     else -> choice.end = End.REFUSED
                 }
@@ -249,6 +269,7 @@ class WriteOrdersTest {
 
         private fun pull() {
             rev += 1
+            unread = false
             val row = wireJson.parseToJsonElement("""{"id":"$ITEM","kind":"task","schema_version":1,"title":"$hub","fields":{},"rev":$rev}""")
             sync.beginPull()
             val change = Change(EntityName.ITEM, ITEM, rev, false, row as JsonObject)
@@ -257,6 +278,7 @@ class WriteOrdersTest {
 
         private fun draw() {
             drawn = items.item(ITEM)!!
+            drawing += 1
             saw += drawn.title
         }
 

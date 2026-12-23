@@ -517,6 +517,20 @@ class ItemScreenEditTest {
         )
     }
 
+    /** What the fields show is what is saved, though it is the due time still drawn. */
+    @Test
+    fun `a due time put back before its save is drawn is stored`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "11:00")
+        model.editor.saveDue(drawn)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "10:00")
+        model.editor.saveDue(drawn)
+
+        assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), sentPatches().last().set.getValue(DUE).to)
+    }
+
     /**
      * Fix 1 row 6 (U1): a press on a new drawing that still shows what the first write went over, before that write is
      * stored, goes over the first: no drawing can hold it yet. The store is held, as a busy IO thread holds it.

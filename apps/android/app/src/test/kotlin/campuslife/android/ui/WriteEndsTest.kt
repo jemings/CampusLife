@@ -570,6 +570,57 @@ class WriteEndsTest {
         assertEquals(listOf(set("completed", "planned")), sent())
     }
 
+    /**
+     * 막힘, and 계획 again, chosen on one drawing of 계획 while another device's 취소 is at the Hub. 막힘 has lost to it as 계획 is
+     * stored: nothing of this device is over 계획, but the Hub has another value.
+     */
+    @Test
+    fun `a choice of the value drawn goes out though the one pressed before it lost to another device's`() {
+        pull(task("planned"))
+        val item = drawn()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        model.editor.setProgress(item, Progress.PLANNED)
+        conflictAll(PROGRESS)
+        idle()
+
+        assertEquals(listOf(set("planned", "planned")), sent())
+    }
+
+    @Test
+    fun `a choice made again goes out though the one between lost to another device's value`() {
+        pull(task("planned"))
+        val item = drawn()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        conflictAll(PROGRESS)
+        idle()
+
+        assertEquals(listOf(set("planned", "completed")), sent())
+    }
+
+    /** 끝냄 is pressed on the drawing of a write that lost, and waits over what that one went over, which was never at the Hub. */
+    @Test
+    fun `a choice of the value drawn goes out though one pressed on an older drawing waits to meet a conflict`() {
+        pull(task("planned"))
+        model.editor.setProgress(drawn(), Progress.BLOCKED)
+        idle()
+        model.editor.setProgress(drawn(), Progress.IN_PROGRESS)
+        idle()
+        val older = drawn()
+        conflictAll(PROGRESS)
+
+        model.editor.setProgress(older, Progress.COMPLETED)
+        model.editor.setProgress(drawn(), Progress.PLANNED)
+        idle()
+
+        assertEquals(listOf(set("blocked", "completed"), set("planned", "planned")), sent())
+    }
+
     /** With only its own refused write in the way there is nothing to say: the Hub has what was chosen. */
     @Test
     fun aChoiceTheHubHasAlreadyIsNotSent() {
@@ -698,6 +749,25 @@ class WriteEndsTest {
         assertEquals(JsonPrimitive("2026-03-05T01:00:30.000Z"), drawn().row[DUE])
     }
 
+    /** Typing starts from the drawing, and what the fields show is saved over what stands: here the value drawn, to its seconds. */
+    @Test
+    fun `a due time put back before its save is drawn is stored, to its seconds`() {
+        pull(report("2026-03-05T01:00:30.000Z"))
+        val item = drawn()
+        model.editor.startDue(item)
+        model.editor.typeDue("2026-03-06", "10:00")
+        model.editor.saveDue(item)
+        idle()
+
+        model.editor.startDue(item)
+        model.editor.saveDue(item)
+        idle()
+
+        val back = SetEntry(Seen.Value(JsonPrimitive(at(6))), JsonPrimitive("2026-03-05T01:00:30.000Z"))
+        assertEquals(mapOf(DUE to back), sent().last())
+        assertNull(model.editor.due.value)
+    }
+
     /** What an edit makes of the reminders it makes of those that stand as it is stored, not of those drawn as it was pressed. */
     @Test
     fun `reminders edited in a row on one drawing keep every edit, a due time moved among them`() {
@@ -740,6 +810,50 @@ class WriteEndsTest {
 
         assertEquals(emptyList<Any>(), sent())
         assertEquals(setOf(TASK), model.editor.failed.value)
+    }
+
+    /** A changed epoch empties the cache until the feed is read again (D24): an edit stored meanwhile has no row to go over. */
+    @Test
+    fun `an edit stored while the rows are read again is told as not stored, and keeps the due time typed`() {
+        pull(report(5))
+        startDue(6)
+        model.editor.saveDue(drawn())
+        sync.epochChanged(EPOCH_2)
+        idle()
+
+        assertEquals(setOf(TASK), model.editor.failed.value)
+        assertEquals("2026-03-06" to false, model.editor.due.value?.let { it.date to it.saving })
+        pull(report(5))
+        model.editor.saveDue(drawn())
+        idle()
+        assertEquals(listOf(due(5, 6)), sent())
+        assertEquals(emptySet<String>(), model.editor.failed.value)
+        assertNull(model.editor.due.value)
+    }
+
+    @Test
+    fun `a check stored while the rows are read again is told as not stored`() {
+        pull(task("planned"))
+        model.check(row())
+        sync.epochChanged(EPOCH_2)
+        idle()
+
+        assertEquals(setOf(TASK), model.editor.failed.value)
+        assertEquals(emptyList<Any>(), sent())
+    }
+
+    /** Gone to the trash on another device, it leaves the screen, which tells it: nothing failed. */
+    @Test
+    fun `an edit of an Item gone to the trash is not told as failed, and leaves no due time locked`() {
+        pull(report(5))
+        startDue(6)
+        model.editor.saveDue(drawn())
+        pull(JsonObject(report(5) + ("deleted_at" to JsonPrimitive("2026-03-04T00:00:00.000Z"))))
+        idle()
+
+        assertEquals(emptySet<String>(), model.editor.failed.value)
+        assertEquals(false, model.editor.due.value?.saving)
+        assertEquals(emptyList<Any>(), sent())
     }
 
     /**
