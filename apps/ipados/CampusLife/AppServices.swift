@@ -273,6 +273,8 @@ struct Parts {
     /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
     let captures: CaptureOutbox
     let shares: Shares
+    /// The write seam for handwriting (#17).
+    let ink: Handwriting
     /// Drops the originals the Hub holds (D14, #168): by itself after each pass, and as the user frees up space.
     let cleanup: LocalCleanup
     let storageSettings: StorageSettings
@@ -354,7 +356,10 @@ struct Parts {
         review = Review(db: db, wrote: wrote)
         let fetched = materials
         excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
-        rejected = Rejected(db: db, files: files)
+        ink = Handwriting(
+            db: db, files: files, copies: copies, gate: paired, deviceID: { vault.read()?.deviceID }, wrote: { paired.wrote() }
+        )
+        rejected = Rejected(db: db, ink: ink)
         pairing = PairingModel(
             link: link,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },

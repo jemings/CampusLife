@@ -671,11 +671,11 @@ final class HandwritingTests {
 
         #expect(try rows().map(\.layer.pageNumber) == [2])
         #expect(try folders() == [damaged])
-        #expect(try Rejected(db: store.db, files: store.files).unreadableInk() == 1, "the user is told")
+        #expect(try Rejected(db: store.db, ink: store.ink).unreadableInk() == 1, "the user is told")
     }
 
     @Test(arguments: ["its note", "its strokes"]) func whatDoesNotReadIsCountedAndWhatWaitsIsNot(gone: String) throws {
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         #expect(try rejected.unreadableInk() == 0)
         try whileAPassRuns { _ = try write([1], from: nil) }
         #expect(try rejected.unreadableInk() == 0)
@@ -829,7 +829,7 @@ final class HandwritingTests {
             try upload()
             try refuse(try #require(try store.batch().first), .deleted)
         }
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let last = try #require(try ink.refused().first { $0.strokes == strokes([1, 3]) })
 
         if fromTheGeneralList {
@@ -876,7 +876,7 @@ final class HandwritingTests {
         try refuse(try #require(try store.batch().first), .linkTargetMissing)
 
         #expect(try ink.refused().map(\.strokes) == [strokes([1, 2])])
-        #expect(try Rejected(db: store.db, files: store.files).shown().count == 1)
+        #expect(try Rejected(db: store.db, ink: store.ink).shown().count == 1)
         let told = try #require(try ink.refused().first)
         #expect(try ink.discard(told) == .dropped)
         #expect(try rows().isEmpty && stored().isEmpty)
@@ -917,11 +917,65 @@ final class HandwritingTests {
             try refuse(try #require(try store.batch().first), .deleted)
         }
         #expect(try store.sync.backlog().rejectedMutations == 1, "as many as the user is told of")
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let discarded = try fromTheGeneralList
             ? rejected.discard(#require(rejected.shown().first)) : ink.discard(#require(ink.refused().first))
         #expect(discarded == .dropped)
         #expect(try rows().isEmpty && ink.refused().isEmpty)
+    }
+
+    @Test func theQuestionSaysHowManySavesBehindItGoToo() throws {
+        var canvas: Handwriting.Canvas?
+        for (strokes, behind) in [([1], 0), ([1, 2], 1), ([1, 2, 3], 2)] {
+            canvas = try write(strokes, from: canvas)
+            try upload()
+            try refuse(try #require(try store.batch().first), .deleted)
+
+            let warning = try #require(try ink.refused().first).warning
+            #expect(warning.contains("되찾을 수 없습니다"))
+            #expect(warning.contains("필기 \(behind)개도 지워집니다") == (behind > 0))
+            #expect(warning.contains("개도 지워집니다") == (behind > 0))
+        }
+    }
+
+    /// "확인 필요" tells of refused handwriting as handwriting, on which page of what, and saves it again from there.
+    @Test func theGeneralListTellsOfRefusedHandwritingAndSavesItAgain() throws {
+        try pull([Change(entity: .attachment, id: "a", rev: 1, deleted: false, data: [
+            "id": .string("a"), "capture_id": .string("c"), "role": .string("file"), "blob_sha256": .string(page.target),
+            "cloud_policy": .string("local_only"), "original_filename": .string("4주차.pdf"),
+        ])])
+        _ = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .schema)
+        let rejected = Rejected(db: store.db, ink: store.ink)
+
+        let entry = try #require(try rejected.shown().first)
+        #expect(entry.ink == (try ink.refused().first) && entry.document == "4주차.pdf")
+        #expect(entry.why == entry.ink?.text && entry.ink?.isSavable == true)
+
+        #expect(try rejected.saveAgain(entry))
+        #expect(try rejected.shown().isEmpty && store.batch().count == 1)
+        #expect(try !rejected.saveAgain(entry), "it is refused no more")
+    }
+
+    /// The strokes are gone from this iPad: there is nothing to save again, and it can still be dropped.
+    @Test func refusedHandwritingWhoseFileIsGoneIsNotOfferedToBeSavedAgain() throws {
+        _ = try write([1], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .schema)
+        try store.deleteBlobFile(strokes([1]))
+
+        let told = try #require(try ink.refused().first)
+        #expect(!told.isSavable)
+        #expect(try ink.discard(told) == .dropped)
+    }
+
+    /// A refused save whose body does not read is no handwriting to show, but still a row the user is told of.
+    @Test func aRefusedSaveThatDoesNotReadIsStillListed() throws {
+        _ = try write([1], from: nil)
+        try store.db.connection.run("UPDATE mutation_outbox SET state = 'rejected', body = '{}'", [])
+
+        #expect(try Rejected(db: store.db, ink: store.ink).shown().map { $0.ink == nil } == [true])
     }
 
     /// The save the shown one was made from was refused too since, by a restored Hub, and would go with it unasked.
@@ -931,7 +985,7 @@ final class HandwritingTests {
         _ = try write([1], from: first)
         try upload()
         try refuse(try #require(try store.batch().first), .schema)
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let shown = try #require(try rejected.shown().first), told = try #require(try ink.refused().first)
         try store.sync.epochChanged(F.epoch2)
         try refuse(try #require(try store.batch().first), .schema)
@@ -1002,7 +1056,7 @@ final class HandwritingTests {
         _ = try write([1, 2], from: first)
         try upload()
         for _ in 0..<2 { try refuse(try #require(try store.batch().first), .deleted) }
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let told = try #require(try rejected.shown().first)
         #expect(try rejected.discard(told) == .dropped)
         #expect(try rows().isEmpty)

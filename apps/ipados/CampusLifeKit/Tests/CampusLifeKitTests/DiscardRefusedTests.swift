@@ -309,12 +309,12 @@ final class DiscardRefusedTests {
 
         #expect(try store.captures.discardRejected(asked(id)) == .dropped)
 
-        let rows = Dictionary(uniqueKeysWithValues: try Rejected(db: store.db, files: store.files).shown().map { ($0.entityID, $0) })
+        let rows = Dictionary(uniqueKeysWithValues: try Rejected(db: store.db, ink: store.ink).shown().map { ($0.entityID, $0) })
         #expect(Set(rows.keys) == [refused.id, pending.id, elsewhere.id, deleted.id])
         #expect(rows.values.filter(\.waits).map(\.entityID) == [elsewhere.id])
         #expect(rows[refused.id]?.why == "이어 줄 대상이 Hub에 없습니다.")
         #expect(rows[pending.id]?.why == "이어 줄 대상이 Hub에 없습니다.")
-        #expect(try Rejected(db: store.db, files: store.files).discard(#require(rows[pending.id])) == .dropped)
+        #expect(try Rejected(db: store.db, ink: store.ink).discard(#require(rows[pending.id])) == .dropped)
     }
 
     /// The links are set aside with the Capture alone: a yes that dropped nothing leaves them waiting.
@@ -328,7 +328,7 @@ final class DiscardRefusedTests {
 
         #expect(try store.captures.discardRejected(before) == .changed)
 
-        #expect(try Rejected(db: store.db, files: store.files).shown().map(\.waits) == [true])
+        #expect(try Rejected(db: store.db, ink: store.ink).shown().map(\.waits) == [true])
     }
 
     /// The new Hub gets it from nobody here: the link stays refused and says nothing of going again, one to a Capture of
@@ -344,7 +344,7 @@ final class DiscardRefusedTests {
         try store.sync.changeHub()
         try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
 
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         #expect(try Set(rejected.shown().map(\.entityID)) == [links[0].id, links[1].id])
         #expect(try rejected.shown().map(\.waits) == [false, false])
         #expect(try Set(store.batch()).isSuperset(of: links.dropFirst(2).map(\.mutationID)))
@@ -583,7 +583,7 @@ final class DiscardRefusedTests {
             """#
         try store.db.enqueue(try WireJSON.decode(Mutation.self, from: Data(answered.utf8)), state: .pending)
         try refuse(mutation: recall, .linkTargetMissing)
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let before = try rejected.shown()
         #expect(before.count == 5, "the Relation deleted since is gone with the answer that came after")
 
@@ -599,7 +599,7 @@ final class DiscardRefusedTests {
     @Test func aLinkSentAgainWhileItWasAskedIsNotDropped() throws {
         let link = try relation("item:\(Self.note)", "item:\(Self.lecture)")
         try refuse(mutation: link.mutationID, .linkTargetMissing)
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let asked = try #require(try rejected.shown().first)
         try pull([item(Self.lecture), item(Self.note)])
 
@@ -611,7 +611,7 @@ final class DiscardRefusedTests {
     @Test(arguments: [RejectReason.deleted, .linkTargetMissing]) func aLinkRefusedAgainWhileItWasAskedIsAskedAboutAnew(_ reason: RejectReason) throws {
         let link = try relation("item:\(Self.note)", "item:\(Self.lecture)")
         try refuse(mutation: link.mutationID, .linkTargetMissing)
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let before = try #require(try rejected.shown().first)
         try pull([item(Self.lecture), item(Self.note)])
         try refuse(mutation: #require(store.batch().first), reason)
@@ -626,7 +626,7 @@ final class DiscardRefusedTests {
     @Test func aLinkThatAnotherHubRefusedWhileItWasAskedIsAskedAboutAnew() throws {
         let link = try relation("item:\(Self.note)", "item:\(Self.lecture)")
         try refuse(mutation: link.mutationID, .linkTargetMissing)
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let before = try #require(try rejected.shown().first)
         try store.sync.changeHub()
         try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)

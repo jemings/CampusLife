@@ -37,12 +37,15 @@ public final class Rejected: @unchecked Sendable {
         public let answeredAtMs: Int64?
         /// The Mutation as it was sent.
         public let body: String
+        /// Of a layer.save, the handwriting refused, and the name of the PDF it is on; nil when the feed names it no more.
+        public var ink: Handwriting.Refused? = nil
+        public var document: String? = nil
         let refusalID: RefusalID?
 
         public var id: Int64 { seq }
 
         /// Why it is here, as its row says it.
-        public var why: String { waits ? Rejection.waiting : refusal.text }
+        public var why: String { ink?.text ?? (waits ? Rejection.waiting : refusal.text) }
 
         /// A capture.commit is not dropped here: it goes with its Capture and the originals no other Capture holds,
         /// from its row in "수집" (CaptureOutbox.discardRejected, #16 PR6 P12).
@@ -50,48 +53,55 @@ public final class Rejected: @unchecked Sendable {
     }
 
     private let db: StoreDatabase
-    private let files: BlobFiles
+    private let ink: Handwriting
 
-    public init(db: StoreDatabase, files: BlobFiles) {
+    public init(db: StoreDatabase, ink: Handwriting) {
         self.db = db
-        self.files = files
+        self.ink = ink
     }
 
     /// The rejected rows, the latest answer first; one never answered, set aside by this device, after every answered one.
     /// Of refused handwriting made one from another only the last is told of (Handwriting.refused).
     public func shown() throws -> [Entry] {
-        let superseded = try db.supersededInk()
-        return try db.outboxRows(in: [.rejected]).filter { !superseded.contains($0.seq) }
+        let refused = Dictionary(uniqueKeysWithValues: try ink.refused().map { ($0.seq, $0) })
+        let named = try refused.isEmpty ? [] : ["attachment", "artifact"].flatMap { try db.cachedRows(entity: $0) }
+        return try db.outboxRows(in: [.rejected]).filter { $0.savedLayer == nil || refused[$0.seq] != nil }
             .sorted { ($0.answeredAtMs ?? Int64.min, $0.seq) > ($1.answeredAtMs ?? Int64.min, $1.seq) }
             .map { row in
                 Entry(
                     seq: row.seq, mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID,
                     refusal: Rejection.of(result: row.result), waits: try db.waitsForTargets(row), answeredAtMs: row.answeredAtMs,
-                    body: row.body, refusalID: try db.refusalID(of: row)
+                    body: row.body, ink: refused[row.seq],
+                    document: refused[row.seq].flatMap { MaterialShelf.named($0.page.target, in: named).name },
+                    refusalID: try db.refusalID(of: row)
                 )
             }
     }
 
-    /// Drops the row asked about from the Outbox: a conflict.resolve with the restore queued with it, a layer.save with the
-    /// refused ones it was made from. One that is not refused as it was then stays, as one sent again since its targets came
+    /// Drops the row asked about from the Outbox: a conflict.resolve with the restore queued with it, refused handwriting as
+    /// its page does (Handwriting.discard). One that is not refused as it was then stays, as one sent again since its targets came
     /// back, and so does a capture.commit.
     public func discard(_ asked: Entry) throws -> Discarded {
-        try db.inTransaction {
+        if let refused = asked.ink { return try ink.discard(refused) }
+        return try db.inTransaction {
             guard let row = try db.outbox(seq: asked.seq) else { return .gone }
             guard try db.refusalID(of: row) == asked.refusalID, row.op != captureCommit else { return .changed }
             if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
                 try db.removeOutbox(seq: restore.seq)
             }
-            for behind in try db.refusedInk(behind: row) { try db.removeOutbox(seq: behind.seq) }
             try db.removeOutbox(seq: row.seq)
             return .dropped
         }
     }
 
-    /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or
-    /// dropped, and nothing deletes them: the user is told that they are there.
+    /// "다시 저장" of refused handwriting; false when it is refused no more.
+    public func saveAgain(_ asked: Entry) throws -> Bool {
+        try ink.saveAgain(asked.seq) != nil
+    }
+
+    /// How many pieces of handwriting are here that cannot be read (Handwriting.unreadable).
     public func unreadableInk() throws -> Int {
-        try files.written.unreadable()
+        try ink.unreadable()
     }
 }
 

@@ -406,6 +406,59 @@ final class HeldPDFTests {
         #expect(try ink.refused().count == 1)
     }
 
+    // MARK: what the question before "버리기" says
+
+    enum Holder: String, CaseIterable { case none, capture, feed, anotherPage, writtenInAPass, nobodyAsPurged }
+
+    /// The PDF goes with the refused handwriting when that alone keeps it here, and the question says so.
+    @Test(arguments: Holder.allCases) func theQuestionSaysWhetherThePDFGoesToo(holder: Holder) throws {
+        switch holder {
+        case .capture: try hold(.originalOfACapture)
+        case .feed: try hold(.copy)
+        default: try hold(.original)
+        }
+        try refusedInk(holder == .nobodyAsPurged ? .purged : .schema)
+        let second = InkPage(target: page.target, number: 2)
+        if holder == .anotherPage { _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: second, from: nil) }
+        if holder == .writtenInAPass { _ = try inkInAPass.save(strokes(5), drawing: Data("f".utf8), on: second, from: nil) }
+
+        let told = try #require(try ink.refused().first)
+        #expect(told.takesPDF == (holder == .none))
+        #expect(told.warning.contains("PDF도 이 iPad에서 지워지고") == (holder == .none))
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+        try cleanUp()
+
+        #expect(isHere == ![.none, .nobodyAsPurged].contains(holder))
+    }
+
+    /// A copy fetched from the Hub that no row of the feed names is the last this iPad knows of.
+    @Test func theQuestionSaysThatACopyTheHubNamesNoMoreGoesToo() throws {
+        try fetch()
+        try refusedInk(.schema)
+        let told = try #require(try ink.refused().first)
+        #expect(told.takesPDF)
+
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+
+        #expect(!isHere)
+    }
+
+    /// The Capture that held the PDF was dropped after the question was asked: the user was not told that it goes.
+    @Test func handwritingStaysWhenItsPDFCameToGoWithItSinceTheQuestion() throws {
+        let id = try refusedCapture()
+        try refusedInk(.schema)
+        let told = try #require(try ink.refused().first)
+        #expect(!told.takesPDF)
+        #expect(try store.captures.discardRejected(asked(id)) == .dropped)
+
+        #expect(try ink.discard(told) == .changed)
+
+        #expect(isHere)
+        #expect(try ink.discard(#require(ink.refused().first)) == .dropped)
+    }
+
     // MARK: helpers
 
     private var isHere: Bool { store.files.has(F.abcSHA) || store.copies.holds(F.abcSHA) }

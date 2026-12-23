@@ -42,8 +42,24 @@ public final class Handwriting: @unchecked Sendable {
         public let answeredAtMs: Int64?
         /// Whether a file the Hub needs for it is gone from this device: its drawing, its strokes, or the PDF.
         public let lacksFiles: Bool
+        /// Whether its drawing and strokes are here: without them it can only be dropped.
+        public let isSavable: Bool
+        /// The PDF is here for its sake alone and goes with it.
+        public let takesPDF: Bool
 
         public var id: Int64 { seq }
+
+        /// What the question before "버리기" says goes.
+        public var warning: String {
+            var lines = ["이 iPad에만 있는 필기입니다. 버리면 되찾을 수 없습니다."]
+            if let behind = refusalID?.behind.count, behind > 0 {
+                lines.append("이어 쓰기 전에 저장했다가 함께 거절된 필기 \(behind)개도 지워집니다.")
+            }
+            if takesPDF {
+                lines.append("이 필기만 쓰는 PDF도 이 iPad에서 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.")
+            }
+            return lines.joined(separator: "\n")
+        }
 
         /// Why, in the user's words.
         public var text: String {
@@ -131,7 +147,7 @@ public final class Handwriting: @unchecked Sendable {
         let device = deviceID()
         return try db.snapshot { store in
             let shown = try store.shownInk(on: page, device: device, written: written)
-            return Shown(layers: shown.layers, canvas: shown.canvas, refused: shown.refused.map(withFiles))
+            return Shown(layers: shown.layers, canvas: shown.canvas, refused: try shown.refused.map { try withFiles($0, store, written) })
         }
     }
 
@@ -264,7 +280,7 @@ public final class Handwriting: @unchecked Sendable {
     public func refused() throws -> [Refused] {
         try files.written.locked {
             let written = try files.written.entries().map(\.note)
-            return try db.snapshot { try $0.refusedInk(written: written) }.map(withFiles)
+            return try db.snapshot { store in try store.refusedInk(written: written).map { try withFiles($0, store, written) } }
         }
     }
 
@@ -293,15 +309,22 @@ public final class Handwriting: @unchecked Sendable {
         return canvas
     }
 
+    /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or
+    /// dropped, and nothing deletes them: the user is told that they are there.
+    public func unreadable() throws -> Int {
+        try files.written.unreadable()
+    }
+
     /// Drops the refused handwriting asked about for good, with what it was made from and its files. Nothing goes when it is
-    /// not refused any more, or not with what was refused then.
+    /// not refused any more, or not with what was refused then, or when the PDF would go too and the user was not told.
     public func discard(_ asked: Refused) throws -> Discarded {
         try gate.betweenPasses {
             try queue.take()
             var named: Set<String> = []
             let discarded = try db.inTransaction { () -> Discarded in
                 guard let row = try db.outbox(seq: asked.seq) else { return .gone }
-                guard try db.refusalID(of: row) == asked.refusalID, try db.refusedInkRows().contains(where: { $0.seq == row.seq })
+                guard let now = try db.refusedInk(written: []).first(where: { $0.seq == row.seq }), now.refusalID == asked.refusalID,
+                      try asked.takesPDF || !withFiles(now, db, []).takesPDF
                 else { return .changed }
                 named = try removeRefused(row)
                 return .dropped
@@ -330,13 +353,27 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
-    private func withFiles(_ refused: Refused) -> Refused {
+    private func withFiles(_ refused: Refused, _ store: StoreDatabase, _ written: [WrittenInk.Note]) throws -> Refused {
         let originals = Originals(files: files, copies: copies)
+        let isSavable = [refused.drawing, refused.strokes].allSatisfy(files.has)
         return Refused(
             seq: refused.seq, refusalID: refused.refusalID, page: refused.page, drawing: refused.drawing,
             strokes: refused.strokes, refusal: refused.refusal, answeredAtMs: refused.answeredAtMs,
-            lacksFiles: ![refused.drawing, refused.strokes, refused.page.target].allSatisfy(originals.has)
+            lacksFiles: !isSavable || !originals.has(refused.page.target), isSavable: isSavable,
+            takesPDF: try takesPDF(refused, store, written)
         )
+    }
+
+    /// Whether the PDF is here and is let go with refused: no other handwriting needs it, and neither a Capture made here
+    /// holds the original nor a row of the feed the copy.
+    private func takesPDF(_ refused: Refused, _ store: StoreDatabase, _ written: [WrittenInk.Note]) throws -> Bool {
+        let target = refused.page.target
+        guard let row = try store.outbox(seq: refused.seq), !written.contains(where: { $0.page.target == target }),
+              try store.isHeld(target, byRefused: [row] + store.refusedInk(behind: row))
+        else { return false }
+        let original = try files.has(target) && (try? files.keptUnnamed().contains(target)) == false
+            && store.keptAttachments(of: target).allSatisfy { $0.standing == .purged }
+        return try original || copies.holds(target) && !store.feedNames(target)
     }
 
     /// Removes the refused save with those it was made from, and returns the Blobs of them all.

@@ -78,6 +78,9 @@ final class StoreFixture {
         return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, deviceID: { deviceID }, now: now))
     }
 
+    /// Handwriting as this Device writes it, with no pass that holds the store.
+    var ink: Handwriting { Handwriting(db: db, files: files, copies: copies, deviceID: { Self.deviceID }) }
+
     static let photo = CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")
 
     func course(_ title: String) -> ItemData {

@@ -128,7 +128,8 @@ extension StoreDatabase {
             try row.savedLayer.map { save in
                 Handwriting.Refused(
                     seq: row.seq, refusalID: try refusalID(of: row), page: InkPage(save.layer), drawing: save.layer.drawingBlob,
-                    strokes: save.layer.strokesBlob, refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs, lacksFiles: false
+                    strokes: save.layer.strokesBlob, refusal: Rejection.of(result: row.result), answeredAtMs: row.answeredAtMs, lacksFiles: false,
+                    isSavable: true, takesPDF: false
                 )
             }
         }

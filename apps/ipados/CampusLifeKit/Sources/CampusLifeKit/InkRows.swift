@@ -173,6 +173,20 @@ extension StoreDatabase {
         return waiting.union(rows.compactMap { $0.text("target") })
     }
 
+    /// Whether the refused saves of rows need the PDF target, and no other save does.
+    func isHeld(_ target: String, byRefused rows: [OutboxRow]) throws -> Bool {
+        let seqs = Set(rows.map(\.seq))
+        let holding = try connection.rows(
+            "SELECT seq FROM mutation_outbox WHERE \(isSave) AND \(needsPDF) AND \(ofLayer("target_blob_sha256")) = ?", [.text(target)]
+        ).map { try $0.requiredInteger("seq") }
+        return !holding.isEmpty && seqs.isSuperset(of: holding)
+    }
+
+    /// Whether a row of the feed names the PDF target.
+    func feedNames(_ target: String) throws -> Bool {
+        try namesPDFs.contains { try !cached(entity: $0, holding: target).isEmpty }
+    }
+
     /// Every row of handwriting. A page is read, and a save made, without it: thousands are kept as sent (D24).
     func inkRows() throws -> [OutboxRow] {
         try outboxRows(entity: EntityName.annotationLayer.rawValue)
@@ -402,7 +416,7 @@ extension StoreDatabase {
                     [.text(target)]
                 )
             }
-            if try namesPDFs.contains(where: { try !cached(entity: $0, holding: target).isEmpty }) {
+            if try feedNames(target) {
                 // A page before the last may leave the row that a later one takes away: that is no word against the Hub's.
                 try note(false, where: isWhole ? "(\(refusedAsPurged) OR \(targetPurged) = 1)" : "\(targetPurged) = 1")
                 continue
