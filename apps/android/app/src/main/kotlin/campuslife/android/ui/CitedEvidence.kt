@@ -71,7 +71,7 @@ class CitedEvidence(
         /** The material open, when [under] cites it. */
         fun materialUnder(under: String?): OpenMaterial? = material.takeIf { under != null && open?.under == under }
 
-        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, before?.locator, asked?.locator, refused?.locator)
+        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, asked?.locator, refused?.locator)
     }
 
     private val now = MutableStateFlow(State())
@@ -136,7 +136,7 @@ class CitedEvidence(
             val was = now.value
             if (was.asked != ask) return
             val opens = ask.under == cites() && !evidence.saving()
-            val before = if (evidence.isNaming) was.before else was.open
+            val before = was.open
             // At once, as [found] is of these: without either it would have no rows to open from.
             now.update { if (opens) it.copy(open = ask, before = before, asked = null) else it.copy(asked = null) }
             if (!opens) return
