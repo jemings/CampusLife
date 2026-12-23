@@ -127,6 +127,9 @@ let unsentStates: [TransferState] = [.held, .pending]
 /// Mutations the Hub applied or kept in a ConflictRecord: what a restored Hub may have lost (D24).
 let keptAsSentStates: [TransferState] = [.acked, .pulling, .settled]
 
+/// Mutations the Hub answered: none of them is still to be sent.
+let answeredStates: [TransferState] = keptAsSentStates + [.rejected]
+
 /// The rows laid over the cache: not yet answered, or answered and not yet read back by a finished pull.
 let overlaidStates: [TransferState] = [.held, .pending, .acked, .pulling]
 
@@ -338,9 +341,23 @@ extension StoreDatabase {
         )
     }
 
+    /// The rows the clauses of tail choose, in the order it gives.
+    func outboxRows(_ tail: String, _ arguments: [SQLValue]) throws -> [OutboxRow] {
+        try connection.rows("SELECT * FROM mutation_outbox \(tail)", arguments).map(outboxRow)
+    }
+
     /// Every row of entity, whatever its state.
     func outboxRows(entity: String) throws -> [OutboxRow] {
-        try connection.rows("SELECT * FROM mutation_outbox WHERE entity = ? ORDER BY seq", [.text(entity)]).map(outboxRow)
+        try outboxRows("WHERE entity = ? ORDER BY seq", [.text(entity)])
+    }
+
+    /// Every row made for entity's row entityID, whatever its state.
+    func outboxRows(entity: String, entityID: String) throws -> [OutboxRow] {
+        try outboxRows("WHERE entity = ? AND entity_id = ? ORDER BY seq", [.text(entity), .text(entityID)])
+    }
+
+    func outboxRows(in states: [TransferState], entity: String) throws -> [OutboxRow] {
+        try outboxRows("WHERE entity = ? AND state IN (\(placeholders(states.count))) ORDER BY seq", [.text(entity)] + columns(states))
     }
 
     func outboxRows(in states: [TransferState]) throws -> [OutboxRow] {
@@ -393,17 +410,19 @@ extension StoreDatabase {
         )
     }
 
-    /// Removes each create the Hub refused whose row a later delete, answered too, is of: the delete is forgotten in time
-    /// and the refused create is not, which would then make again what the user deleted (#256).
-    func forgetRefusedCreatesDeletedSince() throws {
+    /// Removes each refused create whose row's last Mutation is a delete in one of the states deletes: the delete is
+    /// forgotten in time and the refused create is not, which would then make again what the user deleted (#256). One
+    /// restored since stays, as it holds the only copy. Android's removeRefusedCreatesOfDeleted.
+    func forgetRefusedCreatesDeletedSince(_ deletes: [TransferState] = TransferState.allCases) throws {
         try connection.run(
             """
-            DELETE FROM mutation_outbox WHERE op = 'create' AND state = 'rejected' AND EXISTS (
-                SELECT 1 FROM mutation_outbox later WHERE later.op = 'delete' AND later.entity = mutation_outbox.entity
-                    AND later.entity_id = mutation_outbox.entity_id AND later.seq > mutation_outbox.seq
-                    AND later.state NOT IN ('held', 'pending')
+            DELETE FROM mutation_outbox WHERE op = 'create' AND state = 'rejected' AND 'delete' = (
+                SELECT CASE WHEN since.state IN (\(placeholders(deletes.count))) THEN since.op END FROM mutation_outbox since
+                WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
+                ORDER BY since.seq DESC LIMIT 1
             )
-            """
+            """,
+            columns(deletes)
         )
     }
 
@@ -581,7 +600,7 @@ extension StoreDatabase {
         let held = try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
         ).first?.integer("named") == 1
-        return try held || inkBlobs().contains(sha256)
+        return try held || inkNames(sha256: sha256)
     }
 
     func keptAttachments() throws -> [KeptAttachment] {

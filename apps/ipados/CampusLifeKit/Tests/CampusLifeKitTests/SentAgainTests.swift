@@ -240,7 +240,7 @@ final class SentAgainTests {
             #expect(try store.state(of: create.mutationID) == .rejected)
             let deleted = try delete(entity, id)
 
-            try store.sync.forgetSent()
+            try store.sync.onResults([])
 
             #expect(try store.state(of: create.mutationID) == nil, "\(entity), whose delete is not answered yet")
             try answer(deleted, .rejected, .linkTargetMissing)
@@ -273,6 +273,23 @@ final class SentAgainTests {
         try store.sync.forgetSent()
 
         #expect(try store.state(of: create.mutationID) == .rejected)
+    }
+
+    /// Where no answer is written, a delete still to be sent may yet be followed by a restore; an answered one tells.
+    @Test(arguments: ["the last page", "another Hub", "the retention"], [false, true])
+    func aRefusedCreateWaitsThereForTheAnswerOfItsDelete(place: String, answered: Bool) throws {
+        let made = try relation("item:\(Self.note)", "capture:\(Self.photo)")
+        try answer(made.mutationID, .rejected)
+        let deleted = try delete(.relation, made.id)
+        if answered { try store.db.decided(seq: try #require(try store.db.outbox(mutationID: deleted)).seq, to: .rejected, result: "{}", nowMs: 1) }
+
+        switch place {
+        case "the last page": try pull([])
+        case "another Hub": try store.sync.changeHub()
+        default: try store.sync.forgetSent()
+        }
+
+        #expect(try (store.state(of: made.mutationID) == nil) == answered)
     }
 
     @Test func aCreateSetAsideAfterItsDeleteGoes() throws {

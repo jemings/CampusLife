@@ -126,9 +126,9 @@ public final class SyncEngine: @unchecked Sendable {
                 try knowHub()
             }
             engine.sender.sweep(keeping: try store.uploads().filter { $0.state == .uploading }, for: hub)
-            try store.askAgainForPDFs()
             for _ in 0..<SyncEngine.epochRounds {
                 do {
+                    try store.askAgainForPDFs()
                     try upload()
                     try push()
                     if try store.uploads().contains(where: { $0.state == .waiting }) {

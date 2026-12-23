@@ -105,13 +105,16 @@ public final class SyncStore {
     }
 
     /// The user confirmed pairing with a Hub other than the one this store synced with: the meta and the cache go,
-    /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent. A
+    /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent, but for
+    /// handwriting, which waits for the user to save it again. A
     /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
     /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one; that a Hub
     /// took a commit still to send does (#218 decision 7). The copies fetched from the previous Hub go too, the kept ones
     /// with them.
     public func changeHub() throws {
         try db.inTransaction {
+            // while the delete that tells of it is here still
+            try db.forgetRefusedCreatesDeletedSince(answeredStates)
             try db.clearMeta()
             try db.clearCache()
             for adopt in try db.inkRows() where adopt.op == layerAdopt && adopt.isIn(unsentStates + [.rejected]) {
@@ -124,7 +127,7 @@ public final class SyncStore {
             for row in try db.outboxRows(in: keptAsSentStates) {
                 try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.hubChanged))
             }
-            for row in try db.outboxRows(in: [.rejected]) {
+            for row in try db.outboxRows(in: [.rejected]) where row.op != layerSave {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
@@ -151,6 +154,7 @@ public final class SyncStore {
             if to != from {
                 try db.move(seq: row.seq, to: to)
                 if row.op == layerAdopt { try db.adoptAnswered(row, refused: true, remembered: false) }
+                try db.forgetRefusedCreatesDeletedSince()
                 try db.settleHeld()
             }
         }
@@ -161,7 +165,7 @@ public final class SyncStore {
     @discardableResult
     public func forgetSent() throws -> Int {
         try db.inTransaction {
-            try db.forgetRefusedCreatesDeletedSince()
+            try db.forgetRefusedCreatesDeletedSince(answeredStates)
             return try db.forget(answeredBefore: now().millisecondsSinceEpoch - Self.sentRetentionDays * 86_400_000)
         }
     }
@@ -175,7 +179,7 @@ public final class SyncStore {
         Backlog(
             pendingCaptures: try db.unacknowledged(),
             pendingMutations: try db.count(in: unsentStates),
-            rejectedMutations: try db.count(in: [.rejected]),
+            rejectedMutations: try db.count(in: [.rejected]) - Int64(db.supersededInk().count),
             cacheBytes: try db.cacheBytes(),
             blobBytes: try db.blobBytes()
         )
@@ -198,30 +202,26 @@ public final class SyncStore {
         }
     }
 
-    /// Has the Hub asked again for each PDF it still waits for from an earlier pass, by the layer.save it asked for it with.
+    /// Has the Hub asked again for each PDF written on that did not get there, before any of it is uploaded.
     public func askAgainForPDFs() throws {
         try db.inTransaction {
-            for sha256 in try db.inkTargets() {
-                if let state = try db.blob(sha256: sha256)?.state, state != TransferState.stored.column {
-                    _ = try askAgain(for: sha256)
-                }
-            }
+            for sha256 in try db.inkTargets() { _ = try askAgain(for: sha256) }
         }
     }
 
-    /// Sends the saves the Hub asked sha256 for to it again before an upload of it opens (anew): the user may have purged
-    /// the PDF since, the Hub then refuses them, and bytes sent first would have brought PDF and handwriting back (#17). It
-    /// takes back the retry answer they had, as no upload was accepted after it. False when none was asked for it, or a
-    /// Capture on its way needs it too.
+    /// Sends the saves on the PDF sha256 to the Hub again before an upload of it opens (anew): the user may have purged the
+    /// PDF since, the Hub then refuses them, and bytes sent first would have brought PDF and handwriting back (#17). That
+    /// the PDF is not stored tells that a Hub asked for it, whatever became of the save it asked with. A save takes back the
+    /// retry answer it had, as no upload was accepted after it. False when no handwriting is on sha256, or a Capture on its
+    /// way needs it too.
     private func askAgain(for sha256: String) throws -> Bool {
-        let asked = try db.inkRows().filter { row in
-            try row.state == TransferState.held.column && row.retries > 0 && db.blobsNamed(by: row).contains(sha256)
-        }
-        guard !asked.isEmpty, try !db.captureStillNeeds(sha256: sha256), let blob = try db.blob(sha256: sha256) else { return false }
-        for row in asked {
+        guard let state = try db.blob(sha256: sha256)?.state, state != TransferState.stored.column,
+              try db.inkTargets().contains(sha256), try !db.captureStillNeeds(sha256: sha256)
+        else { return false }
+        for row in try db.inkRows(in: [.held]) where row.retries > 0 && row.savedLayer?.layer.targetBlobSHA256 == sha256 {
             try db.retried(seq: row.seq, to: .held, retries: row.retries - 1)
         }
-        try db.moveBlob(sha256: sha256, to: try TransferState.of(blob.state).after(.askedAgain))
+        try db.moveBlob(sha256: sha256, to: try TransferState.of(state).after(.askedAgain))
         try db.settleHeld()
         return true
     }
@@ -246,7 +246,7 @@ public final class SyncStore {
 
     /// Whether handwriting waits to go, which only a Hub that applies its ops may get.
     public func hasInkToSend() throws -> Bool {
-        try db.inkRows().contains { $0.isIn(unsentStates) }
+        try !db.inkRows(in: unsentStates).isEmpty
     }
 
     public func onResults(_ results: [MutationResult]) throws {
@@ -288,6 +288,8 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
+                // no answer comes any more to a create and its delete that an earlier build left here answered
+                try db.forgetRefusedCreatesDeletedSince(answeredStates)
                 try sendAgainWhatFoundItsTargets()
                 try db.forgetPurgedInk()
                 try db.forgetUnnamedBlobs()
@@ -338,11 +340,7 @@ public final class SyncStore {
             }
         }
         for row in try db.cachedRows(entity: EntityName.annotationLayer.rawValue) {
-            if let layer = try? jsonValue(AnnotationLayer.self, from: row.data) {
-                named.formUnion(InkBlobs(layer).payload)
-            } else {
-                named.formUnion(Self.sha256s(in: row.data))
-            }
+            named.formUnion(StoreDatabase.inkPayload(of: row))
         }
         for row in try db.cachedRows(entity: EntityName.artifact.rawValue) {
             if let artifact = try? jsonValue([String: JSONValue].self, from: row.data), case .string(let blob)? = artifact["content_blob"] {
@@ -436,7 +434,7 @@ public final class SyncStore {
     private func uploadInkBehind(_ row: OutboxRow) throws {
         guard row.op == layerSave else { return }
         let names = row.inkNames
-        for later in try db.inkRows() where later.seq > row.seq && later.isIn([.pending]) && !later.inkNames.isDisjoint(with: names) {
+        for later in try db.inkRows(in: [.pending]) where later.seq > row.seq && !later.inkNames.isDisjoint(with: names) {
             guard let save = later.savedLayer else { continue }
             for sha256 in InkBlobs(save.layer).payload where originals.has(sha256) {
                 try moveBlob(sha256, .hubLostBlob)

@@ -87,6 +87,15 @@ let layerSave = "layer.save"
 let layerAdopt = "layer.adopt"
 let layerResolve = "layer.resolve"
 
+/// The rows of mutation_outbox that hold a layer.save, in SQL.
+private let isSave = "entity = 'annotation_layer' AND op = 'layer.save'"
+
+/// A member of the layer a layer.save holds, in SQL: thousands of rows are too many to decode. Null for a body that does
+/// not read.
+private func ofLayer(_ member: String, of row: String = "mutation_outbox") -> String {
+    "CASE WHEN json_valid(\(row).body) THEN json_extract(\(row).body, '$.layer.\(member)') END"
+}
+
 extension StoreDatabase {
     /// The Blobs the Hub needs before it can take the Mutation of row: a capture.commit's files, and a layer.save's
     /// drawing and strokes, with the PDF once the Hub asked for it, which is when it has a transfer row.
@@ -103,37 +112,87 @@ extension StoreDatabase {
     /// Every Blob the handwriting on this device is made of: the drawing and strokes of each layer.save in the Outbox, a
     /// refused one too, and of each cached layer, and the PDF of each save on its way or kept as sent.
     func inkBlobs() throws -> Set<String> {
-        var named = try inkTargets()
-        for row in try inkRows() {
-            if let save = row.savedLayer { named.formUnion(InkBlobs(save.layer).payload) }
+        var named: Set<String> = []
+        let rows = try connection.rows(
+            """
+            SELECT \(ofLayer("drawing_blob")) AS drawing, \(ofLayer("strokes_blob")) AS strokes,
+                CASE WHEN state <> 'rejected' THEN \(ofLayer("target_blob_sha256")) END AS target
+            FROM mutation_outbox WHERE \(isSave)
+            """
+        )
+        for row in rows {
+            named.formUnion(row.values.values.compactMap { if case .text(let sha256) = $0 { sha256 } else { nil } })
         }
-        for row in try cachedRows(entity: EntityName.annotationLayer.rawValue) {
-            if let layer = try? jsonValue(AnnotationLayer.self, from: row.data) {
-                named.formUnion(InkBlobs(layer).payload)
-            } else {
-                named.formUnion(SyncStore.sha256s(in: row.data))
-            }
-        }
+        for row in try cachedRows(entity: EntityName.annotationLayer.rawValue) { named.formUnion(Self.inkPayload(of: row)) }
         return named
+    }
+
+    /// Whether inkBlobs has sha256.
+    func inkNames(sha256: String) throws -> Bool {
+        let saved = try connection.rows(
+            """
+            SELECT EXISTS (SELECT 1 FROM mutation_outbox WHERE \(isSave) AND instr(body, ?1) > 0
+                AND (state <> 'rejected' OR \(ofLayer("drawing_blob")) = ?1 OR \(ofLayer("strokes_blob")) = ?1)) AS named
+            """,
+            [.text(sha256)]
+        ).first?.integer("named") == 1
+        return try saved || cached(entity: EntityName.annotationLayer.rawValue, holding: sha256)
+            .contains { Self.inkPayload(of: $0).contains(sha256) }
+    }
+
+    /// The drawing and strokes of a cached layer; every sha256 in the row when this build cannot read it.
+    static func inkPayload(of row: CachedRow) -> Set<String> {
+        (try? jsonValue(AnnotationLayer.self, from: row.data)).map { InkBlobs($0).payload } ?? SyncStore.sha256s(in: row.data)
     }
 
     /// The PDFs a restored Hub may ask this device for: those of the saves on their way or kept as sent.
     func inkTargets() throws -> Set<String> {
-        Set(try inkRows().filter(\.isOnItsWayOrKept).compactMap { $0.savedLayer?.layer.targetBlobSHA256 })
+        let rows = try connection.rows(
+            "SELECT DISTINCT \(ofLayer("target_blob_sha256")) AS target FROM mutation_outbox WHERE \(isSave) AND state <> 'rejected'"
+        )
+        return Set(rows.compactMap { $0.text("target") })
     }
 
+    /// Every row of handwriting. A page is read, and a save made, without it: thousands are kept as sent (D24).
     func inkRows() throws -> [OutboxRow] {
         try outboxRows(entity: EntityName.annotationLayer.rawValue)
+    }
+
+    func inkRows(in states: [TransferState]) throws -> [OutboxRow] {
+        try outboxRows(in: states, entity: EntityName.annotationLayer.rawValue)
+    }
+
+    /// The rows of handwriting made for the layer id.
+    func inkRows(of id: String) throws -> [OutboxRow] {
+        try outboxRows(entity: EntityName.annotationLayer.rawValue, entityID: id)
+    }
+
+    /// The last save on page kept as sent.
+    func lastKeptSave(on page: InkPage) throws -> OutboxRow? {
+        try outboxRows(
+            """
+            WHERE \(isSave) AND state IN ('acked', 'pulling', 'settled') AND instr(body, ?1) > 0
+                AND \(ofLayer("target_blob_sha256")) = ?1 AND \(ofLayer("page_number")) = ?2
+            ORDER BY seq DESC LIMIT 1
+            """,
+            [.text(page.target), .integer(page.number)]
+        ).first
     }
 
     func cachedLayers() throws -> [AnnotationLayer] {
         try cachedRows(entity: EntityName.annotationLayer.rawValue).compactMap { try? jsonValue(AnnotationLayer.self, from: $0.data) }
     }
 
+    func cachedLayers(on page: InkPage) throws -> [AnnotationLayer] {
+        try cached(entity: EntityName.annotationLayer.rawValue, holding: page.target)
+            .compactMap { try? jsonValue(AnnotationLayer.self, from: $0.data) }
+            .filter { InkPage($0) == page }
+    }
+
     /// Whether a layer.save still to go names sha256.
     func inkStillNeeds(sha256: String) throws -> Bool {
-        try inkRows().contains { row in
-            guard row.isIn(unsentStates), let save = row.savedLayer else { return false }
+        try inkRows(in: unsentStates).contains { row in
+            guard let save = row.savedLayer else { return false }
             let ink = InkBlobs(save.layer)
             return ink.payload.contains(sha256) || ink.target == sha256
         }
@@ -146,7 +205,7 @@ extension StoreDatabase {
     func inkThatWaits(withholding withheld: Set<String>) throws -> Set<Int64> {
         var waits: Set<Int64> = []
         var ahead: Set<String> = []
-        for row in try inkRows() where row.isIn(unsentStates) {
+        for row in try inkRows(in: unsentStates) {
             let names = row.inkNames
             guard row.state == TransferState.held.column || withheld.contains(row.op) || !names.isDisjoint(with: ahead) else { continue }
             waits.insert(row.seq)
@@ -159,7 +218,7 @@ extension StoreDatabase {
 
     /// The copies as seen of the layer id.
     func copiesAsSeen(of id: String) throws -> [OutboxRow] {
-        try inkRows().filter { $0.entityID == id && $0.savedLayer?.isCopyAsSeen == true }
+        try inkRows(of: id).filter { $0.savedLayer?.isCopyAsSeen == true }
     }
 
     /// The Hub answered the layer.adopt of adopted. A Hub that remembers it holds the copy. One that made the copy anew,
@@ -187,13 +246,15 @@ extension StoreDatabase {
     /// The refused saves that a later save, whatever its state, was made from: its strokes are theirs but for what the user
     /// erased since.
     func supersededInk() throws -> Set<Int64> {
-        let saves = try inkRows().compactMap { row in row.savedLayer.map { (row, $0) } }
-        return Set(saves.filter { row, save in
-            row.state == TransferState.rejected.column
-                && saves.contains { later, made in
-                    later.seq > row.seq && made.layer.id == save.layer.id && made.baseStrokes == save.layer.strokesBlob
-                }
-        }.map(\.0.seq))
+        Set(try connection.rows(
+            """
+            SELECT seq FROM mutation_outbox WHERE \(isSave) AND state = 'rejected' AND EXISTS (
+                SELECT 1 FROM mutation_outbox later WHERE later.entity = mutation_outbox.entity
+                    AND later.entity_id = mutation_outbox.entity_id AND later.op = 'layer.save' AND later.seq > mutation_outbox.seq
+                    AND CASE WHEN json_valid(later.body) THEN json_extract(later.body, '$.base_strokes') END = \(ofLayer("strokes_blob"))
+            )
+            """
+        ).map { try $0.requiredInteger("seq") })
     }
 
     /// Removes the refused save of row with those it was made from.
@@ -205,9 +266,8 @@ extension StoreDatabase {
     /// Removes the refused saves that the save made from base in the layer id goes back to, one after the other.
     func removeRefusedInk(id: String, before seq: Int64, base: String?) throws {
         var base = base, seq = seq
-        while let from = base, let row = try inkRows().last(where: {
-            $0.seq < seq && $0.state == TransferState.rejected.column && $0.entityID == id && $0.savedLayer?.layer.strokesBlob == from
-        }) {
+        let refused = base == nil ? [] : try inkRows(of: id).filter { $0.isIn([.rejected]) }
+        while let from = base, let row = refused.last(where: { $0.seq < seq && $0.savedLayer?.layer.strokesBlob == from }) {
             try removeOutbox(seq: row.seq)
             (base, seq) = (row.savedLayer?.baseStrokes, row.seq)
         }
@@ -215,27 +275,19 @@ extension StoreDatabase {
 
     // MARK: what a whole feed tells
 
-    /// Forgets the saves and adopts kept as sent of each page the feed has no layer of: a page that had one loses its last
-    /// only to a purge of its PDF, and sent to a restored Hub again they would bring back what the user purged. A save still
-    /// to go stays: the Hub answers it, and the user is told.
+    /// Forgets the saves and adopts kept as sent whose layer the feed does not have: only a purge of its PDF takes a layer
+    /// from it, and sent to a restored Hub again they would bring back what the user purged. A layer another device drew on
+    /// the page since does not keep them. A save still to go stays: the Hub answers it, and the user is told.
     func forgetPurgedInk() throws {
-        let rows = try inkRows().filter { $0.state == TransferState.settled.column && $0.answeredAtMs != nil }
-        if rows.isEmpty { return }
-        let drawn = Set(try cachedRows(entity: EntityName.annotationLayer.rawValue).compactMap { row -> InkPage? in
-            guard let data = try? jsonValue([String: JSONValue].self, from: row.data),
-                  case .string(let target)? = data["target_blob_sha256"], case .integer(let number)? = data["page_number"]
-            else { return nil }
-            return InkPage(target: target, number: number)
-        })
-        var gone: Set<String> = []
-        for row in rows {
-            guard let save = row.savedLayer, !drawn.contains(InkPage(save.layer)) else { continue }
-            gone.insert(save.layer.id)
-            try removeOutbox(seq: row.seq)
-        }
-        for row in rows where row.op == layerAdopt && gone.contains(row.entityID) {
-            try removeOutbox(seq: row.seq)
-        }
+        if try outboxRows("WHERE entity = 'annotation_layer' AND state = 'settled' LIMIT 1", []).isEmpty { return }
+        try connection.run(
+            """
+            DELETE FROM mutation_outbox WHERE entity = 'annotation_layer' AND op IN ('layer.save', 'layer.adopt')
+                AND state = 'settled' AND answered_at_ms IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM entity_cache layer WHERE layer.entity = 'annotation_layer' AND layer.id = mutation_outbox.entity_id
+                )
+            """
+        )
     }
 
     /// Forgets the transfer of each Blob that no Capture holds and no handwriting here is made of, so that its file goes
