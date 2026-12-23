@@ -111,7 +111,7 @@ final class HeldPDFTests {
         let id = try refusedCapture()
         _ = try inkInAPass.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
         #expect(try store.captures.discardRejected(asked(id)) == .dropped)
-        try store.db.addBlobIfAbsent(sha256: F.abcSHA, size: 3, state: .uploading)
+        try store.db.moveBlob(sha256: F.abcSHA, to: .uploading)
 
         try store.sync.onUpload(sha256: F.abcSHA, event: .sessionLost)
 
