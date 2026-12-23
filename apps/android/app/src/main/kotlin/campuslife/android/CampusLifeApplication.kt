@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +29,7 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CaptureOutbox
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.Excerpts
+import campuslife.android.data.Handwriting
 import campuslife.android.data.HubCopies
 import campuslife.android.data.Lectures
 import campuslife.android.data.LocalCleanup
@@ -66,12 +66,15 @@ import campuslife.android.sync.SyncSchedule
 import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
+import campuslife.android.sync.isMetered
+import campuslife.android.sync.meteredChanges
 import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.InkSource
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PairingModel
@@ -310,6 +313,7 @@ class AppGraph(
             shelf::observeNamed,
             store.moves,
             store.feed,
+            InkSource(Handwriting(db)::observe, materials::overlayHeld, materials::overlay, materials::clears, connectivity().meteredChanges()),
         )
     }
 
@@ -363,12 +367,9 @@ class AppGraph(
     /** D7: over a metered network only if the user said so. */
     private fun largeAllowed(): Boolean = !metered() || settings.largeBlobsOnMetered
 
-    /** Whether the network now may cost the user by the byte; no network counts as one that may. */
-    private fun metered(): Boolean {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
-    }
+    private fun metered(): Boolean = connectivity().isMetered()
+
+    private fun connectivity(): ConnectivityManager = context.getSystemService(ConnectivityManager::class.java)
 
     /** After each pass, which may have brought backups: a cleanup that fails waits for the next pass, not the sync. */
     private fun cleanUp() {

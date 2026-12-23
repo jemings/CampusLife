@@ -198,6 +198,24 @@ class LecturesTest {
         assertFalse(detail().unsent)
     }
 
+    /** #17 decision 14, as "Hub의 자료" has it. */
+    @Test
+    fun `a file of the lecture opens the rendition with handwriting, not the newer one without`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.captured(10, "2026-03-02T01:00:00.000Z"),
+            HubRows.attachment(11, 10, blob(11), "file", "슬라이드.pptx", PPTX),
+            HubRows.artifact(12, "rendition", "blob:${blob(11)}", blob(12), "2026-03-02T05:00:00.000Z"),
+            HubRows.artifact(13, "rendition", "blob:${blob(11)}", blob(13), "2026-03-03T05:00:00.000Z"),
+            about("attachment:${id(11)}"),
+        )
+        assertEquals(blob(13), (detail().files.single().material as Material.Opens).blob)
+
+        put(HubRows.layer(14, blob(12), 3, blob(14)))
+
+        assertEquals(blob(12), (detail { (it.files.single().material as Material.Opens).blob != blob(13) }.files.single().material as Material.Opens).blob)
+    }
+
     @Test
     fun `a deck's slides are read from its current extraction`() {
         put(
