@@ -683,22 +683,6 @@ async def test_a_cancel_stops_the_handler_before_a_write_ahead_of_its_own_is_don
     await asyncio.wait_for(running, 10)
 
 
-async def test_a_cancel_runs_its_own_hooks_once_and_no_end_hook(db, registry, runner):
-    """A second press, or one after a purge's cancel, ends nothing."""
-    ran = []
-
-    async def run(job, context):
-        return Succeeded()
-
-    handles(registry, run)
-    registry.on_end("extract.text", lambda tx, job, context: ran.append("end"))
-    registry.on_cancel("extract.text", lambda tx, job, context: ran.append(jobs.get(tx, job.id).state))
-    [queued] = await enqueue(db, registry, spec())
-    for _ in range(2):
-        assert (await runner.cancel(queued.id)).state is JobState.CANCELLED
-    assert ran == [JobState.CANCELLED]
-
-
 async def records_once(job, context):
     if not await context.db.read(lambda snap: artifacts.recorded(snap, job.job_key)):
         await results.keep(context, b"a synthetic result", lambda tx, made: artifacts.record(tx, job, "extraction", made))

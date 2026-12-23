@@ -278,7 +278,7 @@ SKIPPED = "No note yet. The last note job cancelled: the user skipped this send 
 NO_ANSWER = "No note yet. The last note job failed: the model's note is not JSON 다시 만들기"
 TOO_LONG = "No note yet. The last note job failed: not even the first block fits the bound of a note's prompt (1 characters), so nothing is sent 다시 만들기"
 LEFT = ("No note yet. No note is planned, though nothing it waits for is left: an input left the session's note (it was purged, its policy "
-        "changed, or it moved to another session), which plans nothing by itself. 다시 만들기")
+        "changed, or it moved to another session) or its reading was cancelled, which plans nothing by itself. 다시 만들기")
 SAID = {
     # what the page says where no note is current
     (awaiting, refused): SKIPPED, (skipped, read_again_without_text): SKIPPED,
@@ -999,16 +999,20 @@ async def held_and_let_go(it, monkeypatch):
     await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
 
 
+async def linked_again(it, letter):
+    from_ = f"attachment:{it.files[letter]['id']}"
+    [done] = await mutations.apply(it.hub.core.db, [{"mutation_id": new_id(), "op": "create", "entity": "relation", "id": f"{from_}|about|item:{it.session}",
+                                                     "data": {"from": from_, "type": "about", "to": f"item:{it.session}"}}], it.hub.core.hub_device)
+    assert done["result"] == "applied"
+
+
 async def failed_unsent_beside_a_note(it, monkeypatch):
     """B left the session as the note of it was to go, and is back."""
     await it.add("C")
     await planned(it, monkeypatch)
-    about = {"entity": "relation", "id": f"attachment:{it.files['B']['id']}|about|item:{it.session}"}
     await unlinked(it, "B")
     await it.hub.settle()
-    [done] = await mutations.apply(it.hub.core.db, [{"mutation_id": new_id(), "op": "create", **about, "data": {
-        "from": f"attachment:{it.files['B']['id']}", "type": "about", "to": f"item:{it.session}"}}], it.hub.core.hub_device)
-    assert done["result"] == "applied"
+    await linked_again(it, "B")
 
 
 async def read_once_more(it, letter):
@@ -1039,16 +1043,6 @@ async def fails(it):
     lose_file(it.hub.core.blobs, it.files["B"]["blob_sha256"])
 
 
-async def cancelled(it):
-    [identify] = await reading_again(it)
-    assert (await it.client.post(f"/jobs/{identify.id}/cancel", headers=ORIGIN)).status_code == 303
-
-
-async def cancelled_as_its_text_is_read(it):
-    await it.hub.runner.run_one()
-    await cancelled(it)
-
-
 async def the_hub_dies_at_its_last_try(it):
     [identify] = await reading_again(it)
     await it.hub.core.db.write(lambda tx: tx.execute(
@@ -1056,7 +1050,7 @@ async def the_hub_dies_at_its_last_try(it):
     await restarted(it)
 
 
-@pytest.mark.parametrize("end", [fails, cancelled, cancelled_as_its_text_is_read, the_hub_dies_at_its_last_try])
+@pytest.mark.parametrize("end", [fails, the_hub_dies_at_its_last_try])
 async def test_a_reprocess_that_reads_nothing_new_sends_the_note_of_what_there_is(tmp_path, monkeypatch, end):
     async with lecture(tmp_path) as it:
         await never_planned(it, monkeypatch)
@@ -1106,29 +1100,166 @@ async def test_a_reprocess_of_a_file_it_has_read_again_already_sends_the_note_it
         assert it.sent == ["A C", "A C2", "A B C2"] and await it.current() == "A B C2"
 
 
-@pytest.mark.parametrize("before", [held_and_let_go, failed_unsent_beside_a_note])
-async def test_cancelling_the_reading_again_sends_the_note_that_never_went(tmp_path, monkeypatch, before):
-    """The Reprocess would have sent it had it read nothing again; it was planned before, and came to rest unsent."""
-    async with lecture(tmp_path) as it:
-        await before(it, monkeypatch)
-        await read_once_more(it, "B")
-        assert it.sent == ["A C"]
-        await cancelled(it)
-        await it.hub.settle(retries=2)
-        assert it.sent == ["A C", "A B C"] and await it.current() == "A B C"
+# A Cancel sends nothing: the page says what the session is without, and 다시 만들기 sends it, once.
+
+async def let_go(it):
+    await patched(it.hub, it.files["B"]["id"], "local_only", "cloud_allowed")
 
 
-async def test_cancelling_the_reading_again_sends_the_note_without_a_file_that_left(tmp_path):
-    """C has left the session since the note was written, which any other end of a Reprocess writes again without it."""
-    async with lecture(tmp_path) as it:
-        for letter in "BC":
-            await it.add(letter)
+async def never_planned_of_b(it, beside):
+    await it.add("B")
+    await tightened(it)
+    if beside:
+        await it.add("C")
+    await it.hub.settle()
+    await let_go(it)
+
+
+async def held_by_its_policy(it, beside):
+    if beside:
+        await it.add("C")
+    await it.add("B")
+    await it.plan()
+    await tightened(it)
+    await it.hub.settle()
+    await let_go(it)
+
+
+async def failed_before_it_went(it, beside):
+    if beside:
+        await it.add("C")
+    await it.add("B")
+    await it.plan()
+    await unlinked(it, "B")
+    await it.hub.settle()
+    await linked_again(it, "B")
+
+
+async def written(it, beside):
+    for letter in "BC" if beside else "B":
+        await it.add(letter)
+    await it.hub.settle()
+
+
+async def _beside_c(it, beside):
+    if beside:
+        await it.add("C")
         await it.hub.settle()
-        await unlinked(it, "C")
-        await read_once_more(it, "B")
-        await cancelled(it)
+
+
+async def sent_and_failed(it, beside):
+    await _beside_c(it, beside)
+    it.writes = NOT_JSON
+    await it.add("B")
+    await it.hub.settle()
+    it.writes = NOTE_JSON
+
+
+async def turned_away_by_the_user(it, beside):
+    await _beside_c(it, beside)
+    await confirm_sends(it.hub)
+    await it.add("B")
+    await it.hub.settle()
+    await refused(it)
+    await confirm_sends(it.hub, False)
+
+
+async def cancelled(it):
+    """Cancel of every job that reads something again; their types."""
+    reading = await reading_again(it)
+    for job in reading:
+        assert (await it.client.post(f"/jobs/{job.id}/cancel", headers=ORIGIN)).status_code == 303
+    return sorted(job.job_type for job in reading)
+
+
+async def its_identify(it):
+    await read_once_more(it, "B")
+    assert await cancelled(it) == ["identify"]
+
+
+async def its_reading(it):
+    await read_once_more(it, "B")
+    await it.hub.runner.run_one()
+    assert await cancelled(it) == ["extract.text"]
+
+
+async def the_reading_of_one_and_the_identify_of_another(it):
+    for letter in "BC":
+        await read_once_more(it, letter)
+    assert await cancelled(it) == ["extract.text", "identify"]
+
+
+WITHOUT_B = "The note was written without B.txt, which the session has now. 다시 만들기"
+NO_NOTE = {
+    # what the page says where the session has no other note
+    never_planned_of_b: LEFT,
+    held_by_its_policy: "No note yet. The note job is blocked (policy_blocked): an input's cloud_policy is local_only; fake needs cloud_allowed. "
+                        "Retry it on the Jobs page once that is dealt with. 다시 만들기",
+    failed_before_it_went: "No note yet. The last note job failed: ",
+    sent_and_failed: "No note yet. The last note job failed: ",
+    turned_away_by_the_user: SKIPPED,
+}
+STOPPED = [*((state, True, stopped) for state in (never_planned_of_b, held_by_its_policy, failed_before_it_went, written, sent_and_failed, turned_away_by_the_user)
+             for stopped in (its_identify, its_reading, the_reading_of_one_and_the_identify_of_another)),
+           *((state, False, stopped) for state in (*NO_NOTE, written) for stopped in (its_identify, its_reading))]
+
+
+async def pressed_twice(it):
+    """다시 만들기, its form sent twice as by a double click."""
+    form = form_of(await it.client.get(it.page), f"{it.page}/regenerate")
+    for _ in range(2):
+        await it.client.post(f"{it.page}/regenerate", headers=ORIGIN, data=form)
+    await it.hub.settle(retries=2)
+
+
+@pytest.mark.parametrize("state, beside, stopped", STOPPED)
+async def test_cancelling_what_is_read_again_sends_nothing_and_the_page_says_what_there_is(tmp_path, state, beside, stopped):
+    """Whatever became of the note before, with one of A and C there (beside) or none. One press writes the note, once."""
+    async with lecture(tmp_path) as it:
+        if not beside:
+            await unlinked(it, "A")
+        await state(it, beside)
+        sent, calls = list(it.sent), len(it.hub.provider.calls)
+        await stopped(it)
         await it.hub.settle(retries=2)
-        assert it.sent == ["A B C", "A B"] and await it.current() == "A B"
+        shown = said(await it.shown())
+        assert it.sent == sent and len(it.hub.provider.calls) == calls
+        if state is written:
+            assert "without" not in shown and "다시 만들기" in shown
+        else:
+            assert (WITHOUT_B if beside else NO_NOTE[state]) in shown and "다시 만들기" in shown
+        await pressed_twice(it)
+        whole = "A B C" if beside else "B"
+        assert it.sent == [*sent, whole] and await it.current() == whole
+
+
+async def a_file_comes(it):
+    await it.add("D")
+
+
+async def it_is_read_again(it):
+    await read_once_more(it, "B")
+
+
+async def it_is_let_go(it):
+    await tightened(it)
+    await it.post(it.page, f"{it.page}/allow-cloud")
+
+
+@pytest.mark.parametrize("then, sends", [(a_file_comes, "A B C D"), (it_is_read_again, "A B2 C"), (it_is_let_go, "A B C"), (restarted, None)])
+@pytest.mark.parametrize("state", [never_planned_of_b, held_by_its_policy, failed_before_it_went, written, sent_and_failed, turned_away_by_the_user])
+async def test_what_comes_after_a_cancel_sends_the_note_once(tmp_path, state, then, sends):
+    """A start of the Hub sends nothing by itself, nor does a file let go that the note there has read."""
+    async with lecture(tmp_path) as it:
+        await state(it, True)
+        sent = list(it.sent)
+        await its_identify(it)
+        await then(it)
+        await it.hub.settle(retries=2)
+        comes = [] if sends is None or (state, then) == (written, it_is_let_go) else [sends]
+        assert it.sent == [*sent, *comes] and await it.standing() == []
+        if comes:
+            assert await it.current() == sends and "without" not in said(await it.shown())
 
 
 async def test_cancelling_all_that_reads_a_scan_again_sends_nothing(tmp_path):
@@ -1138,33 +1269,28 @@ async def test_cancelling_all_that_reads_a_scan_again_sends_nothing(tmp_path):
         calls = len(it.hub.provider.calls)
         await read_once_more(it, "A")
         await it.hub.runner.run_one()
-        reading = await reading_again(it)
-        for job in reading:
-            assert (await it.client.post(f"/jobs/{job.id}/cancel", headers=ORIGIN)).status_code == 303
+        assert await cancelled(it) == ["extract.pdf", "ocr.pdf"]
         await it.hub.settle(retries=2)
-        assert sorted(job.job_type for job in reading) == ["extract.pdf", "ocr.pdf"]
         assert len(it.hub.provider.calls) == calls and it.sent == ["A"] and await reading_again(it) == []
 
 
-async def test_cancelling_the_last_of_what_is_read_again_sends_no_other_note_of_the_same_files(tmp_path):
-    """B was read again before it; a note of B and C was written, so the page says it and sends nothing."""
+async def test_cancelling_the_last_of_what_is_read_again_leaves_what_was_read_to_the_page(tmp_path):
+    """B was read again before it."""
     async with lecture(tmp_path) as it:
-        for letter in "BC":
-            await it.add(letter)
-        await it.hub.settle()
+        await written(it, True)
         for letter in "BC":
             await read_once_more(it, letter)
         while len(await reading_again(it)) > 1:
             assert await it.hub.runner.run_one() is not None
         await cancelled(it)
         await it.hub.settle(retries=2)
-        shown = said(await it.shown())
         assert it.sent == ["A B C"] and await it.current() == "A B C"
-    assert "The note was written without what was read of B.txt since. 다시 만들기" in shown
+        assert "The note was written without what was read of B.txt since. 다시 만들기" in said(await it.shown())
+        await pressed_twice(it)
+        assert it.sent == ["A B C", "A B2 C"]
 
 
-async def test_cancelling_the_first_reading_of_a_file_plans_nothing(tmp_path, monkeypatch):
-    """Only a Reprocess leaves a note to the reading's end; the user says with the button what is to be written."""
+async def test_cancelling_the_first_reading_of_a_file_sends_nothing(tmp_path, monkeypatch):
     async with lecture(tmp_path) as it:
         await never_planned(it, monkeypatch)
         await it.add("D")
@@ -1172,19 +1298,17 @@ async def test_cancelling_the_first_reading_of_a_file_plans_nothing(tmp_path, mo
             assert await it.hub.runner.run_one() is not None
         assert (await it.client.post(f"/jobs/{reading[0].id}/cancel", headers=ORIGIN)).status_code == 303
         await it.hub.settle(retries=2)
-        assert it.sent == ["A C"] and await it.standing() == []
+        assert it.sent == ["A C"] and await it.standing() == [] and WITHOUT_B in said(await it.shown())
 
 
 async def test_purging_a_file_as_it_is_read_again_plans_nothing(tmp_path):
-    """The note of it was written, and goes with it; the page's Cancel of its reading comes after the purge."""
+    """The note of it was written, and goes with it."""
     async with lecture(tmp_path) as it:
         for letter in "BC":
             await it.add(letter)
         await it.hub.settle()
         await read_once_more(it, "B")
-        done = await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.files["B"]["blob_sha256"], hooks=it.hub.core.purge_hooks)
-        assert len(done.cancelled) == 1
-        await it.hub.runner.cancel(done.cancelled[0])
+        await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.files["B"]["blob_sha256"], hooks=it.hub.core.purge_hooks)
         await it.hub.settle(retries=2)
         shown = said(await it.shown())
         assert it.sent == ["A B C"] and await it.current() == ""
