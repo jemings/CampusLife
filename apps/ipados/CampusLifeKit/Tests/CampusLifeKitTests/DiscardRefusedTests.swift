@@ -13,7 +13,10 @@ final class DiscardRefusedTests {
     static let note = "6d1f0a52-7c3e-4b8f-9a21-5e4d3c2b1a04"
     static let originalsGo = "Hub가 받지 않은 기록입니다. 이 iPad에 있는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다."
     static let wordsGo = "Hub가 받지 않은 기록입니다. 적어 둔 링크나 메모가 지워집니다."
+    static let filesStay = "Hub가 받지 않은 기록입니다. 이 기록만 지워집니다. 파일은 다른 기록이 쓰고 있어 남습니다."
+    static let noFile = "Hub가 받지 않은 기록입니다. 이 기록만 지워집니다. 이 iPad에 원본이 없습니다."
     static let waiting = "이어 줄 대상이 아직 Hub에 없습니다. 돌아오면 저절로 다시 보냅니다."
+    static let unlessDropped = "버리지 않으면, 이어 줄 대상이 Hub에 돌아올 때 저절로 다시 보냅니다."
 
     let store: StoreFixture
 
@@ -34,11 +37,12 @@ final class DiscardRefusedTests {
         #expect(asked.warning == Self.originalsGo)
     }
 
-    @Test func oneWhoseTargetIsNotBackSaysThatItGoesAgainByItself() throws {
+    /// Not as its row says it: once dropped, nothing goes again.
+    @Test func oneWhoseTargetIsNotBackSaysThatItGoesAgainUnlessItIsDropped() throws {
         let id = try capture([F.abc], about: Self.lecture)
         try refuse(id, .linkTargetMissing)
 
-        #expect(try asked(id).warning == "\(Self.originalsGo)\n\(Self.waiting)")
+        #expect(try asked(id).warning == "\(Self.originalsGo)\n\(Self.unlessDropped)")
     }
 
     /// Its sha256 is known whether its file is here or not: only the files are the user's.
@@ -53,8 +57,8 @@ final class DiscardRefusedTests {
         #expect(asked.warning == Self.originalsGo)
     }
 
-    @Test(arguments: [false, true]) func withNoOriginalHereItSaysThatTheLinkOrMemoGoes(hadAFile: Bool) throws {
-        let id = try hadAFile ? capture([F.abc]) : capture([], url: "https://example.invalid/a")
+    @Test(arguments: [false, true]) func withNoOriginalHereItSaysThatTheLinkGoes(hadAFile: Bool) throws {
+        let id = try capture(hadAFile ? [F.abc] : [], url: "https://example.invalid/a")
         try refuse(id, .schema)
         if hadAFile { try store.deleteBlobFile(F.abcSHA) }
 
@@ -64,16 +68,36 @@ final class DiscardRefusedTests {
         #expect(asked.warning == Self.wordsGo)
     }
 
-    @Test func aFileAnotherCaptureHoldsIsNotSaidToGo() throws {
-        let id = try capture([F.abc])
-        _ = try capture([F.abc])
+    @Test func withNoOriginalHereItSaysThatTheMemoGoes() throws {
+        let id = try store.captures.open(origin: Origin(type: .manual), userNote: "합성 메모")
+        try store.captures.seal(captureID: id)
         try refuse(id, .schema)
 
-        let asked = try asked(id)
+        #expect(try asked(id).warning == Self.wordsGo)
+    }
 
-        #expect(asked.warning == Self.wordsGo)
-        #expect(try store.captures.discardRejected(asked) == .dropped)
+    /// Nor is a link or a memo spoken of that it does not hold. Another Capture that names the lost file changes nothing.
+    @Test(arguments: [false, true]) func oneWhoseOnlyFileIsLostSaysThatNoOriginalIsHere(isShared: Bool) throws {
+        let id = try capture([F.abc])
+        if isShared { _ = try capture([F.abc]) }
+        try refuse(id, .schema)
+        try store.deleteBlobFile(F.abcSHA)
+
+        #expect(try asked(id).warning == Self.noFile)
+    }
+
+    /// Two refused Captures of one file: neither question says that a link or a memo goes, nor that the file does.
+    @Test func aFileAnotherCaptureHoldsIsSaidToStay() throws {
+        let one = try capture([F.abc]), two = try capture([F.abc])
+        try refuse(one, .schema)
+        try refuse(two, .schema)
+
+        #expect(try asked(one).warning == Self.filesStay)
+        #expect(try asked(two).warning == Self.filesStay)
+
+        #expect(try store.captures.discardRejected(asked(one)) == .dropped)
         #expect(store.files.has(F.abcSHA))
+        #expect(try asked(two).warning == Self.originalsGo)
     }
 
     /// Nor one the Hub took whose delete it refused, as for another device's edit.
@@ -122,6 +146,50 @@ final class DiscardRefusedTests {
         #expect(try store.db.outboxRows(in: TransferState.allCases).isEmpty)
     }
 
+    /// It went to another Hub in another window, under the mutation_id it had, and that Hub refused it too.
+    @Test func oneThatAnotherHubRefusedWhileItWasAskedIsAskedAboutAnew() throws {
+        let id = try capture([F.abc])
+        try refuse(id, .schema)
+        let before = try asked(id)
+        try store.sync.changeHub()
+        try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+        try store.clock.advance(milliseconds: 1000)
+        try refuse(id, .schema)
+
+        #expect(try store.captures.discardRejected(before) == .changed)
+        #expect(store.files.has(F.abcSHA))
+    }
+
+    /// As many originals go as the user was told of, and one is another: the file told of was lost, and the other Capture
+    /// that held the second was dropped.
+    @Test func anotherOriginalThanTheOneSaidToGoDoesNotGo() throws {
+        let id = try capture([F.abc, F.nist448])
+        let other = try capture([F.abc])
+        try refuse(id, .schema)
+        try refuse(other, .schema)
+        let before = try asked(id)
+        #expect(before.originals == [F.nist448SHA])
+        #expect(try store.captures.discardRejected(asked(other)) == .dropped)
+        try store.deleteBlobFile(F.nist448SHA)
+        #expect(try asked(id).originals == [F.abcSHA])
+
+        #expect(try store.captures.discardRejected(before) == .changed)
+        #expect(store.files.has(F.abcSHA))
+    }
+
+    /// What is only said decides nothing: the user agreed to what goes.
+    @Test func aYesHoldsWhileOnlyTheWordsChange() throws {
+        let id = try capture([F.abc])
+        _ = try capture([F.abc])
+        try refuse(id, .schema)
+        let before = try asked(id)
+        _ = try relation("item:\(Self.note)", "capture:\(id)")
+        try store.deleteBlobFile(F.abcSHA)
+        #expect(try asked(id).warning != before.warning)
+
+        #expect(try store.captures.discardRejected(before) == .dropped)
+    }
+
     /// Two windows: the file stayed with the other Capture as this one was asked about, and then that one was dropped.
     @Test func anOriginalThatWasNotSaidToGoDoesNotGo() throws {
         let id = try capture([F.abc])
@@ -147,6 +215,85 @@ final class DiscardRefusedTests {
 
         #expect(try store.captures.discardRejected(asked) == .dropped)
         #expect(try store.captures.discardRejected(asked) == .gone)
+    }
+
+    /// While a pass holds the store nothing goes: an upload may be reading the file.
+    @Test func nothingGoesWhileThePassHoldsTheStore() throws {
+        struct Held: StoreGate {
+            func betweenPasses<T>(_ body: () throws -> T) throws -> T { throw StoreError.notNow("a pass runs") }
+        }
+        let id = try capture([F.abc])
+        try refuse(id, .schema)
+        let asked = try asked(id)
+        let now = store.clock.now
+        let held = CaptureOutbox(db: store.db, files: store.files, now: { now }, gate: Held())
+
+        #expect(throws: StoreError.self) { try held.discardRejected(asked) }
+
+        #expect(try self.asked(id) == asked)
+        #expect(store.files.has(F.abcSHA))
+    }
+
+    /// As an earlier build left them, with an answer or none.
+    @Test func whatAnEarlierBuildLeftRefusedIsAskedAboutAndDropped() throws {
+        let answered = try capture([F.abc], about: Self.lecture)
+        let unanswered = try capture([F.nist448])
+        let first = try #require(try store.db.lastOutbox(entity: "capture", entityID: answered))
+        let second = try #require(try store.db.lastOutbox(entity: "capture", entityID: unanswered))
+        let result = #"{"mutation_id":"\#(first.mutationID)","result":"rejected","reason":"link_target_missing"}"#
+        try store.db.decided(seq: first.seq, to: .rejected, result: result, nowMs: 5)
+        try store.db.move(seq: second.seq, to: .rejected)
+        try store.reopen()
+
+        #expect(try asked(answered).warning == "\(Self.originalsGo)\n\(Self.unlessDropped)")
+        #expect(try asked(unanswered).warning == Self.originalsGo)
+        #expect(try store.captures.discardRejected(asked(answered)) == .dropped)
+        #expect(try store.captures.discardRejected(asked(unanswered)) == .dropped)
+        #expect(try store.files.stored().isEmpty)
+    }
+
+    /// The Capture is gone all the same, and the cleanup deletes the file later.
+    @Test func aFileThatCannotBeDeletedDoesNotKeepItsCapture() throws {
+        let id = try capture([F.abc])
+        try refuse(id, .schema)
+        let asked = try asked(id)
+        let folder = store.files.file(F.abcSHA).deletingLastPathComponent().path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+
+        #expect(try store.captures.discardRejected(asked) == .dropped)
+
+        #expect(store.files.has(F.abcSHA))
+        #expect(try store.captures.recent().isEmpty)
+        #expect(try store.db.namedBlobs().isEmpty)
+    }
+
+    // MARK: the links to it
+
+    /// Those that still wait to go, refused or not; not one the user deleted, nor one to another Capture.
+    @Test func itSaysHowManyLinksHereGoNowhereAndTheyStayWithoutWaiting() throws {
+        let id = try capture([F.abc])
+        let other = try capture([F.nist448])
+        let refused = try relation("item:\(Self.note)", "capture:\(id)")
+        try refuse(mutation: refused.mutationID, .linkTargetMissing)
+        try refuse(id, .schema)
+        #expect(try asked(id).warning == "\(Self.originalsGo)\n이 기록에 이어 둔 연결 1개도 보내지 못합니다.")
+        let pending = try relation("item:\(Self.lecture)", "capture:\(id)")
+        let elsewhere = try relation("item:\(Self.note)", "capture:\(other)")
+        try refuse(mutation: elsewhere.mutationID, .linkTargetMissing)
+        let deleted = try relation("capture:\(id)", "item:\(Self.note)")
+        try refuse(mutation: deleted.mutationID, .linkTargetMissing)
+        try store.db.enqueue(.delete(Delete(mutationID: newID(), entity: .relation, id: deleted.id)), state: .pending)
+        #expect(try asked(id).warning == "\(Self.originalsGo)\n이 기록에 이어 둔 연결 2개도 보내지 못합니다.")
+
+        #expect(try store.captures.discardRejected(asked(id)) == .dropped)
+
+        let rows = Dictionary(uniqueKeysWithValues: try Rejected(db: store.db).shown().map { ($0.entityID, $0) })
+        #expect(Set(rows.keys) == [refused.id, pending.id, elsewhere.id, deleted.id])
+        #expect(rows.values.filter(\.waits).map(\.entityID) == [elsewhere.id])
+        #expect(rows[refused.id]?.why == "이어 줄 대상이 Hub에 없습니다.")
+        #expect(rows[pending.id]?.why == "이어 줄 대상이 Hub에 없습니다.")
+        #expect(try Rejected(db: store.db).discard(#require(rows[pending.id])) == .dropped)
     }
 
     // MARK: "확인 필요"
@@ -191,8 +338,38 @@ final class DiscardRefusedTests {
         let asked = try #require(try rejected.shown().first)
         try pull([item(Self.lecture), item(Self.note)])
 
-        #expect(try rejected.discard(asked.seq) == .changed)
+        #expect(try rejected.discard(asked) == .changed)
         #expect(try store.batch().count == 1)
+    }
+
+    /// It went again in its old place and was refused for another reason, or for the same.
+    @Test(arguments: [RejectReason.deleted, .linkTargetMissing]) func aLinkRefusedAgainWhileItWasAskedIsAskedAboutAnew(_ reason: RejectReason) throws {
+        let link = try relation("item:\(Self.note)", "item:\(Self.lecture)")
+        try refuse(mutation: link.mutationID, .linkTargetMissing)
+        let rejected = Rejected(db: store.db)
+        let before = try #require(try rejected.shown().first)
+        try pull([item(Self.lecture), item(Self.note)])
+        try refuse(mutation: #require(store.batch().first), reason)
+
+        #expect(try rejected.discard(before) == .changed)
+
+        let now = try #require(try rejected.shown().first)
+        #expect(now.seq == before.seq)
+        #expect(try rejected.discard(now) == .dropped)
+    }
+
+    @Test func aLinkThatAnotherHubRefusedWhileItWasAskedIsAskedAboutAnew() throws {
+        let link = try relation("item:\(Self.note)", "item:\(Self.lecture)")
+        try refuse(mutation: link.mutationID, .linkTargetMissing)
+        let rejected = Rejected(db: store.db)
+        let before = try #require(try rejected.shown().first)
+        try store.sync.changeHub()
+        try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+        try store.clock.advance(milliseconds: 1000)
+        try refuse(mutation: link.mutationID, .linkTargetMissing)
+
+        #expect(try rejected.discard(before) == .changed)
+        #expect(try rejected.shown().count == 1)
     }
 
     // MARK: helpers

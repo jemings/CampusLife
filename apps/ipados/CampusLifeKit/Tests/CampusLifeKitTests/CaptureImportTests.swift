@@ -370,7 +370,10 @@ final class CaptureImportTests {
 
         for id in [waiting, sent] {
             let commit = try store.commitOf(id)
-            let never = CaptureOutbox.Refused(captureID: id, mutationID: commit, waits: false, originals: [])
+            let never = CaptureOutbox.Refused(
+                captureID: id, refusal: RefusalID(mutationID: commit, answeredAtMs: nil), waits: false, originals: [],
+                hasText: false, isShared: false, links: 0
+            )
             #expect(try captures.discardRejected(never) == .changed)
         }
         #expect(try captures.discardRejected(asked) == .dropped)

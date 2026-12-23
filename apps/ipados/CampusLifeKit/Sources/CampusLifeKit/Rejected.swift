@@ -10,6 +10,20 @@ public enum Discarded: Sendable, Hashable {
     case gone
 }
 
+/// The one refusal that the user is asked about, of a Capture as of any other row. A row sent again has another
+/// mutation_id; one that went to another Hub keeps it, and is answered at another time.
+struct RefusalID: Sendable, Hashable {
+    let mutationID: String
+    let answeredAtMs: Int64?
+}
+
+extension OutboxRow {
+    /// How it is refused now; nil when it is not.
+    var refusalID: RefusalID? {
+        state == TransferState.rejected.column ? RefusalID(mutationID: mutationID, answeredAtMs: answeredAtMs) : nil
+    }
+}
+
 /// The rejected list, "확인 필요" on screen (#16 PR8 decision 5): Mutations the Hub refused without a ConflictRecord, or
 /// that this device set aside, latest answer first. The user reads why and drops one; nothing here sends it again, as a
 /// fixed write goes from its own screen under a new mutation_id (MULTI-DEVICE §3.3).
@@ -56,16 +70,17 @@ public final class Rejected: @unchecked Sendable {
             }
     }
 
-    /// Drops the rejected row seq from the Outbox, a conflict.resolve with the restore queued with it. One sent again since,
-    /// as its targets came back, stays, and so does a capture.commit.
-    public func discard(_ seq: Int64) throws -> Discarded {
+    /// Drops the row asked about from the Outbox, a conflict.resolve with the restore queued with it. One sent again since,
+    /// as its targets came back, stays, refused anew or not, and so does a capture.commit.
+    public func discard(_ asked: Entry) throws -> Discarded {
         try db.inTransaction {
-            guard let row = try db.outbox(seq: seq) else { return .gone }
-            guard row.state == TransferState.rejected.column, row.op != captureCommit else { return .changed }
+            guard let row = try db.outbox(seq: asked.seq) else { return .gone }
+            guard row.refusalID == RefusalID(mutationID: asked.mutationID, answeredAtMs: asked.answeredAtMs), row.op != captureCommit
+            else { return .changed }
             if row.op == conflictResolve, let restore = try db.restore(queuedWith: row) {
                 try db.removeOutbox(seq: restore.seq)
             }
-            try db.removeOutbox(seq: seq)
+            try db.removeOutbox(seq: row.seq)
             return .dropped
         }
     }
@@ -73,13 +88,41 @@ public final class Rejected: @unchecked Sendable {
 
 extension StoreDatabase {
     /// Whether the refused row goes again by itself once its targets are back: a capture.commit or a Relation that the Hub
-    /// refused with link_target_missing, unless the user deleted its row since (SyncStore.sendAgainWhatFoundItsTargets).
+    /// refused with link_target_missing, unless the user deleted its row since (SyncStore.sendAgainWhatFoundItsTargets) or
+    /// dropped the Capture it names.
     func waitsForTargets(_ row: OutboxRow) throws -> Bool {
-        guard Rejection.of(result: row.result) == .reason(.linkTargetMissing),
+        guard Rejection.of(result: row.result) == .reason(.linkTargetMissing), !row.lostItsTarget,
               let mutation = try? jsonValue(Mutation.self, from: row.body), !mutation.targets.isEmpty
         else { return false }
         return try lastOutbox(entity: row.entity, entityID: row.entityID)?.op != "delete"
     }
+
+    /// The Relations here to the Capture captureID that the Hub does not have and that would still go to it.
+    func linksToGo(to captureID: String) throws -> [OutboxRow] {
+        try outboxRows(in: [.pending, .rejected]).filter { row in
+            guard row.op == "create", row.entity == EntityName.relation.rawValue, row.entityID.contains("capture:\(captureID)")
+            else { return false }
+            if row.refusalID != nil { return try waitsForTargets(row) }
+            return try lastOutbox(entity: row.entity, entityID: row.entityID)?.op != "delete"
+        }
+    }
+
+    /// Sets a Relation aside whose Capture was dropped here before any Hub had it: it stays for the user, refused as the Hub
+    /// refuses it, and does not say that it goes again.
+    func loseTarget(_ link: OutboxRow) throws {
+        let result: [String: JSONValue] = [
+            "mutation_id": .string(link.mutationID), "result": .string(MutationOutcome.rejected.rawValue),
+            "reason": .string(RejectReason.linkTargetMissing.rawValue), targetDropped: .bool(true),
+        ]
+        try end(seq: link.seq, to: TransferState.of(link.state).after(.unsendable), result: try jsonText(JSONValue.object(result)))
+    }
+}
+
+/// The member the device adds to the refusal it keeps of a Relation to a Capture that the user dropped.
+private let targetDropped = "target_dropped"
+
+extension OutboxRow {
+    fileprivate var lostItsTarget: Bool { decidedResult(result)?[targetDropped] == .bool(true) }
 }
 
 let captureCommit = "capture.commit"
