@@ -450,7 +450,7 @@ class LecturesModelTest {
         detail { it.files.isNotEmpty() }
 
         model.cite(Locator.Slide(1, NEWER, 7))
-        assertEquals(LecturesModel.Refused.NOT_HERE, model.refused.value)
+        assertEquals(LecturesModel.Refused.GONE, model.refused.value)
         model.dismissRefused()
         assertNull(model.refused.value)
 

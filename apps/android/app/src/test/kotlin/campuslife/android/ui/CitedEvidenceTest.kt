@@ -281,7 +281,7 @@ class CitedEvidenceTest {
                 list.cite(cited)
 
                 assertEquals(cited, eventually(list.state) { it.refused != null }.refused?.locator)
-                list.refuses(why)
+                list.refuses(if (why == Refused.NOT_HERE && read == FeedRead.WHOLE) Refused.GONE else why)
                 eventually(list.found) { it?.read == read && cited in it.of }
                 assertNull(list.evidence.material.value)
             }
@@ -308,7 +308,7 @@ class CitedEvidenceTest {
         val cards = cards()
         val gone = Locator.Document(1, "ee".repeat(32))
         cards.cite(gone, CARD)
-        cards.refuses(Refused.NOT_HERE)
+        cards.refuses(Refused.GONE)
 
         cards.cite(EvidenceRows.page, CARD)
         cards.shows()
@@ -317,7 +317,7 @@ class CitedEvidenceTest {
 
         cards.close()
         cards.cite(gone, CARD)
-        cards.refuses(Refused.NOT_HERE)
+        cards.refuses(Refused.GONE)
         answered.value = OTHER
         eventually(cards.evidence.refused) { it == null }
         eventually(cards.state) { it == CitedEvidence.State() }
@@ -331,7 +331,7 @@ class CitedEvidenceTest {
         list.sounds()
 
         list.cite(Locator.Document(1, "ee".repeat(32)))
-        list.refuses(Refused.NOT_HERE)
+        list.refuses(Refused.GONE)
         assertEquals(EvidenceRows.FIRST, sounds.sounding()!!.file.name)
         sounds.sounding()!!.end()
 

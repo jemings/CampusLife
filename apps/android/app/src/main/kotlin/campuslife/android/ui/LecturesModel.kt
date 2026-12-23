@@ -103,8 +103,11 @@ class LecturesModel(
 
     /** Why what was pressed opened nothing. */
     enum class Refused {
-        /** What it names is not among the session's here. */
+        /** What it names is not here, and the feed not read to its end: it may come yet (D40). */
         NOT_HERE,
+
+        /** What it names is not among the session's, or the Hub's where it is cited elsewhere, in the whole feed. */
+        GONE,
 
         /** None of the recording is here. */
         NO_RECORDING,

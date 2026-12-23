@@ -587,7 +587,7 @@
     <string name="lectures_material_not_here">이 자료가 지금 이 휴대폰에 없습니다. Hub와 동기화하면 다시 나올 수 있습니다.</string>
     <string name="lectures_material_not_opening">이 자료는 지금 앱에서 열 수 없습니다. 목록에서 원본을 저장할 수 있습니다.</string>
     <string name="lectures_cite_gone">인용한 파일이 이 강의의 자료 목록에 없습니다.</string>
-    <string name="lectures_cite_not_here">인용한 파일이 지금 이 휴대폰에 없습니다. Hub와 동기화하면 다시 열 수 있습니다.</string>
+    <string name="lectures_cite_not_here">인용한 파일이 아직 이 휴대폰에 없습니다. Hub와 동기화한 뒤 다시 눌러 보세요.</string>
     <string name="lectures_cite_no_time">인용한 시각이 이 휴대폰에 있는 녹음에 없습니다. 그 부분이 지워졌거나 아직 오지 않았을 수 있습니다.</string>
     <string name="lectures_cite_no_sound">인용한 시각의 파일은 앱에서 재생할 수 없습니다. 목록에서 원본을 저장할 수 있습니다.</string>
     <string name="cite_gone">인용한 파일이 Hub의 자료에 없습니다.</string>

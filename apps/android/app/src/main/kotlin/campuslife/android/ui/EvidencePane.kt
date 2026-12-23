@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
-import campuslife.android.data.FeedRead
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
@@ -49,21 +48,15 @@ internal fun OpensCited(locator: Locator, enabled: Boolean, onCite: (Locator) ->
     }
 }
 
-/**
- * [refused], in words. That a file is gone is known only once the [whole] feed was read (D40). [onLecture] the files are
- * the lecture's own; elsewhere they are those of "Hub의 자료".
- */
+/** [refused], in words. [onLecture] the files are the lecture's own; elsewhere they are those of "Hub의 자료". */
 @StringRes
-internal fun whyOf(refused: Refused, whole: Boolean, onLecture: Boolean): Int = when (refused) {
+internal fun whyOf(refused: Refused, onLecture: Boolean): Int = when (refused) {
     Refused.NO_RECORDING -> R.string.lectures_recording_not_here
     Refused.NOT_OPENING -> if (onLecture) R.string.lectures_material_not_opening else R.string.cite_not_opening
     Refused.NO_TIME -> R.string.lectures_cite_no_time
     Refused.NO_SOUND -> if (onLecture) R.string.lectures_cite_no_sound else R.string.cite_no_sound
-    Refused.NOT_HERE -> when {
-        !whole -> R.string.lectures_cite_not_here
-        onLecture -> R.string.lectures_cite_gone
-        else -> R.string.cite_gone
-    }
+    Refused.NOT_HERE -> R.string.lectures_cite_not_here
+    Refused.GONE -> if (onLecture) R.string.lectures_cite_gone else R.string.cite_gone
 }
 
 /** What the material [open] is called: what was taken by what it is and when, and a file by its name. */
@@ -87,10 +80,9 @@ private val TAKEN_AT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-d
 @Composable
 internal fun refusalOf(cited: CitedEvidence, under: String?): Int? {
     val state by cited.state.collectAsStateWithLifecycle()
-    val found by cited.found.collectAsStateWithLifecycle()
     val refused by cited.evidence.refused.collectAsStateWithLifecycle()
     val of = state.refused ?: state.open
-    return refused?.takeIf { under != null && of?.under == under }?.let { whyOf(it, whole = found?.read == FeedRead.WHOLE, onLecture = false) }
+    return refused?.takeIf { under != null && of?.under == under }?.let { whyOf(it, onLecture = false) }
 }
 
 /** What [sources] have open of what a card cites. */

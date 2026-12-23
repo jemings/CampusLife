@@ -381,7 +381,7 @@ private fun toldOf(
         if (refused != null) {
             add(
                 StatusLine("refused") {
-                    val why = stringResource(whyOf(refused, whole = detail?.read == FeedRead.WHOLE, onLecture = true))
+                    val why = stringResource(whyOf(refused, onLecture = true))
                     ToldLine(why, stringResource(R.string.lectures_cite_named), actions::dismissRefused, Modifier.padding(horizontal = 16.dp))
                 },
             )

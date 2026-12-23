@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.net.Uri
+import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Citable
@@ -125,6 +126,9 @@ class EvidenceModel(
 
     private val refusal = MutableStateFlow<Refused?>(null)
 
+    /** The citation [refusal] is of; null when it is of something else pressed. */
+    private var refusedOf: Locator? = null
+
     /** Why what was pressed opened nothing. */
     val refused: StateFlow<Refused?> = refusal.asStateFlow()
 
@@ -165,10 +169,14 @@ class EvidenceModel(
     init {
         scope.launch { opener.session.collect { hand() } }
         scope.launch { followTranscript() }
+        // Only while one is told of: the rows of "강의" are read as long as someone follows them.
+        scope.launch { refusal.map { it != null }.distinctUntilChanged().collectLatest { told -> if (told) found.collect { judgeAgain() } } }
     }
 
     override fun cite(locator: Locator) {
         val lecture = found.value
+        val why = refusalOf(locator, lecture)
+        if (why != null) return refuse(why, locator)
         if (locator is Locator.MediaTime) return citeTime(locator, lecture)
         when (val jump = opens(locator)) {
             is Jump.Page -> cite(jump.blob) { name -> OpenMaterial(Subject.Cited.keyOf(jump.blob), name, Place.Page(jump.page)) }
@@ -178,24 +186,58 @@ class EvidenceModel(
         }
     }
 
-    /** Plays from the time [cited], of a recording as a whole or of one file; or tells why it does not. */
+    /** Why [locator] opens nothing from what is [here]; null when it opens. */
+    private fun refusalOf(locator: Locator, here: Citable?): Refused? {
+        val absent = if (here?.read == FeedRead.WHOLE) Refused.GONE else Refused.NOT_HERE
+        if (locator is Locator.MediaTime) {
+            val time = TimeIn(locator, here)
+            return when {
+                time.held != null || time.file?.let { OpensAs.of(it) } == OpensAs.SOUND -> null
+                time.file != null -> Refused.NO_SOUND
+                time.recording?.first != null -> Refused.NO_TIME
+                else -> absent
+            }
+        }
+        val jump = opens(locator)
+        // A page is of the Blob itself, which needs no row here to open.
+        if (jump == null || jump is Jump.Page) return null
+        if (jump is Jump.Picture && here?.photos.orEmpty().any { it.blob == jump.blob }) return null
+        val entry = here?.files?.firstOrNull { it.attachment.blobSha256 == jump.blob } ?: return absent
+        return Refused.NOT_OPENING.takeIf { OpensAs.of(entry) == null }
+    }
+
+    /** Where the time [cited] is of what is [here]: in a recording [held] as a whole, or in one [file]. */
+    private class TimeIn(cited: Locator.MediaTime, here: Citable?) {
+        val recording: LectureRecording? = (cited.anchor as? MediaAnchor.Capture)?.let { anchor -> here?.recordings?.firstOrNull { it.capture == anchor.id } }
+        val jump: Jump.Media? = Jump.of(cited) { recording?.recording } as? Jump.Media
+        val file: MaterialShelf.Entry? = here?.files?.firstOrNull { it.attachment.blobSha256 == jump?.blob }
+        val held: LectureRecording? = jump?.let { to -> here?.recordings?.firstOrNull { it.holds(to.blob) } }
+    }
+
+    private fun refuse(why: Refused, of: Locator?) = synchronized(lock) {
+        refusedOf = of
+        refusal.value = why
+    }
+
+    /** The rows changed: a citation they open now is refused no more, and one is gone only once the whole feed was read (D40). */
+    private fun judgeAgain() = synchronized(lock) {
+        val of = refusedOf.takeIf { refusal.value != null } ?: return
+        refusal.value = refusalOf(of, found.value ?: return)
+    }
+
+    /** Plays from the time [cited], of a recording as a whole or of one file. */
     private fun citeTime(cited: Locator.MediaTime, lecture: Citable?) {
-        val named = (cited.anchor as? MediaAnchor.Capture)?.let { anchor -> lecture?.recordings?.firstOrNull { it.capture == anchor.id } }
-        val jump = Jump.of(cited) { named?.recording } as? Jump.Media
-        val file = lecture?.files?.firstOrNull { it.attachment.blobSha256 == jump?.blob }
-        val held = jump?.let { recordingOf(it.blob) }
+        val time = TimeIn(cited, lecture)
+        val jump = time.jump ?: return
         when {
-            jump != null && held != null -> hear(jump.blob, jump.offsetMs, held)
-            jump != null && file != null && OpensAs.of(file) == OpensAs.SOUND -> hear(file, jump.offsetMs)
-            file != null -> refusal.value = Refused.NO_SOUND
-            named?.first != null -> refusal.value = Refused.NO_TIME
-            else -> refusal.value = Refused.NOT_HERE
+            time.held != null -> hear(jump.blob, jump.offsetMs, time.held)
+            time.file != null -> hear(time.file, jump.offsetMs)
         }
     }
 
     override fun listen(recording: LectureRecording) {
         val first = recording.first
-        if (first != null) hear(first, 0, recording) else refusal.value = Refused.NO_RECORDING
+        if (first != null) hear(first, 0, recording) else refuse(Refused.NO_RECORDING, null)
     }
 
     override fun see(photo: LecturePhoto) {
@@ -344,7 +386,7 @@ class EvidenceModel(
             OpensAs.SOUND -> hear(entry, 0)
             OpensAs.PICTURE -> Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
                 .let { view(it, OpenMaterial(it.key, it.name, Place.Whole)) }
-            null -> refusal.value = Refused.NOT_OPENING
+            null -> refuse(Refused.NOT_OPENING, null)
         }
     }
 
@@ -463,10 +505,9 @@ class EvidenceModel(
         }
     }
 
-    /** Opens the file of the session whose Blob is [blob] as its row does, or tells why it does not. */
+    /** Opens the file whose Blob is [blob] as its row does. */
     private fun citeFile(blob: String, place: Place) {
-        val entry = found.value?.files?.firstOrNull { it.attachment.blobSha256 == blob }
-        if (entry != null) view(entry, place) else refusal.value = Refused.NOT_HERE
+        found.value?.files?.firstOrNull { it.attachment.blobSha256 == blob }?.let { view(it, place) }
     }
 
     /**
