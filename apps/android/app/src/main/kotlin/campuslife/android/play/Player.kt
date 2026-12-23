@@ -27,7 +27,7 @@ class Speaker(val open: OpenSound, val focus: SoundFocus, val recording: StateFl
 class Player(private val speaker: Speaker, private val scope: CoroutineScope, private val lock: Any, private val owner: Owner) {
     /** Told holding [lock]. */
     interface Owner {
-        /** It rests at [ms] of its file. */
+        /** It rests at [ms] of its file: told before [heard] says that it is silent, so who hears that finds the place kept. */
         fun rests(ms: Long)
 
         /** Its file played to its end: [ended] is to be called with what follows. */
@@ -138,8 +138,10 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
     fun seek(ms: Long): Boolean = synchronized(lock) {
         now.update { it.copy(placed = it.placed + 1) }
         val there = put(ms)
-        if (there) happened(PlayEvent.Moved)
-        now.value?.let { owner.rests(it.ms) }
+        if (there) {
+            now.value?.let { owner.rests(it.ms) }
+            happened(PlayEvent.Moved)
+        }
         there
     }
 
@@ -175,7 +177,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         val was = now.value ?: return opened.close()
         source = Source.Opened(opening, opened)
         now.value = was.copy(lengthMs = opened.lengthMs)
-        if (put(was.ms)) happened(PlayEvent.Ready) else owner.rests(0)
+        if (put(was.ms)) happened(PlayEvent.Ready)
     }
 
     /** Holding [lock]: at [ms] of the file, or, when that is past its end, silent at its start; false then. */
@@ -185,7 +187,10 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
         val at = if (past) 0 else ms.coerceIn(0, length ?: Long.MAX_VALUE)
         sound?.seek(at)
         now.update { it.copy(ms = at) }
-        if (past) happened(PlayEvent.PastEnd)
+        if (past) {
+            owner.rests(at)
+            happened(PlayEvent.PastEnd)
+        }
         return !past
     }
 
@@ -248,8 +253,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope, pr
             it.pause()
             it.atMs
         } ?: was.ms
-        now.value = was.copy(playing = playing, ms = at)
         owner.rests(at)
+        now.value = was.copy(playing = playing, ms = at)
     }
 
     /** Holding [lock]: nothing sounds, and what still opens will not. */
