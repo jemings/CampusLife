@@ -23,7 +23,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from . import artifacts, jobs, store, webfetch
+from . import artifacts, jobs, results, store, webfetch
 from .artifacts import WEB_SNAPSHOT
 from .db import Snapshot, Tx
 from .extract.framework import Files, snapshot_source
@@ -95,9 +95,8 @@ class WebSnapshots:
                 if got.transient:
                     raise Unreachable(got.reason)
                 return Failed(got.reason, got.outcome)
-            content = await context.blobs.put_file(got.path)
             try:
-                await context.db.write(lambda tx: self._record(tx, context.registry, job, content.sha256, got))
+                await results.keep(context, got.path, lambda tx, content: self._record(tx, context.registry, job, content, got))
             except artifacts.BreaksContract as error:
                 return Failed(str(error), OutcomeCode.UNSUPPORTED)
             return Succeeded()
@@ -105,6 +104,7 @@ class WebSnapshots:
             shutil.rmtree(work, ignore_errors=True)
 
     def _record(self, tx: Tx, registry: JobRegistry, job: Job, content: str, got: Fetched) -> None:
+        """Nothing for a Capture settled meanwhile."""
         if self.settled(tx, job.params["capture_id"]):
             return
         artifacts.record(tx, job, WEB_SNAPSHOT, content, fetched={"final_url": got.final_url, "media_type": got.media_type})

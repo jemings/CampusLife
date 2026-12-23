@@ -16,7 +16,7 @@ from test_host import serving, until
 from test_layer_history import long_after
 from test_policy import effective
 
-from campuslife_hub import backup, blobs, changes, fsck, overlays, purge
+from campuslife_hub import artifacts, backup, changes, fsck, overlays, purge, results
 from campuslife_hub.core import open_core
 from campuslife_hub.extract.limits import Limits
 from campuslife_hub.jobs import JobState, OutcomeCode, Pipeline
@@ -262,16 +262,20 @@ async def test_a_purge_between_storing_an_overlay_and_recording_it_leaves_no_fil
         assert await one.drawn() == {} and await fsck.check(one.core) == []
 
 
-async def test_what_a_refused_record_leaves_stays_while_something_names_it(tmp_path, monkeypatch):
+async def test_what_a_refused_record_leaves_stays_while_something_names_it(tmp_path):
     """The same drawing, recorded before for strokes that stay."""
     async with writing(tmp_path) as one:
         strokes = await one.write(new_id(), 1)
         await one.draw()
-        content = (await one.drawn())[strokes]["content_blob"]
-        await one.core.db.write(lambda tx: blobs.let_go(tx, content))
-        await one.core.blobs.collect_let_go(content)
-        [(stored_at,)] = await one.core.db.read(lambda snap: snap.execute("SELECT stored_at FROM blobs WHERE sha256 = ?", (content,)).fetchall())
-        assert one.core.blobs.path_of(content).exists() and stored_at > blobs.LONG_COLLECTABLE
+        [job], content = await one.hub.jobs("overlay"), (await one.drawn())[strokes]["content_blob"]
+
+        def refuses(tx, stored):
+            assert stored == content
+            raise artifacts.InvalidArtifact("refused")
+
+        with pytest.raises(artifacts.InvalidArtifact):
+            await results.keep(one.hub.runner.context, one.core.blobs.path_of(content), refuses)
+        assert job.state is JobState.SUCCEEDED and one.core.blobs.path_of(content).exists() and await fsck.check(one.core) == []
 
 
 async def test_an_app_that_saves_adopts_or_settles_handwriting_gets_the_overlay_planned_and_the_runner_woken(tmp_path):

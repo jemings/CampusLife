@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING
 from campuslife_contracts import canonical_json, validate
 from campuslife_contracts.timeline import capture_ms, position_at, position_at_wall
 
-from . import answers, artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, revisions, store, suggestions
+from . import answers, artifacts, citations, ffmpeg_tool, jobs, jpeg, mutations, png_meta, policy, results, revisions, store, suggestions
 from .audio import SHORTEST_MS, NotPcm, Piece, pieces
 from .clock import DISPLAY_ZONE, EPOCH, instant
 from .db import Snapshot, Tx
@@ -1668,18 +1668,17 @@ async def _recorded(
     violations = validate(schema, body)
     if violations:
         return Failed(f"the {artifact_type} body breaks the contract: {violations}")
-    content = await context.blobs.put_bytes(canonical_json(body))
 
-    def record(tx: Tx) -> bool:
+    def record(tx: Tx, content: str) -> bool:
         if stands is not None and not stands(tx):
             return False
-        artifact = artifacts.record(tx, job, artifact_type, content.sha256, route=route)
+        artifact = artifacts.record(tx, job, artifact_type, content, route=route)
         if then is not None:
             then(tx, artifact)
         return True
 
     try:
-        if not await context.db.write(record):
+        if not await results.keep(context, canonical_json(body), record):
             return None
     except artifacts.BreaksContract as error:
         return Failed(str(error), OutcomeCode.UNSUPPORTED)

@@ -7,7 +7,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from blob_files import once_stored
+from blob_files import lose_file, once_stored
 from extract_harness import hub_with
 from fake_provider import imported
 from handwriting_bench import new_id, save
@@ -18,7 +18,7 @@ from test_overlays import PDF, writing
 from test_web_snapshots import NOTICE, URL, fetching, sha, text_page
 from web_server import web_server
 
-from campuslife_hub import artifacts, jobs, overlays, purge, web_snapshots
+from campuslife_hub import artifacts, jobs, overlays, purge, results, web_snapshots
 from campuslife_hub.blobs import StoredBlob
 from campuslife_hub.core import open_core
 from campuslife_hub.jobs import JobState
@@ -185,6 +185,27 @@ async def test_bytes_an_app_sent_or_was_told_are_there_stay_or_come_with_its_upl
             await core.blobs.finalize(one.pad, sha256)
         assert [each["result"] for each in await apply(core.db, one.pad, naming(sha256))] == ["applied"]
         assert core.blobs.path_of(sha256).read_bytes() == data
+
+
+async def test_a_result_whose_file_went_as_it_was_stored_is_stored_again_and_goes_like_any_when_it_is_refused(tmp_path, monkeypatch):
+    async with writing(tmp_path) as one:
+        store, tried = one.core.blobs._store_from, []
+
+        def taken_the_first_time(*asked):
+            stored = store(*asked)
+            tried.append(one.core.blobs.path_of(stored.sha256))
+            if len(tried) == 1:
+                lose_file(one.core.blobs, stored.sha256)
+            return stored
+
+        def refuses(tx, stored):
+            assert tried[0].exists()
+            raise artifacts.InvalidArtifact("refused")
+
+        monkeypatch.setattr(one.core.blobs, "_store_from", taken_the_first_time)
+        with pytest.raises(artifacts.InvalidArtifact, match="refused"):
+            await results.keep(one.hub.runner.context, b"what a job made", refuses)
+        assert len(tried) == 2 and not tried[0].exists()
 
 
 async def test_a_hub_that_died_between_the_store_and_the_record_leaves_no_file_once_it_opens(tmp_path, monkeypatch):
