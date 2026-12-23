@@ -146,8 +146,11 @@ class CitedEvidence(
         evidence.close()
     }
 
-    /** Another destination is shown: what plays here stops, and stays open. */
-    fun hush() = evidence.hush()
+    /** Another destination is shown, or another app: what plays here stops, and stays open. A time still looked up does not play. */
+    fun hush() = synchronized(lock) {
+        now.update { if (it.asked?.locator is Locator.MediaTime) it.copy(asked = null) else it }
+        evidence.hush()
+    }
 
     /** [cites] names something else: what the one before it cites goes. */
     private fun leave() {

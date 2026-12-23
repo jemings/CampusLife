@@ -189,7 +189,12 @@ class MainActivity : ComponentActivity() {
     /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) (application as CampusLifeApplication).graph.player.hush()
+        if (isChangingConfigurations) return
+        val graph = (application as CampusLifeApplication).graph
+        graph.player.hush()
+        // What is still looked up has no part in the player yet.
+        graph.citations.hush()
+        graph.cardCitations.hush()
     }
 
     /**
