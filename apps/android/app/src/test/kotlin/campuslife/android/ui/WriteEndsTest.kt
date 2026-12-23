@@ -603,6 +603,128 @@ class WriteEndsTest {
         assertEquals(listOf(set("planned", "completed")), sent())
     }
 
+    /** One that waits already sets what is chosen: pressed again on the old drawing, nothing more goes out until that one has lost too. */
+    @Test
+    fun `a choice pressed again on one drawing while it waits goes out once`() {
+        for (chosen in listOf(Progress.PLANNED, Progress.COMPLETED)) {
+            close()
+            open()
+            pull(task("planned"))
+            val item = drawn()
+            if (chosen == Progress.COMPLETED) {
+                model.editor.setProgress(item, chosen)
+                idle()
+                answerAll()
+            }
+            model.editor.setProgress(item, Progress.BLOCKED)
+            idle()
+            conflictAll(PROGRESS)
+
+            repeat(3) { model.editor.setProgress(item, chosen) }
+            idle()
+            assertEquals(listOf(set("planned", wire(chosen))), sent())
+
+            conflictAll(PROGRESS)
+            model.editor.setProgress(item, chosen)
+            idle()
+            assertEquals("lost too", listOf(set("planned", wire(chosen))), sent())
+        }
+    }
+
+    /** The Hub took 끝냄, and another device's 취소 since is read here: 끝냄 is chosen anew, and once. */
+    @Test
+    fun `a choice another device's value took the place of goes out once however often it is pressed`() {
+        pull(task("planned"))
+        val item = drawn()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        idle()
+        answerAll()
+        pull(task("cancelled"))
+
+        repeat(3) { model.editor.setProgress(item, Progress.COMPLETED) }
+        idle()
+
+        assertEquals(listOf(set("planned", "completed")), sent())
+    }
+
+    /** 막힘 and 계획 of one drawing were both taken, and another device's 취소 is read here since: 계획 chosen again is said again, once. */
+    @Test
+    fun `a choice of the value drawn goes out again over another device's value since`() {
+        pull(task("planned"))
+        val item = drawn()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.PLANNED)
+        idle()
+        answerAll()
+        pull(task("cancelled"))
+
+        repeat(2) { model.editor.setProgress(item, Progress.PLANNED) }
+        idle()
+
+        assertEquals(listOf(set("planned", "planned")), sent())
+    }
+
+    /** Nothing of this device since the drawing of its own 막힘: that value is no choice, though another device's is here. */
+    @Test
+    fun `the value drawn is no choice though another device's is here, unless this device wrote since`() {
+        pull(task("planned"))
+        model.editor.setProgress(drawn(), Progress.BLOCKED)
+        idle()
+        answerAll()
+        val item = drawn()
+        pull(task("cancelled"))
+
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+
+        assertEquals(emptyList<Any>(), sent())
+    }
+
+    /** A check that says again what waits is still the one to take back. */
+    @Test
+    fun `a check that finds its value waiting is taken back`() {
+        pull(task("planned"))
+        val (item, row) = drawn() to row()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        conflictAll(PROGRESS)
+        model.editor.setProgress(item, Progress.COMPLETED)
+        model.check(row)
+        idle()
+
+        model.undo()
+        idle()
+
+        assertEquals(listOf(set("planned", "completed"), set("completed", "planned")), sent())
+    }
+
+    /** That check is the waiting write, not the same value taken before: once the write has lost, there is nothing to take back. */
+    @Test
+    fun `a check that finds its value waiting ends as that one loses`() {
+        pull(task("planned"))
+        val (item, row) = drawn() to row()
+        model.editor.setProgress(item, Progress.COMPLETED)
+        idle()
+        answerAll()
+        model.editor.setProgress(item, Progress.BLOCKED)
+        idle()
+        conflictAll(PROGRESS)
+        model.editor.setProgress(item, Progress.COMPLETED)
+        model.check(row)
+        idle()
+        conflictAll(PROGRESS)
+
+        model.undo()
+        idle()
+
+        assertEquals(emptyList<Any>(), sent())
+    }
+
     /** 끝냄 is pressed on the drawing of a write that lost, and waits over what that one went over, which was never at the Hub. */
     @Test
     fun `a choice of the value drawn goes out though one pressed on an older drawing waits to meet a conflict`() {
