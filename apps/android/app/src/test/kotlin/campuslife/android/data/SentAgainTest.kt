@@ -111,6 +111,8 @@ class SentAgainTest {
     fun `a commit refused for its lecture goes again whole once the feed has it`() {
         val id = recording(LECTURE)
         val sent = commit(id)
+        lacks(sent.mutationId, ABC_SHA)
+        storeBlob(ABC_SHA)
         refuse(sent.mutationId)
         assertEquals(listOf(CaptureTransfer.NEEDS_ATTENTION), transfers())
 
@@ -122,6 +124,7 @@ class SentAgainTest {
         assertEquals(listOf(again.mutationId), batch())
         assertEquals(listOf(CaptureTransfer.UPLOADING), transfers())
         assertNull(only(EntityName.CAPTURE, id).answeredAtMs)
+        assertEquals(0, only(EntityName.CAPTURE, id).retries)
     }
 
     @Test

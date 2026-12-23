@@ -47,6 +47,8 @@ final class SentAgainTests {
     @Test func aCommitRefusedForItsLectureGoesAgainWholeOnceTheFeedHasIt() throws {
         let id = try recording(about: [Self.lecture])
         let sent = try commit(id)
+        try store.retry(sent.mutationID, missing: [F.abcSHA])
+        try store.storeBlob(F.abcSHA)
         try refuse(sent.mutationID)
         #expect(try store.captures.recent().map(\.transfer) == [.needsAttention])
 
@@ -56,7 +58,7 @@ final class SentAgainTests {
         #expect(again.mutationID != sent.mutationID && again.capture == sent.capture)
         #expect(try store.batch() == [again.mutationID])
         #expect(try store.captures.recent().map(\.transfer) == [.uploading])
-        #expect(try only(.capture, id).answeredAtMs == nil)
+        #expect(try only(.capture, id).answeredAtMs == nil && only(.capture, id).retries == 0)
     }
 
     @Test func theTargetsAreLookedForOnlyOnceTheWholeFeedIsRead() throws {
