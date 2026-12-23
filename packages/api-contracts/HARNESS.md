@@ -9,7 +9,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
   - `valid`: 계약에 맞는 값. 하네스가 **정확히 왕복**해야 합니다.
   - `forward`: 지금 모델이 모르는 필드·kind가 들어 있는 값. 디코더가 **오류 없이** 읽어야 합니다(모르는 것은 무시하고 아는 부분은 읽음, E21).
   - `invalid`: 계약 위반 값과 `<case>.expect.json`(기대 위반 목록). Hub 검증기(`campuslife_contracts.validate`)용이며, 앱 디코더가 거부할 의무는 없습니다.
-- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`, `fixtures/agenda/`, `fixtures/reminders/`, `fixtures/done/`, `fixtures/srs/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector", "agenda vector", "reminder vector", "done vector", "srs vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
+- **`fixtures/policy/`**: 위 세 종류와 별개인 cloud_policy 해석 vector입니다(아래 "cloud_policy vector"). `fixtures/text_hash/`, `fixtures/time_rule/`, `fixtures/current/`, `fixtures/timeline/`, `fixtures/locator_text/`, `fixtures/inbox/`, `fixtures/material/`, `fixtures/rendered_media_types/`, `fixtures/agenda/`, `fixtures/reminders/`, `fixtures/done/`, `fixtures/srs/`, `fixtures/cards/`도 vector입니다(아래 "from_hash vector", "local_time_rule 전개 vector", "current vector", "timeline vector", "locator_text vector", "inbox vector", "material vector", "agenda vector", "reminder vector", "done vector", "srs vector", "cards vector"). 두 클라이언트 하네스는 `fixtures/` 아래 vector 파일 수와 자기가 돌린 vector 수가 같아야 통과하므로, vector 디렉터리를 더하는 PR은 Python·Kotlin·Swift 구현을 함께 넣습니다.
 
 ## 하네스 입출력
 
@@ -235,6 +235,26 @@ agenda·reminder vector의 입력은 연도 9998까지입니다(D11의 실제 �
 3. `at`이 Hub 시계보다 24시간 넘게 앞서면 `rejected{schema}`입니다. 정확히 24시간은 받습니다. 과거 쪽에는 한계가 없습니다. 모양만 보는 schema 검증은 이 규칙을 보지 못합니다.
 
 Hub는 거절을 `mutation_id`로 기억합니다. 그래서 거절된 Mutation을 다시 보내면 `duplicate`와 함께 옛 거절이 돌아옵니다. `recall`을 아직 받지 않는 옛 Hub는 `rejected{unsupported_entity}`나 `rejected{schema}`로 답하고 그것도 기억하므로, 클라이언트는 **Hub가 먼저 받게 된 뒤에** 보내기 시작합니다.
+
+## cards vector (#236)
+
+AI 노트의 문제로 카드를 만드는 일은 Hub 화면과 휴대폰이 각각 합니다. 만든 카드가 한 기기에서만 "이미 만듦"이면 같은 카드를 또 권하게 되므로, 블록에서 만들 data와 이미 만든 블록을 vector로 둡니다(#236 결정 2, 4).
+
+- `fixtures/cards/*.json`: `{"artifact_id", "course_id": <id>|null, "blocks": [<노트 본문의 block>, ...], "cards": [<item/item>, ...], "expected": {"data": {<block id>: <create의 data>}, "made": [<block id>, ...]}}`. `data`에 없는 블록은 카드가 되지 않습니다. `made`는 블록 순서입니다. `blocks`에는 일부러 NFC가 아닌 글과 모양이 틀린 payload가 있습니다.
+- **글 다듬기** (앞면, 선택지, 해설에 똑같이, 이 순서로):
+  1. 모델이 쓴 각주 표식 `[^…]`를 뺍니다. 정규식 `\[\^[^\]\[]*\]`이고 왼쪽부터 한 번입니다. 그 뒤에 남은 `[^`는 `[ ^`로 띄웁니다(`footnotes_are_taken_out`). 코드 포인트로 읽습니다. 결합 문자가 붙은 `^`나 `[`도 그대로 `^`와 `[`입니다(`footnotes_beside_combining_marks`).
+  2. CRLF와 CR을 LF로 바꾸고 NFC로 만듭니다.
+  3. 양 끝의 공백을 뺍니다. 공백은 Python `str.strip`의 것입니다: U+0009–U+000D, U+001C–U+0020, U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000. 언어의 `trim`은 U+0085나 U+001C를 다르게 봅니다(`white_space_at_the_ends`, `what_is_no_white_space_stays`).
+- **카드가 되는 블록:** 앞면(`text`)이 비지 않은 `question`과, 다음을 모두 지키는 `quiz`입니다. 선택지가 둘 이상이고, 모두 문자열이며 다듬은 뒤에 비지 않고, `answer`가 그 안을 가리키는 정수입니다(`blocks_that_make_no_card`). 문자열이 아닌 선택지를 걸러 내면 정답 번호가 밀리므로, 하나라도 있으면 카드가 되지 않습니다(`choices_that_are_not_text`).
+- **data:** `kind`는 `flashcard`, `title`은 앞면입니다. `fields`에는 `forked_from_artifact`(노트의 id)와 `forked_from_block`(블록의 id)이 늘 있습니다. `course_id`는 과목이 있을 때, `refs`는 블록에 근거가 있을 때(key `"1"` 하나에 블록의 Locator를 그대로), `mcq`는 `quiz`일 때 있습니다. `body`는 `quiz`의 해설이고 비면 없습니다. `question`의 카드는 답을 적지 않습니다.
+- **이미 만든 블록:** 같은 질문의 블록 가운데 하나로 만든 카드가 있는 블록입니다. 카드가 되는 블록만 셉니다.
+  - 같은 질문이란 다듬은 앞면, 선택지, 정답이 코드 포인트까지 모두 같다는 뜻입니다. 해설과 근거는 보지 않습니다(`two_blocks_of_one_question`, `one_text_with_other_choices_or_another_answer`).
+  - 세는 카드는 kind가 `flashcard`이고, `deleted_at`이 없고, `forked_from_artifact`가 이 노트인 것입니다.
+  - 카드에 `forked_from_block`이 있으면 그 블록의 질문으로 만든 카드입니다. 사용자가 무엇으로 고쳤든 같습니다(`an_edited_card_is_known_by_its_block`). 카드가 되는 블록에 그 id가 없으면 어느 블록의 카드도 아닙니다(`a_card_of_a_block_the_note_does_not_offer_is_none`).
+  - `forked_from_block`이 없으면(이 field가 생기기 전의 카드) 카드의 지금 `title`과 `mcq`로 봅니다(`a_card_without_its_block_is_known_by_what_it_asks_now`). Hub는 그 카드를 처음 만든 내용도 알기 때문에 고친 옛 카드도 알아봅니다. 클라이언트는 알 수 없습니다.
+- Python 참조 구현은 Hub의 `campuslife_hub.cards.data_of`와 `cards.made_of`이고, Hub 화면이 쓰는 `cards.already_made`가 `made_of`를 부릅니다. Hub 시험(`tests/test_cards_admin.py`)이 모든 vector로 검사합니다. 이 패키지는 vector 모양과 입력을 검사합니다(`campuslife_contracts.review_vectors`).
+- Kotlin은 `NoteCards.dataOf`·`NoteCards.madeOf`, Swift는 `NoteCards.data(of:artifactID:courseID:)`·`NoteCards.made(of:artifactID:cards:)`입니다. 둘 다 블록과 카드를 받은 JSON 그대로 받습니다. 하네스는 결과가 `expected`와 다르면 vector 경로를 출력하고 0이 아닌 종료 코드로 끝납니다. Swift의 `String ==`는 정준 동치를 같다고 하므로 하네스는 코드 포인트로 비교합니다.
+- 이 field를 모르는 옛 Hub는 `forked_from_block`이 든 create를 `rejected{schema}`로 거절하고 그것을 기억합니다. 클라이언트는 **Hub가 먼저 받게 된 뒤에** 보내기 시작합니다.
 
 ## 필기 레이어 (#17)
 
