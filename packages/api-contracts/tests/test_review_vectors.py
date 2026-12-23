@@ -378,6 +378,7 @@ def test_the_cards_vectors_cover_what_each_language_must_agree_on():
         "blocks_that_make_no_card", "choices_that_are_not_text", "two_blocks_of_one_question",
         "one_text_with_other_choices_or_another_answer", "an_edited_card_is_known_by_its_block",
         "a_card_without_its_block_is_known_by_what_it_asks_now", "a_card_in_the_trash_is_none", "a_card_of_another_note_is_none",
+        "white_space_beside_footnotes", "questions_that_differ_only_in_case", "a_question_with_the_payload_of_a_quiz",
         "a_card_of_a_block_the_note_does_not_offer_is_none", "an_item_of_another_kind_is_none", "a_purged_note_keeps_its_cards_blocks",
     }
 

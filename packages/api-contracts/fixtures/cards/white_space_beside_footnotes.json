@@ -1,0 +1,70 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "시간은? [^3]",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "question",
+      "text": "[^1] 스택은?\n[^2]",
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "quiz",
+      "text": "덱은? [^1]",
+      "payload": {
+        "choices": [
+          "O(1) [^1]",
+          "[^2] O(n)"
+        ],
+        "answer": 1,
+        "explanation": "끝에서 [^3]"
+      },
+      "refs": []
+    }
+  ],
+  "cards": [],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "스택은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "kind": "flashcard",
+        "title": "덱은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mcq": {
+            "choices": [
+              "O(1)",
+              "O(n)"
+            ],
+            "answer": 1
+          }
+        },
+        "body": "끝에서"
+      }
+    },
+    "made": []
+  }
+}

@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.net.Uri
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.CardMaker
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
@@ -11,6 +12,7 @@ import campuslife.android.play.Speaker
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +22,10 @@ import kotlinx.coroutines.flow.flow
 /** "강의" over the store [db], with what opening each Blob leads to, and how much of the feed is here, as the test sets them. */
 internal class LecturesRig(private val db: CampusLifeDatabase, private val folder: File) {
     val feed = MutableStateFlow(FeedRead.WHOLE)
+
+    /** The time on the phone's clock. */
+    @Volatile
+    var now: Instant = Instant.parse("2026-03-04T01:00:00Z")
 
     /** The moves to another Hub. */
     val moves = MutableStateFlow(0)
@@ -55,6 +61,8 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             Speaker(sounds::open, sounds, recording),
             { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed) },
             moves,
+            CardMaker(db, UserData(db), feed),
+            TestClock { now },
             scope,
         )
     }

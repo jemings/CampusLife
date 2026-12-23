@@ -91,7 +91,10 @@ class MainActivity : ComponentActivity() {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
-                        if (tab != Destination.LECTURES) graph.lectures.hush()
+                        if (tab != Destination.LECTURES) {
+                            graph.lectures.hush()
+                            graph.lectures.making.forgetUndo()
+                        }
                     }
                     // A cited page stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
