@@ -346,10 +346,16 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 
 **앱이 지킬 것.**
 - 형제가 생겨도 결과는 `applied`이므로 피드로 압니다. id가 `mutation_id`인 행만 찾으면 ③을 놓칩니다. 자기가 쓴 레이어 가운데 `strokes_blob`이 방금 보낸 것과 같은 행이 이어 쓸 레이어입니다.
-- 거절된 save의 `drawing_blob`과 `strokes_blob`은 지우지 않습니다.
+- 거절된 save의 `drawing_blob`과 `strokes_blob`은 지우지 않습니다. 사용자가 다시 저장하거나 버릴 때까지 둡니다. 예외는 하나입니다. 그 save의 strokes를 `base_strokes`로 적은 뒤의 save를 Hub가 받았으면 지웁니다. 뒤의 save에 없는 획은 사용자가 지운 것뿐이기 때문입니다.
 - 아직 답받지 못했거나 보관하는(MULTI-DEVICE-ARCHITECTURE "보낸 Mutation과 rejected 목록") `layer.save`의 두 Blob과 대상 PDF는 보관이 끝날 때까지 지우지 않습니다. `layer.adopt`도 복사본의 두 Blob과 대상 PDF를 그렇게 둡니다. 복원한 Hub가 다시 달라고 할 수 있습니다.
 - `retry{missing_blobs}`가 달라는 것을 앱이 더는 갖고 있지 않으면, 그 Mutation을 거절함으로 옮기고 다음으로 갑니다. 그러지 않으면 뒤의 전송이 모두 멈춥니다. 빠진 것이 그 save의 두 Blob이면, 자기 Blob이 있는 뒤의 save는 ①–④ 가운데 하나로 받아집니다. 빠진 것이 대상 PDF면 그 PDF에 쓴 뒤의 save도 PDF가 Hub에 돌아올 때까지 같은 답을 받습니다.
-- `layer.adopt`가 `link_target_missing`이면 앱은 복사본을 `layer.save`(`base_strokes: null`)로 바로, 기다리는 Mutation보다 먼저 보냅니다. 새 획을 쓰지 않은 쪽은 다른 save가 없어, 이렇게 하지 않으면 필기가 Hub에 없습니다. 두 Blob은 피드로 마지막에 받은 복사본 행의 것이고, 받은 적이 없으면 adopt할 때 본 원본의 것입니다. 그 복사본의 다른 save가 이미 받아졌거나 기다리고 있으면 보내지 않습니다. 그 save가 ①로 만들고, 더 보내면 같은 획의 형제가 생깁니다.
+- **앱은 `layer.adopt` 바로 뒤에 _본 모습_ 을 함께 둡니다**(#17 PR5). 본 모습은 복사본의 id에, adopt할 때 사용자가 본 원본의 두 Blob을 담은 `layer.save`이고, `base_strokes`는 자기 `strokes_blob`과 같습니다. 보통은 보내지 않습니다. 다음 둘 가운데 하나일 때 adopt의 답을 받은 바로 뒤에, 그 쪽의 기다리는 Mutation보다 먼저 보냅니다.
+  - adopt가 거절됨. Hub에 복사본이 없으므로 ①이 만듭니다. 새 획을 쓰지 않은 쪽은 다른 save가 없어, 이렇게 하지 않으면 필기가 Hub에 없습니다. 거절된 adopt는 본 모습에 자리를 내주고 Outbox에서 빠집니다.
+  - 409 `epoch_changed` 뒤에 adopt가 처음으로 적용됨(`duplicate`가 아닌 `applied`). 복원된 Hub는 원본의 옛 모습만 갖고 있을 수 있고, 그러면 그 옛 획을 복사합니다. 본 모습이 다르면 형제가 되고 사용자가 고릅니다. 같으면 아무것도 바뀌지 않습니다.
+  - 같은 epoch의 `applied`와 `duplicate`에는 보내지 않습니다. 보관 기간은 adopt와 같습니다. 피드로 온 복사본이 본 모습과 다르고 사용자가 그것을 이어 쓰면, 그때부터는 그것이 본 모습입니다. Hub가 전에 받은 본 모습은 그대로 둡니다. 형제로 남아 있을 수 있기 때문입니다.
+- **한 쪽의 필기는 순서대로 보냅니다.** 한 쪽에서 답을 기다리는 save는 하나이고, 그동안 쓴 것은 다음 save 하나로 합칩니다(새 `mutation_id`). 답을 기다리는 필기는 같은 쪽의 뒤의 필기만 세웁니다. 다른 쪽과 다른 Mutation은 그대로 나갑니다.
+- **Hub가 `retry`로 달라고 한 것을 올리기 전에, 물은 지 오래됐으면 다시 묻습니다.** 업로드가 404로 끝났거나, 앞 pass에서 달라고 한 대상 PDF가 아직 올라가지 않았으면, 업로드를 열기 전에 그 `layer.save`를 다시 보냅니다. 그 사이 사용자가 PDF를 purge했으면 Hub가 거절하고 끝납니다. 업로드부터 열면 지운 PDF가 돌아오고, Hub는 그것을 다시 넣은 PDF로 봅니다. 이렇게 다시 물은 것은 연속 `retry`로 세지 않습니다.
+- 완전히 받은 피드에 어느 쪽의 레이어가 하나도 없으면 그 PDF는 purge된 것입니다. 앱은 그 쪽의 보관하는 save·adopt와 그 Blob을 지웁니다. 아직 답을 받지 못한 것은 두고, Hub가 거절하면 사용자에게 알립니다.
 - 모르는 `v`나 모르는 멤버가 든 레이어는 그리기만 하고 고쳐 저장하지 않습니다. 고쳐 저장하면 모르는 내용이 사라집니다.
 - `retry{missing_blobs}`에 대상 PDF가 있으면 두 Blob과 똑같이 올립니다.
 

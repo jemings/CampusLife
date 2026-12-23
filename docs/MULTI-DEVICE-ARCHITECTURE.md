@@ -105,7 +105,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음). 배치는 Mutation마다 따로 적용되어 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값이 Item으로 성립하는지 먼저 확인합니다. 그러지 않으면 해소가 거부되어도 restore만 남습니다.
 - 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. 예외로 `capture.commit`이 `retry`를 받으면, 앱은 그 원본을 올리기 전에 뒤의 Mutation을 먼저 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
-- 한 장치의 outbox는 만든 순서(`seq`)로 보내되 `held`인 행은 건너뜁니다. 그래서 "Course 생성 → capture.commit" 같은 의존 순서는 지켜지고, 업로드가 미뤄지는 동안에도 다른 편집은 나갑니다. `held`는 원본이 다 올라가기를 기다리는 `capture.commit`이고, 뒤의 Mutation이 그것을 앞지릅니다. 그래서 원본을 올리는 중이거나 복원된 Hub에 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부될 수 있습니다. 그런 Relation은 Capture가 피드에 온 뒤 다시 보냅니다(아래 "대상이 없어 거부된 것").
+- 한 장치의 outbox는 만든 순서(`seq`)로 보내되 `held`인 행은 건너뜁니다. 그래서 "Course 생성 → capture.commit" 같은 의존 순서는 지켜지고, 업로드가 미뤄지는 동안에도 다른 편집은 나갑니다. `held`는 원본이 다 올라가기를 기다리는 `capture.commit`이나, 자기 Blob 또는 같은 쪽 앞 필기의 답을 기다리는 `layer.save`이고(iPad, #17), 뒤의 Mutation이 그것을 앞지릅니다. 그래서 원본을 올리는 중이거나 복원된 Hub에 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부될 수 있습니다. 그런 Relation은 Capture가 피드에 온 뒤 다시 보냅니다(아래 "대상이 없어 거부된 것").
 
 **보낸 Mutation과 rejected 목록** (D24 결정 5·6, #3·#16이 구현):
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
@@ -137,7 +137,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `rejected{id_reuse}`로 답합니다. 전에 Hub가 받은 `capture.commit`이면 이 답을 `applied`로 읽습니다. Capture의 id는 그 기기만 만들고 새 commit은 앞의 것보다 적게만 담으므로, Hub에는 같은 Capture가 같거나 더 온전하게 있기 때문입니다. 거기서 purge한 파일만 없을 수 있고, 기기는 평소처럼 그 purge를 따릅니다.
     - 이 답만으로는 사본을 저절로 지우지 않습니다. 자동 정리는 그 뒤에 받는 Hub의 행을 봅니다. 사용자가 누르는 "공간 확보"는 `applied`를 받은 뒤처럼 그 행이 오기 전에도 지울 수 있고, 그때는 "노트북에만 있음"이라고 먼저 말합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
     - 받은 적 없는 commit의 `id_reuse`와 다른 이유의 거부는 그대로 rejected 목록으로 갑니다.
-- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
+- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. "공간 확보"와 "내려받은 자료 지우기"도 지우지 않습니다. 대상 PDF는 이 기기의 원본에 없으면 Hub에서 받아 둔 사본에서 올립니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 일부만 남은 `capture.commit`과 달리 빼고 보내지 않습니다. 두 Blob이 곧 필기이기 때문입니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
 ### 3.4 동기화 시점
