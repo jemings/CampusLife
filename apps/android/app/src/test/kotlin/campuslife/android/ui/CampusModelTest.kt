@@ -11,10 +11,13 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CourseFields
+import campuslife.wire.CreateItem
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
+import campuslife.wire.MutationSerializer
 import campuslife.wire.Semester
 import campuslife.wire.TermFields
+import campuslife.wire.wireJson
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
@@ -274,6 +277,27 @@ class CampusModelTest {
 
             assertEquals(listOf(COURSE.title), shown().courses.map { it.title })
             assertNull(live.forms.value.shown)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** Whichever thread is first, the one pressed first is stored first (#239 decision 2). */
+    @Test
+    fun `two editors saved one after the other are stored in that order, whichever thread runs first`() {
+        val busy = Held()
+        val scope = CoroutineScope(SupervisorJob() + busy)
+        try {
+            val live = CampusModel(campus, settings, {}, scope)
+            busy.runAll()
+            live.edit(CampusModel.Editing.Term(null, TERM))
+            live.save()
+            live.edit(CampusModel.Editing.Course(null, COURSE))
+            live.save()
+            while (busy.runLast()) Unit
+
+            val created = db.outbox().inStates(listOf("pending")).map { (wireJson.decodeFromString(MutationSerializer, it.body) as CreateItem).data.title }
+            assertEquals(listOf(TERM.title, COURSE.title), created)
         } finally {
             scope.cancel()
         }

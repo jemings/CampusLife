@@ -23,10 +23,14 @@ import campuslife.wire.LectureSessionFields
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
 import campuslife.wire.Mutation
+import campuslife.wire.MutationOutcome
+import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
+import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.Semester
+import campuslife.wire.SetEntry
 import campuslife.wire.TermFields
 import campuslife.wire.wireJson
 import java.io.File
@@ -256,6 +260,47 @@ class CampusTest {
     }
 
     @Test
+    fun `a second edit begun on the same drawing goes over the first, this device's own`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 301"))))
+        val before = courseShown(id)
+
+        campus.editCourse(before, "자료구조 2", before.fields.copy(room = "공학관 302"))
+        campus.editCourse(before, "자료구조 3", before.fields.copy(room = "공학관 303"))
+
+        val second = (sent().last() as Patch).set
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("공학관 302")), JsonPrimitive("공학관 303")), second["fields.room"])
+        assertEquals(SetEntry(Seen.Value(JsonPrimitive("자료구조 2")), JsonPrimitive("자료구조 3")), second["title"])
+    }
+
+    @Test
+    fun `an edit begun on one the Hub then refused goes over what the Hub has`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 301"))))
+        campus.editCourse(courseShown(id), "자료구조", CourseFields(room = "공학관 302"))
+        val before = courseShown(id)
+        answer(MutationOutcome.REJECTED)
+
+        campus.editCourse(before, "자료구조", CourseFields(room = "공학관 303"))
+
+        assertEquals(
+            SetEntry(Seen.Value(JsonPrimitive("공학관 301")), JsonPrimitive("공학관 303")),
+            (sent().single() as Patch).set["fields.room"],
+        )
+    }
+
+    @Test
+    fun `a second edit does not go over what another device wrote after the first`() {
+        val id = pulled(ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 301"))))
+        val before = courseShown(id)
+        campus.editCourse(before, "자료구조", CourseFields(room = "공학관 302"))
+        answer(MutationOutcome.APPLIED)
+        pulledAgain(id, ItemKind.COURSE, "자료구조", JsonObject(mapOf("room" to JsonPrimitive("공학관 305"))))
+
+        campus.editCourse(before, "자료구조", CourseFields(room = "공학관 303"))
+
+        assertEquals(Seen.Value(JsonPrimitive("공학관 302")), (sent().single() as Patch).set.getValue("fields.room").seen)
+    }
+
+    @Test
     fun `a session needs a course that is shown`() {
         val term = campus.addTerm("1학기", SPRING)
 
@@ -271,6 +316,12 @@ class CampusTest {
     private fun courseShown(id: String): Campus.Course = timetable().courses.single { it.id == id }
 
     private fun sent(): List<Mutation> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }
+
+    /** Answers the one Mutation waiting. */
+    private fun answer(outcome: MutationOutcome) {
+        val reason = if (outcome == MutationOutcome.REJECTED) RejectReason.SCHEMA else null
+        sync.onResults(listOf(MutationResult(sync.nextBatch().single().mutationId, outcome, reason = reason)))
+    }
 
     /** An Item the Hub sent in a pull. */
     private fun pulled(kind: ItemKind, title: String, fields: JsonObject): String {
