@@ -32,6 +32,7 @@ import campuslife.wire.RecallData
 import campuslife.wire.RejectReason
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
+import campuslife.wire.Restore
 import campuslife.wire.wireJson
 import java.time.Duration
 import java.time.Instant
@@ -259,6 +260,27 @@ class SentAgainTest {
 
         assertEquals(TransferState.REJECTED.column, stateOf(refused.mutationId))
         assertEquals(listOf(delete.mutationId), batch())
+    }
+
+    /** The last Mutation of its row tells what the user wants of it: an edit or a restore after the commit loses nothing. */
+    @Test
+    fun `a Capture the user deleted since goes again only once they restored it`() {
+        val id = recording(LECTURE)
+        refuse(commit(id).mutationId)
+        val sent = only(EntityName.CAPTURE, id)
+        db.enqueue(Delete(UUID.randomUUID().toString(), MutableEntity.CAPTURE, id), TransferState.PENDING)
+        pull(item(LECTURE))
+        assertEquals(TransferState.REJECTED.column, stateOf(sent.mutationId))
+
+        val restore = Restore(UUID.randomUUID().toString(), MutableEntity.CAPTURE, id)
+        db.enqueue(restore, TransferState.PENDING)
+        pull()
+
+        val again = db.outbox().inStates(TransferState.entries.map { it.column }).single { it.seq == sent.seq }
+        assertEquals(TransferState.PENDING.column, again.state)
+        assertNotEquals(sent.mutationId, again.mutationId)
+        assertEquals(again.mutationId, batch().first())
+        assertEquals(restore.mutationId, batch().last())
     }
 
     // How it goes.

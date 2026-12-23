@@ -19,7 +19,7 @@ data class CachedRow(
  * mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
  * Mutation kept as sent starts at [answeredAtMs] (D24): the last answer the Hub decided, or the first duplicate
  * when none came before; on a capture.commit still to send it says that a Hub took it before (#218). [retries] counts
- * the retry answers a capture.commit got in a row.
+ * the retry answers a capture.commit got in a row from the Hub it still goes to.
  */
 @Entity(
     tableName = "mutation_outbox",

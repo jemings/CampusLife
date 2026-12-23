@@ -6,7 +6,8 @@ A SimDevice keeps what a client keeps (D24 decisions 4 to 6, MULTI-DEVICE-ARCHIT
 - `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after its answer, a capture.commit as long as
   the device keeps any of its originals, to send again to a restored Hub;
 - `originals`: the bytes of its Captures, by sha256;
-- `rejected`: the rejected list, Mutations moved aside for the user.
+- `rejected`: the rejected list, Mutations moved aside for the user. A create of a Relation or a capture.commit that the
+  Hub refused for a target it did not hold (link_target_missing) leaves it by itself, once the feed has every target.
 It merges nothing (D18): what its user sees is the cache with the Outbox laid over it, and the Hub's rows replace the
 cache. Every GET /v1/changes and POST /v1/mutations carries the base epoch; a 409 epoch_changed is taken in one step
 that ends in the same state however often it runs. A 401 leaves everything as it is, so an offline view survives a
@@ -77,6 +78,23 @@ def kept_by_hub(outcome: dict) -> bool:
     patch's included. The device keeps such a Mutation as sent, to send again to a restored Hub that lost it; any other
     rejected one goes to its rejected list, the one place its user still sees it (the #18 "nothing is lost" invariant)."""
     return outcome["result"] in ("applied", "conflict") or bool(outcome.get("conflict_record_ids"))
+
+
+def row_of(mutation: dict) -> tuple[str, str]:
+    """The row a Mutation is of, by (entity, id)."""
+    return ("capture", mutation["capture"]["id"]) if mutation["op"] == "capture.commit" else (mutation.get("entity"), mutation.get("id"))
+
+
+def targets_of(mutation: dict) -> list[tuple[str, str]]:
+    """The rows the Hub looks up before it takes a capture.commit or a create of a Relation; none for any other."""
+    match mutation:
+        case {"op": "capture.commit", "capture": capture}:
+            refs = [link["to"] for link in capture["links"]]
+        case {"op": "create", "entity": "relation", "data": data}:
+            refs = [data["from"], data["to"]]
+        case _:
+            refs = []
+    return [tuple(ref.split(":", 1)) for ref in refs]
 
 
 @dataclass
@@ -210,6 +228,8 @@ class SimDevice:
         self.answered_at: dict[str, datetime] = {}
         """Where each Mutation's retention starts (D24 decision 5): the last answer the Hub decided, applied, conflict or
         rejected, or the first duplicate when no answer came before."""
+        self.taken: set[str] = set()
+        """The capture.commits a Hub took, itself or the one each was made of (#218 decision 7)."""
         self.retries: dict[str, int] = {}
         self.held: dict[str, list[str]] = {}
         """The Blobs each capture.commit that was answered retry waits for, by its mutation_id."""
@@ -252,8 +272,10 @@ class SimDevice:
 
     def _epoch_changed(self, epoch: str) -> None:
         """D24 decision 5, one local transaction: the cache goes, the cursor starts at 0 under the Hub's epoch, and
-        every Mutation kept as sent goes back in front of the Outbox in the order it was first sent."""
+        every Mutation kept as sent goes back in front of the Outbox in the order it was first sent. The retry answers
+        counted were of the Hub before the restore."""
         self.owed |= {kept.mutation["mutation_id"] for kept in self.sent}
+        self.retries.clear()
         self.cache, self.cursor, self.base_epoch, self.outbox, self.sent = {}, 0, epoch, [kept.mutation for kept in self.sent] + self.outbox, []
 
     async def pull(self) -> bool:
@@ -271,7 +293,26 @@ class SimDevice:
                     self.cache[key] = row["data"]
             self.cursor = page["next_since"]
             if not page["has_more"]:
+                self._send_again_what_found_its_targets()
                 return True
+
+    def _send_again_what_found_its_targets(self) -> None:
+        """A Mutation refused for a target the Hub did not hold goes again once the cache, the whole feed, has every
+        target: in its old place, ahead of what was made since, and under a new mutation_id, as the Hub remembers its
+        refusal of the old one (#253). One whose row the user deleted since stays where it is."""
+        back = [
+            mutation for mutation, outcome in self.rejected
+            if outcome.get("reason") == "link_target_missing" and (targets := targets_of(mutation))
+            and all(target in self.cache for target in targets) and self._last_of(row_of(mutation))["op"] != "delete"
+        ]
+        self.rejected = [(mutation, outcome) for mutation, outcome in self.rejected if mutation not in back]
+        back.sort(key=self.submitted.index)
+        self.outbox[:0] = back
+        for mutation in back:
+            self._replaced(mutation)
+
+    def _last_of(self, row: tuple[str, str]) -> dict:
+        return [mutation for mutation in self.submitted if row_of(mutation) == row][-1]
 
     async def push(self) -> bool:
         """Send the Outbox first in, first out, until it is empty; False when the Hub refused. What follows a commit
@@ -307,6 +348,8 @@ class SimDevice:
                 answered_at = self.answered_at[mutation["mutation_id"]] = self.hub.clock()
             if taken:
                 self.sent.append(Sent(mutation, answered_at))
+                if mutation["op"] == "capture.commit":
+                    self.taken.add(mutation["mutation_id"])
             else:
                 self.rejected.append((mutation, outcome))
         return True
@@ -314,7 +357,7 @@ class SimDevice:
     def _taken_before(self, mutation: dict, outcome: dict) -> bool:
         """Whether an id_reuse says that the Hub has the Capture: from an earlier commit of this device, which named at
         least the originals this one does (#218)."""
-        return mutation["op"] == "capture.commit" and outcome.get("reason") == "id_reuse" and mutation["mutation_id"] in self.answered_at
+        return mutation["op"] == "capture.commit" and outcome.get("reason") == "id_reuse" and mutation["mutation_id"] in self.taken
 
     def _answered(self, mutation: dict) -> None:
         self.outbox.remove(mutation)
@@ -326,11 +369,13 @@ class SimDevice:
         that a Hub took before goes on without the originals that are gone, while any is left (#218 decision 7). Any
         other whose originals are gone, or that got RETRIES retry answers in a row, goes to the rejected list (D24
         decision 5c)."""
-        if commit["op"] == "capture.commit" and commit["mutation_id"] in self.answered_at:
+        if commit["mutation_id"] in self.taken:
             capture = commit["capture"]
             left = [attachment for attachment in capture["attachments"] if attachment["blob_sha256"] in self.originals]
             if 0 < len(left) < len(capture["attachments"]):
-                commit = self._replaced(commit, {**capture, "attachments": left})
+                answered_at = self.answered_at[commit["mutation_id"]]
+                commit = self._replaced(commit, capture={**capture, "attachments": left})
+                self.answered_at[commit["mutation_id"]] = answered_at
                 missing = [sha for sha in missing if sha in self.originals]
         tries = self.retries[commit["mutation_id"]] = self.retries.get(commit["mutation_id"], 0) + 1
         if tries >= RETRIES or not all(sha in self.originals for sha in missing):
@@ -345,15 +390,17 @@ class SimDevice:
             await self._upload(sha, self.originals[sha])
         return True
 
-    def _replaced(self, commit: dict, capture: dict) -> dict:
-        """A commit of capture under a new mutation_id in the place of commit, which is sent no more."""
-        new = {**commit, "mutation_id": self.hub.new_id(), "capture": capture}
-        self.retries.pop(commit["mutation_id"], None)
-        self.outbox[self.outbox.index(commit)] = new
-        self.submitted[self.submitted.index(commit)] = new
-        self.hub.submitted[self.hub.submitted.index((self.name, commit))] = (self.name, new)
-        self.answered_at[new["mutation_id"]] = self.answered_at.pop(commit["mutation_id"])
-        self.owed = {new["mutation_id"] if owed == commit["mutation_id"] else owed for owed in self.owed}
+    def _replaced(self, mutation: dict, **changes) -> dict:
+        """The Mutation with changes, under a new mutation_id and never answered, in the place of the one before, which is
+        sent no more. That a Hub took a commit before stays."""
+        old, new = mutation["mutation_id"], {**mutation, "mutation_id": self.hub.new_id(), **changes}
+        self.retries.pop(old, None)
+        self.answered_at.pop(old, None)
+        self.outbox[self.outbox.index(mutation)] = new
+        self.submitted[self.submitted.index(mutation)] = new
+        self.hub.submitted[self.hub.submitted.index((self.name, mutation))] = (self.name, new)
+        self.taken = {new["mutation_id"] if taken == old else taken for taken in self.taken}
+        self.owed = {new["mutation_id"] if owed == old else owed for owed in self.owed}
         return new
 
     async def _upload(self, sha: str, data: bytes) -> None:

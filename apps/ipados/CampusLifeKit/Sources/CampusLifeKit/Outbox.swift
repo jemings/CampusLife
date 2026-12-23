@@ -28,6 +28,20 @@ extension StoreDatabase {
         }
     }
 
+    /// Sends the Mutation of a rejected row again, in its old place and under a new mutation_id, as a Hub remembers its
+    /// refusal of the old one (#253). It goes as one never answered; only that a Hub took a commit before stays.
+    func sendAgain(_ row: OutboxRow, state: TransferState) throws {
+        guard case .object(var members) = try jsonValue(JSONValue.self, from: row.body) else {
+            throw StoreError.corrupt("the Mutation \(row.mutationID) is no object")
+        }
+        let id = newID()
+        members["mutation_id"] = .string(id)
+        try sendAgain(
+            seq: row.seq, mutationID: id, body: try jsonText(JSONValue.object(members)), state: state,
+            answeredAtMs: row.wasTakenBeforeItsRefusal ? row.answeredAtMs : nil
+        )
+    }
+
     /// Moves every held capture.commit on: to rejected when a Blob of it has no row left, since its copy is lost; to
     /// pending when its Blobs are all stored.
     func settleHeldCommits() throws {
@@ -50,6 +64,44 @@ extension MutationResult {
             mutationID: mutationID, result: result, reason: reason, appliedFields: appliedFields,
             conflictedFields: conflictedFields, conflictRecordIDs: conflictRecordIDs
         )
+    }
+}
+
+extension OutboxRow {
+    /// The member the device adds to the refusal it keeps of a capture.commit that a Hub took before it: the refusal
+    /// writes answered_at_ms, which said so until then (#218 decision 7).
+    private static let takenBefore = "taken_before"
+
+    /// The text of the refusal this row keeps.
+    func refusal(_ result: MutationResult) throws -> String {
+        guard op == "capture.commit", answeredAtMs != nil, case .object(var members) = try JSONValue(encoding: result) else {
+            return try jsonText(result)
+        }
+        members[Self.takenBefore] = .bool(true)
+        return try jsonText(JSONValue.object(members))
+    }
+
+    /// Whether a Hub took this refused capture.commit before it was refused. One that an earlier build left refused does
+    /// not tell, and counts as one no Hub took.
+    var wasTakenBeforeItsRefusal: Bool {
+        guard let result, case .object(let members)? = try? jsonValue(JSONValue.self, from: result) else { return false }
+        return members[Self.takenBefore] == .bool(true)
+    }
+}
+
+extension Mutation {
+    /// The rows, by "entity:id", that the Hub looks up before it takes a Mutation which goes again once they are back
+    /// (#253): a capture.commit's links and both ends of a Relation. Empty for every other Mutation: a refused one stays
+    /// for the user.
+    var targets: [String] {
+        switch self {
+        case .commitCapture(let commit):
+            commit.capture.links.map(\.to)
+        case .createRelation(let create):
+            [create.data.from, create.data.to]
+        default:
+            []
+        }
     }
 }
 

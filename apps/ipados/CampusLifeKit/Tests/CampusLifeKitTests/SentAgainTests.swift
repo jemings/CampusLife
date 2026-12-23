@@ -191,6 +191,24 @@ final class SentAgainTests {
         #expect(try store.batch().count == 1)
     }
 
+    /// The last Mutation of its row tells what the user wants of it: an edit or a restore after the commit loses nothing.
+    @Test func aCaptureTheUserDeletedSinceGoesAgainOnlyOnceTheyRestoredIt() throws {
+        let id = try recording(about: [Self.lecture])
+        try refuse(try commit(id).mutationID)
+        let sent = try only(.capture, id)
+        try store.db.enqueue(.delete(Delete(mutationID: newID(), entity: .capture, id: id)), state: .pending)
+        try pull([item(Self.lecture)])
+        #expect(try store.state(of: sent.mutationID) == .rejected)
+
+        let restore = newID()
+        try store.db.enqueue(.restore(Restore(mutationID: restore, entity: .capture, id: id)), state: .pending)
+        try pull([])
+
+        let again = try #require(try store.db.outbox(seq: sent.seq))
+        #expect(again.state == TransferState.pending.column && again.mutationID != sent.mutationID)
+        #expect(try store.batch().first == again.mutationID && store.batch().last == restore)
+    }
+
     // MARK: how it goes
 
     @Test func itGoesInItsOldPlaceAheadOfWhatWasMadeSince() throws {
