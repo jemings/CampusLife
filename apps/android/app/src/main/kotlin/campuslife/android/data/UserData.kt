@@ -135,8 +135,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                         set[key] = SetEntry(from.value, value.canonical())
                         from.by?.let { standing[key] = it }
                     }
-                    from.beyond != null && !Mutants.on("waiting-sent-again") && (from.beyond.waiting == to || (from.beyond.waiting != null && Mutants.on("waiting-any-value"))) ->
-                        there = if (Mutants.on("not-the-waiting-one")) from.by else from.beyond.id
+                    from.beyond != null && from.beyond.waiting == to -> there = from.beyond.id
                     from.beyond != null || gone -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
