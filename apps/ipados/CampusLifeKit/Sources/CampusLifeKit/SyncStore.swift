@@ -305,7 +305,8 @@ public final class SyncStore {
                 // no answer comes any more to a create and its delete that an earlier build left here answered
                 try db.forgetRefusedCreatesDeletedSince(answeredStates)
                 try sendAgainWhatFoundItsTargets()
-                try db.forgetPurgedInk(device: deviceID())
+                // not told which Device this is, as when the Keychain cannot be read, it leaves them to the next pull
+                if let device = deviceID() { try db.forgetPurgedInk(device: device) }
                 try db.forgetUnnamedBlobs()
                 if !copies.isEmpty {
                     targets = try db.inkTargets()

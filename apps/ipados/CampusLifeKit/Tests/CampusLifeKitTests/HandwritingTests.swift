@@ -1203,6 +1203,17 @@ final class HandwritingTests {
         #expect(try rows().isEmpty)
     }
 
+    /// The Keychain could not be read as the feed ended. What this Device wrote cannot be told then, and nothing is forgotten.
+    @Test func nothingIsForgottenWhileTheDeviceIsNotKnown() throws {
+        _ = try write([1], from: nil)
+        try upload(); try takeAll()
+        try pull([gone(#require(try rows().first).layer.id)], as: nil)
+        #expect(try rows().count == 1)
+
+        try pull([])
+        #expect(try rows().isEmpty)
+    }
+
     /// Handwriting wholly erased on the way holds the strokes that every erased page holds: it leads to no other.
     @Test func aPurgeTakesErasedHandwritingThoughThisDeviceErasedSomeOnThePageSince() throws {
         for ink in [1, 2] {
@@ -1407,10 +1418,11 @@ final class HandwritingTests {
         try store.sync.onResults([MutationResult(mutationID: mutationID, result: .duplicate, original: first)])
     }
 
-    private func pull(_ changes: [Change]) throws {
+    private func pull(_ changes: [Change], as device: String? = HandwritingTests.device) throws {
         seq += 1
-        try store.sync.beginPull()
-        try store.sync.applyPage(store.lastPage(cursor: seq, changes))
+        let sync = SyncStore(db: store.db, files: store.files, copies: store.copies, deviceID: { device }, now: { [clock = store.clock] in clock.now })
+        try sync.beginPull()
+        try sync.applyPage(store.lastPage(cursor: seq, changes))
     }
 
     private func clean() throws {

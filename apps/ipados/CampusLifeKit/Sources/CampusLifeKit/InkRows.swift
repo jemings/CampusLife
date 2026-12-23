@@ -290,7 +290,7 @@ extension StoreDatabase {
     /// Two acts take a layer from the feed. A purge takes every layer of its page at once. A layer.resolve takes the one of
     /// two that was not chosen, and what is in the other may have come from a save that names the one that went. So a row
     /// goes only when nothing that remains of the feed's page is of the handwriting it belongs to (reached).
-    func forgetPurgedInk(device: String?) throws {
+    func forgetPurgedInk(device: String) throws {
         if try outboxRows("WHERE entity = 'annotation_layer' AND state = 'settled' LIMIT 1", []).isEmpty { return }
         let unfound = try outboxRows(
             """
@@ -317,7 +317,7 @@ extension StoreDatabase {
     /// The ids that lead to a layer the feed has of page. A save ties the layer it names to the sibling it may have made (its
     /// mutation_id). One that holds the strokes of a layer of this Device's may be in that layer, though the save that made it is
     /// forgotten; another Device's layer holds none of its saves. Strokes tie no save to another: every wholly erased page holds the same ones.
-    private func reached(on page: InkPage, device: String?) throws -> Set<String> {
+    private func reached(on page: InkPage, device: String) throws -> Set<String> {
         let layers = try cachedLayers(on: page)
         var ids = Set(layers.map(\.id))
         let strokes = Set(layers.filter { $0.hasInk && $0.authorDeviceID == device }.map(\.strokesBlob))
