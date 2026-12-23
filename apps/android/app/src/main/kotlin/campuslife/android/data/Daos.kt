@@ -42,6 +42,15 @@ interface OutboxDao {
     @Query("UPDATE mutation_outbox SET state = :state, retries = :retries WHERE seq = :seq")
     fun retried(seq: Long, state: String, retries: Int)
 
+    /** Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms). */
+    @Query(
+        """
+        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL, retries = 0
+        WHERE seq = :seq
+        """,
+    )
+    fun replace(seq: Long, mutationId: String, body: String, state: String)
+
     @Query(
         """
         SELECT * FROM mutation_outbox WHERE state = 'held' AND NOT EXISTS (
@@ -79,8 +88,16 @@ interface OutboxDao {
     @Query("DELETE FROM mutation_outbox WHERE seq = :seq")
     fun remove(seq: Long)
 
-    /** Forgets what every row learned from the Hub's answers: when the first came, and the retry answers in a row. */
-    @Query("UPDATE mutation_outbox SET answered_at_ms = NULL, retries = 0")
+    /**
+     * Forgets what the rows learned from the Hub's answers, when the first came and the retry answers in a row, but for
+     * a capture.commit still to send that a Hub took it before (#218 decision 7).
+     */
+    @Query(
+        """
+        UPDATE mutation_outbox SET retries = 0, answered_at_ms =
+            CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
+        """,
+    )
     fun forgetAnswers()
 
     /** Removes the Mutations in [states] but a capture.commit, which stays as long as its originals (D24). */
@@ -411,12 +428,14 @@ data class CaptureSummary(
 
 /**
  * One Attachment of a local Capture, with what its cleanup is decided by (decision 8): the state of its Capture's
- * capture.commit, null while it has none, and the Hub's feed row of the Attachment, null before it came.
+ * capture.commit, null while it has none; whether the Hub's feed row of the Capture is here; and that of the Attachment,
+ * null before it came and once the Hub purged it.
  */
 data class KeptAttachment(
     val sha256: String,
     val captureId: String,
     val commitState: String?,
+    val captureCached: Boolean,
     val feedRow: String?,
 )
 
@@ -442,6 +461,9 @@ interface CaptureDao {
 
     @Query("SELECT * FROM local_attachment WHERE capture_id = :captureId ORDER BY position")
     fun attachments(captureId: String): List<LocalAttachment>
+
+    @Query("DELETE FROM local_attachment WHERE capture_id = :captureId AND sha256 = :sha256")
+    fun removeAttachments(captureId: String, sha256: String)
 
     @Query("SELECT COUNT(*) FROM local_attachment WHERE capture_id = :captureId")
     fun attachmentCount(captureId: String): Int
@@ -507,6 +529,7 @@ interface CaptureDao {
         SELECT a.sha256 AS sha256, a.capture_id AS captureId,
             (SELECT o.state FROM mutation_outbox o WHERE o.entity = 'capture' AND o.entity_id = a.capture_id
                 ORDER BY o.seq DESC LIMIT 1) AS commitState,
+            EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS captureCached,
             (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feedRow
         FROM local_attachment a ORDER BY a.sha256
         """,

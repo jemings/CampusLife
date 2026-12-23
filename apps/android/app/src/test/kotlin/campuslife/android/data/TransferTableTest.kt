@@ -78,6 +78,7 @@ class TransferTableTest {
             OutboxEvent.REFUSED,
             OutboxEvent.BLOBS_MISSING,
             OutboxEvent.BLOBS_GONE,
+            OutboxEvent.BLOBS_PARTLY_GONE,
             OutboxEvent.RETRIES_SPENT,
             OutboxEvent.UNSENDABLE,
         )
@@ -93,6 +94,12 @@ class TransferTableTest {
     @Test
     fun `a refusal kept in a ConflictRecord settles as a conflict that wrote nothing does`() {
         assertEquals(PENDING.after(OutboxEvent.CONFLICTED), PENDING.after(OutboxEvent.RECORDED))
+    }
+
+    @Test
+    fun `a commit some of whose copies are gone waits for the others`() {
+        assertEquals(PENDING.after(OutboxEvent.BLOBS_MISSING), PENDING.after(OutboxEvent.BLOBS_PARTLY_GONE))
+        assertEquals(HELD, PENDING.after(OutboxEvent.BLOBS_PARTLY_GONE))
     }
 
     @Test

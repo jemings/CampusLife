@@ -4,7 +4,7 @@ A SimDevice keeps what a client keeps (D24 decisions 4 to 6, MULTI-DEVICE-ARCHIT
 - `cache`: the rows the changes feed sent, by (entity, id), with the `cursor` and the base epoch they belong to;
 - `outbox`: the Mutations not answered yet, sent first in, first out;
 - `sent`: the Mutations the Hub answered, each kept SENT_RETENTION_DAYS after its answer, a capture.commit as long as
-  the device keeps its originals, to send again to a restored Hub;
+  the device keeps any of its originals, to send again to a restored Hub;
 - `originals`: the bytes of its Captures, by sha256;
 - `rejected`: the rejected list, Mutations moved aside for the user.
 It merges nothing (D18): what its user sees is the cache with the Outbox laid over it, and the Hub's rows replace the
@@ -33,7 +33,7 @@ from device_bench import Clock
 from sync_client import CONTRACT, Waking
 from sync_contract import checked
 
-from campuslife_hub import backup, changes, devices
+from campuslife_hub import backup, changes, devices, purge
 from campuslife_hub.core import Core, open_core
 from campuslife_hub.devices import DeviceSettings
 from campuslife_hub.host import Hosted
@@ -150,17 +150,22 @@ class SimHub:
         await backup.back_up(self.core, self.drive, clock=self.clock)
         self._backed_up = len(self.received)
 
-    async def restore(self) -> backup.Restored:
-        """Stop serving, restore the newest generation into a new root and serve that: what a user does after losing
-        the laptop's disk. A delete's deleted_at is the Hub's wall clock, not this clock (#18), hence set_wall."""
+    async def restore(self, generation: str | None = None) -> backup.Restored:
+        """Stop serving, restore the newest generation, or the one named, into a new root and serve that: what a user
+        does after losing the laptop's disk. A delete's deleted_at is the Hub's wall clock, not this clock (#18), hence
+        set_wall. `received` drops what came after the newest backup, whichever was restored."""
         await self.close()
         self.clock.set_wall(max(self.clock(), datetime.now(UTC)))
         self.restores += 1
         self.root = self.tmp_path / f"restored-{self.restores}"
-        restored = await backup.restore(self.drive, self.root, sync_roots=[], clock=self.clock)
+        restored = await backup.restore(self.drive, self.root, generation=generation, sync_roots=[], clock=self.clock)
         del self.received[self._backed_up:]
         await self.open()
         return restored
+
+    async def purge(self, sha256: str) -> None:
+        purged = await purge.purge_blob(self.core.db, self.core.blobs, sha256, hooks=self.core.purge_hooks)
+        assert purged.finished
 
     async def feed(self) -> dict[tuple[str, str], dict]:
         """Every row since=0 gives, as a client that starts from nothing caches it."""
@@ -206,6 +211,8 @@ class SimDevice:
         """Where each Mutation's retention starts (D24 decision 5): the last answer the Hub decided, applied, conflict or
         rejected, or the first duplicate when no answer came before."""
         self.retries: dict[str, int] = {}
+        self.held: dict[str, list[str]] = {}
+        """The Blobs each capture.commit that was answered retry waits for, by its mutation_id."""
         self.owed: set[str] = set()
         """Mutations kept as sent when a 409 came, not answered since."""
         self.forgotten: set[str] = set()
@@ -267,10 +274,15 @@ class SimDevice:
                 return True
 
     async def push(self) -> bool:
-        """Send the Outbox first in, first out, until it is empty; False when the Hub refused or a Capture waits for
-        an upload that cannot be made."""
+        """Send the Outbox first in, first out, until it is empty; False when the Hub refused. What follows a commit
+        that waits for its Blobs is sent before they go up, as the apps send it."""
         while self.outbox:
-            batch = self.outbox[:BATCH]
+            batch = [mutation for mutation in self.outbox if mutation["mutation_id"] not in self.held][:BATCH]
+            if not batch:
+                for sha in dict.fromkeys(sha for missing in self.held.values() for sha in missing):
+                    await self._upload(sha, self.originals[sha])
+                self.held.clear()
+                continue
             response = await self._synced("POST", "/v1/mutations", json={"mutations": batch})
             if response is None:
                 return False
@@ -287,16 +299,22 @@ class SimDevice:
             self.results[mutation["mutation_id"]] = outcome
             if outcome["result"] == "retry":
                 return await self._upload_or_give_up(mutation, outcome["missing_blobs"])
+            taken = kept_by_hub(outcome) or self._taken_before(mutation, outcome)
             self._answered(mutation)
             if result["result"] == "duplicate":
                 answered_at = self.answered_at.setdefault(mutation["mutation_id"], self.hub.clock())
             else:
                 answered_at = self.answered_at[mutation["mutation_id"]] = self.hub.clock()
-            if kept_by_hub(outcome):
+            if taken:
                 self.sent.append(Sent(mutation, answered_at))
             else:
                 self.rejected.append((mutation, outcome))
         return True
+
+    def _taken_before(self, mutation: dict, outcome: dict) -> bool:
+        """Whether an id_reuse says that the Hub has the Capture: from an earlier commit of this device, which named at
+        least the originals this one does (#218)."""
+        return mutation["op"] == "capture.commit" and outcome.get("reason") == "id_reuse" and mutation["mutation_id"] in self.answered_at
 
     def _answered(self, mutation: dict) -> None:
         self.outbox.remove(mutation)
@@ -304,16 +322,39 @@ class SimDevice:
         self.retries.pop(mutation["mutation_id"], None)
 
     async def _upload_or_give_up(self, commit: dict, missing: list[str]) -> bool:
-        """Upload what a commit waits for. One whose originals are gone, or that got RETRIES retry answers in a row,
-        goes to the rejected list (D24 decision 5c)."""
+        """Hold a capture.commit until what it lacks is uploaded; what another Mutation lacks goes up at once. A commit
+        that a Hub took before goes on without the originals that are gone, while any is left (#218 decision 7). Any
+        other whose originals are gone, or that got RETRIES retry answers in a row, goes to the rejected list (D24
+        decision 5c)."""
+        if commit["op"] == "capture.commit" and commit["mutation_id"] in self.answered_at:
+            capture = commit["capture"]
+            left = [attachment for attachment in capture["attachments"] if attachment["blob_sha256"] in self.originals]
+            if 0 < len(left) < len(capture["attachments"]):
+                commit = self._replaced(commit, {**capture, "attachments": left})
+                missing = [sha for sha in missing if sha in self.originals]
         tries = self.retries[commit["mutation_id"]] = self.retries.get(commit["mutation_id"], 0) + 1
         if tries >= RETRIES or not all(sha in self.originals for sha in missing):
             self._answered(commit)
             self.rejected.append((commit, {"result": "retry", "missing_blobs": missing}))
             return True
+        if commit["op"] == "capture.commit":
+            if missing:
+                self.held[commit["mutation_id"]] = missing
+            return True
         for sha in missing:
             await self._upload(sha, self.originals[sha])
         return True
+
+    def _replaced(self, commit: dict, capture: dict) -> dict:
+        """A commit of capture under a new mutation_id in the place of commit, which is sent no more."""
+        new = {**commit, "mutation_id": self.hub.new_id(), "capture": capture}
+        self.retries.pop(commit["mutation_id"], None)
+        self.outbox[self.outbox.index(commit)] = new
+        self.submitted[self.submitted.index(commit)] = new
+        self.hub.submitted[self.hub.submitted.index((self.name, commit))] = (self.name, new)
+        self.answered_at[new["mutation_id"]] = self.answered_at.pop(commit["mutation_id"])
+        self.owed = {new["mutation_id"] if owed == commit["mutation_id"] else owed for owed in self.owed}
+        return new
 
     async def _upload(self, sha: str, data: bytes) -> None:
         opened = await self._send("POST", "/v1/blobs/uploads", json={"sha256": sha, "size": len(data)})
@@ -330,14 +371,15 @@ class SimDevice:
         """Drop what was kept as sent longer than its retention: SENT_RETENTION_DAYS after its answer, which came no
         earlier than the Hub applied it, so a restore from a backup younger than that loses nothing kept here; and
         within 30 days of that unless every answer was lost meanwhile, so the Hub, which keeps a result 90 days, still
-        remembers it (D24 decision 5); and a capture.commit once its originals are gone."""
+        remembers it (D24 decision 5); and a capture.commit once all its originals are gone."""
         now = self.hub.clock()
         self.forgotten |= {kept.mutation["mutation_id"] for kept in self.sent if not self._still_kept(kept, now)}
         self.sent = [kept for kept in self.sent if self._still_kept(kept, now)]
 
     def _still_kept(self, kept: Sent, now: datetime) -> bool:
         if kept.mutation["op"] == "capture.commit":
-            return all(attachment["blob_sha256"] in self.originals for attachment in kept.mutation["capture"]["attachments"])
+            attachments = kept.mutation["capture"]["attachments"]
+            return not attachments or any(attachment["blob_sha256"] in self.originals for attachment in attachments)
         return now - kept.answered_at <= SENT_RETENTION
 
     async def sync(self, *, rounds: int = 4) -> bool:
@@ -411,6 +453,10 @@ class SimDevice:
         values = {key.replace("__", "."): value for key, value in values.items()}
         return self._queue({"mutation_id": self.hub.new_id(), "op": "patch", "entity": entity, "id": identifier, "set": self.changes_to(entity, identifier, values)})
 
+    def relate(self, source: str, kind: str, to: str) -> dict:
+        data = {"from": source, "type": kind, "to": to}
+        return self._queue({"mutation_id": self.hub.new_id(), "op": "create", "entity": "relation", "id": f"{source}|{kind}|{to}", "data": data})
+
     def delete(self, entity: str, identifier: str) -> dict:
         return self._queue({"mutation_id": self.hub.new_id(), "op": "delete", "entity": entity, "id": identifier})
 
@@ -426,11 +472,20 @@ class SimDevice:
             mutation["set"] = self.changes_to(entity, identifier, values)
         return self._queue(mutation)
 
-    def capture(self, data: bytes) -> dict:
-        sha = hashlib.sha256(data).hexdigest()
-        self.originals[sha] = data
-        attachment = {"id": self.hub.new_id(), "blob_sha256": sha, "role": "photo", "declared_mime": "image/jpeg", "cloud_policy": "local_only"}
-        capture = {"id": self.hub.new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera"}, "links": [], "attachments": [attachment]}
+    def capture(self, *files: bytes, timeline: dict | None = None, about: str | None = None) -> dict:
+        """Queue the commit of a Capture of files, about an Item if given: photos, or the segments of the recording that
+        timeline is of."""
+        shas = [hashlib.sha256(data).hexdigest() for data in files]
+        self.originals.update(zip(shas, files, strict=True))
+        attachments = [
+            {"id": self.hub.new_id(), "blob_sha256": sha, "cloud_policy": "local_only"}
+            | ({"role": "photo", "declared_mime": "image/jpeg"} if timeline is None else {"role": "audio_segment", "seq": seq, "declared_mime": "audio/mp4"})
+            for seq, sha in enumerate(shas)
+        ]
+        capture = {
+            "id": self.hub.new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "camera" if timeline is None else "record"},
+            "links": [{"type": "about", "to": f"item:{about}"}] if about else [], "attachments": attachments,
+        } | ({} if timeline is None else {"timeline": timeline})
         return self._queue({"mutation_id": self.hub.new_id(), "op": "capture.commit", "capture": capture})
 
     def open_records(self) -> dict[str, dict]:

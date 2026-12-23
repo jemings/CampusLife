@@ -77,6 +77,10 @@ public enum OutboxEvent: Sendable, Hashable, CaseIterable {
     case blobsMissing
     case blobsGone
 
+    /// Copies a capture.commit names are gone from this device and others are not, and a Hub took it before: a commit
+    /// of those left takes its place (#218 decision 7).
+    case blobsPartlyGone
+
     /// A capture.commit got its commitRetries-th retry answer in a row, its Blobs uploaded after each (D24).
     case retriesSpent
     case blobsStored
@@ -123,6 +127,7 @@ private let transitions: [Move: TransferState] = {
         add([.pending], .outbox(refusal), .rejected)
     }
     add([.pending], .outbox(.blobsMissing), .held)
+    add([.pending], .outbox(.blobsPartlyGone), .held)
     add([.held], .outbox(.blobsStored), .pending)
     add([.held], .outbox(.blobLost), .rejected)
     add([.acked], .outbox(.pullBegun), .pulling)

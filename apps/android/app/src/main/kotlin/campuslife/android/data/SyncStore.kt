@@ -7,6 +7,7 @@ import campuslife.wire.ChangesPage
 import campuslife.wire.EntityName
 import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
+import campuslife.wire.RejectReason
 import campuslife.wire.SENT_RETENTION_DAYS
 import campuslife.wire.wireJson
 import java.io.File
@@ -88,8 +89,9 @@ class SyncStore(
      * cache go, and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent.
      * A capture.commit the previous Hub answered stays apart as previous_hub as long as its originals do, so the user
      * can still free them (#3 PR8 decision Q1); it goes to no Hub again. What the previous Hub's answers started, a
-     * retention or retry answers in a row, means nothing to the new one. The next pass takes the new Hub's epoch as the
-     * base epoch. The copies fetched from the previous Hub go too.
+     * retention or retry answers in a row, means nothing to the new one; that a Hub took a commit still to send does
+     * (#218 decision 7). The next pass takes the new Hub's epoch as the base epoch. The copies fetched from the previous
+     * Hub go too.
      */
     fun changeHub() {
         reading.value = FeedRead.AGAIN
@@ -101,6 +103,7 @@ class SyncStore(
     private fun forgetHub() {
         db.syncMeta().clear()
         db.cache().clear()
+        db.outbox().forgetAnswers()
         db.outbox().removeInExceptCommits(KEPT_AS_SENT)
         for (row in db.outbox().inStates(KEPT_AS_SENT)) {
             db.outbox().move(row.seq, TransferState.of(row.state).after(OutboxEvent.HUB_CHANGED).column)
@@ -108,7 +111,6 @@ class SyncStore(
         for (row in db.outbox().inState(TransferState.REJECTED.column)) {
             db.outbox().requeue(row.seq, TransferState.REJECTED.after(OutboxEvent.HUB_CHANGED).column)
         }
-        db.outbox().forgetAnswers()
     }
 
     /**
@@ -223,8 +225,11 @@ class SyncStore(
             MutationOutcome.APPLIED -> OutboxEvent.APPLIED
             MutationOutcome.CONFLICT ->
                 if (decided.appliedFields.isNullOrEmpty()) OutboxEvent.CONFLICTED else OutboxEvent.PARTLY_APPLIED
-            MutationOutcome.REJECTED ->
-                if (decided.conflictRecordIds.isNullOrEmpty()) OutboxEvent.REFUSED else OutboxEvent.RECORDED
+            MutationOutcome.REJECTED -> when {
+                takenBefore(row, decided.reason) -> OutboxEvent.APPLIED
+                decided.conflictRecordIds.isNullOrEmpty() -> OutboxEvent.REFUSED
+                else -> OutboxEvent.RECORDED
+            }
             MutationOutcome.RETRY -> missingBlobsEvent(row, result.missingBlobs.orEmpty())
             else -> null
         } ?: return
@@ -242,13 +247,16 @@ class SyncStore(
             }
             OutboxEvent.BLOBS_GONE -> {
                 db.outbox().end(row.seq, to.column, encode(result))
-                for (sha256 in missing) {
-                    if (files.has(sha256) || db.captures().stillNeed(sha256)) {
-                        moveBlob(sha256, BlobEvent.HUB_LOST_BLOB)
-                    } else {
-                        db.blobs().remove(sha256)
-                    }
+                hubLost(missing)
+            }
+            OutboxEvent.BLOBS_PARTLY_GONE -> {
+                val (left, gone) = copies(row.entityId)
+                db.replaceCommit(row, gone.toSet(), to)
+                for (sha256 in left) {
+                    db.blobs().addIfAbsent(BlobRow(sha256, files.file(sha256).length(), TransferState.STORED.column))
                 }
+                hubLost(missing)
+                db.settleHeldCommits()
             }
             OutboxEvent.RETRIES_SPENT -> db.outbox().end(row.seq, to.column, encode(result))
             else ->
@@ -261,12 +269,42 @@ class SyncStore(
     }
 
     /**
+     * Whether an id_reuse says that the Hub has the Capture. Only this device makes its id, and a new commit names only
+     * files the one before did ([replaceCommit]), so once a Hub took one, other content under the id is that Capture
+     * with at least the files of [row], but those purged there (#218).
+     */
+    private fun takenBefore(row: OutboxRow, reason: RejectReason?): Boolean =
+        row.op == "capture.commit" && row.answeredAtMs != null && reason == RejectReason.ID_REUSE
+
+    /**
+     * Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its
+     * way needs it.
+     */
+    private fun hubLost(missing: List<String>) {
+        for (sha256 in missing) {
+            if (files.has(sha256) || db.captures().stillNeed(sha256)) {
+                moveBlob(sha256, BlobEvent.HUB_LOST_BLOB)
+            } else {
+                db.blobs().remove(sha256)
+            }
+        }
+    }
+
+    /** The Blobs of a Capture whose copy is on this device, and those whose copy is gone. */
+    private fun copies(captureId: String): Pair<List<String>, List<String>> = db.captures().blobsOf(captureId).partition(files::has)
+
+    /** Whether some copies of a Capture are gone from this device and others are not. */
+    private fun partlyGone(captureId: String): Boolean = copies(captureId).let { (left, gone) -> left.isNotEmpty() && gone.isNotEmpty() }
+
+    /**
      * A capture.commit the Hub answers retry missing_blobs uploads them and goes again, unless a copy is gone or this
      * is its COMMIT_RETRIES-th retry answer in a row (MULTI-DEVICE §3.3). An upload that fails meanwhile is no answer
-     * and keeps the commit held, so it does not count.
+     * and keeps the commit held, so it does not count. A Hub took one that has answered_at_ms, whose gone copies a purge
+     * or "free up space" took: it goes on with those left (#218 decision 7).
      */
     private fun missingBlobsEvent(row: OutboxRow, missing: List<String>): OutboxEvent? = when {
         row.entity != EntityName.CAPTURE.value || missing.isEmpty() -> null
+        row.answeredAtMs != null && partlyGone(row.entityId) -> OutboxEvent.BLOBS_PARTLY_GONE
         !missing.all(files::has) -> OutboxEvent.BLOBS_GONE
         row.retries + 1 >= COMMIT_RETRIES -> OutboxEvent.RETRIES_SPENT
         else -> OutboxEvent.BLOBS_MISSING

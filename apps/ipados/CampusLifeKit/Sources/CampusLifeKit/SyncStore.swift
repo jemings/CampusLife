@@ -94,12 +94,14 @@ public final class SyncStore {
     /// The user confirmed pairing with a Hub other than the one this store synced with: the meta and the cache go,
     /// and so do the Mutations the previous Hub answered; those it refused go to the new Hub with the unsent. A
     /// capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
-    /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one. The copies
-    /// fetched from the previous Hub go too, the kept ones with them.
+    /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one; that a Hub
+    /// took a commit still to send does (#218 decision 7). The copies fetched from the previous Hub go too, the kept ones
+    /// with them.
     public func changeHub() throws {
         try db.inTransaction {
             try db.clearMeta()
             try db.clearCache()
+            try db.forgetAnswers()
             try db.removeExceptCommits(in: keptAsSentStates)
             for row in try db.outboxRows(in: keptAsSentStates) {
                 try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.hubChanged))
@@ -107,7 +109,6 @@ public final class SyncStore {
             for row in try db.outboxRows(in: [.rejected]) {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
-            try db.forgetAnswers()
         }
         copies.clear()
     }
@@ -269,10 +270,12 @@ public final class SyncStore {
             event = .applied
         case .conflict:
             event = (decided.appliedFields ?? []).isEmpty ? .conflicted : .partlyApplied
+        case .rejected where takenBefore(row, decided.reason):
+            event = .applied
         case .rejected:
             event = (decided.conflictRecordIDs ?? []).isEmpty ? .refused : .recorded
         case .retry:
-            event = missingBlobsEvent(row, missing: result.missingBlobs ?? [])
+            event = try missingBlobsEvent(row, missing: result.missingBlobs ?? [])
         case .duplicate, .notAttempted:
             event = nil
         }
@@ -288,15 +291,17 @@ public final class SyncStore {
                 try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
                 try moveBlob(sha256, .hubLostBlob)
             }
+        case .blobsPartlyGone:
+            let copies = try copies(captureID: row.entityID)
+            try db.replaceCommit(row, without: copies.gone, state: to)
+            for sha256 in copies.left {
+                try db.addBlobIfAbsent(sha256: sha256, size: files.size(sha256), state: .stored)
+            }
+            try hubLost(missing)
+            try db.settleHeldCommits()
         case .blobsGone:
             try db.end(seq: row.seq, to: to, result: try jsonText(result))
-            for sha256 in missing {
-                if try files.has(sha256) || db.stillNeed(sha256: sha256) {
-                    try moveBlob(sha256, .hubLostBlob)
-                } else {
-                    try db.removeBlob(sha256: sha256)
-                }
-            }
+            try hubLost(missing)
         case .retriesSpent:
             try db.end(seq: row.seq, to: to, result: try jsonText(result))
         default:
@@ -308,11 +313,42 @@ public final class SyncStore {
         }
     }
 
+    /// Whether an id_reuse says that the Hub has the Capture. Only this device makes its id, and a new commit names only
+    /// files the one before did (replaceCommit), so once a Hub took one, other content under the id is that Capture with
+    /// at least the files of row, but those purged there (#218).
+    private func takenBefore(_ row: OutboxRow, _ reason: RejectReason?) -> Bool {
+        row.op == "capture.commit" && row.answeredAtMs != nil && reason == .idReuse
+    }
+
+    /// Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its
+    /// way needs it.
+    private func hubLost(_ missing: [String]) throws {
+        for sha256 in missing {
+            if try files.has(sha256) || db.stillNeed(sha256: sha256) {
+                try moveBlob(sha256, .hubLostBlob)
+            } else {
+                try db.removeBlob(sha256: sha256)
+            }
+        }
+    }
+
+    /// The Blobs of a Capture whose copy is on this device, and those whose copy is gone.
+    private func copies(captureID: String) throws -> (left: Set<String>, gone: Set<String>) {
+        let named = Set(try db.attachments(captureID: captureID).map(\.sha256))
+        let left = named.filter(files.has)
+        return (left, named.subtracting(left))
+    }
+
     /// A capture.commit the Hub answers retry missing_blobs uploads them and goes again, unless a copy is gone or this
     /// is its commitRetries-th retry answer in a row. An upload that fails meanwhile is no answer and keeps the commit
-    /// held, so it does not count.
-    private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) -> OutboxEvent? {
+    /// held, so it does not count. A Hub took one that has answered_at_ms, whose gone copies a purge or "공간 확보" took:
+    /// it goes on with those left (#218 decision 7).
+    private func missingBlobsEvent(_ row: OutboxRow, missing: [String]) throws -> OutboxEvent? {
         if row.entity != EntityName.capture.rawValue || missing.isEmpty { return nil }
+        if row.answeredAtMs != nil {
+            let copies = try copies(captureID: row.entityID)
+            if !copies.left.isEmpty && !copies.gone.isEmpty { return .blobsPartlyGone }
+        }
         if !missing.allSatisfy(files.has) { return .blobsGone }
         if row.retries + 1 >= Self.commitRetries { return .retriesSpent }
         return .blobsMissing

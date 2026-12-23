@@ -36,6 +36,7 @@ import logging
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from typing import Literal
 
 from campuslife_contracts.timeline import segment_starts
 
@@ -77,6 +78,9 @@ class PurgeTarget:
     """`<Artifact id> <sha256>`, for each Artifact this purge took or an earlier one did that was made, over any number of
     steps, from the purged Blob: that Blob, and those the Hub still held after the purge that it was made of too. Ids and
     hashes, no text (#226)."""
+    content_left: tuple[str, ...] = ()
+    """`<Artifact id> <sha256>`, for each Artifact this purge took whose content Blob stays, as when another Artifact has the
+    same content: the next purge that takes that Blob traces it to what this Artifact was made of too (#218)."""
     jobs: tuple[str, ...] = ()
     """The jobs on what went that were not running, but an ingest it leaves to run: what they kept in their work
     directories goes (U2, S15). A running job's goes once its runner stops it (JobRunner.cancel)."""
@@ -328,23 +332,34 @@ def purged_share(runner: Tx | Snapshot, fields: Mapping) -> Share:
     return _share(sources, gone, gone)
 
 
-def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set[str]) -> dict[str, set[str]]:
-    """PurgeTarget.made_of of a purge of sha256 that takes artifacts and blobs, by Artifact: those it takes and those an
+@dataclass(frozen=True)
+class _Lineage:
+    made_of: dict[str, set[str]]
+    """PurgeTarget.made_of, by Artifact."""
+    content_left: set[str]
+    """PurgeTarget.content_left."""
+
+
+def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set[str]) -> _Lineage:
+    """What a purge of sha256 that takes artifacts and blobs writes down of the Artifacts it takes, and of those an
     earlier purge took that were made of a Blob going now. An Artifact made of a content Blob that goes was made of what
-    that content was made of, and is written down as made of it, since no row will say so any more."""
+    that content was made of, by every Artifact that ever had it, and is written down as made of it, since no row will
+    say so any more."""
     made_of: dict[str, set[str]] = {}
+    content_left: set[str] = set()
     sources_of_content: dict[str, set[str]] = {}
     for artifact_id, content, inputs in runner.execute(
         "SELECT id, content_blob, json_extract(data, '$.input_hashes') FROM artifacts WHERE id IN (SELECT value FROM json_each(?))", (_listed(artifacts),)
     ):
         made_of[artifact_id] = set(json.loads(inputs))
         sources_of_content.setdefault(content, set()).update(made_of[artifact_id])
-    for artifact_id, source in runner.execute(
-        "SELECT substr(made.value, 1, 36), substr(made.value, 38) FROM purge_journal, json_each(target, '$.made_of') AS made"
-        " WHERE substr(made.value, 38) IN (SELECT value FROM json_each(?))",
-        (_listed(blobs),),
-    ):
+        if content not in blobs:
+            content_left.add(f"{artifact_id} {content}")
+    for artifact_id, source in _made_of(runner, "blob", blobs):
         made_of.setdefault(artifact_id, set()).add(source)
+    content_of = _content_still_left(runner, blobs)
+    for artifact_id, source in _made_of(runner, "artifact", content_of):
+        sources_of_content.setdefault(content_of[artifact_id], set()).add(source)
 
     def held_after(sources: set[str]) -> set[str]:
         """What is left of sources, each content Blob that goes replaced by what it was made of."""
@@ -356,7 +371,29 @@ def _lineage(runner: Tx | Snapshot, sha256: str, artifacts: set[str], blobs: set
                 left += sources_of_content.get(source, ()) if source in blobs else ()
         return seen - blobs
 
-    return {artifact_id: held_after(sources) | {sha256} for artifact_id, sources in made_of.items()}
+    return _Lineage({artifact_id: held_after(sources) | {sha256} for artifact_id, sources in made_of.items()}, content_left)
+
+
+def _made_of(runner: Tx | Snapshot, by: Literal["artifact", "blob"], among: Iterable[str]) -> list[tuple[str, str]]:
+    """The `<Artifact id> <sha256>` lines every purge wrote in PurgeTarget.made_of, of those Artifacts or those Blobs."""
+    return runner.execute(
+        "WITH lines AS (SELECT substr(line.value, 1, 36) AS artifact, substr(line.value, 38) AS blob"
+        " FROM purge_journal, json_each(target, '$.made_of') AS line)"
+        f" SELECT artifact, blob FROM lines WHERE {by} IN (SELECT value FROM json_each(?))",
+        (_listed(among),),
+    ).fetchall()
+
+
+def _content_still_left(runner: Tx | Snapshot, blobs: Iterable[str]) -> dict[str, str]:
+    """The Artifacts of PurgeTarget.content_left with a content of blobs, and that content. The purge that takes the
+    content ends its lines: the same bytes made later are other content."""
+    return dict(runner.execute(
+        "WITH lines AS (SELECT wrote.rowid AS wrote, substr(line.value, 1, 36) AS artifact, substr(line.value, 38) AS blob"
+        " FROM purge_journal AS wrote, json_each(wrote.target, '$.content_left') AS line)"
+        " SELECT artifact, blob FROM lines WHERE blob IN (SELECT value FROM json_each(?)) AND NOT EXISTS ("
+        "SELECT 1 FROM purge_journal AS later, json_each(later.target, '$.blobs') AS went WHERE later.rowid > lines.wrote AND went.value = lines.blob)",
+        (_listed(blobs),),
+    ).fetchall())
 
 
 @dataclass(frozen=True)
@@ -396,15 +433,15 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> _Reached
     }
     reviews = recalls.ids_of(runner, items)
     lineage = _lineage(runner, sha256, artifacts, blobs)
-    made_of = {f"{artifact_id} {source}" for artifact_id, sources in lineage.items() for source in sources}
+    made_of = {f"{artifact_id} {source}" for artifact_id, sources in lineage.made_of.items() for source in sources}
     target = PurgeTarget(
         *(tuple(sorted(each)) for each in (blobs, attachments, artifacts, suggestions, relations, items, reviews, snapshots_of, made_of)),
-        layers=tuple(sorted(doomed.layers)),
+        content_left=tuple(sorted(lineage.content_left)), layers=tuple(sorted(doomed.layers)),
     )
     recordings = _ids(
         runner, "SELECT DISTINCT capture_id FROM attachments WHERE blob_sha256 = ? AND json_extract(data, '$.role') = ?", (sha256, AUDIO_SEGMENT)
     )
-    goes = {f"artifact:{i}" for i in lineage} | {f"blob:{sha}" for sha in blobs} | {f"capture:{i}" for i in recordings}
+    goes = {f"artifact:{i}" for i in lineage.made_of} | {f"blob:{sha}" for sha in blobs} | {f"capture:{i}" for i in recordings}
     return _Reached(target, goes, len(doomed.pages))
 
 
@@ -539,10 +576,9 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     conflict_records.purge_with(
         tx, [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), *(EntityRef(Entity.ITEM, identifier) for identifier in target.items)]
     )
-    marked = tuple(item["id"] for item in dependents if item["id"] not in target.items)
-    for item in dependents:
-        if item["id"] in marked:
-            store.write(tx, EntityRef(Entity.ITEM, item["id"]), {**item, "evidence_purged_at": now})
+    marked = {item["id"]: item for item in dependents if item["id"] not in target.items}
+    for item_id, item in marked.items():
+        store.write(tx, EntityRef(Entity.ITEM, item_id), {**item, "evidence_purged_at": now})
     tx.execute("DELETE FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (_listed(target.blobs),))
     target = replace(target, uploads=tuple(end_uploads_of(tx, target.blobs)))
     for job_id in waited_for:
@@ -550,7 +586,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
             jobs.owe_end_hooks(tx, job_id)
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
-    return journal_id, target, marked, cancelled
+    return journal_id, target, tuple(marked), cancelled
 
 
 async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id: str, target: PurgeTarget) -> Finish:

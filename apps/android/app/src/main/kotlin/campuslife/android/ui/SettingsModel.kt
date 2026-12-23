@@ -43,7 +43,7 @@ class SettingsModel(
 
     fun load() {
         work {
-            val waiting = cleanup.plan().notBackedUp
+            val waiting = cleanup.plan().notBackedUp.size
             current.update {
                 it.copy(
                     retentionDays = settings.retentionDays,
@@ -73,13 +73,13 @@ class SettingsModel(
         }
     }
 
-    /** The user confirmed what [askToFree] showed; nothing goes unless they were asked. */
-    fun confirmFree() {
-        val plan = current.value.freeing ?: return
+    /** The user confirmed [plan], the one the dialog showed them; nothing goes unless they are being asked. */
+    fun confirmFree(plan: LocalCleanup.Plan) {
+        if (current.value.freeing == null) return
         current.update { it.copy(freeing = null) }
         work {
             val freed = cleanup.free(plan)
-            val waiting = cleanup.plan().notBackedUp
+            val waiting = cleanup.plan().notBackedUp.size
             current.update { it.copy(freed = freed, waitingForBackup = waiting) }
         }
     }
