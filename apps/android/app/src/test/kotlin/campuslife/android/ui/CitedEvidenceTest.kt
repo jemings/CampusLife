@@ -229,6 +229,7 @@ class CitedEvidenceTest {
 
         answered.value = OTHER
         shortly()
+        assertEquals(Step.Choosing, cards.evidence.material.value?.step)
         cards.evidence.chosen(subject.key, TARGET)
 
         eventually(cards.evidence.material) { it?.step == Step.Saved }
