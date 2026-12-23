@@ -114,7 +114,7 @@ class Campus(private val data: UserData) {
      * at the Hub against what the user saw, not against what a pull showed since (D18, #239 decision 3).
      */
     private fun patch(id: String, mark: UserData.Mark, changes: Map<String, Change>) {
-        val drawn = UserData.Drawn(changes.mapValues { it.value.seen }, if (campuslife.android.data.Mutants.on("campus-without-mark")) UserData.Mark() else mark)
+        val drawn = UserData.Drawn(changes.mapValues { it.value.seen }, mark)
         data.patch(EntityRef(MutableEntity.ITEM, id), drawn) { changes.mapValues { it.value.to } }
     }
 

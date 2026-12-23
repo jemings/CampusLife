@@ -87,7 +87,7 @@ class ItemEditor(
 
     /** Sets the progress of [view] to [to], none for null, over the progress the screen showed. */
     fun setProgress(view: UserData.ItemView, to: Progress?) {
-        if (!campuslife.android.data.Mutants.on("undo-stays-after-a-choice")) onProgress(view.id)
+        onProgress(view.id)
         val value = to?.let { wireJson.encodeToJsonElement(Progress.serializer(), it) } ?: JsonNull
         write(view.id, drawn(view, ItemEdits.PROGRESS)) { mapOf(ItemEdits.PROGRESS to value) }
     }
@@ -183,7 +183,7 @@ class ItemEditor(
             val now = drawn.copy(
                 dueJson = dueJson,
                 due = if (dueJson == drawn.dueJson) drawn.due else ItemEdits.dateValue(dueJson),
-                remindersJson = if (campuslife.android.data.Mutants.on("due-moves-drawn-reminders")) drawn.remindersJson else standing.getValue(ItemEdits.REMINDERS),
+                remindersJson = standing.getValue(ItemEdits.REMINDERS),
             )
             when (val change = draft.over(now)) {
                 // Typed as it is there: the value itself, to its seconds, for the store to tell whether it is still shown.
@@ -221,7 +221,7 @@ class ItemEditor(
                 }
             }
         }) { standing ->
-            made = ItemEdits.held(JsonObject(mapOf("reminders" to if (campuslife.android.data.Mutants.on("reminders-as-drawn")) ItemEdits.valueOf(view.row, ItemEdits.REMINDERS) else standing.getValue(ItemEdits.REMINDERS))))?.let(edit)
+            made = ItemEdits.held(JsonObject(mapOf("reminders" to standing.getValue(ItemEdits.REMINDERS))))?.let(edit)
             (made as? ItemEdits.Checked.Ok)?.let { mapOf(ItemEdits.REMINDERS to ItemEdits.json(it.reminders)) }
         }
     }

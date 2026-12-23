@@ -53,8 +53,8 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
         val answer = row.result?.let { read(row.mutationId) { wireJson.decodeFromString(MutationResult.serializer(), it) } }?.decided()
         return when {
             answer == null -> End.TAKEN
-            answer.result == MutationOutcome.REJECTED && !campuslife.android.data.Mutants.on("recorded-counts-as-taken") -> End.REFUSED
-            answer.lost(key) && !campuslife.android.data.Mutants.on("conflict-counts-as-taken") -> End.LOST
+            answer.result == MutationOutcome.REJECTED -> End.REFUSED
+            answer.lost(key) -> End.LOST
             else -> End.TAKEN
         }
     }
@@ -62,18 +62,18 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
     /** What an edit of [key] goes over that was made on a screen that drew [drawn] there, with [mark]. */
     fun over(key: String, drawn: Seen, mark: UserData.Mark): Over {
         val writes = writes(key)
-        val upto = if (campuslife.android.data.Mutants.on("a-place-and-no-id")) mark.place else rows.find { it.mutationId == mark.newest }?.seq ?: 0
-        val shown = writes.find { it.id == mark.by[key] && !campuslife.android.data.Mutants.on("drawn-write-forgotten") }
+        val upto = rows.find { it.mutationId == mark.newest }?.seq ?: 0
+        val shown = writes.find { it.id == mark.by[key] }
         var over = if (shown == null || shown.stands) Over(drawn, shown?.id) else Over(under(key, shown), null)
         // Queued since the drawing, or sent again since: a changed epoch lays over the cache again what was settled (D24).
-        val since = writes.filter { it.seq > (shown?.seq ?: 0) && (it.seq > upto && !campuslife.android.data.Mutants.on("starts-at-newest") || it.laidOver && !campuslife.android.data.Mutants.on("sent-again-not-seen") || campuslife.android.data.Mutants.on("mark-forgotten")) }
+        val since = writes.filter { it.seq > (shown?.seq ?: 0) && (it.seq > upto || it.laidOver) }
         since.forEachIndexed { at, write ->
             if (!write.stands) return@forEachIndexed
             // The write that put there what this one went over is the one stood on, or it is another way to an equal value.
             val writer = since.take(at).lastOrNull { it.stands && it.seq > upto && it.to == write.from }
-            val goesOver = write.from == over.value && (writer == null || writer.id == over.by || campuslife.android.data.Mutants.on("by-value-not-writer"))
+            val goesOver = write.from == over.value && (writer == null || writer.id == over.by)
             // One that waits behind writes the Hub refused goes over what those did.
-            val without = if (write.end == End.WAITS && !campuslife.android.data.Mutants.on("refused-breaks-chain")) under(key, write) else write.from
+            val without = if (write.end == End.WAITS) under(key, write) else write.from
             if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
         }
         return over
@@ -84,7 +84,7 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
         var at = write
         while (true) {
             val before = writes(key).lastOrNull { it.seq < at.seq && it.to == at.from }
-            if (campuslife.android.data.Mutants.on("one-refused-only") || before == null || before.end != End.REFUSED) return at.from
+            if (before == null || before.end != End.REFUSED) return at.from
             at = before
         }
     }
@@ -100,9 +100,7 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
      * of this device that does not stand, what is there without it. Null when the write itself does not stand.
      */
     fun back(made: UserData.Wrote, key: String): Pair<Seen, Seen>? {
-        val write = writes(key).find { it.id == made.mutationId }?.takeIf { it.stands || campuslife.android.data.Mutants.on("undo-of-refused") } ?: return null
-        if (campuslife.android.data.Mutants.on("undo-to-the-value-gone")) return write.to to write.from
-        if (campuslife.android.data.Mutants.on("undo-by-value")) return write.to to under(key, write)
+        val write = writes(key).find { it.id == made.mutationId }?.takeIf { it.stands } ?: return null
         val over = made.over ?: return write.to to under(key, write)
         val below = writes(key).find { it.id == over[key] }
         return write.to to if (below == null || below.stands) write.from else under(key, below)
@@ -111,7 +109,6 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
     private fun <T> read(id: String, body: () -> T): T = try {
         body()
     } catch (unreadable: IllegalArgumentException) {
-        if (campuslife.android.data.Mutants.on("unreadable-says-nothing")) throw unreadable
         throw IllegalStateException("the mutation $id does not read", unreadable)
     }
 

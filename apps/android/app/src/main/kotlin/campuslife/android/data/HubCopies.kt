@@ -195,7 +195,7 @@ open class HubCopies(
      * The time of a file fetched ahead: before that of every file opened, and the earlier the later it came. Pages are
      * fetched ahead in the order they are read, so the one furthest off goes first.
      */
-    private fun unseen(): Long = if (campuslife.android.data.Mutants.on("ahead-first-out")) clock.millis() - 315_360_000_000L else maxOf(0L, UNSEEN_MS - clock.millis())
+    private fun unseen(): Long = maxOf(0L, UNSEEN_MS - clock.millis())
 
     /**
      * Drops each copy and part of a Blob not in [named], and anything else in the folder; a fetch whose part goes is

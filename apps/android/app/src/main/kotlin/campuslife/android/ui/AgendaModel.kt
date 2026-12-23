@@ -60,7 +60,7 @@ class AgendaModel(
             undoing.collectLatest { undo ->
                 if (undo == null) return@collectLatest
                 val made = undo.wrote.filterNotNull().first()
-                data.observeStands(item(undo.itemId), made, PROGRESS).first { !it && !campuslife.android.data.Mutants.on("undo-stays-on-a-conflict") }
+                data.observeStands(item(undo.itemId), made, PROGRESS).first { !it }
                 undoing.compareAndSet(undo, null)
             }
         }
@@ -132,7 +132,7 @@ class AgendaModel(
             undoing.compareAndSet(undo, null)
         }
         write(row.itemId, ended = { made ->
-            if (made == null) { if (!campuslife.android.data.Mutants.on("undo-of-a-failed-check")) undoing.compareAndSet(undo, null) } else undo.wrote.value = made
+            if (made == null) undoing.compareAndSet(undo, null) else undo.wrote.value = made
         }) { set(row, Progress.COMPLETED) }
     }
 

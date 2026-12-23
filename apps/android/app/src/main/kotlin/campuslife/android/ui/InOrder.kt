@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
  * over is worked out from those stored before it, and the choice made last is stored last. One that waits here is in memory
  * only, and ends with the process.
  */
-class InOrder(private val scope: CoroutineScope) {
+class InOrder(scope: CoroutineScope) {
     private val waiting = Channel<() -> Unit>(Channel.UNLIMITED)
 
     init {
@@ -17,6 +17,6 @@ class InOrder(private val scope: CoroutineScope) {
     }
 
     fun add(write: () -> Unit) {
-        if (campuslife.android.data.Mutants.on("a-launch-for-each")) scope.launch { write() } else waiting.trySend(write)
+        waiting.trySend(write)
     }
 }
