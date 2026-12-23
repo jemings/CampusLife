@@ -12,13 +12,16 @@ import campuslife.android.data.WrittenPage
 import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.sync.MaterialFiles.Overlay
 import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.sync.Route
 import campuslife.android.ui.Ink.Missing
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,7 +44,9 @@ class MaterialsInkTest {
     private val written = MutableStateFlow<List<WrittenPage>>(emptyList())
     private val feed = MutableStateFlow(FeedRead.WHOLE)
     private val held = mutableMapOf<String, File>()
-    private val metered = MutableStateFlow(false)
+    private val named = MutableStateFlow(true)
+    private val routes = MutableStateFlow(WIFI)
+    private var opened: Opened? = null
     private var clears = 0L
 
     /** The overlays asked for, in turn, and those of them that were asked for ahead; what comes of each is a copy of it if not set. */
@@ -49,33 +54,41 @@ class MaterialsInkTest {
     private val ahead = mutableListOf<String>()
     private val answers = mutableMapOf<String, suspend (ahead: Boolean) -> Overlay>()
 
+    /** The overlays told to be on the screen, in turn. */
+    private val seen = mutableListOf<String>()
+
     @Before
     fun open() {
         store = ModelStore(Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java).build())
         val document = folder.newFile("document.pdf")
         model = MaterialsModel(
             MutableStateFlow(emptyList()),
-            open = { _, _ -> flowOf(Opened.Ready(document)) },
+            open = { _, _ -> flowOf(opened ?: Opened.Ready(document)) },
             save = { _, _ -> },
             discard = {},
             scope = store.scope(),
             named = { MaterialShelf.Named(null, null) },
-            held = { flowOf(true) },
+            held = { named },
             moves = MutableStateFlow(0),
             feed = feed,
             ink = InkSource(
                 { pdf -> if (pdf == PDF) written else flowOf(emptyList()) },
                 held::get,
-                fetch = { sha256, pdf, before ->
-                    assertEquals(PDF, pdf)
-                    asked += sha256
-                    if (before) ahead += sha256
-                    answers[sha256]?.invoke(before) ?: Overlay.Here(file(sha256))
-                },
+                seen::add,
+                ::fetch,
                 clears = { clears },
-                metered = metered,
+                routes,
             ),
         )
+    }
+
+    /** As MaterialFiles.overlay: after a clear nothing is fetched for a document opened before it, but for a page on the screen. */
+    private suspend fun fetch(sha256: String, pdf: String, aheadSince: Long?): Overlay {
+        assertEquals(PDF, pdf)
+        if (aheadSince != null && aheadSince != clears) return Overlay.Unavailable(Reason.CLEARED)
+        asked += sha256
+        if (aheadSince != null) ahead += sha256
+        return answers[sha256]?.invoke(aheadSince != null) ?: Overlay.Here(file(sha256))
     }
 
     @After
@@ -138,7 +151,7 @@ class MaterialsInkTest {
 
     @Test
     fun `over a metered network only what is on screen comes, and the rest as it is turned to`() {
-        metered.value = true
+        routes.value = MOBILE
         written.value = listOf(page(0, "p0"), page(20, "p20"), page(30, "p30"))
         view()
         assertEquals(listOf("p0"), asked)
@@ -152,7 +165,7 @@ class MaterialsInkTest {
 
     @Test
     fun `over a metered network the three pages after the first on screen come too, and no more`() {
-        metered.value = true
+        routes.value = MOBILE
         written.value = (0..5).map { page(it, "p$it") }
 
         view()
@@ -162,12 +175,12 @@ class MaterialsInkTest {
 
     @Test
     fun `once the network is not metered the rest comes by itself`() {
-        metered.value = true
+        routes.value = MOBILE
         written.value = listOf(page(0, "p0"), page(20, "p20"))
         view()
         assertEquals(listOf("p0"), asked)
 
-        metered.value = false
+        routes.value = WIFI
 
         assertEquals(listOf("p0", "p20"), asked)
         assertEquals(file("p20"), layer(20).drawn?.file)
@@ -175,16 +188,128 @@ class MaterialsInkTest {
 
     @Test
     fun `what found no way to the Hub over a metered network is tried again over the next that is not`() {
-        metered.value = true
+        routes.value = MOBILE
         answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
         written.value = listOf(page(0, "p0"))
         view()
         assertEquals(Missing.Unavailable(Reason.OFFLINE), layer().missing)
 
         answers.clear()
-        metered.value = false
+        routes.value = WIFI
 
         assertEquals(file("p0"), layer().drawn?.file)
+    }
+
+    /** The network the fetch began over is gone, whether the next one costs or not, and whether that is told before the failure. */
+    @Test
+    fun `a fetch cut as the network becomes another keeps no page from coming`() {
+        answers["p20"] = {
+            routes.value = MOBILE
+            Overlay.Unavailable(Reason.OFFLINE)
+        }
+        written.value = listOf(page(0, "p0"), page(20, "p20"), page(30, "p30"))
+        view()
+        assertEquals(Missing.Coming, layer(30).missing)
+
+        model.turned(attempt(), 30)
+
+        assertEquals(file("p30"), layer(30).drawn?.file)
+    }
+
+    @Test
+    fun `a metered network that comes back is tried again, for the page on screen alone`() {
+        routes.value = Route(null, metered = true)
+        answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        view()
+        assertEquals(Missing.Unavailable(Reason.OFFLINE), layer(20).missing)
+
+        answers.clear()
+        routes.value = MOBILE
+
+        assertEquals(listOf("p0", "p0"), asked)
+        assertEquals(file("p0"), layer(0).drawn?.file)
+        assertEquals(Missing.Coming, layer(20).missing)
+    }
+
+    /** A request to a Hub asleep ends with its timeout, not as its document is closed. */
+    @Test
+    fun `handwriting on this phone shows though a fetch for the showing before has not ended, and no two run at once`() {
+        val ended = CompletableDeferred<Unit>()
+        answers["p0"] = {
+            withContext(NonCancellable) { ended.await() }
+            Overlay.Unavailable(Reason.OFFLINE)
+        }
+        held["p7"] = file("p7")
+        written.value = listOf(page(0, "p0"), page(7, "p7"))
+        view()
+
+        view(page = 7)
+        try {
+            assertEquals(file("p7"), ink().pages[7]?.layers?.single()?.drawn?.file)
+            assertEquals(listOf("p0"), asked)
+            answers.clear()
+        } finally {
+            ended.complete(Unit)
+        }
+
+        assertEquals(listOf("p0", "p0"), asked)
+        assertEquals(file("p0"), layer(0).drawn?.file)
+    }
+
+    /** More short pages may show than are counted as on screen, and the last ones cannot be turned to. */
+    @Test
+    fun `a page whose handwriting is not on its way says why, and comes when the user asks`() {
+        routes.value = MOBILE
+        written.value = (0..5).map { page(it, "p$it") }
+        view()
+
+        assertEquals(Ink.Said(Ink.Extent.NONE, Missing.NotAhead(Ink.Stop.METERED)), ink().told(4, at = 0)?.said())
+        assertTrue(ink().told(4, at = 0)!!.fetchable())
+
+        model.fetchInk(4)
+
+        assertEquals(file("p4"), layer(4).drawn?.file)
+        assertEquals(listOf("p0", "p1", "p2", "p3", "p4"), asked)
+    }
+
+    @Test
+    fun `what the user asked for once is fetched ahead no more when it changes`() {
+        routes.value = MOBILE
+        written.value = listOf(page(0, "p0"), page(10, "p10"))
+        view()
+        model.fetchInk(10)
+        assertEquals(listOf("p0", "p10"), asked)
+
+        written.value = listOf(page(0, "p0"), page(10, "p10"), page(20, "p20"))
+        written.value = listOf(page(0, "p0"), page(10, "new"), page(20, "p20"))
+
+        assertEquals(listOf("p0", "p10"), asked)
+    }
+
+    @Test
+    fun `what did not come is fetched again as the handwriting changes`() {
+        answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
+        written.value = listOf(page(0, "p0"))
+        view()
+
+        answers.clear()
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+
+        assertEquals(file("p0"), layer(0).drawn?.file)
+    }
+
+    /** Its copy goes before all that was opened until then. */
+    @Test
+    fun `handwriting fetched ahead is told to be seen once its page is on the screen`() {
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        view()
+        assertEquals(listOf("p0", "p20"), asked)
+        assertEquals(listOf("p0"), seen)
+
+        model.turned(attempt(), 20)
+
+        assertEquals(listOf("p0", "p20"), seen)
     }
 
     @Test
@@ -262,7 +387,7 @@ class MaterialsInkTest {
     /** Short pages may show further down than the pages counted as on screen, and their button is there to press. */
     @Test
     fun `the page the user asks for comes though it is far from the first on screen`() {
-        metered.value = true
+        routes.value = MOBILE
         answers["p0"] = { Overlay.Unavailable(Reason.OFFLINE) }
         written.value = listOf(page(0, "p0"), page(9, "p9"), page(10, "p10"))
         view()
@@ -349,7 +474,7 @@ class MaterialsInkTest {
     fun `a document opened while the feed is read again says that its handwriting is not all known`() {
         feed.value = FeedRead.AGAIN
         view()
-        assertTrue(ink().again)
+        assertEquals(FeedRead.AGAIN, ink().read)
 
         written.value = listOf(page(0, null))
         assertEquals(Missing.Coming, layer().missing)
@@ -357,7 +482,7 @@ class MaterialsInkTest {
 
         written.value = listOf(page(0, "a"))
         feed.value = FeedRead.WHOLE
-        assertFalse(ink().again)
+        assertEquals(FeedRead.WHOLE, ink().read)
         assertEquals(file("a"), layer().drawn?.file)
     }
 
@@ -428,7 +553,40 @@ class MaterialsInkTest {
         assertTrue(ink().shown)
     }
 
+    @Test
+    fun `a document the Hub purged was closed, and shows its handwriting when it is opened again`() {
+        view()
+        model.showInk(false)
+        named.value = false
+        assertEquals(Step.Purged, model.session.value?.step)
+
+        named.value = true
+        view()
+
+        assertTrue(ink().shown)
+    }
+
+    @Test
+    fun `a document that could not open and is opened again has its handwriting fetched ahead, and hidden as it was`() {
+        written.value = listOf(page(0, "p0"))
+        view()
+        model.showInk(false)
+        clears++
+        opened = Opened.Unavailable(Reason.CLEARED)
+        model.lost()
+        assertEquals(Step.Unavailable(Reason.CLEARED), model.session.value?.step)
+
+        opened = null
+        written.value = listOf(page(0, "p0"), page(20, "p20"))
+        model.retry()
+
+        assertEquals(listOf("p20"), ahead)
+        assertFalse(ink().shown)
+    }
+
     private companion object {
         const val PDF = "document"
+        val WIFI = Route("wifi", metered = false)
+        val MOBILE = Route("mobile", metered = true)
     }
 }

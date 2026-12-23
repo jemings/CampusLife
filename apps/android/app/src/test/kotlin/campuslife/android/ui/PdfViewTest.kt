@@ -24,6 +24,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.data.FeedRead
 import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
 import java.io.FileNotFoundException
@@ -509,13 +510,43 @@ class PdfViewTest {
 
     @Test
     fun `while the feed is read again the document says that its handwriting is not all known`() {
-        var ink by mutableStateOf(Ink(again = true))
+        var ink by mutableStateOf(Ink(read = FeedRead.AGAIN))
         showInk({ ink })
         eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_again)).fetchSemanticsNodes().isNotEmpty() }
 
         compose.runOnIdle { ink = Ink() }
 
         eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_again)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** A process before may have ended as it read the feed from its start. */
+    @Test
+    fun `before the feed was read, a document without handwriting here is not taken for one without any`() {
+        var ink by mutableStateOf(Ink(read = FeedRead.UNKNOWN))
+        showInk({ ink })
+        fun told() = compose.onAllNodesWithText(text(R.string.pdf_ink_none_here)).fetchSemanticsNodes().isNotEmpty()
+        eventually { told() }
+
+        compose.runOnIdle { ink = inkOf(overlay("a")).copy(read = FeedRead.UNKNOWN) }
+
+        eventually { !told() }
+    }
+
+    @Test
+    fun `a page whose handwriting is not fetched ahead says why, with a button for it`() {
+        val waiting = inkOf(Ink.Layer("a", "a", null, Ink.Missing.Coming))
+        var ink by mutableStateOf(waiting)
+        showInk({ ink }, { InkView(it, at = 10) })
+
+        for ((state, why) in listOf(
+            waiting.copy(metered = true) to R.string.pdf_ink_metered,
+            waiting.copy(ended = Ink.Stop.NO_ROOM) to R.string.pdf_ink_no_place,
+            waiting.copy(ended = Ink.Stop.CLEARED) to R.string.pdf_ink_cleared,
+        )) {
+            compose.runOnIdle { ink = state }
+            eventually { compose.onAllNodesWithText(text(R.string.pdf_ink_unavailable, text(why))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(text(R.string.pdf_ink_fetch, 1)).assertExists()
+        }
     }
 
     @Test

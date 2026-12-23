@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
+import campuslife.android.data.FeedRead
 import campuslife.android.data.WrittenLayer
 import campuslife.android.data.WrittenPage
 import campuslife.android.sync.MaterialFiles.Reason
@@ -26,15 +27,17 @@ import java.io.File
 /**
  * The handwriting of the document in the viewer (#17), by page from 0, and how far each layer of it came to this phone;
  * [shown] is false while the user reads the pages under it. A layer that changed shows as it was until what the Hub drew
- * of it anew is here, so handwriting never blinks away while the iPad writes. [again] is set while the Hub's feed is read
- * from its start: there may be more handwriting than is told here. The pages off the screen are fetched too while [rest]
- * is set and the copies were cleared as many times ([clears]) as when the document was opened.
+ * of it anew is here, so handwriting never blinks away while the iPad writes. [read] is how much of the Hub's feed the
+ * pages are from: before it is whole there may be more handwriting than is told here. The pages off the screen are fetched
+ * too, ahead of their need, unless the network is [metered] or that [ended] for this open of the document; [clears] is how
+ * many times the copies were cleared before it.
  */
 data class Ink(
     val pages: Map<Int, Page> = emptyMap(),
     val shown: Boolean = true,
-    val again: Boolean = false,
-    val rest: Boolean = true,
+    val read: FeedRead = FeedRead.WHOLE,
+    val metered: Boolean = false,
+    val ended: Stop? = null,
     val clears: Long = 0,
 ) {
     /** [asked] once the user asked for what the page lacks, until that came: it is fetched as one on the screen is. */
@@ -56,8 +59,11 @@ data class Ink(
         private fun whyOf(layers: List<Layer>): Missing = layers.map { it.missing ?: Missing.Unreadable }.minBy { rank(it) }
 
         /** Whether the user can have something of the page fetched. */
-        fun fetchable(): Boolean = layers.any { it.missing is Missing.Unavailable }
+        fun fetchable(): Boolean = layers.any { it.missing is Missing.Unavailable || it.missing is Missing.NotAhead }
     }
+
+    /** Why nothing is fetched ahead. */
+    enum class Stop { METERED, NO_ROOM, CLEARED }
 
     /** How much of a page's handwriting shows: none, all but a part, or all of it with some as it was before it changed. */
     enum class Extent { NONE, PART, BEFORE }
@@ -82,6 +88,9 @@ data class Ink(
 
         data class Unavailable(val reason: Reason) : Missing
 
+        /** Its page is off the screen, and nothing is fetched ahead for [stop]: never a layer's [Layer.missing], only what [told] says. */
+        data class NotAhead(val stop: Stop) : Missing
+
         /** Its overlay is more than this phone draws ([MOST_OVERLAY_BYTES][campuslife.android.sync.MaterialFiles.MOST_OVERLAY_BYTES]). */
         data object TooMuch : Missing
 
@@ -89,8 +98,8 @@ data class Ink(
         data object Unreadable : Missing
     }
 
-    /** An overlay to fetch; [ahead] when no page on the screen waits for it. */
-    data class Want(val overlay: String, val ahead: Boolean)
+    /** An overlay to fetch; [aheadSince] is the [clears] of one no page on the screen waits for, null of another. */
+    data class Want(val overlay: String, val aheadSince: Long?)
 
     /** Whether [written] has every layer there is here: a cache being filled again may not have them yet. */
     private fun isIn(written: List<WrittenPage>): Boolean {
@@ -100,11 +109,12 @@ data class Ink(
 
     /**
      * What is [written] now, with the overlays that are on this phone as [here] has them; what did not come before is
-     * fetched again. While the feed is read [again], what is missing may still come: a layer or an overlay not there is no
+     * fetched again. While the feed is [read] again, what is missing may still come: a layer or an overlay not there is no
      * change of the handwriting.
      */
-    fun rewritten(written: List<WrittenPage>, here: Map<String, File>, again: Boolean): Ink {
-        if (again && !isIn(written)) return copy(again = true)
+    fun rewritten(written: List<WrittenPage>, here: Map<String, File>, read: FeedRead): Ink {
+        val again = read == FeedRead.AGAIN
+        if (again && !isIn(written)) return copy(read = read)
         val before = layers().associateBy { it.id }
         return copy(
             pages = written.associate { page ->
@@ -114,7 +124,7 @@ data class Ink(
                     asked = pages[page.page]?.let { it.asked && it.layers.any(::waits) } == true,
                 )
             },
-            again = again,
+            read = read,
         )
     }
 
@@ -134,16 +144,28 @@ data class Ink(
 
     /**
      * The overlay to fetch next for a viewer whose first page on screen is [at]: of the pages there first, then of those
-     * after them and then of those before. Those off the screen wait for an unmetered network, and come no more once the
-     * copies were cleared, [clears] times now.
+     * after them and then of those before.
      */
-    fun wanted(at: Int, metered: Boolean, clears: Long): Want? {
+    fun wanted(at: Int): Want? {
         val waiting = pages.filterValues { page -> page.layers.any(::waits) }.keys
         val page = waiting.filter { onScreen(it, at) }.minOrNull()
-            ?: waiting.takeIf { rest && !metered && clears == this.clears }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
+            ?: waiting.takeIf { stop == null }?.let { some -> some.filter { it > at }.minOrNull() ?: some.maxOrNull() }
             ?: return null
-        return Want(pages.getValue(page).layers.first(::waits).overlay!!, ahead = !onScreen(page, at))
+        return Want(pages.getValue(page).layers.first(::waits).overlay!!, clears.takeUnless { onScreen(page, at) })
     }
+
+    private val stop: Stop? get() = ended ?: Stop.METERED.takeIf { metered }
+
+    /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
+    fun told(index: Int, at: Int): Page? {
+        val page = pages[index] ?: return null
+        val why = stop?.takeUnless { onScreen(index, at) } ?: return page
+        return page.copy(layers = page.layers.map { if (waits(it)) it.copy(missing = Missing.NotAhead(why)) else it })
+    }
+
+    /** The overlays drawn on the pages on screen. */
+    fun seen(at: Int): List<String> =
+        pages.filterKeys { onScreen(it, at) }.values.flatMap { it.layers }.filter { it.missing == null }.mapNotNull { it.overlay }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
 
@@ -159,7 +181,10 @@ data class Ink(
      * wait from it, and a clear those on the screen, so they are not asked for one by one.
      */
     fun unavailable(want: Want, reason: Reason, at: Int): Ink {
-        if (want.ahead && (reason == Reason.NO_ROOM || reason == Reason.CLEARED)) return copy(rest = false)
+        if (want.aheadSince != null) {
+            if (reason == Reason.NO_ROOM) return copy(ended = Stop.NO_ROOM)
+            if (reason == Reason.CLEARED) return copy(ended = Stop.CLEARED)
+        }
         return copy(
             pages = pages.mapValues { (index, page) ->
                 val all = reason in ANY_BLOB || (reason == Reason.CLEARED && onScreen(index, at))
@@ -188,8 +213,9 @@ data class Ink(
         return again.copy(pages = again.pages.mapValues { (index, of) -> if (index == page) of.copy(asked = true) else of })
     }
 
-    /** The network is no longer metered: what found no way to the Hub over the one before is tried again. */
-    fun unmetered(): Ink = each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }
+    /** The way to the Hub is another now, [metered] or not: what found none over the one before is tried again. */
+    fun rerouted(metered: Boolean): Ink =
+        each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())
@@ -208,20 +234,25 @@ data class Ink(
         /** Of several reasons on one page the least is told: what the user can act on first, what passes by itself last. */
         private fun rank(why: Missing): Int = when (why) {
             is Missing.Unavailable -> 0
-            Missing.TooMuch -> 1
-            Missing.Unreadable -> 2
-            Missing.NotDrawn -> 3
-            Missing.Coming -> 4
+            is Missing.NotAhead -> 1
+            Missing.TooMuch -> 2
+            Missing.Unreadable -> 3
+            Missing.NotDrawn -> 4
+            Missing.Coming -> 5
         }
     }
 }
 
-/** The handwriting a viewer shows, and what it tells of it: the switch turned, a file gone before it was drawn, a page's rest asked for. */
+/**
+ * The handwriting a viewer shows, [at] the first page it told to be on screen, and what it tells of it: the switch turned,
+ * a file gone before it was drawn, a page's rest asked for.
+ */
 class InkView(
     val ink: Ink = Ink(),
     val onShow: (Boolean) -> Unit = {},
     val onLost: (File) -> Unit = {},
     val onFetch: (page: Int) -> Unit = {},
+    val at: Int = 0,
 )
 
 /** How many pages have handwriting, and whether it shows. */
@@ -257,7 +288,8 @@ private fun textOf(said: Ink.Said): String {
     val (none, part, before) = when (said.why) {
         Ink.Missing.NotDrawn -> Triple(R.string.pdf_ink_not_drawn, R.string.pdf_ink_part_not_drawn, R.string.pdf_ink_before)
         Ink.Missing.Coming -> Triple(R.string.pdf_ink_coming, R.string.pdf_ink_part_coming, R.string.pdf_ink_before)
-        is Ink.Missing.Unavailable -> Triple(R.string.pdf_ink_unavailable, R.string.pdf_ink_part_unavailable, R.string.pdf_ink_before_unavailable)
+        is Ink.Missing.Unavailable, is Ink.Missing.NotAhead ->
+            Triple(R.string.pdf_ink_unavailable, R.string.pdf_ink_part_unavailable, R.string.pdf_ink_before_unavailable)
         Ink.Missing.TooMuch -> Triple(R.string.pdf_ink_too_much, R.string.pdf_ink_part_too_much, R.string.pdf_ink_before_too_much)
         Ink.Missing.Unreadable -> Triple(R.string.pdf_ink_unreadable, R.string.pdf_ink_part_unreadable, R.string.pdf_ink_part_unreadable)
     }
@@ -266,7 +298,22 @@ private fun textOf(said: Ink.Said): String {
         Ink.Extent.PART -> part
         Ink.Extent.BEFORE -> before
     }
-    val reason = (said.why as? Ink.Missing.Unavailable)?.reason ?: return stringResource(text)
-    // The words of the material's own page tell to open it again, which is not what helps here.
-    return stringResource(text, stringResource(if (reason == Reason.CLEARED) R.string.pdf_ink_cleared else reasonText(reason)))
+    val reason = when (val why = said.why) {
+        // The words of the material's own page tell to open it again, which is not what helps here.
+        is Ink.Missing.Unavailable -> if (why.reason == Reason.CLEARED) R.string.pdf_ink_cleared else reasonText(why.reason)
+        is Ink.Missing.NotAhead -> when (why.stop) {
+            Ink.Stop.METERED -> R.string.pdf_ink_metered
+            Ink.Stop.NO_ROOM -> R.string.pdf_ink_no_place
+            Ink.Stop.CLEARED -> R.string.pdf_ink_cleared
+        }
+        else -> return stringResource(text)
+    }
+    return stringResource(text, stringResource(reason))
+}
+
+/** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
+internal fun unknownText(ink: Ink): Int? = when (ink.read) {
+    FeedRead.AGAIN -> R.string.pdf_ink_again
+    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here.takeIf { ink.pages.isEmpty() }
+    FeedRead.WHOLE -> null
 }

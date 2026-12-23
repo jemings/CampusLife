@@ -14,9 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 
-/** Whether the network may cost the user by the byte, as it changes. */
+/** The network the Hub is reached over, and whether it may cost the user by the byte, as that changes. */
 @RunWith(AndroidJUnit4::class)
 class MeteredTest {
     private val connectivity = ApplicationProvider.getApplicationContext<Context>().getSystemService(ConnectivityManager::class.java)
@@ -26,20 +27,25 @@ class MeteredTest {
     }
 
     @Test
-    fun `it is told at once and at each change, no network being a metered one, until nobody asks`() {
+    fun `it is told at once and at each change, another network of the same cost too and none being a metered one, until nobody asks`() {
         val network = connectivity.activeNetwork!!
         shadowOf(connectivity).setNetworkCapabilities(network, capabilities(metered = true))
-        val told = mutableListOf<Boolean>()
+        val other = ShadowNetwork.newInstance(77)
+        val told = mutableListOf<Route>()
         val scope = CoroutineScope(Dispatchers.Unconfined)
-        scope.launch { connectivity.meteredChanges().collect { told += it } }
-        assertEquals(listOf(true), told)
+        scope.launch { connectivity.routes().collect { told += it } }
+        assertEquals(listOf(Route("$network", metered = true)), told)
         val callback = shadowOf(connectivity).networkCallbacks.single()
 
         callback.onCapabilitiesChanged(network, capabilities(metered = false))
         callback.onCapabilitiesChanged(network, capabilities(metered = false))
         callback.onLost(network)
+        callback.onCapabilitiesChanged(other, capabilities(metered = true))
 
-        assertEquals(listOf(true, false, true), told)
+        assertEquals(
+            listOf(Route("$network", metered = true), Route("$network", metered = false), Route(null, metered = true), Route("$other", metered = true)),
+            told,
+        )
         scope.cancel()
         assertTrue(shadowOf(connectivity).networkCallbacks.isEmpty())
     }

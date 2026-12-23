@@ -857,7 +857,7 @@ class MaterialFilesTest {
     }
 
     private fun MaterialFiles.overlaid(ahead: Boolean, on: String = "33".repeat(32), sha256: String = sha): Overlay =
-        runBlocking { overlay(sha256, on, ahead) }
+        runBlocking { overlay(sha256, on, if (ahead) clears() else null) }
 
     /** A copy of [bytes] bytes opened [minutes] after the test began. */
     private fun kept(sha256: String, minutes: Long, bytes: Long = 10): File {
@@ -895,7 +895,7 @@ class MaterialFilesTest {
         var other: File? = null
         hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { other = kept("22".repeat(32), minutes = 0) } }
 
-        assertEquals(Overlay.Unavailable(Reason.CLEARED), materials(copies(mostBytes = slides.size + 9L)).overlaid(ahead = true))
+        assertEquals(Overlay.Unavailable(Reason.NO_ROOM), materials(copies(mostBytes = slides.size + 9L)).overlaid(ahead = true))
 
         assertTrue(other!!.exists())
         assertFalse(copy().exists() || part().exists())
@@ -922,6 +922,78 @@ class MaterialFilesTest {
 
         assertTrue(open.exists())
         assertFalse(other.exists())
+    }
+
+    /** Opens a material of [bytes] bytes, the newest here, with [files]. */
+    private fun openAnother(files: MaterialFiles, bytes: Int = 10) {
+        val more = ByteArray(bytes) { 7 }
+        hub.stored[FakeHub.digestOf(more)] = more
+        assertTrue(files.opened(FakeHub.digestOf(more)).last() is Opened.Ready)
+    }
+
+    @Test
+    fun `an overlay fetched ahead is the first to go, before all the user opened, looked for or not`() {
+        val opened = kept("22".repeat(32), minutes = -60 * 24 * 365)
+        val files = materials(copies(mostBytes = slides.size + 10L))
+        assertEquals(Overlay.Here(copy()), files.overlaid(ahead = true))
+        assertEquals(copy(), files.overlayHeld(sha))
+        assertEquals(Overlay.Here(copy()), files.overlaid(ahead = true))
+
+        openAnother(files)
+
+        assertTrue(opened.exists())
+        assertFalse(copy().exists())
+    }
+
+    @Test
+    fun `an overlay fetched ahead whose page came on the screen goes as any other copy`() {
+        val opened = kept("22".repeat(32), minutes = -60)
+        val files = materials(copies(mostBytes = slides.size + 10L))
+        files.overlaid(ahead = true)
+
+        files.overlaySeen(sha)
+        openAnother(files)
+
+        assertFalse(opened.exists())
+        assertTrue(copy().exists())
+    }
+
+    @Test
+    fun `what came of an overlay fetched ahead and cut is the first to go`() {
+        val opened = kept("22".repeat(32), minutes = -60 * 24 * 365)
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request ->
+            hub.blobBytes(request, 200, ByteArray(0), null).newBuilder()
+                .body(CutAfter(slides.copyOf(slides.size / 2)).buffer().asResponseBody(OCTETS, slides.size.toLong()))
+                .build()
+        }
+        val files = materials(copies(mostBytes = slides.size + 10L))
+        assertEquals(Overlay.Unavailable(Reason.OFFLINE), files.overlaid(ahead = true))
+        assertTrue(part().exists())
+
+        openAnother(files, bytes = slides.size)
+
+        assertTrue(opened.exists())
+        assertFalse(part().exists())
+    }
+
+    @Test
+    fun `an overlay thought of before a clear is not fetched ahead after it`() {
+        val files = materials()
+        val since = files.clears()
+        files.clear()
+
+        assertEquals(Overlay.Unavailable(Reason.CLEARED), runBlocking { files.overlay(sha, "33".repeat(32), since) })
+
+        assertTrue(hub.requests.isEmpty())
+    }
+
+    /** What the user cleared is told so; this is what the Hub no longer has. */
+    @Test
+    fun `an overlay pruned as it came is gone from the Hub, not cleared`() {
+        val copies = copies()
+        hub.once({ it.path == "/v1/blobs/$sha" }) { request -> halfway(request) { copies.prune { emptySet() } } }
+
+        assertEquals(Overlay.Unavailable(Reason.NOT_ON_HUB), materials(copies).overlaid(ahead = false))
     }
 
     @Test
