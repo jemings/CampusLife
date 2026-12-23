@@ -6,7 +6,7 @@ import Wire
 /// drawn up to Inbox.shownRows with how many more there are.
 struct InboxView: View {
     @ObservedObject var screen: InboxScreen
-    @ObservedObject var window: InboxWindow
+    @ObservedObject var window: InboxWindowScreen
     /// Opens a pdf_page in "Hub의 자료".
     let jump: (Locator) -> Void
     /// Opens the Item an accepted card made or changed.
@@ -16,28 +16,28 @@ struct InboxView: View {
 
     var body: some View {
         List {
-            if screen.cards.isEmpty && screen.captures.isEmpty {
+            if screen.state.cards.isEmpty && screen.state.captures.isEmpty {
                 Text("검토할 것이 없습니다.").foregroundStyle(.secondary)
             }
-            if !screen.cards.isEmpty {
+            if !screen.state.cards.isEmpty {
                 Section("검토할 제안") {
-                    ForEach(screen.cards.prefix(Inbox.shownRows)) { card in
+                    ForEach(screen.state.cards.prefix(Inbox.shownRows)) { card in
                         CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
-                    more(screen.cards.count)
+                    more(screen.state.cards.count)
                 }
             }
-            if !screen.captures.isEmpty {
+            if !screen.state.captures.isEmpty {
                 Section("분류할 기록") {
-                    ForEach(screen.captures.prefix(Inbox.shownRows), id: \.id) { capture in
+                    ForEach(screen.state.captures.prefix(Inbox.shownRows), id: \.id) { capture in
                         CaptureRow(window: window, capture: capture, titled: $titled)
                     }
-                    more(screen.captures.count)
+                    more(screen.state.captures.count)
                 }
             }
-            if !screen.decided.isEmpty {
+            if !screen.state.decided.isEmpty {
                 Section("이 기기에서 결정한 것") {
-                    ForEach(screen.decided) { card in
+                    ForEach(screen.state.decided) { card in
                         CardRow(screen: screen, card: card, edit: { window.edit(card) }, jump: jump, toItem: toItem)
                     }
                 }
@@ -52,7 +52,7 @@ struct InboxView: View {
             }
         }
         .alert(notice ?? "", isPresented: noticed) {
-            Button("확인") { screen.notice = nil }
+            Button("확인") { screen.noticeSeen() }
         }
     }
 
@@ -63,7 +63,7 @@ struct InboxView: View {
     }
 
     private var notice: String? {
-        switch screen.notice {
+        switch screen.state.notice {
         case nil: nil
         case .notTaken?: "그 사이 결정됐거나 사라진 제안이라 보내지 않았습니다."
         case .failed(let text)?: "보내지 못했습니다: \(text)"
@@ -77,7 +77,7 @@ struct InboxView: View {
     }
 
     private var noticed: Binding<Bool> {
-        Binding(get: { screen.notice != nil }, set: { if !$0 { screen.notice = nil } })
+        Binding(get: { screen.state.notice != nil }, set: { if !$0 { screen.noticeSeen() } })
     }
 }
 
@@ -110,14 +110,14 @@ struct CardRow: View {
             ForEach(Array(card.suggestion.locators().enumerated()), id: \.offset) { _, locator in
                 Evidence(screen: screen, card: card, locator: locator, jump: jump)
             }
-            if screen.offersAgain(card) {
+            if screen.state.offersAgain(card) {
                 Button("다시 결정") { screen.decideAgain(card) }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("inbox.again")
             }
-            if screen.offersDecisions(card) {
+            if screen.state.offersDecisions(card) {
                 HStack {
-                    if screen.acceptsAsProposed(card) {
+                    if card.acceptsAsProposed {
                         Button("수락") { screen.accept(card) }
                             .accessibilityIdentifier("inbox.accept")
                     }
@@ -213,7 +213,7 @@ struct Evidence: View {
 
 /// An unclassified Capture, made into an Item of a kind the user picks.
 struct CaptureRow: View {
-    @ObservedObject var window: InboxWindow
+    @ObservedObject var window: InboxWindowScreen
     let capture: Wire.Capture
     let titled: FocusState<String?>.Binding
 
@@ -256,8 +256,8 @@ struct CaptureRow: View {
 /// The accept form: each cell the Suggestion lets the user change, what the contract would refuse, and closing that
 /// asks before unsaved changes go.
 struct AcceptSheet: View {
-    @ObservedObject var window: InboxWindow
-    @ObservedObject var editor: AcceptEditor
+    @ObservedObject var window: InboxWindowScreen
+    let editor: AcceptEditor
     /// The card as the Inbox shows it now.
     let card: Review.Card
     /// It was decided elsewhere meanwhile.
@@ -279,7 +279,7 @@ struct AcceptSheet: View {
                 case .ok?:
                     EmptyView()
                 }
-                if window.notSent {
+                if editor.saving == .failed {
                     Text("고친 수락을 보내지 못했습니다. 카드를 다시 확인하세요.").foregroundStyle(.red)
                         .accessibilityIdentifier("accept.notSent")
                 } else if decided {
@@ -292,7 +292,7 @@ struct AcceptSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { editor.requestClose() }
+                    Button("닫기") { window.requestClose() }
                         .accessibilityIdentifier("accept.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -302,8 +302,8 @@ struct AcceptSheet: View {
                 }
             }
             .confirmationDialog("고친 내용을 버릴까요?", isPresented: asking, titleVisibility: .visible) {
-                Button("버리기", role: .destructive) { editor.discard() }
-                Button("취소", role: .cancel) { editor.keepEditing() }
+                Button("버리기", role: .destructive) { window.discard() }
+                Button("취소", role: .cancel) { window.keepEditing() }
             }
         }
         // Held on the sheet's root, around its NavigationStack.
@@ -311,7 +311,7 @@ struct AcceptSheet: View {
     }
 
     private var asking: Binding<Bool> {
-        Binding(get: { editor.asking }, set: { if !$0 { editor.keepEditing() } })
+        Binding(get: { editor.asking }, set: { if !$0 { window.keepEditing() } })
     }
 
     /// Each cell by what it is, as Android's CellInput: a date cell with none says "없음" and offers a day to pick, a
@@ -321,7 +321,7 @@ struct AcceptSheet: View {
         case .flag:
             Toggle(Self.name(cell), isOn: Binding(
                 get: { if case .flag(let on) = editor.value(cell) { on } else { false } },
-                set: { editor.changes[cell] = .flag($0) }
+                set: { window.change(cell, .flag($0)) }
             ))
             .accessibilityIdentifier("accept.\(cell.key)")
         case .when:
@@ -329,7 +329,7 @@ struct AcceptSheet: View {
         case .progress:
             Picker(Self.name(cell), selection: Binding<ItemProgress?>(
                 get: { if case .progress(let progress) = editor.value(cell) { progress } else { nil } },
-                set: { chosen in if let chosen { editor.changes[cell] = .progress(chosen) } else { editor.undo(cell) } }
+                set: { chosen in if let chosen { window.change(cell, .progress(chosen)) } else { window.undo(cell) } }
             )) {
                 if editor.offersNone(cell) { Text("고르지 않음").tag(ItemProgress?.none) }
                 ForEach(ItemProgress.allCases, id: \.self) { Text($0.rawValue).tag(ItemProgress?.some($0)) }
@@ -338,7 +338,7 @@ struct AcceptSheet: View {
         case .priority:
             Picker(Self.name(cell), selection: Binding<Priority?>(
                 get: { if case .priority(let priority) = editor.value(cell) { priority } else { nil } },
-                set: { chosen in if let chosen { editor.changes[cell] = .priority(chosen) } else { editor.undo(cell) } }
+                set: { chosen in if let chosen { window.change(cell, .priority(chosen)) } else { window.undo(cell) } }
             )) {
                 if editor.offersNone(cell) { Text("고르지 않음").tag(Priority?.none) }
                 ForEach(Priority.allCases, id: \.self) { Text($0.rawValue).tag(Priority?.some($0)) }
@@ -347,7 +347,7 @@ struct AcceptSheet: View {
         case .text, .longText:
             TextField(Self.name(cell), text: Binding(
                 get: { if case .text(let text) = editor.value(cell) { text } else { "" } },
-                set: { editor.changes[cell] = .text($0) }
+                set: { window.change(cell, .text($0)) }
             ), axis: AcceptEditor.input(cell) == .longText ? .vertical : .horizontal)
             .accessibilityIdentifier("accept.\(cell.key)")
         }
@@ -359,7 +359,7 @@ struct AcceptSheet: View {
                 DatePicker(
                     Self.name(cell), selection: Binding(
                         get: { Self.moment(date, time) },
-                        set: { editor.changes[cell] = Self.cellValue($0) }
+                        set: { window.change(cell, Self.cellValue($0)) }
                     ),
                     displayedComponents: editor.allDay ? [.date] : [.date, .hourAndMinute]
                 )
@@ -370,13 +370,13 @@ struct AcceptSheet: View {
                     Text(Self.name(cell))
                     Spacer()
                     Text("없음").foregroundStyle(.secondary)
-                    Button("날짜 고르기") { editor.pick(cell, on: Self.today()) }
+                    Button("날짜 고르기") { window.pick(cell, on: Self.today()) }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("accept.\(cell.key).pick")
                 }
             }
             if editor.changes[cell] != nil {
-                Button("되돌리기") { editor.undo(cell) }.font(.caption).buttonStyle(.borderless)
+                Button("되돌리기") { window.undo(cell) }.font(.caption).buttonStyle(.borderless)
             }
         }
     }

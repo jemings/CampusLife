@@ -110,7 +110,7 @@ struct RootView: View {
     @ObservedObject var lectures: LecturesScreen
     @ObservedObject var routes: ItemRoutes
     /// This window's part of the Inbox and of "할 일".
-    @StateObject private var inboxWindow: InboxWindow
+    @StateObject private var inboxWindow: InboxWindowScreen
     @StateObject private var agenda: AgendaWindowScreen
     /// This window's own phase: two windows on screen may both be active.
     @Environment(\.scenePhase) private var phase
@@ -147,7 +147,7 @@ struct RootView: View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
-                    .badge(section.badge(inbox: inbox.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
+                    .badge(section.badge(inbox: inbox.state.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")

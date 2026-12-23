@@ -3,153 +3,46 @@ import Combine
 import Foundation
 import Wire
 
-/// "Inbox": the Suggestions to decide, the unclassified Captures, and what this device decided (#16 PR8 decision 12, as
-/// Android's ui/InboxScreen). The screen hands decisions to Review; a press waits for the Inbox to show its decision
-/// before the card takes another, so two presses queue one Mutation. What a window has of its own is in the InboxWindow it
-/// makes here. Of an excerpt the screen keeps only the state of its fetch: what was read stays in Excerpts alone, which
-/// drops it at a clear of the copies and past its last 256 asks.
+/// "Inbox" as every window shows it alike (#16 PR8 decision 12, as Android's ui/InboxScreen): the Suggestions to decide, the
+/// unclassified Captures, and what this device decided. The rules are InboxModel's; what a window has of its own is in the
+/// InboxWindowScreen it makes here. Of an excerpt the screen keeps only the state of its fetch: what was read stays in
+/// Excerpts alone, which drops it at a clear of the copies and past its last 256 asks.
 @MainActor
 final class InboxScreen: ObservableObject {
-    enum Notice: Equatable {
-        /// The Outbox took no decision: the card was decided meanwhile, or its Suggestion left the cache.
-        case notTaken
-        case failed(String)
-        /// The Inbox could not be read.
-        case unread(String)
-    }
-
-    @Published private(set) var shown: Review.Shown?
-    /// The cards and captures pressed whose decision the Inbox does not show yet.
-    @Published private(set) var pressed: Set<String> = []
-    @Published var notice: Notice?
-    /// The refused cards whose "다시 결정" was pressed: they offer their decisions again.
-    @Published private(set) var again: Set<String> = []
+    @Published private(set) var state: InboxModel.State
     /// Of each excerpt asked, the state of its fetch while nothing read of it is kept: coming, large, unavailable.
     @Published private var fetching: [Excerpts.Ask: Excerpt] = [:]
-    private let review: Review
+    private let model: InboxModel
     private let reader: Excerpts
-    private let work: StoreWork
     private let fetch: StoreWork
 
     init(review: Review, excerpts: Excerpts, work: StoreWork, fetch: StoreWork) {
-        self.review = review
+        model = InboxModel(review: review, work: work)
         reader = excerpts
-        self.work = work
         self.fetch = fetch
+        state = model.state
+        model.changed = { [weak self] in self?.take() }
     }
 
     /// The state of one window of its own.
-    func window() -> InboxWindow { InboxWindow(inbox: self) }
+    func window() -> InboxWindowScreen { InboxWindowScreen(window: model.window()) }
 
-    var cards: [Review.Card] { shown?.cards ?? [] }
-    var captures: [Wire.Capture] { shown?.captures ?? [] }
-    var decided: [Review.Card] { shown?.decided ?? [] }
+    /// Reads the Inbox again, as after a pass.
+    func reload() { model.reload() }
 
-    /// What waits on the user: the cards that take a decision and the captures, not those on their way.
-    var waiting: Int {
-        cards.filter { $0.decision.isOpen && !pressed.contains($0.id) }.count
-            + captures.filter { !pressed.contains($0.id) }.count
-    }
+    func noticeSeen() { model.noticeSeen() }
 
-    /// Reads the Inbox again; then runs once it shows.
-    func reload(then: @escaping @MainActor () -> Void = {}) {
-        let review = review
-        work.perform({ try review.shown() }, then: { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let shown): self.shown = shown
-            case .failure(let error): notice = .unread("\(error)")
-            }
-            then()
-        })
-    }
+    func decideAgain(_ card: Review.Card) { model.decideAgain(card) }
 
-    /// Whether card takes a decision now: open or refused, and not pressed while the Inbox does not show it yet.
-    func decides(_ card: Review.Card) -> Bool {
-        card.decision.isOpen && !pressed.contains(card.id)
-    }
+    /// Accepts card as it was proposed.
+    func accept(_ card: Review.Card) { model.accept(card) }
 
-    /// Whether card offers its decisions now: an open card does; a refused one only after "다시 결정", as on Android.
-    func offersDecisions(_ card: Review.Card) -> Bool {
-        guard decides(card) else { return false }
-        if case .refused = card.decision { return again.contains(card.id) }
-        return true
-    }
-
-    /// Whether card offers "다시 결정": refused, and not pressed yet.
-    func offersAgain(_ card: Review.Card) -> Bool {
-        guard case .refused = card.decision, !pressed.contains(card.id) else { return false }
-        return !again.contains(card.id)
-    }
-
-    func decideAgain(_ card: Review.Card) {
-        again.insert(card.id)
-    }
-
-    /// Whether card is accepted as it was proposed from the card itself: only when the proposal as it stands keeps the
-    /// contract's rules. Otherwise the editor says why.
-    func acceptsAsProposed(_ card: Review.Card) -> Bool {
-        guard let form = card.form, case .ok? = try? form.edits([:]) else { return false }
-        return true
-    }
+    func dismiss(_ card: Review.Card) { model.dismiss(card) }
 
     /// Whether a piece of evidence opens in "Hub의 자료": a pdf_page only, as on Android.
     static func opens(_ locator: Locator) -> Bool {
         if case .pdfPage = locator { return true }
         return false
-    }
-
-    /// Accepts card as it was proposed.
-    func accept(_ card: Review.Card) {
-        let review = review
-        let id = card.id
-        press(id, tells: true, { try review.accept(id) }, { _ in })
-    }
-
-    func dismiss(_ card: Review.Card) {
-        let review = review
-        let id = card.id
-        press(id, tells: true, { try review.dismiss(id) }, { _ in })
-    }
-
-    /// Accepts the card id with changes, for an editor, which tells itself whether the Outbox took it.
-    func accept(_ id: String, changes: [Cell: CellValue], then: @escaping @MainActor (Bool) -> Void) {
-        let review = review
-        press(id, tells: false, { try review.accept(id, changes: changes) }, then)
-    }
-
-    /// Makes an Item of kind titled title from the capture id; then is told whether it was made.
-    func make(_ id: String, title: String, kind: ItemKind, then: @escaping @MainActor (Bool) -> Void) {
-        let review = review
-        press(id, tells: true, { try review.makeItem(captureID: id, title: title, kind: kind) != nil }, then)
-    }
-
-    /// Runs decide for id unless id was pressed and not shown yet; tells says whether a decision not taken is told on
-    /// the Inbox (the editor tells its own).
-    private func press(
-        _ id: String, tells: Bool, _ decide: @escaping @Sendable () throws -> Bool, _ done: @escaping @MainActor (Bool) -> Void
-    ) {
-        guard !pressed.contains(id) else { return }
-        pressed.insert(id)
-        work.perform(decide, then: { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(true):
-                again.remove(id)
-                done(true)
-                reload { [weak self] in self?.pressed.remove(id) }
-            case .success(false):
-                pressed.remove(id)
-                if tells { notice = .notTaken }
-                done(false)
-                reload()
-            case .failure(let error):
-                pressed.remove(id)
-                if tells { notice = .failed("\(error)") }
-                done(false)
-                reload()
-            }
-        })
     }
 
     /// What ask shows now: what Excerpts keeps of it, else the state of its fetch; nil when it is to be asked.
@@ -195,122 +88,6 @@ final class InboxScreen: ObservableObject {
             }
         })
     }
-}
 
-/// The accept form open in the editor, and the ways out of it: closing with an unsaved change asks first (#16 PR8a
-/// review, decision 6).
-@MainActor
-final class AcceptEditor: ObservableObject {
-    let card: Review.Card
-    let form: AcceptForm
-    @Published var changes: [Cell: CellValue] = [:] {
-        didSet { if isChanged { wasChanged = true } }
-    }
-    /// The user changed something here, whether it is as it was again or not.
-    private(set) var wasChanged = false
-    @Published private(set) var asking = false
-    private let leave: () -> Void
-
-    init?(card: Review.Card, leave: @escaping () -> Void) {
-        guard let form = card.form else { return nil }
-        self.card = card
-        self.form = form
-        self.leave = leave
-    }
-
-    var allDay: Bool {
-        if case .flag(let on)? = changes[.allDay] { return on }
-        return form.allDay
-    }
-
-    /// What cell shows: the user's value, else what goes out of it unchanged.
-    func value(_ cell: Cell) -> CellValue {
-        if let changed = changes[cell], changed != .empty { return changed }
-        return (try? form.held(cell, allDay: allDay)) ?? .empty
-    }
-
-    /// The input a cell is drawn as, by what the cell is, whatever it holds now (Android's CellInput).
-    enum Input: Equatable {
-        case text
-        case longText
-        case when
-        case flag
-        case progress
-        case priority
-    }
-
-    static func input(_ cell: Cell) -> Input {
-        switch cell {
-        case .body: .longText
-        case .startsAt, .dueAt, .endsAt: .when
-        case .allDay: .flag
-        case .progress: .progress
-        case .priority: .priority
-        case .title, .category, .placeText, .url, .dueText, .eligibilityText, .documentsText, .scopeText, .submission: .text
-        }
-    }
-
-    /// The form's judgement of the changes; nil when a change is not one its cell takes, which the form refuses rather
-    /// than judge, so that nothing goes out and closing asks.
-    var judged: Edits? {
-        try? form.edits(changes)
-    }
-
-    /// Whether the accept goes out as the changes stand.
-    var sends: Bool {
-        if case .ok? = judged { return true }
-        return false
-    }
-
-    /// Whether the user changed what goes out: a proposal that breaks a rule as it came is no change of theirs. A text
-    /// cleared is one, though the proposal's goes out until another is typed.
-    var isChanged: Bool {
-        let changed = changes.filter { differs($0, $1) }
-        if changed.values.contains(.text("")) { return true }
-        if case .ok(nil)? = judged { return false }
-        return !changed.isEmpty
-    }
-
-    /// Whether value is other than what cell opened with. A text field writes back the text it shows as it is entered.
-    private func differs(_ cell: Cell, _ value: CellValue) -> Bool {
-        let opened = try? form.proposed(cell)
-        return value != opened && !(value == .text("") && opened == .empty)
-    }
-
-    /// Gives a date cell date, at the time it shows, or at midnight when it shows none ("날짜 고르기").
-    func pick(_ cell: Cell, on date: CalendarDate) {
-        if case .when(_, let time) = value(cell) {
-            changes[cell] = .when(date, time)
-        } else {
-            changes[cell] = .when(date, .midnight)
-        }
-    }
-
-    /// Whether a choice cell offers "고르지 않음": only while the proposal gives it no value, where picking it takes the
-    /// choice back to none. Where the proposal gives one, picking it would only snap back to the proposal, so the cell
-    /// offers its choices alone, as Android's Choices does.
-    func offersNone(_ cell: Cell) -> Bool {
-        ((try? form.proposed(cell)) ?? .empty) == .empty
-    }
-
-    /// Takes back the change of cell ("되돌리기").
-    func undo(_ cell: Cell) {
-        changes[cell] = nil
-    }
-
-    /// Leaves at once when nothing changed; otherwise asks first.
-    func requestClose() {
-        if isChanged { asking = true } else { leave() }
-    }
-
-    /// The answer "버리기": the changes go and the editor closes.
-    func discard() {
-        asking = false
-        leave()
-    }
-
-    /// The answer "취소": the editor stays as it is.
-    func keepEditing() {
-        asking = false
-    }
+    private func take() { state = model.state }
 }
