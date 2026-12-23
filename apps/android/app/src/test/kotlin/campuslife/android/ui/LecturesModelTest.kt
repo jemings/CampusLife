@@ -121,6 +121,32 @@ class LecturesModelTest {
         assertEquals(id(41), eventually(model.open) { it?.note != null }?.note?.id)
     }
 
+    /** What follows the lecture open has no turn between the two presses, so it finds the same lecture open as before. */
+    @Test
+    fun `a lecture left and opened again at once has its note read again`() {
+        val turns = Held()
+        val busy = rig.model(store.scope(turns))
+        store.scope(Dispatchers.Default).let { screen -> for (flow in listOf(busy.list, busy.detail)) screen.shows(flow) }
+        fun turnsUntil(holds: () -> Boolean) {
+            val end = System.nanoTime() + TIMEOUT * 1_000_000
+            while (!holds() && System.nanoTime() < end) {
+                turns.runAll()
+                Thread.sleep(10)
+            }
+            assertTrue(holds())
+        }
+        turnsUntil { busy.list.value?.courses?.isNotEmpty() == true }
+        val lecture = busy.list.value!!.courses.flatMap { it.lectures }.single { it.id == id(1) }
+        busy.open(lecture)
+        turnsUntil { busy.note.value?.step is Text.Shown }
+
+        busy.leave()
+        busy.open(lecture)
+
+        turnsUntil { busy.note.value?.step is Text.Shown }
+        turns.release()
+    }
+
     @Test
     fun `a note made anew leaves the one being read, until the latest is asked for`() {
         openLecture()
