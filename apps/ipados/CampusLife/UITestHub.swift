@@ -19,8 +19,8 @@ import Wire
 /// it makes one trouble: "refuses-decisions" rejects every suggestion.accept and dismiss; "drops-first-excerpt" adds to
 /// the Suggestion's evidence a web page whose extraction it has, and answers the first fetch of that extraction's body
 /// 503; "refuses-captures" rejects every capture.commit; "misses-items" rejects the create of each Item, and with
-/// link_target_missing what names an Item it does not hold, as after a restore; "takes-no-uploads" answers every upload request 404, as before
-/// it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
+/// link_target_missing what names an Item it does not hold, as after a restore; "takes-no-uploads" answers every upload
+/// request 404, as before it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
 /// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
