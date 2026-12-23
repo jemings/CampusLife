@@ -47,6 +47,8 @@ final class InboxLivesTests {
         private var asked: Set<String> = []
         /// Of those, the titles whose window closed.
         private var orphans: Set<String> = []
+        /// The editors that opened a lost accept again.
+        private var again: Set<String> = []
         private var classified: Set<String> = []
 
         init(seed: UInt64) throws {
@@ -125,9 +127,10 @@ final class InboxLivesTests {
                 window.dismissed()
                 log.append("w\(at) is swiped away")
             case 13:
-                // What is typed in a window goes with it, but for what was asked to go out. It went behind before.
+                // What is typed in a window goes with it, but for what was asked to go out, now or before it was opened again.
+                // It went behind before.
                 window.wentBehind()
-                forget(title(window.open?.editor))
+                if let editor = window.open?.editor, !again.contains(editor.id) { forget(title(editor)) }
                 for title in Array(typed) where isTitled(title, in: window) {
                     if asked.contains(title) { orphans.insert(title) } else { forget(title) }
                 }
@@ -136,6 +139,7 @@ final class InboxLivesTests {
             case 14:
                 guard let lost = model.state.lost.randomElement(using: &random) else { return }
                 window.reopen(lost)
+                if let editor = window.open?.editor { again.insert(editor.id) }
                 log.append("w\(at) opens \(lost.changes) again")
             case 15:
                 guard random.next(3) == 0, window.open == nil, let lost = model.state.lost.randomElement(using: &random) else { return }

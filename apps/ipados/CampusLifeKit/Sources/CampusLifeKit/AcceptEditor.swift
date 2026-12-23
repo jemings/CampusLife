@@ -20,6 +20,11 @@ public struct AcceptEditor: Sendable, Identifiable {
     /// How often it was not taken here: each is one to tell, though the form was never drawn as storing in between.
     public internal(set) var misses = 0
 
+    /// It opened a lost accept again.
+    private var wasLost = false
+    /// It holds an accept that was not taken, here or before it was opened again, and is not being stored now.
+    var hasFailed: Bool { saving == .failed || wasLost && saving == .notYet }
+
     /// nil for a card that is only dismissed.
     init?(card: Review.Card) {
         guard let form = card.form else { return nil }
@@ -36,6 +41,7 @@ public struct AcceptEditor: Sendable, Identifiable {
         self.init(card: now ?? lost.card)
         changes = lost.changes
         wasChanged = true
+        wasLost = true
     }
 
     public var allDay: Bool {

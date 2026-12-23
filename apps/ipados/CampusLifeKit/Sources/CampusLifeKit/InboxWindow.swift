@@ -90,7 +90,7 @@ public final class InboxWindow {
     /// Closes the editor without asking, as the swipe that ends does. One begun while the accept was being stored may end
     /// after it failed: what was changed is lost then, to be opened again.
     public func close() {
-        if let editor, editor.saving == .failed, editor.isChanged { model.lose(editor) }
+        if let editor, editor.hasFailed, editor.isChanged { model.lose(editor) }
         editor = nil
     }
 
@@ -98,7 +98,7 @@ public final class InboxWindow {
     /// One being stored goes on without the editor, and one that failed is lost, to be opened again in any window.
     public func wentBehind() {
         guard let editor else { return }
-        if editor.saving == .storing || editor.saving == .failed && editor.isChanged { close() }
+        if editor.saving == .storing || editor.hasFailed && editor.isChanged { close() }
     }
 
     /// The editor's sheet is gone from the screen: with its card, if the user did not close it.

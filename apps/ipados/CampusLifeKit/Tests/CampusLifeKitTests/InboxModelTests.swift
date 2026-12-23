@@ -923,8 +923,6 @@ final class InboxModelTests {
         #expect(second.open?.editor.changes == [.title: .text("메모 (고침)")])
         #expect(second.open?.editor.saving == .notYet)
         #expect(second.open?.decided == false)
-        second.leave()
-        #expect(second.open != nil)
         second.requestClose()
         #expect(second.open?.editor.asking == true)
         second.keepEditing()
@@ -938,6 +936,74 @@ final class InboxModelTests {
         }
         #expect(sent.count == 1)
         #expect(accept.edits?["title"] == .string("메모 (고침)"))
+    }
+
+    /// Opened again it is an accept that failed all the same: its window, behind or on another section, may be closed there.
+    @Test(arguments: [Way.elsewhere, .window]) func aLostAcceptOpenedAgainIsNotLeftToAWindowNotInFront(way: Way) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        var window: InboxWindow? = model.window()
+        window?.reopen(lost)
+        window?.change(.title, .text("또 고침"))
+        #expect(model.state.lost.isEmpty)
+
+        if way == .elsewhere { window?.leave() } else { window?.wentBehind() }
+        #expect(window?.open == nil)
+        window?.wentBehind()
+        window = nil
+        #expect(model.state.lost.map(\.changes) == [[.title: .text("또 고침")]])
+    }
+
+    /// The user's own answer throws it away, and one that is taken is over: neither comes back as a line, whatever the
+    /// closing sheet and the window do after it.
+    @Test(arguments: [false, true]) func aLostAcceptOpenedAgainAndEndedLeavesNoLine(isTaken: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        let window = model.window()
+        window.reopen(lost)
+        if isTaken {
+            work.hold()
+            window.accept()
+            work.release()
+        } else {
+            window.requestClose()
+            #expect(window.open?.editor.asking == true)
+            window.discard()
+        }
+        #expect(window.open == nil)
+        window.close()
+        window.dismissed()
+        window.wentBehind()
+        window.leave()
+
+        #expect(model.state.lost.isEmpty)
+        #expect(try queued() == (isTaken ? 1 : 0))
+    }
+
+    /// Typed back to what was proposed it holds nothing of the user's: no line comes of it. Behind it stays open, as any
+    /// editor that was changed, and its close asks nothing.
+    @Test(arguments: [false, true]) func aFailedAcceptTypedBackHoldsNothingToLose(isOpenedAgain: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        if isOpenedAgain {
+            window.reopen(try lose(id))
+        } else {
+            window.edit(try card(id))
+            window.change(.title, .text("메모 (고침)"))
+            try fillTheDisk()
+            window.accept()
+            #expect(window.open?.editor.saving == .failed)
+        }
+        window.change(.title, .text("메모"))
+
+        window.wentBehind()
+        #expect(window.open?.editor.isChanged == false)
+        window.requestClose()
+        #expect(window.open == nil)
+        #expect(model.state.lost.isEmpty)
     }
 
     /// Two that failed are two, and one that fails again is told again.
