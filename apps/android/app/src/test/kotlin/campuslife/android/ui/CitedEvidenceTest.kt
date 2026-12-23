@@ -250,6 +250,28 @@ class CitedEvidenceTest {
         assertEquals(before, list.state.value)
     }
 
+    @Test
+    fun `a page pressed twice as its file is being named, and left, leaves what was open before`() {
+        val list = rig.cited(store.scope(held))
+        settle()
+        list.cite(EvidenceRows.photo)
+        settle()
+        val before = list.state.value
+
+        list.cite(EvidenceRows.page)
+        runBlocking {
+            withTimeout(TIMEOUT) { while (list.state.value.open?.locator != EvidenceRows.page) if (!held.runLast()) delay(5) }
+        }
+        // Its rows are read already, so the one run given last takes it for open again.
+        list.cite(EvidenceRows.page)
+        held.runLast()
+        assertNull(list.state.value.asked)
+        list.hush()
+        settle()
+
+        assertEquals(before, list.state.value)
+    }
+
     /** Runs what is held, with what the store's own threads bring to it. */
     private fun settle() = repeat(5) {
         held.runAll()

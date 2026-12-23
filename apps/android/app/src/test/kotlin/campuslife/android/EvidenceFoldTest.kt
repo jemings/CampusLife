@@ -200,6 +200,30 @@ class EvidenceFoldTest {
         }
     }
 
+    /** As a dark mode change or a killed process has it: of a card with no web evidence nothing is read first (#265). */
+    @Test
+    fun `the place at the end of a card is there again once the activity is made again`() {
+        val long = HubRows.flashcard(2, FRONT, explanation = List(60) { "먼저 나온다." }.joinToString("\\n\\n"), refs = EvidenceRows.refs(TIME))
+        runBlocking(Dispatchers.IO) { app.graph.db.cache().put(long) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.CARDS)
+            press(app.getString(R.string.cards_start, 1))
+            press(app.getString(R.string.cards_reveal))
+            fun shown() = compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(play()).fetchSemanticsNodes().isNotEmpty() }
+            shown()
+            compose.onNodeWithTag(CARDS_ROUND).performSemanticsAction(SemanticsActions.ScrollBy) { by -> by(0f, 100_000f) }
+            compose.waitForIdle()
+            val place = scrolled()
+            assertTrue("$place", place > 0f)
+
+            scenario.recreate()
+            compose.waitForIdle()
+            shown()
+
+            assertEquals(place, scrolled())
+        }
+    }
+
     /** What is pressed is looked up first, and by then the user may be gone. */
     @Test
     fun `a recording still looked up as the app is left does not sound after`() = leftAsLookedUp(LISTENED)

@@ -6,6 +6,9 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -44,6 +47,8 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Recalls
 import campuslife.android.data.TransferState
+import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.whileBusy
 import campuslife.wire.CreateRecall
 import campuslife.wire.MutationSerializer
@@ -53,8 +58,10 @@ import campuslife.wire.wireJson
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -780,6 +787,104 @@ class CardsScreenTest {
         compose.waitUntil(TIMEOUT) { read()?.snapshots.orEmpty().isNotEmpty() }
     }
 
+    /** #265: what was read is remembered by what reads it alone, which the user clears. */
+    @Test
+    fun `an excerpt the user cleared is not there as its card is shown again`() {
+        val web = WebCard()
+        web.read()
+
+        web.showing = false
+        compose.waitForIdle()
+        web.clears++
+        // The Hub does not answer yet.
+        web.body = flow { awaitCancellation() }
+        web.showing = true
+        compose.waitForIdle()
+
+        compose.onNodeWithText(EXCERPT).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertExists()
+    }
+
+    @Test
+    fun `a newer extraction of a page a card cites shows as coming, and the old excerpt no more`() {
+        val web = WebCard()
+        web.read()
+
+        web.body = flow {
+            emit(Opened.Progress(1, 10))
+            awaitCancellation()
+        }
+        put(HubRows.artifact(62, "extraction", "blob:$PAGE", "ef".repeat(32), "2026-03-03T05:00:00.000Z"))
+        // The page is read again with the cards, which a change of one brings.
+        put(HubRows.flashcard(1, STACK, explanation = "다시 읽었다.", refs = web.refs))
+
+        waitFor(text(R.string.inbox_excerpt_coming))
+        compose.onNodeWithText(EXCERPT).assertDoesNotExist()
+    }
+
+    /** What did not come keeps its room until the answer, or the card is cut short under where it was scrolled. */
+    @Test
+    fun `an excerpt asked for again keeps saying why it did not come while its body comes`() {
+        val web = WebCard()
+        web.body = flowOf(Opened.Unavailable(Reason.OFFLINE))
+        val why = context.getString(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        waitFor(why)
+
+        web.showing = false
+        compose.waitForIdle()
+        web.body = flow {
+            emit(Opened.Progress(1, 10))
+            awaitCancellation()
+        }
+        val asked = web.asked
+        web.showing = true
+        compose.waitUntil(TIMEOUT) { web.asked > asked }
+        // What the body says comes from another thread.
+        repeat(10) {
+            runBlocking { delay(30) }
+            compose.waitForIdle()
+        }
+
+        compose.onNodeWithText(why).assertExists()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
+    }
+
+    /** A card that rests on a web page, its excerpt from [body], shown while [showing] with its place kept (#265). */
+    private inner class WebCard {
+        var showing by mutableStateOf(true)
+        @Volatile
+        var clears = 0L
+        @Volatile
+        var asked = 0
+        @Volatile
+        var body: Flow<Opened>
+
+        val refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""
+
+        init {
+            val file = folder.newFile().apply { writeText(LecturesRig.body(LecturesRig.block("a", EXCERPT))) }
+            body = flowOf(Opened.Ready(file))
+            put(snapshot(60, PAGE, "https://example.invalid/notice"), HubRows.artifact(61, "extraction", "blob:$PAGE", "ee".repeat(32)))
+            put(HubRows.flashcard(1, STACK, refs = refs))
+            val excerpts = Excerpts(
+                { _, _ ->
+                    asked++
+                    body
+                },
+                { clears },
+            )
+            show(ONE_PANE, excerpts = excerpts, showing = { showing })
+        }
+
+        fun read() {
+            press(begin(1))
+            press(text(R.string.cards_reveal))
+            waitFor(EXCERPT)
+        }
+    }
+
     private fun refused(at: Int, reason: String, id: String = HubRows.id(900 + at)) {
         val recall = CreateRecall(HubRows.id(800 + at), id, RecallData(HubRows.id(1), Rating.GOOD, rig.now))
         store.db.outbox().add(
@@ -845,15 +950,21 @@ class CardsScreenTest {
 
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
-    private fun show(layout: AppLayout, place: @Composable () -> CardPlace = { rememberCardPlace(model) }) {
+    private fun show(
+        layout: AppLayout,
+        excerpts: ExcerptSource = NoExcerpts,
+        showing: () -> Boolean = { true },
+        place: @Composable () -> CardPlace = { rememberCardPlace(model) },
+    ) {
         put(HubRows.attachment(91, 90, "ab".repeat(32), "file", "과제.pdf", "application/pdf"))
         val evidence = LecturesRig(store.db, folder.root)
         evidence.here("ab".repeat(32), "%PDF-1.7")
         val citations = evidence.cited(store.scope(), cites = { model.state.value.answered }, turns = model.answers)
-        val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
+        val sources = EvidenceSources(citations, excerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            CardsScreen(layout, model, sources, place = place(), onOpenItem = opened::add)
+            val at = place()
+            if (showing()) CardsScreen(layout, model, sources, place = at, onOpenItem = opened::add)
         }
         compose.waitUntil(TIMEOUT) {
             busy.runAll()
@@ -877,6 +988,7 @@ class CardsScreenTest {
         const val STACK = "스택은 무엇인가?"
         const val QUEUE = "큐는 무엇인가?"
         const val COURSE = "자료구조"
+        const val EXCERPT = "신청은 3월 16일까지입니다."
 
         /** What each reason for a refused answer says. */
         const val NOT_STORED = "저장되지 않았습니다"
