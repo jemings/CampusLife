@@ -50,11 +50,13 @@ public final class Rejected: @unchecked Sendable {
         /// A capture.commit is not dropped here: it goes with its Capture and the originals no other Capture holds,
         /// from its row in "수집" (CaptureOutbox.discardRejected, #16 PR6 P12).
         public var discardable: Bool { op != captureCommit }
+    private let files: BlobFiles
     }
 
     private let db: StoreDatabase
+        self.files = files
 
-    public init(db: StoreDatabase) {
+    public init(db: StoreDatabase, files: BlobFiles) {
         self.db = db
     }
 
@@ -85,6 +87,12 @@ public final class Rejected: @unchecked Sendable {
             if let save = row.savedLayer {
                 try db.removeRefusedSave(row, save)
             } else {
+
+    /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or
+    /// dropped, and nothing deletes them: the user is told that they are there.
+    public func unreadableInk() throws -> Int {
+        try files.written.unreadable()
+    }
                 try db.removeOutbox(seq: row.seq)
             }
             return .dropped

@@ -81,18 +81,27 @@ final class WrittenInk: @unchecked Sendable {
     }
 
     /// What waits, in the order it was written. A folder that does not read whole, as on a damaged disk, stays where it is
-    /// and is none of them, so it holds up nothing.
+    /// and is none of them, so it holds up nothing (unreadable).
     func entries() throws -> [Entry] {
-        try locked {
-            try names().compactMap { name in Self.number(name).map { ($0, name) } }.sorted { $0.0 < $1.0 }.compactMap { _, name in
-                let folder = directory.appending(path: name, directoryHint: .isDirectory)
-                guard let text = try? Data(contentsOf: folder.appending(path: Self.note)),
-                      let note = try? WireJSON.decode(Note.self, from: text)
-                else { return nil }
-                let entry = Entry(folder: folder, note: note)
-                return note.sizes.keys.allSatisfy { Self.isThere(file($0, of: entry)) } ? entry : nil
-            }
-        }
+        try locked { try waiting().compactMap(read) }
+    }
+
+    /// How many folders wait that do not read whole.
+    func unreadable() throws -> Int {
+        try locked { try waiting().filter { read($0) == nil }.count }
+    }
+
+    private func waiting() throws -> [String] {
+        try names().compactMap { name in Self.number(name).map { ($0, name) } }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    private func read(_ name: String) -> Entry? {
+        let folder = directory.appending(path: name, directoryHint: .isDirectory)
+        guard let text = try? Data(contentsOf: folder.appending(path: Self.note)),
+              let note = try? WireJSON.decode(Note.self, from: text)
+        else { return nil }
+        let entry = Entry(folder: folder, note: note)
+        return note.sizes.keys.allSatisfy { Self.isThere(file($0, of: entry)) } ? entry : nil
     }
 
     /// The PDFs written on: they stay here as those of the saves in the Outbox do.

@@ -354,7 +354,7 @@ struct Parts {
         review = Review(db: db, wrote: wrote)
         let fetched = materials
         excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
-        rejected = Rejected(db: db)
+        rejected = Rejected(db: db, files: files)
         pairing = PairingModel(
             link: link,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
