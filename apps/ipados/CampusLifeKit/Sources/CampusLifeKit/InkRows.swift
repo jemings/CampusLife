@@ -290,7 +290,7 @@ extension StoreDatabase {
     /// Two acts take a layer from the feed. A purge takes every layer of its page at once. A layer.resolve takes the one of
     /// two that was not chosen, and what is in the other may have come from a save that names the one that went. So a row
     /// goes only when nothing that remains of the feed's page is of the handwriting it belongs to (reached).
-    func forgetPurgedInk() throws {
+    func forgetPurgedInk(device: String?) throws {
         if try outboxRows("WHERE entity = 'annotation_layer' AND state = 'settled' LIMIT 1", []).isEmpty { return }
         let unfound = try outboxRows(
             """
@@ -306,7 +306,7 @@ extension StoreDatabase {
         for row in unfound {
             let save = try row.savedLayer ?? inkRows(of: row.entityID).compactMap(\.savedLayer).first
             if let page = save.map({ InkPage($0.layer) }) {
-                let names = try pages[page] ?? reached(on: page)
+                let names = try pages[page] ?? reached(on: page, device: device)
                 pages[page] = names
                 if names.contains(row.entityID) { continue }
             }
@@ -315,12 +315,12 @@ extension StoreDatabase {
     }
 
     /// The ids that lead to a layer the feed has of page. A save ties the layer it names to the sibling it may have made (its
-    /// mutation_id). One that holds the strokes of a layer in the feed may be in that layer, though the save that made it is
-    /// forgotten. Strokes tie no save to another: every wholly erased page holds the same ones.
-    private func reached(on page: InkPage) throws -> Set<String> {
+    /// mutation_id). One that holds the strokes of a layer of this Device's may be in that layer, though the save that made it is
+    /// forgotten; another Device's layer holds none of its saves. Strokes tie no save to another: every wholly erased page holds the same ones.
+    private func reached(on page: InkPage, device: String?) throws -> Set<String> {
         let layers = try cachedLayers(on: page)
         var ids = Set(layers.map(\.id))
-        let strokes = Set(layers.filter(\.hasInk).map(\.strokesBlob))
+        let strokes = Set(layers.filter { $0.hasInk && $0.authorDeviceID == device }.map(\.strokesBlob))
         var saves = try saves(on: page)
         while case let met = saves.filter({ save in
             ids.contains(save.layer.id) || ids.contains(save.mutationID) || strokes.contains(save.layer.strokesBlob)

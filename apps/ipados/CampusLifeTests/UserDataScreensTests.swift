@@ -52,6 +52,7 @@ final class UserDataScreensTests {
         let sync = SyncStore(
             db: db, files: files,
             copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
+            deviceID: { nil },
             now: { clock.now }
         )
         try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)

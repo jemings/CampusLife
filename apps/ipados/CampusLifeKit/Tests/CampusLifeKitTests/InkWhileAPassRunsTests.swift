@@ -221,7 +221,7 @@ final class InkWhileAPassRunsTests: @unchecked Sendable {
             try files.dropParts()
             db = try StoreDatabase(path: store.root.appending(path: "store.db").path, creating: files.keepUnnamed)
             let clock = store.clock
-            sync = SyncStore(db: db, files: files, copies: store.copies, now: { clock.now })
+            sync = SyncStore(db: db, files: files, copies: store.copies, deviceID: { FakeHub.deviceID }, now: { clock.now })
             ink = Handwriting(db: db, files: files, copies: store.copies, deviceID: { FakeHub.deviceID })
         }
     }

@@ -45,15 +45,19 @@ public final class SyncStore {
     private let copies: HubCopies
     private let originals: Originals
     private let ink: InkQueue
+    private let deviceID: () -> String?
     private let now: () -> Instant
 
-    /// copies fetched from the Hub follow the feed this store pulls.
-    public init(db: StoreDatabase, files: BlobFiles, copies: HubCopies, now: @escaping () -> Instant) {
+    /// copies fetched from the Hub follow the feed this store pulls. deviceID gives the Device this iPad is paired as.
+    public init(
+        db: StoreDatabase, files: BlobFiles, copies: HubCopies, deviceID: @escaping () -> String?, now: @escaping () -> Instant
+    ) {
         self.db = db
         self.files = files
         self.copies = copies
         originals = Originals(files: files, copies: copies)
         ink = InkQueue(db: db, files: files, copies: copies)
+        self.deviceID = deviceID
         self.now = now
     }
 
@@ -301,7 +305,7 @@ public final class SyncStore {
                 // no answer comes any more to a create and its delete that an earlier build left here answered
                 try db.forgetRefusedCreatesDeletedSince(answeredStates)
                 try sendAgainWhatFoundItsTargets()
-                try db.forgetPurgedInk()
+                try db.forgetPurgedInk(device: deviceID())
                 try db.forgetUnnamedBlobs()
                 if !copies.isEmpty {
                     targets = try db.inkTargets()

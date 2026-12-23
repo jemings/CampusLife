@@ -75,7 +75,7 @@ final class StoreFixture {
     ) throws -> (StoreDatabase, CaptureOutbox, UserData, SyncStore) {
         let db = try StoreDatabase(path: root.appending(path: "store.db").path, creating: files.keepUnnamed)
         let now = { clock.now }
-        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, now: now))
+        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, deviceID: { deviceID }, now: now))
     }
 
     static let photo = CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")

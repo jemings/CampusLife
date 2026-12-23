@@ -306,7 +306,8 @@ struct Parts {
         let copiesDirectory = try Self.copiesDirectory(in: directory)
         try Self.protect(copiesDirectory)
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
-        let store = SyncStore(db: db, files: files, copies: copies, now: now)
+        let vault = PairingVault(store: KeychainItem(service: keychainService, account: "link"))
+        let store = SyncStore(db: db, files: files, copies: copies, deviceID: { vault.read()?.deviceID }, now: now)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let transport = transports.hub
         let transfer = TransferSettings(store: settings)
@@ -318,8 +319,7 @@ struct Parts {
         self.sender = sender
         let cleaning = Made<LocalCleanup>()
         link = DeviceLink(
-            vault: PairingVault(store: KeychainItem(service: keychainService, account: "link")),
-            store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
+            vault: vault, store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
             client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) },
             engine: { SyncEngine(store: store, hub: $0, sender: sender, appVersion: version, largeBlobBytes: largeBlobBytes, now: now) },
             appVersion: version,
