@@ -78,9 +78,10 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
         player: Player = onePlayer(scope),
         cites: () -> String? = { CitedEvidence.ALWAYS },
         turns: Flow<*> = emptyFlow<Unit>(),
+        named: (sha256: String) -> MaterialShelf.Named = MaterialShelf(db)::named,
     ): CitedEvidence {
-        val shelf = MaterialShelf(db)
-        return CitedEvidence(Lectures(db, UserData(db), feed), ::open, shelf::named, opener(shelf.observe(), scope), player, moves, scope, cites, turns)
+        val opener = opener(MaterialShelf(db).observe(), scope)
+        return CitedEvidence(Lectures(db, UserData(db), feed), ::open, named, opener, player, moves, scope, cites, turns)
     }
 
     private fun opener(files: Flow<List<MaterialShelf.Entry>>, scope: CoroutineScope): MaterialsModel {

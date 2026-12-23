@@ -18,6 +18,7 @@ import contextlib
 import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -26,7 +27,9 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,6 +40,8 @@ from campuslife_contracts import validate
 from .clock import instant, now_instant
 from .db import Database, Snapshot, Tx
 from .devices import DeviceId
+
+log = logging.getLogger(__name__)
 
 COPY_CHUNK = 1024 * 1024
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
@@ -59,9 +64,8 @@ COLLECTABLE = "SELECT sha256 FROM blobs WHERE stored_at < ?" + "".join(
     f" AND NOT EXISTS (SELECT 1 FROM {table} WHERE {table}.{column} = blobs.sha256)" for table, column in BLOB_REFERENCES
 )
 LONG_COLLECTABLE = "1970-01-01T00:00:00.000Z"
-"""The stored_at of a Blob the next collection takes, unless a row names it by then."""
-_ANY_TIME = "~"
-"""Later than every instant, as SQLite orders them."""
+"""The stored_at of a Blob the next collection takes, unless a row names it by then: a job's result (BlobStore.result) and the
+file of an upload that ended while it was finalized."""
 STAGING_SUFFIX = ".part"
 CHUNK_NAME = re.compile(r"0|[1-9][0-9]*")
 READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
@@ -199,12 +203,6 @@ def _restart_collection_clock(tx: Tx, sha256: str) -> None:
     tx.execute("UPDATE blobs SET stored_at = ? WHERE sha256 = ?", (now_instant(), sha256))
 
 
-def let_go(tx: Tx, sha256: str) -> None:
-    """Leave a Blob the Hub just made to the next collection, or to collect_let_go, unless a row names it. An app that had
-    sent the same bytes and not yet named them is asked for them again (Retry)."""
-    tx.execute(f"UPDATE blobs SET stored_at = ? WHERE sha256 = ? AND sha256 IN ({COLLECTABLE})", (LONG_COLLECTABLE, sha256, _ANY_TIME))
-
-
 def _end_sessions(tx: Tx, where: str, params: Sequence[object]) -> list[str]:
     return [session_id for (session_id,) in tx.execute(f"DELETE FROM upload_sessions WHERE {where} RETURNING id", params)]
 
@@ -323,6 +321,9 @@ class BlobStore:
         self.removals = asyncio.Lock()
         """Held while a Blob file leaves blobs/ (collection, purge) and by a backup, which copies the files its
         snapshot names, so none of them goes between the snapshot and the copy."""
+        self._being_recorded: Counter[str] = Counter()
+        """How many jobs are recording each result (result): no collection takes one while any does. Changed on the event
+        loop alone; a collection reads it in its transaction."""
         self._emptying = threading.Lock()
         """Held while the directory of an ended upload is removed. Whoever finds the upload ended may remove it: the
         finalize, a chunk that came too late, a purge, a revoke, the maintenance."""
@@ -394,24 +395,44 @@ class BlobStore:
             raise
         return stored
 
-    def _register(self, tx: Tx, stored: StoredBlob, ending: str | None) -> bool:
+    def _register(self, tx: Tx, stored: StoredBlob, ending: str | None, result: bool) -> bool:
         """Give the placed file its row; whether the Blob is stored. A file whose upload a purge or a revoke ended
         meanwhile gets one the next collection takes: it may be in use now, or the Hub may stop, and only its row tells
-        that it is still there."""
+        that it is still there. So does a job's result, until its job records it; one that is here already keeps its clock,
+        which may be an app's."""
         if not self.path_of(stored.sha256).exists():
             raise BlobVanished(self.path_of(stored.sha256))
         late = ending is not None and not _end_sessions(tx, "id = ?", (ending,)) and not has_blob(tx, stored.sha256)
         tx.execute(
-            "INSERT INTO blobs (sha256, size, stored_at) VALUES (?, ?, ?) ON CONFLICT (sha256) DO UPDATE SET stored_at = excluded.stored_at",
-            (stored.sha256, stored.size, LONG_COLLECTABLE if late else now_instant()),
+            "INSERT INTO blobs (sha256, size, stored_at) VALUES (?, ?, ?) ON CONFLICT (sha256) DO "
+            + ("NOTHING" if result else "UPDATE SET stored_at = excluded.stored_at"),
+            (stored.sha256, stored.size, LONG_COLLECTABLE if late or result else now_instant()),
         )
         return not late
 
-    async def _store_and_register(self, sources: Sequence[Path], expect: StoredBlob | None = None, *, ending: str | None = None) -> StoredBlob:
+    async def _give_row(self, stored: StoredBlob, ending: str | None, result: bool) -> bool:
+        """_register, a result counted as being recorded from before it has its row; who stored it counts it out."""
+        if result:
+            self._being_recorded[stored.sha256] += 1
+        try:
+            return await self._db.write(lambda tx: self._register(tx, stored, ending, result))
+        except BaseException:
+            if result:
+                self._no_more_recorded(stored.sha256)
+            raise
+
+    def _no_more_recorded(self, sha256: str) -> None:
+        self._being_recorded[sha256] -= 1
+        if not self._being_recorded[sha256]:
+            del self._being_recorded[sha256]
+
+    async def _store_and_register(
+        self, sources: Sequence[Path], expect: StoredBlob | None = None, *, ending: str | None = None, result: bool = False
+    ) -> StoredBlob:
         for attempt in range(STORE_ATTEMPTS):
             try:
                 stored = await asyncio.to_thread(self._store_from, sources, expect)
-                if not await self._db.write(lambda tx, stored=stored: self._register(tx, stored, ending)):
+                if not await self._give_row(stored, ending, result):
                     raise NoUploadSession(f"the upload of {stored.sha256} ended while it was finalized")
                 return stored
             except BlobVanished:
@@ -422,13 +443,28 @@ class BlobStore:
     async def put_file(self, src: Path) -> StoredBlob:
         return await self._store_and_register([Path(src)])
 
-    async def put_bytes(self, data: bytes) -> StoredBlob:
+    async def put_bytes(self, data: bytes, *, result: bool = False) -> StoredBlob:
         """Store bytes the Hub made itself, staged only in the store's own staging directory."""
         staging = await asyncio.to_thread(self._write_staging, data)
         try:
-            return await self._store_and_register([staging])
+            return await self._store_and_register([staging], result=result)
         finally:
             self._discard_quietly(staging)
+
+    @asynccontextmanager
+    async def result(self, made: bytes | Path) -> AsyncIterator[StoredBlob]:
+        """Store what a job made, for the block to record: until it ends no collection takes the Blob. One the block leaves
+        without a row that names it goes then, as it does at the next opening if the Hub dies in the block, unless an app
+        sent the same bytes or was told that they are here, which starts the clock of every upload. Only results.keep
+        calls this."""
+        stored = await (self._store_and_register([made], result=True) if isinstance(made, Path) else self.put_bytes(made, result=True))
+        try:
+            yield stored
+        finally:
+            self._no_more_recorded(stored.sha256)
+            cutoff = instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME)
+            if await self._db.read(lambda snap: self._is_due(snap, stored.sha256, cutoff)):
+                await self.collect_let_go(stored.sha256)
 
     async def open_blob(self, sha256: str) -> tuple[StoredBlob, BinaryIO] | None:
         """The stored Blob and a handle on its bytes; None when the Hub does not store it or its file is gone.
@@ -710,13 +746,20 @@ class BlobStore:
                 kept += await self._collect(sha256, cutoff)
             return kept
 
-    async def _collect(self, sha256: str, cutoff: str) -> list[KeptLeftover]:
-        return await self._take_out(sha256, lambda tx: tx.execute(f"{COLLECTABLE} AND sha256 = ?", (cutoff, sha256)).fetchone() is not None)
+    def _is_due(self, runner: Tx | Snapshot, sha256: str, cutoff: str) -> bool:
+        """Whether a collection takes the Blob: no row names it, its bytes last arrived before cutoff, and no job is
+        recording it."""
+        return not self._being_recorded[sha256] and runner.execute(f"{COLLECTABLE} AND sha256 = ?", (cutoff, sha256)).fetchone() is not None
 
-    async def collect_let_go(self, sha256: str) -> list[KeptLeftover]:
-        """Collect one Blob now if it is due, as let_go makes one."""
+    async def _collect(self, sha256: str, cutoff: str) -> list[KeptLeftover]:
+        return await self._take_out(sha256, lambda tx: self._is_due(tx, sha256, cutoff))
+
+    async def collect_let_go(self, sha256: str) -> None:
+        """Collect one Blob now if it is due, as LONG_COLLECTABLE makes one. One in use, whose file Windows does not move,
+        is logged and stays for the next collection."""
         async with self.removals:
-            return await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME))
+            for leftover in await self._collect(sha256, instant(datetime.now(UTC) - UNCOMMITTED_LIFETIME)):
+                log.warning("left %s for a later clean-up: %s", leftover.path, leftover.reason)
 
     async def discard(self, sha256: str) -> list[KeptLeftover]:
         """Remove the file of a Blob whose row a purge deleted (U2); a Blob stored again since keeps its file.

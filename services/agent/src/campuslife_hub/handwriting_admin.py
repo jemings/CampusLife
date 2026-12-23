@@ -2,8 +2,8 @@
 
 GET /handwriting/{pdf}/pages/{number} shows a page of a PDF anyone wrote on, with the overlays of its drawn layers over it,
 so what an iPad wrote is seen while it is off. Siblings are drawn over each other like any layers, the page says that they
-are in conflict, and ?layer= shows one alone; an app settles it (layer.resolve). Ink whose overlay failed, was cancelled or
-is lost is left out, named, and asked for again with its button, as is a page that broke a limit.
+are in conflict, and ?layer= shows one alone; an app settles it (layer.resolve). Ink whose overlay failed, waits to be tried
+again, was cancelled or is lost is left out, named, and asked for again with its button, as is a page that broke a limit.
 
 GET /handwriting lists every PDF with ink, the last saved on first, however many Captures came after; the Captures page
 leads to those of its files too. Above the list stand the PDFs to look after (decision 14). After a restore from before a
@@ -143,6 +143,8 @@ class _Shown:
     """The pages of the PDF with ink."""
     forgotten: int
     """What PageViews.forgotten was before all this was read."""
+    without_file: frozenset[str] = frozenset()
+    """The strokes whose own file is gone, which nothing can draw."""
 
     @property
     def over(self) -> list[Layer]:
@@ -170,26 +172,32 @@ async def _shown(admin: Admin, pdf: str, number: int, alone: str | None) -> _Sho
     shown = await admin.core.db.read(read)
     if shown is None:
         return None
-    gone = await admin.core.blobs.without_file({each.pdf for each in shown.overlays.values() if each.pdf is not None})
-    return replace(shown, overlays={strokes: replace(each, pdf=None) if each.pdf in gone else each for strokes, each in shown.overlays.items()})
+    gone = await admin.core.blobs.without_file({*shown.overlays, *(each.pdf for each in shown.overlays.values() if each.pdf is not None)})
+    there = {strokes: replace(each, pdf=None) if each.pdf in gone else each for strokes, each in shown.overlays.items()}
+    return replace(shown, overlays=there, without_file=frozenset(gone & there.keys()))
 
 
 async def _picture(admin: Admin, pdf: str, number: int, shown: _Shown) -> Picture | NoPicture:
     return await admin.core.page_views.picture(pdf, number, shown.drawn, forgotten=shown.forgotten)
 
 
-def _drawing_of(admin: Admin, address: str, overlay: overlays.Overlay | None) -> str:
-    """What to say of a layer whose ink is not in the picture, with the button that asks for it, or nothing. Escaped."""
+def _drawing_of(admin: Admin, address: str, overlay: overlays.Overlay | None, without_strokes: bool) -> str:
+    """What to say of a layer whose ink is not in the picture, with the button that asks for it unless its strokes' own file
+    is gone (without_strokes), or nothing. Escaped."""
     if overlay is None:
         return " · everything on it was erased"
     if overlay.pdf is not None:
         return ""
-    if overlay.job is None or overlay.job.state in UNFINISHED:
+    if overlay.job is None or overlay.job.state in UNFINISHED - {JobState.RETRY_WAIT}:
         return ' · <span class="fact">the Hub has yet to draw it; its turn comes after the jobs before it</span>'
     if overlay.job.state is JobState.SUCCEEDED:
         said = "the file of its drawing is missing"
     else:
         said = f"the Hub could not draw it: {escape(admin.redactor.redact(overlay.job.error or overlay.job.state)[:ERROR_CHARS])}"
+        if overlay.job.state is JobState.RETRY_WAIT:
+            said += f"; it tries again at {escape(in_display_zone(overlay.job.next_attempt_at))}"
+    if without_strokes:
+        return f' · <span class="fact">{said}; the file of the strokes is missing too, so it cannot be drawn again</span>'
     return f' · <span class="fact">{said}</span> <form method="post" action="{address}/again">{DRAW_AGAIN}'
 
 
@@ -202,7 +210,7 @@ def _layers_html(admin: Admin, pdf: str, number: int, shown: _Shown) -> str:
         said = f"{escape(layer.device)}, saved {escape(in_display_zone(layer.saved_at))}"
         if layer.conflict_of is not None:
             said += f" · in conflict with the handwriting of {escape(named.get(layer.conflict_of, 'another Device'))}"
-        said += _drawing_of(admin, f"{_address(pdf, number)}/layers/{escape(layer.id)}", shown.overlays.get(layer.strokes) if layer.has_ink else None)
+        said += _drawing_of(admin, f"{_address(pdf, number)}/layers/{escape(layer.id)}", shown.overlays.get(layer.strokes) if layer.has_ink else None, layer.strokes in shown.without_file)
         if shown.alone == layer.id:
             said += " · <strong>shown alone</strong>"
         elif len(shown.layers) > 1:
@@ -291,6 +299,6 @@ async def layer_again(request: Request, pdf: str, number: PageNumber, layer: str
         return page("Not found", NOT_WRITTEN_ON, status=404)
     [strokes] = [each.strokes for each in shown.layers if each.id == layer]
     if strokes in shown.overlays and shown.overlays[strokes].pdf is None:
-        await admin.core.db.write(lambda tx: overlays.draw_again(tx, strokes))
+        await admin.core.db.write(lambda tx: overlays.draw_again(tx, admin.core.blobs, strokes))
         admin.runner.wake()
     return RedirectResponse(_url(pdf, number), status_code=303)

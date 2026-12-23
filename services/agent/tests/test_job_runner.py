@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from campuslife_hub import jobs
+from blob_files import once_stored
+from campuslife_hub import artifacts, jobs, results
 from campuslife_hub.clock import instant
 from campuslife_hub.job_runner import HANDLER_TIMEOUT, RETRY_DELAYS, STOP_GRACE, JobContext, JobRegistry, JobRunner, UnknownJobType
 from campuslife_hub.jobs import MAX_ATTEMPTS, Blocked, Failed, JobSpec, JobState, OutcomeCode, Pipeline, Succeeded
@@ -653,6 +654,159 @@ async def test_a_running_job_cancelled_through_the_runner_is_stopped_and_the_nex
     assert (cancelled.state, stopped) == (JobState.CANCELLED, [first.id])
     assert await asyncio.wait_for(running, 10) == 2
     assert (await job(db, second)).state is JobState.SUCCEEDED
+
+
+async def test_a_cancel_stops_the_handler_before_a_write_ahead_of_its_own_is_done(db, registry, runner):
+    """A handler left to run until the cancel is written would send what the user has just said no to."""
+    started, stopped, written = asyncio.Event(), asyncio.Event(), threading.Event()
+
+    async def run(job, context):
+        started.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+
+    handles(registry, run)
+    [queued] = await enqueue(db, registry, spec())
+    running = asyncio.create_task(runner.run_due())
+    await asyncio.wait_for(started.wait(), 10)
+    ahead = asyncio.create_task(db.write(lambda tx: written.wait(10)))
+    cancelling = asyncio.create_task(runner.cancel(queued.id))
+    try:
+        await asyncio.wait_for(stopped.wait(), 5)
+    finally:
+        written.set()
+
+    assert await ahead and (await asyncio.wait_for(cancelling, 10)).state is JobState.CANCELLED
+    await asyncio.wait_for(running, 10)
+
+
+async def records_once(job, context):
+    if not await context.db.read(lambda snap: artifacts.recorded(snap, job.job_key)):
+        await results.keep(context, b"a synthetic result", lambda tx, made: artifacts.record(tx, job, "extraction", made))
+    return Succeeded()
+
+
+async def reading(db, blob_store, registry):
+    read = (await blob_store.put_bytes(b"a synthetic text")).sha256
+    [queued] = await enqueue(db, registry, JobSpec("extract.text", f"blob:{read}", (read,)))
+    return queued
+
+
+def kept(ended):
+    return (ended.state, ended.outcome_code, ended.error, ended.next_attempt_at) == (JobState.SUCCEEDED, None, jobs.KEPT, None)
+
+
+async def test_a_job_cancelled_as_its_result_is_recorded_keeps_it_and_runs_no_end_hook(db, blob_store, registry, runner, monkeypatch):
+    """The record waits behind another write as Cancel is pressed, and is there before the cancel is written."""
+    seen = []
+    handles(registry, records_once)
+    registry.on_end("extract.text", queues_another(seen))
+    queued = await reading(db, blob_store, registry)
+    written, cancelling, stop = threading.Event(), [], asyncio.Event()
+
+    async def cancelled_meanwhile(stored):
+        cancelling.append(asyncio.create_task(db.write(lambda tx: written.wait(10))))
+        cancelling.append(asyncio.create_task(runner.cancel(queued.id)))
+        asyncio.get_running_loop().call_later(0.3, written.set)
+
+    once_stored(monkeypatch, blob_store, cancelled_meanwhile)
+    serving = asyncio.create_task(runner.run_forever(stop, idle_s=0.01))
+    try:
+        async def over():
+            return (await job(db, queued)).state in (JobState.SUCCEEDED, JobState.CANCELLED)
+
+        await until(over)
+        await asyncio.sleep(0.1)
+    finally:
+        stop.set()
+        await asyncio.wait_for(serving, 10)
+
+    left, ended = await asyncio.wait_for(cancelling[1], 10), await job(db, queued)
+    assert kept(left) and ended == left and ended.attempts == 1 and seen == []
+    assert await db.read(lambda snap: artifacts.recorded(snap, ended.job_key))
+
+
+async def test_a_job_cancelled_after_its_result_was_recorded_is_stopped_and_keeps_it(db, blob_store, registry, runner):
+    """Pressed again as its handler stops, too."""
+    recorded, stopping, stopped, seen = asyncio.Event(), asyncio.Event(), [], []
+
+    async def run(job, context):
+        await context.db.write(lambda tx: artifacts.record(tx, job, "extraction", job.inputs[0]))
+        recorded.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            stopping.set()
+            await asyncio.sleep(0.1)
+            stopped.append(job.id)
+            raise
+
+    handles(registry, run)
+    registry.on_end("extract.text", queues_another(seen))
+    queued = await reading(db, blob_store, registry)
+    running = asyncio.create_task(runner.run_due())
+    await asyncio.wait_for(recorded.wait(), 10)
+    first = asyncio.create_task(runner.cancel(queued.id))
+    await asyncio.wait_for(stopping.wait(), 10)
+    again = await asyncio.wait_for(runner.cancel(queued.id), 10)
+    left = await asyncio.wait_for(first, 10)
+    await asyncio.wait_for(running, 10)
+
+    assert kept(left) and again == left == await job(db, queued) and stopped == [queued.id] and seen == []
+
+
+@pytest.mark.parametrize("waits", ["to be tried again", "since a retry"])
+async def test_a_job_that_waits_with_its_result_recorded_is_cancelled_with_it_kept(db, blob_store, registry, runner, clock, waits):
+    """The Hub stopped, or its handler broke, between the record and the end. An end hook it owed since a restart failed
+    it is owed no longer."""
+    seen, ran = [], []
+
+    async def run(job, context):
+        ran.append(job.attempts)
+        await records_once(job, context)
+        if waits == "since a retry":
+            return Failed("broken")
+        raise RuntimeError("broken")
+
+    handles(registry, run)
+    queued = await reading(db, blob_store, registry)
+    await runner.run_due()
+    registry.on_end("extract.text", queues_another(seen))
+    if waits == "since a retry":
+        await db.write(lambda tx: jobs.owe_end_hooks(tx, queued.id))
+        await db.write(lambda tx: jobs.retry(tx, queued.id, now=clock()))
+
+    left = await runner.cancel(queued.id)
+    clock.now += timedelta(hours=1)
+    owed = await db.read(jobs.owing_end_hooks)
+    await runner.run_due()
+
+    assert kept(left) and await job(db, queued) == left and ran == [1] and seen == [] and owed == []
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_finished_job_that_owes_its_end_hooks_owes_them_after_a_cancel(db, blob_store, registry, runner, recorded):
+    """A Cancel leaves it as it is, its result recorded or not: what waited for it goes on."""
+    seen = []
+
+    async def run(job, context):
+        if recorded:
+            await records_once(job, context)
+        return Failed("broken")
+
+    handles(registry, run)
+    queued = await reading(db, blob_store, registry)
+    await runner.run_due()
+    registry.on_end("extract.text", queues_another(seen))
+    await db.write(lambda tx: jobs.owe_end_hooks(tx, queued.id))
+
+    left = await runner.cancel(queued.id)
+    await runner.run_due()
+
+    assert left.state is JobState.FAILED and len(seen) == 1
 
 
 async def test_a_runner_stopped_mid_job_stops_the_handler_and_leaves_the_job_running_for_recovery(db, registry, runner):

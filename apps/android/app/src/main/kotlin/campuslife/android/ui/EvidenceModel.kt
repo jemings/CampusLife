@@ -116,6 +116,9 @@ class EvidenceModel(
 
         /** [event] happened to it. What it changes is changed in one step (MutableStateFlow.update): two may come at once. */
         fun on(event: LectureEvent.OfMaterial)
+
+        /** The page pressed last does not open after all ([giveUp]). */
+        fun gaveUp() = Unit
     }
 
     /**
@@ -259,6 +262,7 @@ class EvidenceModel(
             val session = opener.session.value
             val open = session?.step is Step.Showing && session.subject.key == subject.key && kept.material?.key == subject.key
             if (!open || seat.heard.value == null) return view(subject, material, Playing.Waiting())
+            giveUp()
             refusal.value = null
             seat.playFrom((material.place as Place.Time).ms)
         }
@@ -273,6 +277,7 @@ class EvidenceModel(
 
     override fun play() {
         synchronized(lock) {
+            giveUp()
             val blob = playedBlob() ?: return
             val why = (seat.heard.value?.playing as? Playing.Paused)?.why
             val of = recordingOf(blob)
@@ -290,13 +295,22 @@ class EvidenceModel(
     override fun pause() = seat.pause()
 
     override fun seek(ms: Long) {
-        seat.seek(ms)
+        synchronized(lock) {
+            giveUp()
+            seat.seek(ms)
+        }
     }
 
-    override fun playFrom(ms: Long) = seat.playFrom(ms)
+    override fun playFrom(ms: Long) {
+        synchronized(lock) {
+            giveUp()
+            seat.playFrom(ms)
+        }
+    }
 
     override fun goTo(ms: Long) {
         synchronized(lock) {
+            giveUp()
             val blob = playedBlob() ?: return
             val of = recordingOf(blob) ?: return
             val at = of.place(ms) ?: return seat.nowhere()
@@ -308,6 +322,15 @@ class EvidenceModel(
 
     /** The destination is left for another (#179 decision 4): what plays here stops, and another's sound does not. */
     fun hush() = seat.stop(Stop.AWAY)
+
+    /** The page that waits for its file's name, when one does, does not open: the user went on to something else. */
+    fun giveUp() {
+        synchronized(lock) {
+            if (naming?.isActive != true) return
+            naming?.cancel()
+            kept.gaveUp()
+        }
+    }
 
     /** What sounds as the window folds is kept where it is, though it does not rest there. */
     fun keepPlace() = synchronized(lock) { seat.heard.value?.let { rested(it.ms) } }
@@ -323,7 +346,9 @@ class EvidenceModel(
         // Nothing follows a file; and of a recording whose rows are not here nothing tells.
         val next = of?.next(blob) ?: if (kept.material?.taken == null) Next.End else Next.Unknown
         seat.ended(next)
-        if (of != null && next is Next.Part) turnTo(next.blob, 0, of, Playing.Waiting(goingOn = true))
+        if (of != null && next is Next.Part) {
+            view(Subject.Cited(next.blob, null), materialOf(next.blob, 0, of), Playing.Waiting(goingOn = true), byItself = true)
+        }
     }
 
     /** The audio file open; null while none is. */
@@ -394,7 +419,7 @@ class EvidenceModel(
         synchronized(lock) {
             if (saving() || !kept.takes) return
             seat.pause()
-            naming?.cancel()
+            giveUp()
             val shown = kept.material?.takeIf { it.key == subject.key }
             kept.on(LectureEvent.MaterialOpened(shown ?: OpenMaterial(subject.key, subject.name)))
             opener.export(subject)
@@ -457,7 +482,7 @@ class EvidenceModel(
 
     /** Holding [lock]. */
     private fun closing() {
-        naming?.cancel()
+        giveUp()
         counting?.cancel()
         seat.drop()
         opener.close()
@@ -492,7 +517,7 @@ class EvidenceModel(
         synchronized(lock) {
             // Not only when the name came: the original may be saved by then, and its saying so be covered.
             if (saving()) return
-            naming?.cancel()
+            giveUp()
             naming = scope.launch(start = CoroutineStart.LAZY) {
                 val job = coroutineContext.job
                 val file = named(blob)
@@ -512,13 +537,16 @@ class EvidenceModel(
 
     /**
      * Opens [subject] as [material] has it: one a process before had open keeps all that was known of it, and a recording
-     * among them rests, as [playing] is.
+     * among them rests, as [playing] is. When it opens [byItself], as nobody pressed for it, a page pressed still opens and
+     * what was refused is still told of.
      */
-    private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused()) {
+    private fun view(subject: Subject, material: OpenMaterial, playing: Playing = Playing.Paused(), byItself: Boolean = false) {
         synchronized(lock) {
             if (saving() || !kept.takes) return
-            naming?.cancel()
-            refusal.value = null
+            if (!byItself) {
+                giveUp()
+                refusal.value = null
+            }
             kept.on(LectureEvent.MaterialOpened(material))
             val place = material.place
             if (place is Place.Time) seat.begin(place.ms, playing) else seat.drop()

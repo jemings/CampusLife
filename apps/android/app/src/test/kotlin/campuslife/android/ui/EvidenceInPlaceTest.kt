@@ -399,6 +399,8 @@ class EvidenceInPlaceTest {
     private fun reveal() {
         compose.onNode(hasText(text(R.string.cards_reveal)) and hasAnyAncestor(hasTestTag(CARDS_ROUND))).performScrollTo().performClick()
         waitFor(text(R.string.cards_how))
+        // What the card rests on is read once its answer shows, and drawn then.
+        waitFor(text(R.string.cards_evidence))
     }
 
     private var screen by mutableStateOf<Screen?>(null)

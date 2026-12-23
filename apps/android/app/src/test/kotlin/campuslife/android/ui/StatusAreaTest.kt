@@ -87,37 +87,51 @@ class StatusAreaTest {
         compose.onNodeWithText("new").assertIsDisplayed()
     }
 
-    /** The user has it then, and it goes to that line neither at once nor with the next change (#236). */
+    /** The user has it then, and it goes to that line once they let go (#236, #265). */
     @Test
-    fun `a line that begins as the user scrolls the area moves it neither then nor later`() {
-        val lines = mutableStateListOf(
-            StatusLine("long") { Text("long", Modifier.fillMaxWidth().height(300.dp)) },
-            StatusLine("goes") { Text("goes", Modifier.height(20.dp)) },
-        )
+    fun `a line that begins as the user scrolls the area is in sight once they let go`() {
+        val lines = mutableStateListOf(StatusLine("long") { Text("long", Modifier.fillMaxWidth().height(300.dp)) })
         compose.setContent { Column(Modifier.height(200.dp)) { StatusArea(lines.toList(), each = true) } }
-        val area = compose.onNode(hasScrollAction())
-        area.performTouchInput {
-            down(center)
-            moveBy(Offset(0f, -60f))
-        }
-        val held = scrolled()
-        assertTrue("$held", held > 0f)
+        val held = drag()
 
         compose.runOnIdle { lines += StatusLine("new") { Text("new") } }
         compose.waitForIdle()
         assertEquals(held, scrolled())
-        area.performTouchInput {
+        letGo()
+
+        compose.onNodeWithText("new").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a line that began as the user scrolled the area and left before they let go moves it nowhere`() {
+        val lines = mutableStateListOf(StatusLine("long") { Text("long", Modifier.fillMaxWidth().height(300.dp)) })
+        compose.setContent { Column(Modifier.height(200.dp)) { StatusArea(lines.toList(), each = true) } }
+        val held = drag()
+
+        compose.runOnIdle { lines += StatusLine("new") { Text("new") } }
+        compose.waitForIdle()
+        compose.runOnIdle { lines.removeAt(1) }
+        compose.waitForIdle()
+        letGo()
+
+        assertEquals(held, scrolled())
+    }
+
+    /** Takes hold of the area and keeps it; how far that scrolled it. */
+    private fun drag(): Float {
+        compose.onNode(hasScrollAction()).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -60f))
+        }
+        return scrolled().also { assertTrue("$it", it > 0f) }
+    }
+
+    private fun letGo() {
+        compose.onNode(hasScrollAction()).performTouchInput {
             advanceEventTime(1_000)
             up()
         }
         compose.waitForIdle()
-        assertEquals(held, scrolled())
-
-        compose.runOnIdle { lines.removeAt(1) }
-        compose.waitForIdle()
-
-        assertEquals(held, scrolled())
-        compose.onNodeWithText("new").assertIsNotDisplayed()
     }
 
     private fun scrolled(): Float = compose.onNode(hasScrollAction()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()

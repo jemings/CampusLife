@@ -299,6 +299,42 @@ class SentAgainTest {
         assertEquals(listOf(other.id), db.outbox().inState(TransferState.PENDING.column).map { it.entityId })
     }
 
+    /** What a build before #261 left, which a pass forgets before any page of it is read (#265). */
+    @Test
+    fun `a create refused goes as its answered delete is forgotten, and one restored since stays`() {
+        val deleted = relation("item:$NOTE", "capture:$PHOTO")
+        refuse(deleted.mutationId)
+        val restored = relation("item:$COURSE", "capture:$PHOTO")
+        refuse(restored.mutationId)
+        val since = listOf(
+            Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, deleted.id),
+            Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, restored.id),
+            Restore(UUID.randomUUID().toString(), MutableEntity.RELATION, restored.id),
+        )
+        for (each in since) {
+            db.enqueue(each, TransferState.PENDING)
+            // Answered with no rule run after it, as then.
+            val seq = db.outbox().byMutationId(each.mutationId)!!.seq
+            db.outbox().decided(seq, TransferState.SETTLED.column, "{}", clock.millis())
+        }
+        clock.now = clock.now.plus(Duration.ofDays(60)).plusMillis(1)
+
+        assertEquals(3, sync.forgetSent())
+
+        assertEquals(listOf(restored.mutationId), refusedRows().map { it.mutationId })
+    }
+
+    @Test
+    fun `a create refused stays beside its delete still to be sent as old answers are forgotten`() {
+        val refused = relation("item:$NOTE", "capture:$PHOTO")
+        refuse(refused.mutationId)
+        db.enqueue(Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, refused.id), TransferState.PENDING)
+
+        sync.forgetSent()
+
+        assertEquals(listOf(refused.mutationId), refusedRows().map { it.mutationId })
+    }
+
     @Test
     fun `an Item made and deleted before the Hub refused it leaves the Outbox with the refusal`() {
         val id = items.create(ItemData(kind = ItemKind.COURSE, title = "만든 과목", fields = JsonObject(emptyMap())))

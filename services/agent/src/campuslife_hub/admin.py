@@ -621,7 +621,7 @@ async def jobs_page(request: Request) -> Response:
         return found, {each.artifact["job_key"]: each for each in lectures.unread_of(snap, admin.core.blobs, read).values()}
 
     latest, unread = await admin.core.db.read(listed)
-    quiet = '<p><small>A job that draws handwriting is listed only when it failed; <a href="/handwriting">Handwriting</a> shows the rest.</small></p>'
+    quiet = '<p><small>A job that draws handwriting is listed only when it failed. The page the ink is on, under <a href="/handwriting">Handwriting</a>, says what is not drawn yet and why.</small></p>'
     if not latest:
         return page("Jobs", f"<p>No jobs to show.</p>{quiet}")
     head = "<tr><th>Type</th><th>State</th><th>Attempts</th><th>Subject</th><th>Outcome</th><th>Error</th><th>Changed</th><th></th></tr>"

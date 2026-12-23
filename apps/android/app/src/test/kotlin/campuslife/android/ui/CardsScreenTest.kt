@@ -5,6 +5,10 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -42,6 +47,9 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.OutboxRow
 import campuslife.android.data.Recalls
 import campuslife.android.data.TransferState
+import campuslife.android.sync.MaterialFiles.Opened
+import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.whileBusy
 import campuslife.wire.CreateRecall
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Rating
@@ -50,8 +58,12 @@ import campuslife.wire.wireJson
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,6 +122,7 @@ class CardsScreenTest {
 
         press(text(R.string.cards_reveal))
 
+        waitFor(text(R.string.cards_evidence))
         for (each in hidden) compose.onNodeWithText(each).assertExists()
         compose.onNode(hasText(answer) and hasAnyAncestor(TOLD)).assertExists()
         compose.onNodeWithText(text(R.string.cards_reveal)).assertDoesNotExist()
@@ -502,6 +515,7 @@ class CardsScreenTest {
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
+        waitFor(text(R.string.cards_evidence))
         val evidence = compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3))
         evidence.assertIsEnabled()
         rate(R.string.cards_good, tomorrow())
@@ -710,6 +724,7 @@ class CardsScreenTest {
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
+        waitFor(text(R.string.cards_evidence))
 
         compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3)).performScrollTo().performClick()
         waitFor("page 3")
@@ -730,6 +745,150 @@ class CardsScreenTest {
         press(text(R.string.cards_reveal))
 
         waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
+    }
+
+    /** A button that goes away again moves what is below it (#265). */
+    @Test
+    fun `nothing of what a card rests on shows until what is known of it is read`() {
+        put(snapshot(60, PAGE, "https://example.invalid/notice"))
+        put(HubRows.flashcard(1, STACK, refs = """[{"key":"1","locators":[{"v":1,"kind":"doc_path","blob":"$PAGE","heading_path":[],"block_index":0}]}]"""))
+        show(ONE_PANE)
+        val open = hasContentDescription(text(R.string.inbox_open_file_named))
+        // Held before the card is asked about, so that nothing of it can have been read.
+        store.db.whileBusy {
+            press(begin(1))
+            press(text(R.string.cards_reveal))
+            compose.onNodeWithText(text(R.string.cards_how)).assertExists()
+            compose.onNodeWithText(text(R.string.cards_evidence)).assertDoesNotExist()
+            compose.onNode(open).assertDoesNotExist()
+        }
+
+        waitFor(format(R.string.inbox_snapshot, "https://example.invalid/notice", "text/html", "2026-03-01 09:00"))
+        compose.onNode(open).assertDoesNotExist()
+    }
+
+    @Test
+    fun `nothing of what a card rests on is read before its answer shows`() {
+        put(snapshot(60, PAGE, "https://example.invalid/notice"))
+        put(HubRows.flashcard(1, STACK, refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""))
+        lateinit var place: CardPlace
+        show(ONE_PANE) { rememberCardPlace(model).also { place = it } }
+        fun read(): Recalls.Cited? = place.known
+        press(begin(1))
+        // Long enough for a read to have come.
+        repeat(10) {
+            runBlocking { delay(30) }
+            compose.waitForIdle()
+        }
+        assertTrue("${read()}", read()?.snapshots.orEmpty().isEmpty())
+
+        press(text(R.string.cards_reveal))
+
+        compose.waitUntil(TIMEOUT) { read()?.snapshots.orEmpty().isNotEmpty() }
+    }
+
+    /** #265: what was read is remembered by what reads it alone, which the user clears. */
+    @Test
+    fun `an excerpt the user cleared is not there as its card is shown again`() {
+        val web = WebCard()
+        web.read()
+
+        web.away {
+            web.clears++
+            // The Hub does not answer yet.
+            web.body = flow { awaitCancellation() }
+        }
+
+        compose.onNodeWithText(EXCERPT).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertExists()
+    }
+
+    @Test
+    fun `a newer extraction of a page a card cites shows as coming, and the old excerpt no more`() {
+        val web = WebCard()
+        web.read()
+
+        web.body = flow {
+            emit(Opened.Progress(1, 10))
+            awaitCancellation()
+        }
+        put(HubRows.artifact(62, "extraction", "blob:$PAGE", "ef".repeat(32), "2026-03-03T05:00:00.000Z"))
+        // The page is read again with the cards, which a change of one brings.
+        put(HubRows.flashcard(1, STACK, explanation = "다시 읽었다.", refs = web.refs))
+
+        waitFor(text(R.string.inbox_excerpt_coming))
+        compose.onNodeWithText(EXCERPT).assertDoesNotExist()
+    }
+
+    /** What did not come keeps its room until the answer, or the card is cut short under where it was scrolled. */
+    @Test
+    fun `an excerpt asked for again keeps saying why it did not come while its body comes`() {
+        val web = WebCard()
+        web.body = flowOf(Opened.Unavailable(Reason.OFFLINE))
+        val why = context.getString(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        waitFor(why)
+
+        val asked = web.asked
+        web.away {
+            web.body = flow {
+                emit(Opened.Progress(1, 10))
+                awaitCancellation()
+            }
+        }
+        compose.waitUntil(TIMEOUT) { web.asked > asked }
+        // What the body says comes from another thread.
+        repeat(10) {
+            runBlocking { delay(30) }
+            compose.waitForIdle()
+        }
+
+        compose.onNodeWithText(why).assertExists()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
+    }
+
+    /** A card that rests on a web page, its excerpt from [body], shown while [showing] with its place kept (#265). */
+    private inner class WebCard {
+        var showing by mutableStateOf(true)
+        @Volatile
+        var clears = 0L
+        @Volatile
+        var asked = 0
+        @Volatile
+        var body: Flow<Opened>
+
+        val refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""
+
+        init {
+            val file = folder.newFile().apply { writeText(LecturesRig.body(LecturesRig.block("a", EXCERPT))) }
+            body = flowOf(Opened.Ready(file))
+            put(snapshot(60, PAGE, "https://example.invalid/notice"), HubRows.artifact(61, "extraction", "blob:$PAGE", "ee".repeat(32)))
+            put(HubRows.flashcard(1, STACK, refs = refs))
+            val excerpts = Excerpts(
+                { _, _ ->
+                    asked++
+                    body
+                },
+                { clears },
+            )
+            show(ONE_PANE, excerpts = excerpts, showing = { showing })
+        }
+
+        /** Another tab shows, [meanwhile] happens, and this one is shown again. */
+        fun away(meanwhile: () -> Unit) {
+            compose.runOnIdle { showing = false }
+            compose.onNodeWithTag(CARDS_ROUND).assertDoesNotExist()
+            meanwhile()
+            compose.runOnIdle { showing = true }
+            compose.waitForIdle()
+        }
+
+        fun read() {
+            press(begin(1))
+            press(text(R.string.cards_reveal))
+            waitFor(EXCERPT)
+        }
     }
 
     private fun refused(at: Int, reason: String, id: String = HubRows.id(900 + at)) {
@@ -797,15 +956,21 @@ class CardsScreenTest {
 
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
-    private fun show(layout: AppLayout) {
+    private fun show(
+        layout: AppLayout,
+        excerpts: ExcerptSource = NoExcerpts,
+        showing: () -> Boolean = { true },
+        place: @Composable () -> CardPlace = { rememberCardPlace(model) },
+    ) {
         put(HubRows.attachment(91, 90, "ab".repeat(32), "file", "과제.pdf", "application/pdf"))
         val evidence = LecturesRig(store.db, folder.root)
         evidence.here("ab".repeat(32), "%PDF-1.7")
         val citations = evidence.cited(store.scope(), cites = { model.state.value.answered }, turns = model.answers)
-        val sources = EvidenceSources(citations, NoExcerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
+        val sources = EvidenceSources(citations, excerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            CardsScreen(layout, model, sources, onOpenItem = opened::add)
+            val at = place()
+            if (showing()) CardsScreen(layout, model, sources, place = at, onOpenItem = opened::add)
         }
         compose.waitUntil(TIMEOUT) {
             busy.runAll()
@@ -829,6 +994,7 @@ class CardsScreenTest {
         const val STACK = "스택은 무엇인가?"
         const val QUEUE = "큐는 무엇인가?"
         const val COURSE = "자료구조"
+        const val EXCERPT = "신청은 3월 16일까지입니다."
 
         /** What each reason for a refused answer says. */
         const val NOT_STORED = "저장되지 않았습니다"
