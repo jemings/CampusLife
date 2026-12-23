@@ -80,19 +80,16 @@ extension StoreDatabase {
     }
 
     /// Whether a layer is the one of id or a sibling of it, as the Hub goes on in no other: one the feed leads to the same
-    /// root, or once a layer.resolve took id from the feed, one a save of id made.
+    /// root, or one a save of id made, which a layer.resolve may have parted from it since.
     private func family(of id: String, on page: InkPage) throws -> (String) -> Bool {
         let layers = Dictionary(try cachedLayers(on: page).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        if layers[id] == nil {
-            let made = Set(try inkRows(of: id).map(\.mutationID))
-            return { $0 == id || made.contains($0) }
-        }
+        let made = Set(try inkRows(of: id).map(\.mutationID))
         func root(of id: String) -> String {
             var root = id, passed: Set<String> = []
             while passed.insert(root).inserted, let onward = layers[root].flatMap({ $0.adoptedBy ?? $0.conflictOf }) { root = onward }
             return root
         }
-        return { $0 == id || root(of: $0) == root(of: id) }
+        return { $0 == id || made.contains($0) || root(of: $0) == root(of: id) }
     }
 
     /// The layer of this Device's that the strokes of canvas are in now: canvas's, or a sibling when the save of them became
