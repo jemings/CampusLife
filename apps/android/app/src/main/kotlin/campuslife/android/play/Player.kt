@@ -261,6 +261,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
          * too (#179 decision 4).
          */
         private fun turn(was: Heard, wanted: Playing) {
+            if (wanted !is Playing.Silent) take()
             val why = when {
                 wanted is Playing.Silent -> null
                 speaker.recording.value -> Stop.RECORDING
