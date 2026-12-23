@@ -44,11 +44,22 @@ struct TransferTableTests {
         (.settled, .outbox(.hubChanged), .previousHub),  // :127
     ]
 
-    @Test func everyStateAndEventMovesAsAndroidsTableSaysAndAPairItDoesNotListStays() {
+    /// The moves of handwriting (#17), which only the iPad sends.
+    static let ink: [(TransferState, TransferEvent, TransferState)] = [
+        (.waiting, .blob(.askedAgain), .stored),
+        (.uploading, .blob(.askedAgain), .stored),
+        (.retryWait, .blob(.askedAgain), .stored),
+        (.acked, .outbox(.copyMayDiffer), .held),
+        (.pulling, .outbox(.copyMayDiffer), .held),
+        (.settled, .outbox(.copyMayDiffer), .held),
+        (.held, .outbox(.copyIsThere), .settled),
+    ]
+
+    @Test func everyStateAndEventMovesAsAndroidsTableAndThatOfHandwritingSayAndAPairNeitherListsStays() {
         #expect(Self.android.count == 31)
         for state in TransferState.allCases {
             for event in events {
-                let listed = Self.android.first { $0.0 == state && $0.1 == event }?.2
+                let listed = (Self.android + Self.ink).first { $0.0 == state && $0.1 == event }?.2
                 #expect(state.after(event) == (listed ?? state), "\(state) \(event)")
             }
         }
@@ -86,8 +97,8 @@ struct TransferTableTests {
         }
     }
 
-    @Test func onlyAChangedEpochOrHubTakesARowOutOfSettledAndOnlyTargetsThatAreBackOrAChangedHubOutOfRejected() {
-        for event in events where event != .outbox(.epochChanged) && event != .outbox(.hubChanged) {
+    @Test func onlyAChangedEpochOrHubOrADoubtedCopyTakesARowOutOfSettledAndOnlyTargetsThatAreBackOrAChangedHubOutOfRejected() {
+        for event in events where ![.epochChanged, .hubChanged, .copyMayDiffer].map(TransferEvent.outbox).contains(event) {
             #expect(TransferState.settled.after(event) == .settled, "\(event)")
         }
         for event in events where event != .outbox(.targetsBack) && event != .outbox(.hubChanged) {

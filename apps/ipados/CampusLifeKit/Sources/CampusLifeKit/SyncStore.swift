@@ -71,7 +71,8 @@ public final class SyncStore {
 
     /// The Hub answered 409 epoch_changed, as after a restore (D24): the cache goes, the feed is read from 0 under
     /// epoch, and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its first
-    /// order. An unsent capture.commit counts its retry answers afresh, as the restored Hub gave none of them. The
+    /// order. The copy as seen of a layer.adopt stays behind it, held until the Hub answers it (#17). An unsent
+    /// capture.commit counts its retry answers afresh, as the restored Hub gave none of them. The
     /// rejected list stays as it is: what it holds for a missing target goes again once the feed has it (applyPage), and
     /// whether to send any other again is the user's to decide.
     public func epochChanged(_ epoch: String) throws {
@@ -80,11 +81,18 @@ public final class SyncStore {
                 throw StoreError.notNow("the epoch changed before the Hub is known")
             }
             try db.clearCache()
-            let unsent = try db.outboxRows(in: unsentStates)
-            for row in try db.outboxRows(in: keptAsSentStates) {
-                try db.requeue(seq: row.seq, to: try TransferState.of(row.state).after(.epochChanged))
+            var unsent = try db.outboxRows(in: unsentStates)
+            let unsentAdopts = Set(unsent.filter { $0.op == layerAdopt }.map(\.entityID))
+            for var row in try db.outboxRows(in: keptAsSentStates) {
+                let copyAsSeen = row.savedLayer?.isCopyAsSeen == true
+                let to = try TransferState.of(row.state).after(copyAsSeen ? .copyMayDiffer : .epochChanged)
+                try db.requeue(seq: row.seq, to: to)
+                if copyAsSeen, unsentAdopts.contains(row.entityID) {
+                    row.state = to.column
+                    unsent.append(row)
+                }
             }
-            for row in unsent {
+            for row in unsent.sorted(by: { $0.seq < $1.seq }) {
                 try db.removeOutbox(seq: row.seq)
                 try db.addOutbox(
                     mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID, body: row.body,
@@ -104,6 +112,11 @@ public final class SyncStore {
         try db.inTransaction {
             try db.clearMeta()
             try db.clearCache()
+            for adopt in try db.inkRows() where adopt.op == layerAdopt && adopt.isIn(unsentStates + [.rejected]) {
+                for row in try db.copiesAsSeen(of: adopt.entityID) {
+                    try db.move(seq: row.seq, to: try TransferState.of(row.state).after(.copyMayDiffer))
+                }
+            }
             try db.forgetAnswers()
             try db.removeExceptCommits(in: keptAsSentStates)
             for row in try db.outboxRows(in: keptAsSentStates) {
@@ -135,6 +148,8 @@ public final class SyncStore {
             let to = from.after(.unsendable)
             if to != from {
                 try db.move(seq: row.seq, to: to)
+                if row.op == layerAdopt { try db.adoptAnswered(row, refused: true, remembered: false) }
+                try db.settleHeld()
             }
         }
     }
@@ -175,17 +190,61 @@ public final class SyncStore {
         if event == .copyLost {
             return try lose(sha256)
         }
-        try db.inTransaction { try moveBlob(sha256, event) }
+        try db.inTransaction {
+            if event == .sessionLost, try askAgain(for: sha256) { return }
+            try moveBlob(sha256, event)
+        }
     }
 
-    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made.
-    public func nextBatch(max: Int = SyncStore.maxBatch) throws -> [Outgoing] {
-        try db.pending(max: max).map { Outgoing(mutationID: $0.mutationID, body: $0.body) }
+    /// Has the Hub asked again for each PDF it still waits for from an earlier pass, by the layer.save it asked for it with.
+    public func askAgainForPDFs() throws {
+        try db.inTransaction {
+            for sha256 in try db.inkTargets() {
+                if let state = try db.blob(sha256: sha256)?.state, state != TransferState.stored.column {
+                    _ = try askAgain(for: sha256)
+                }
+            }
+        }
+    }
+
+    /// Sends the saves the Hub asked sha256 for to it again before an upload of it opens (anew): the user may have purged
+    /// the PDF since, the Hub then refuses them, and bytes sent first would have brought PDF and handwriting back (#17). It
+    /// takes back the retry answer they had, as no upload was accepted after it. False when none was asked for it, or a
+    /// Capture on its way needs it too.
+    private func askAgain(for sha256: String) throws -> Bool {
+        let asked = try db.inkRows().filter { row in
+            try row.state == TransferState.held.column && row.retries > 0 && db.blobsNamed(by: row).contains(sha256)
+        }
+        guard !asked.isEmpty, try !db.captureStillNeeds(sha256: sha256), let blob = try db.blob(sha256: sha256) else { return false }
+        for row in asked {
+            try db.retried(seq: row.seq, to: .held, retries: row.retries - 1)
+        }
+        try db.moveBlob(sha256: sha256, to: try TransferState.of(blob.state).after(.askedAgain))
+        try db.settleHeld()
+        return true
+    }
+
+    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made, but handwriting of an op in
+    /// withheld, or behind some of its page that waits. A batch ends with a layer.adopt, as its answer decides whether the
+    /// copy as seen goes right behind it.
+    public func nextBatch(max: Int = SyncStore.maxBatch, withholding withheld: Set<String> = []) throws -> [Outgoing] {
+        let waits = try db.inkThatWaits(withholding: withheld)
+        var batch: [Outgoing] = []
+        for row in try db.pending(max: max + waits.count) where !waits.contains(row.seq) && batch.count < max {
+            batch.append(Outgoing(mutationID: row.mutationID, body: row.body))
+            if row.op == layerAdopt { break }
+        }
+        return batch
     }
 
     /// The Mutation the next batch starts with.
-    public func firstPending() throws -> String? {
-        try db.pending(max: 1).first?.mutationID
+    public func firstPending(withholding withheld: Set<String> = []) throws -> String? {
+        try nextBatch(max: 1, withholding: withheld).first?.mutationID
+    }
+
+    /// Whether handwriting waits to go, which only a Hub that applies its ops may get.
+    public func hasInkToSend() throws -> Bool {
+        try db.inkRows().contains { $0.isIn(unsentStates) }
     }
 
     public func onResults(_ results: [MutationResult]) throws {
@@ -194,6 +253,7 @@ public final class SyncStore {
                 try answer(result)
             }
             try db.forgetRefusedCreatesDeletedSince()
+            try db.settleHeld()
         }
     }
 
@@ -227,6 +287,8 @@ public final class SyncStore {
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
                 try sendAgainWhatFoundItsTargets()
+                try db.forgetPurgedInk()
+                try db.forgetUnnamedBlobs()
                 if !copies.isEmpty {
                     targets = try db.inkTargets()
                     named = try opened().union(targets)
@@ -336,6 +398,7 @@ public final class SyncStore {
                 try db.addBlobIfAbsent(sha256: sha256, size: originals.size(sha256), state: .stored)
                 try moveBlob(sha256, .hubLostBlob)
             }
+            try uploadInkBehind(row)
             try db.settleHeld()
         case .blobsPartlyGone:
             let copies = try copies(captureID: row.entityID)
@@ -356,6 +419,25 @@ public final class SyncStore {
                 try db.remembered(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
             } else {
                 try db.decided(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
+            }
+        }
+        if row.op == layerAdopt {
+            try db.adoptAnswered(row, refused: to == .rejected, remembered: result.result == .duplicate)
+        }
+        if event == .applied, let save = row.savedLayer {
+            try db.removeRefusedInk(id: save.layer.id, before: row.seq, base: save.baseStrokes)
+        }
+    }
+
+    /// The Hub lost the Blobs of the save in row, so most likely those of the later saves of its page too: they go up in the
+    /// same round. One refusal at a time, a page of many saves would take a pass for each to come back.
+    private func uploadInkBehind(_ row: OutboxRow) throws {
+        guard row.op == layerSave else { return }
+        let names = row.inkNames
+        for later in try db.inkRows() where later.seq > row.seq && later.isIn([.pending]) && !later.inkNames.isDisjoint(with: names) {
+            guard let save = later.savedLayer else { continue }
+            for sha256 in InkBlobs(save.layer).payload where originals.has(sha256) {
+                try moveBlob(sha256, .hubLostBlob)
             }
         }
     }

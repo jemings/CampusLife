@@ -299,6 +299,10 @@ extension StoreDatabase {
         )
     }
 
+    func setAnswered(seq: Int64, at ms: Int64) throws {
+        try connection.run("UPDATE mutation_outbox SET answered_at_ms = ? WHERE seq = ?", [.integer(ms), .integer(seq)])
+    }
+
     func end(seq: Int64, to state: TransferState, result: String) throws {
         try connection.run(
             "UPDATE mutation_outbox SET state = ?, result = ? WHERE seq = ?",
@@ -470,6 +474,14 @@ extension StoreDatabase {
 
     func unstoredBlobs() throws -> [BlobRow] {
         try connection.rows("SELECT * FROM blob_transfer WHERE state <> 'stored' ORDER BY rowid").map(blobRow)
+    }
+
+    /// The Blobs with a transfer row that no Capture here holds.
+    func blobsOfNoCapture() throws -> Set<String> {
+        Set(
+            try connection.rows("SELECT sha256 FROM blob_transfer EXCEPT SELECT sha256 FROM local_attachment")
+                .map { try $0.required("sha256") }
+        )
     }
 
     func blobBytes() throws -> Int64 {

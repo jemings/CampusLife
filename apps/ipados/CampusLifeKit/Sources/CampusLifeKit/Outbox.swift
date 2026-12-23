@@ -43,15 +43,21 @@ extension StoreDatabase {
     }
 
     /// Moves every held Mutation on: to rejected when a Blob it names has no row left, since its copy is lost; to pending
-    /// when they are all stored.
+    /// when they are all stored and, for handwriting, no earlier Mutation of its page still waits for its answer.
     func settleHeld() throws {
-        for row in try outboxRows(in: [.held]) {
-            let blobs = try blobsNamed(by: row).map { try blob(sha256: $0)?.state }
-            if blobs.contains(nil) {
-                try move(seq: row.seq, to: TransferState.held.after(.blobLost))
-            } else if blobs.allSatisfy({ $0 == TransferState.stored.column }) {
-                try move(seq: row.seq, to: TransferState.held.after(.blobsStored))
+        var ahead: Set<String> = []
+        for row in try outboxRows(in: unsentStates) {
+            if row.state == TransferState.held.column {
+                let blobs = try blobsNamed(by: row).map { try blob(sha256: $0)?.state }
+                if blobs.contains(nil) {
+                    try move(seq: row.seq, to: TransferState.held.after(.blobLost))
+                    continue
+                }
+                if blobs.allSatisfy({ $0 == TransferState.stored.column }), row.inkNames.isDisjoint(with: ahead) {
+                    try move(seq: row.seq, to: TransferState.held.after(.blobsStored))
+                }
             }
+            ahead.formUnion(row.inkNames)
         }
     }
 }
