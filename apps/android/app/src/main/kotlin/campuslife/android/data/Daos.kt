@@ -45,7 +45,7 @@ interface OutboxDao {
     /** Another Mutation in the row's place, as one never answered; that a Hub took the one before stays (answered_at_ms). */
     @Query(
         """
-        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL
+        UPDATE mutation_outbox SET mutation_id = :mutationId, body = :body, state = :state, result = NULL, retries = 0
         WHERE seq = :seq
         """,
     )
@@ -95,7 +95,7 @@ interface OutboxDao {
     @Query(
         """
         UPDATE mutation_outbox SET retries = 0, answered_at_ms =
-            CASE WHEN op = 'capture.commit' AND state = 'pending' THEN answered_at_ms END
+            CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
         """,
     )
     fun forgetAnswers()
@@ -462,7 +462,7 @@ interface CaptureDao {
     @Query("SELECT * FROM local_attachment WHERE capture_id = :captureId ORDER BY position")
     fun attachments(captureId: String): List<LocalAttachment>
 
-    @Query("DELETE FROM local_attachment WHERE :captureId = :captureId AND sha256 = :sha256")
+    @Query("DELETE FROM local_attachment WHERE capture_id = :captureId AND sha256 = :sha256")
     fun removeAttachments(captureId: String, sha256: String)
 
     @Query("SELECT COUNT(*) FROM local_attachment WHERE capture_id = :captureId")

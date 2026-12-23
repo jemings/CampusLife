@@ -274,7 +274,7 @@ class SyncStore(
      * with at least the files of [row], but those purged there (#218).
      */
     private fun takenBefore(row: OutboxRow, reason: RejectReason?): Boolean =
-        row.op == "capture.commit" && row.answeredAtMs != null
+        row.op == "capture.commit" && row.answeredAtMs != null && reason == RejectReason.ID_REUSE
 
     /**
      * Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its

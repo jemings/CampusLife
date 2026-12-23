@@ -317,7 +317,7 @@ public final class SyncStore {
     /// files the one before did (replaceCommit), so once a Hub took one, other content under the id is that Capture with
     /// at least the files of row, but those purged there (#218).
     private func takenBefore(_ row: OutboxRow, _ reason: RejectReason?) -> Bool {
-        row.op == "capture.commit" && row.answeredAtMs != nil
+        row.op == "capture.commit" && row.answeredAtMs != nil && reason == .idReuse
     }
 
     /// Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its
