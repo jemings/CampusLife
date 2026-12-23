@@ -610,8 +610,9 @@ async def test_a_recording_that_comes_back_without_a_segment_is_what_the_purge_o
 
 
 async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_and_the_rest_is_sent_on(tmp_path):
-    """#218 decision 7: a Relation of the Attachment that is gone goes to the rejected list, and an edit of it to a
-    ConflictRecord, as of any row the Hub does not hold."""
+    """#218 decision 7: an edit of the Attachment that is gone goes to a ConflictRecord, as of any row the Hub does not
+    hold. The Relation of the one that came back is refused too, though its Capture did: the apps send what follows a
+    commit that waits for its originals before it, and a refused Relation is not sent again."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         course = phone.create_item("course", "자료구조", {})
@@ -631,16 +632,16 @@ async def test_what_was_sent_of_an_attachment_that_did_not_come_back_is_refused_
 
         await restored_and_approved(hub, phone)
 
-        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(about[0], "link_target_missing")]
-        assert list(phone.open_records()) == [edits[0]["mutation_id"]]
-        assert phone.cache[("attachment", left)]["cloud_policy"] == "blocked"
-        assert ("relation", about[1]["id"]) in phone.cache and ("item", homework) in phone.cache
+        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(each, "link_target_missing") for each in about]
+        assert sorted(phone.open_records()) == sorted(edit["mutation_id"] for edit in edits)
+        assert ("attachment", left) in phone.cache and ("item", homework) in phone.cache
         await assert_nothing_lost(hub, phone)
 
 
-async def test_the_rest_of_a_capture_sent_to_a_hub_that_has_all_of_it_is_refused_and_no_original_goes(tmp_path):
-    """#218 decision 7: a Hub restored to before the Capture took the rest of it; one restored from a later backup, from
-    before the purge, holds the whole and keeps it. The user sees the refusal, and the originals stay."""
+async def test_a_capture_comes_back_each_time_though_a_hub_that_has_all_of_it_got_the_rest_between(tmp_path):
+    """#218: a Hub restored to before the Capture took the rest of it. One restored from a later backup, from before the
+    purge, holds the whole and answers id_reuse to the rest, which counts as taken: the commit stays among those sent, and
+    goes again to a Hub restored to before the Capture once more."""
     async with sim_hub(tmp_path) as hub:
         phone, = await paired(hub, "Fold8")
         await settle(phone)
@@ -653,15 +654,32 @@ async def test_the_rest_of_a_capture_sent_to_a_hub_that_has_all_of_it_is_refused
         await hub.purge(gone)
         await settle(phone)
         del phone.originals[gone]
-        await restored_and_approved(hub, phone, restored=await hub.restore(before))
-        assert await held_of(hub, shas_of(photos)) == [left]
 
-        await restored_and_approved(hub, phone, restored=await hub.restore(whole))
+        for _ in range(2):
+            await restored_and_approved(hub, phone, restored=await hub.restore(before))
 
-        [(commit, refusal)] = phone.rejected
-        assert commit["capture"]["attachments"] == photos["capture"]["attachments"][1:] and refusal["reason"] == "id_reuse"
-        assert {row["blob_sha256"] for (entity, _), row in phone.cache.items() if entity == "attachment"} == {gone, left}
-        assert list(phone.originals) == [left]
+            assert await held_of(hub, shas_of(photos)) == [left] and phone.rejected == []
+
+            await restored_and_approved(hub, phone, restored=await hub.restore(whole))
+
+            assert await held_of(hub, shas_of(photos)) == [gone, left] and phone.rejected == []
+            assert phone.results[phone.sent[-1].mutation["mutation_id"]]["reason"] == "id_reuse"
+            assert {row["blob_sha256"] for (entity, _), row in phone.cache.items() if entity == "attachment"} == {gone, left}
+            assert list(phone.originals) == [left]
+
+
+async def test_a_capture_that_reuses_the_id_of_another_is_refused_when_no_hub_took_it(tmp_path):
+    """The other half of the rule above (#218): nothing says that the Hub has it."""
+    async with sim_hub(tmp_path) as hub:
+        phone, = await paired(hub, "Fold8")
+        photo = phone.capture(b"synthetic photo 1")
+        await settle(phone)
+        other = phone.capture(b"synthetic photo 2")
+        other["capture"]["id"] = photo["capture"]["id"]
+
+        await settle(phone)
+
+        assert [(mutation, refusal["reason"]) for mutation, refusal in phone.rejected] == [(other, "id_reuse")]
 
 
 async def test_a_capture_the_hub_keeps_answering_retry_goes_to_the_rejected_list_after_a_few(tmp_path):

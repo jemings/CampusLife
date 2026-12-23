@@ -624,20 +624,158 @@ final class LocalCleanupTests {
         #expect(try store.batch() == [])
     }
 
-    /// A Hub restored later from a backup of the whole Capture holds other content under its id.
-    @Test func aRefusalOfTheNewCommitByAHubThatHasTheWholeCaptureDeletesNoCopy() throws {
+    /// A Hub restored after that from a backup of the whole Capture holds other content under its id: the Capture, with at
+    /// least the files the new commit names. So it took it, but which copies may go is for the rows it sends to say.
+    @Test func aHubThatHasTheWholeCaptureTookTheRestOfItAndNoCopyGoesByThat() throws {
         let sent = try partlyPurged()
         let id = sent.capture.id
         try lacks(id, [F.abcSHA])
-        try store.sync.onResults([MutationResult(mutationID: try commit(id).mutationID, result: .rejected, reason: .idReuse)])
-        try pull([row(.capture, id)] + sent.capture.attachments.map { row(.attachment, $0.id) })
+        let rest = try commit(id)
+        let asked = try cleanup().plan()
+
+        try refuse(rest, .idReuse)
+
+        #expect(try store.state(of: rest.mutationID) == .acked)
+        #expect(try store.sync.backlog().rejectedMutations == 0)
         try store.clock.advance(days: 400)
-
         #expect(try cleanup().auto().deleted == [])
-        #expect(try cleanup().free(Self.everything).deleted == [])
+        #expect(try cleanup().free(asked).deleted == [])
+        #expect(try cleanup().plan().notBackedUp == [F.nist448SHA])
 
+        try pull(whole(sent))
+
+        #expect(try store.state(of: rest.mutationID) == .settled)
+        #expect(try cleanup().auto().deleted == [])
+        #expect(try cleanup().plan().notBackedUp == [F.nist448SHA])
+        #expect(try captures.recent().map(\.transfer) == [.committed])
         #expect(files.has(F.nist448SHA))
+    }
+
+    @Test func theAnswerOfAHubThatHasTheWholeCaptureCountsWhenItComesAsADuplicate() throws {
+        let sent = try partlyPurged()
+        try lacks(sent.capture.id, [F.abcSHA])
+        let rest = try commit(sent.capture.id)
+
+        let first = FirstResult(mutationID: rest.mutationID, result: .rejected, reason: .idReuse)
+        try store.sync.onResults([MutationResult(mutationID: rest.mutationID, result: .duplicate, original: first)])
+
+        #expect(try store.state(of: rest.mutationID) == .acked)
+    }
+
+    @Test func aCaptureComesBackEachTimeThoughAHubThatHasAllOfItAnsweredBetweenAndAPurgeThereIsFollowed() throws {
+        let sent = try partlyPurged()
+        let id = sent.capture.id
+        try lacks(id, [F.abcSHA, F.nist448SHA])
+        try store.storeBlob(F.nist448SHA)
+        try settle(id)
+        let rest = try commit(id)
+
+        for _ in 0..<2 {
+            try store.sync.epochChanged(F.epoch)
+            #expect(try store.batch() == [rest.mutationID])
+            try refuse(rest, .idReuse)
+            try pull(whole(sent))
+            #expect(try cleanup().auto().deleted == [])
+
+            try store.sync.epochChanged(F.epoch2)
+            try lacks(id, [F.nist448SHA])
+            #expect(try store.sync.uploads().map(\.sha256) == [F.nist448SHA])
+            try store.storeBlob(F.nist448SHA)
+            try settle(id)
+            #expect(try commit(id) == rest)
+        }
+        try store.sync.epochChanged(F.epoch)
+        try refuse(rest, .idReuse)
+        try pull(whole(sent))
+        try purge(id, F.nist448SHA)
+
+        #expect(try cleanup().auto().deleted == [F.nist448SHA])
+        #expect(try captures.recent().isEmpty)
+    }
+
+    @Test func theMaterialOfAHubThatHasTheWholeCaptureListsTheFileThatIsGoneHere() throws {
+        let sent = try partlyPurged([F.abc, F.nist448], role: .file)
+        let id = sent.capture.id
+        try lacks(id, [F.abcSHA])
+        try refuse(try commit(id), .idReuse)
+
+        try pull(whole(sent))
+
+        let listed = MaterialShelf.of(try store.db.cachedRows(entity: "attachment")).unfiled.map(\.attachment.blobSHA256)
+        #expect(Set(listed) == [F.abcSHA, F.nist448SHA])
+        #expect(listed.filter(files.has) == [F.nist448SHA])
+    }
+
+    @Test func aCommitNoHubTookIsRefusedByAHubThatHasOtherContentUnderItsId() throws {
+        let id = try recording(taken: false)
+
+        try refuse(try commit(id), .idReuse)
+
         #expect(try captures.recent().map(\.transfer) == [.needsAttention])
+        #expect(try cleanup().free(Self.everything).deleted == [])
+    }
+
+    @Test func aCommitAHubTookIsRefusedForAnyOtherReasonAsBefore() throws {
+        let sent = try partlyPurged()
+        try lacks(sent.capture.id, [F.abcSHA])
+
+        try refuse(try commit(sent.capture.id), .linkTargetMissing)
+
+        #expect(try captures.recent().map(\.transfer) == [.needsAttention])
+        #expect(try cleanup().free(Self.everything).deleted == [])
+    }
+
+    @Test func eachFileThatIsGoneIsLeftOutWhenMoreThanOneIs() throws {
+        let sent = try partlyPurged([F.abc, Self.abcd, F.nist448])
+
+        try lacks(sent.capture.id, [F.abcSHA, Self.abcdSHA, F.nist448SHA])
+
+        #expect(try commit(sent.capture.id).capture.attachments == Array(sent.capture.attachments.suffix(1)))
+        #expect(try store.db.attachments(captureID: sent.capture.id).map(\.sha256) == [F.nist448SHA])
+    }
+
+    @Test func twoCapturesOfOneFileThatIsGoneEachComeBackWithTheirOwnRest() throws {
+        let one = try taken([F.abc, F.nist448])
+        let other = try taken([F.abc, Self.abcd])
+        try purge(one, F.abcSHA)
+        try purge(other, F.abcSHA)
+        #expect(try cleanup().auto().deleted == [F.abcSHA])
+        try store.sync.epochChanged(F.epoch2)
+
+        try lacks(one, [F.abcSHA, F.nist448SHA])
+        #expect(try store.db.attachments(captureID: other).map(\.sha256) == [F.abcSHA, Self.abcdSHA])
+        try lacks(other, [F.abcSHA, Self.abcdSHA])
+
+        #expect(try commit(one).capture.attachments.map(\.blobSHA256) == [F.nist448SHA])
+        #expect(try commit(other).capture.attachments.map(\.blobSHA256) == [Self.abcdSHA])
+        #expect(try store.sync.uploads().map(\.sha256).sorted() == [F.nist448SHA, Self.abcdSHA].sorted())
+    }
+
+    /// A process that died as it cleaned up left the copy without its row.
+    @Test func aCopyThatIsLeftGoesUpThoughItsRowWent() throws {
+        let sent = try partlyPurged()
+        try store.db.removeBlob(sha256: F.nist448SHA)
+
+        try lacks(sent.capture.id, [F.abcSHA, F.nist448SHA])
+
+        #expect(try store.sync.uploads().map(\.sha256) == [F.nist448SHA])
+        #expect(try store.state(of: try store.commitOf(sent.capture.id)) == .held)
+    }
+
+    @Test func theRetryAnswersInARowOfTheOldCommitDoNotCountForTheNewOne() throws {
+        let id = try recording()
+        try store.sync.epochChanged(F.epoch2)
+        for _ in 0..<2 {
+            try lacks(id, [F.abcSHA, F.nist448SHA])
+            try store.storeBlob(F.abcSHA)
+            try store.storeBlob(F.nist448SHA)
+        }
+        try store.deleteBlobFile(F.abcSHA)
+        try lacks(id, [F.abcSHA])
+
+        try lacks(id, [F.nist448SHA])
+
+        #expect(try store.state(of: try store.commitOf(id)) == .held)
     }
 
     /// Decision 7: only what a Hub took before is sent without a file, since one lost before that is an accident.
@@ -678,6 +816,22 @@ final class LocalCleanupTests {
         let rest = try commit(id)
         #expect(rest.capture.attachments == Array(sent.capture.attachments.dropFirst()))
         #expect(try store.state(of: rest.mutationID) == .held)
+    }
+
+    @Test func aChangeOfHubKeepsWhoTookACommitStillToSendAndForgetsTheOtherAnswers() throws {
+        let held = try partlyPurged().capture.id
+        let pending = try taken([Self.abcd])
+        let item = try store.create("자료구조")
+        try store.answer(item, .applied)
+        try pull([])
+        try store.sync.epochChanged(F.epoch)
+        try store.retry(try store.commitOf(held), missing: [F.abcSHA, F.nist448SHA])
+
+        try moveToAnotherHub()
+
+        let rows = try [store.commitOf(held), store.commitOf(pending), item].map { try #require(try store.db.outbox(mutationID: $0)) }
+        #expect(rows.map(\.state) == ["held", "pending", "pending"])
+        #expect(rows.map { $0.answeredAtMs != nil } == [true, true, false])
     }
 
     @Test func aCommitAHubTookGoesToNeedsAttentionWhenNoCopyOfItIsLeft() throws {
@@ -1079,11 +1233,47 @@ final class LocalCleanupTests {
 
     /// The commit of a recording the Hub took, whose first segment it then purged, pending for a restored Hub.
     private func partlyPurged() throws -> CommitCapture {
-        let id = try recording()
-        try purge(id, F.abcSHA)
-        #expect(try cleanup().auto().deleted == [F.abcSHA])
+        try purgedButTheLast(try recording())
+    }
+
+    private func partlyPurged(_ contents: [String], role: AttachmentRole = .photo) throws -> CommitCapture {
+        try purgedButTheLast(try taken(contents, role: role))
+    }
+
+    private func purgedButTheLast(_ id: String) throws -> CommitCapture {
+        let gone = try store.db.attachments(captureID: id).dropLast().map(\.sha256)
+        for sha256 in gone { try purge(id, sha256) }
+        #expect(try cleanup().auto().deleted.sorted() == gone.sorted())
         try store.sync.epochChanged(F.epoch2)
         return try commit(id)
+    }
+
+    /// A sealed Capture of contents the Hub took, and pulled.
+    private func taken(_ contents: [String], role: AttachmentRole = .photo) throws -> String {
+        let id = try captures.open(origin: Origin(type: .camera))
+        for content in contents {
+            let file = CaptureOutbox.NewFile(role: role, cloudPolicy: .localOnly, declaredMime: "image/jpeg")
+            _ = try captures.addFile(captureID: id, source: InputStream(data: Data(content.utf8)), file: file)
+        }
+        try captures.seal(captureID: id)
+        for content in contents { try store.storeBlob(try #require(Self.shas[content])) }
+        try settle(id)
+        return id
+    }
+
+    private func refuse(_ commit: CommitCapture, _ reason: RejectReason) throws {
+        #expect(try store.batch().first == commit.mutationID)
+        try store.sync.onResults([MutationResult(mutationID: commit.mutationID, result: .rejected, reason: reason)])
+    }
+
+    /// The rows of a Hub that has all the files of the commit sent, in no backup yet.
+    private func whole(_ sent: CommitCapture) -> [Change] {
+        [row(.capture, sent.capture.id)] + sent.capture.attachments.map { attachment in
+            Change(entity: .attachment, id: attachment.id, rev: 1, deleted: false, data: [
+                "id": .string(attachment.id), "capture_id": .string(sent.capture.id), "blob_sha256": .string(attachment.blobSHA256),
+                "role": .string(attachment.role.rawValue), "cloud_policy": .string(attachment.cloudPolicy.rawValue),
+            ])
+        }
     }
 
     /// The Hub answers the commit of the Capture id that it lacks missing.

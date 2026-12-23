@@ -211,6 +211,8 @@ class SimDevice:
         """Where each Mutation's retention starts (D24 decision 5): the last answer the Hub decided, applied, conflict or
         rejected, or the first duplicate when no answer came before."""
         self.retries: dict[str, int] = {}
+        self.held: dict[str, list[str]] = {}
+        """The Blobs each capture.commit that was answered retry waits for, by its mutation_id."""
         self.owed: set[str] = set()
         """Mutations kept as sent when a 409 came, not answered since."""
         self.forgotten: set[str] = set()
@@ -272,10 +274,15 @@ class SimDevice:
                 return True
 
     async def push(self) -> bool:
-        """Send the Outbox first in, first out, until it is empty; False when the Hub refused or a Capture waits for
-        an upload that cannot be made."""
+        """Send the Outbox first in, first out, until it is empty; False when the Hub refused. What follows a commit
+        that waits for its Blobs is sent before they go up, as the apps send it."""
         while self.outbox:
-            batch = self.outbox[:BATCH]
+            batch = [mutation for mutation in self.outbox if mutation["mutation_id"] not in self.held][:BATCH]
+            if not batch:
+                for sha in dict.fromkeys(sha for missing in self.held.values() for sha in missing):
+                    await self._upload(sha, self.originals[sha])
+                self.held.clear()
+                continue
             response = await self._synced("POST", "/v1/mutations", json={"mutations": batch})
             if response is None:
                 return False
@@ -309,9 +316,10 @@ class SimDevice:
         self.retries.pop(mutation["mutation_id"], None)
 
     async def _upload_or_give_up(self, commit: dict, missing: list[str]) -> bool:
-        """Upload what a commit waits for. One that a Hub took before goes on without the originals that are gone, while
-        any is left (#218 decision 7). Any other whose originals are gone, or that got RETRIES retry answers in a row,
-        goes to the rejected list (D24 decision 5c)."""
+        """Hold a capture.commit until what it lacks is uploaded; what another Mutation lacks goes up at once. A commit
+        that a Hub took before goes on without the originals that are gone, while any is left (#218 decision 7). Any
+        other whose originals are gone, or that got RETRIES retry answers in a row, goes to the rejected list (D24
+        decision 5c)."""
         if commit["op"] == "capture.commit" and commit["mutation_id"] in self.answered_at:
             capture = commit["capture"]
             left = [attachment for attachment in capture["attachments"] if attachment["blob_sha256"] in self.originals]
@@ -322,6 +330,10 @@ class SimDevice:
         if tries >= RETRIES or not all(sha in self.originals for sha in missing):
             self._answered(commit)
             self.rejected.append((commit, {"result": "retry", "missing_blobs": missing}))
+            return True
+        if commit["op"] == "capture.commit":
+            if missing:
+                self.held[commit["mutation_id"]] = missing
             return True
         for sha in missing:
             await self._upload(sha, self.originals[sha])

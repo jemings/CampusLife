@@ -921,6 +921,10 @@ async def written(db, device, kind, fields):
     return item_id
 
 
+def locked(target):
+    raise OSError("index locked")
+
+
 async def chain(db, device, blob_store, tmp_path) -> Chain:
     files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abcd"}
     await commit_files(db, device, *files.values())
@@ -1042,15 +1046,19 @@ async def test_content_two_artifacts_share_that_goes_with_both_is_traced_to_what
         await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
 
 
-async def test_content_made_again_is_not_traced_to_what_the_same_content_that_went_was_made_of(db, device, blob_store, tmp_path):
+@pytest.mark.parametrize("finished", [True, False], ids=["finished", "a hook failed"])
+async def test_content_made_again_is_not_traced_to_what_the_same_content_that_went_was_made_of(db, device, blob_store, tmp_path, finished):
     """A purge took the content with the last Artifact that had it: the same text made later of another file is other
     content (#218)."""
     files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abcde"}
     await commit_files(db, device, *files.values())
     await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"], files["b"]], b"nothing on it")
     await made(db, blob_store, tmp_path, "see.c", f"blob:{files['c']}", [files["c"], files["e"]], b"nothing on it")
+    hooks = PurgeHooks()
+    if not finished:
+        hooks.register("index", locked)
     for name in "ac":
-        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+        assert (await purge.purge_blob(db, blob_store, files[name], hooks=hooks)).finished == finished
 
     again = await made(db, blob_store, tmp_path, "see.d", f"blob:{files['d']}", [files["d"]], b"nothing on it")
     note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{again['id']}", [again["content_blob"]], b"a note")
@@ -1063,14 +1071,26 @@ async def test_content_made_again_is_not_traced_to_what_the_same_content_that_we
     assert seen == {"d": [fork], "b": [], "e": []}
 
 
+async def test_a_purge_of_another_file_does_not_end_what_an_earlier_one_wrote_of_content_that_is_left(db, device, blob_store, tmp_path):
+    files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "abex"}
+    await commit_files(db, device, *files.values())
+    one = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"], files["e"]], b"nothing on it")
+    await made(db, blob_store, tmp_path, "see.b", f"blob:{files['b']}", [files["b"]], b"nothing on it")
+    note_ = await made(db, blob_store, tmp_path, "write", f"artifact:{one['id']}", [one["content_blob"]], b"a note")
+    fork = await written(db, device, "note", {"forked_from_artifact": note_["id"]})
+
+    seen = {}
+    for name in "axbe":
+        seen[name] = [each.id for each in (await db.read(lambda snap, sha=files[name]: purge.plan(snap, sha))).dependents]
+        await purge.purge_blob(db, blob_store, files[name], hooks=PurgeHooks())
+
+    assert seen == {"a": [], "x": [], "b": [fork], "e": [fork]}
+
+
 async def test_a_purge_made_before_an_unfinished_one_is_finished_reaches_what_that_one_took(db, device, blob_store, tmp_path):
     """A hook that failed leaves the first purge unfinished, not undone: what it wrote down is read at once."""
     made_ = await chain(db, device, blob_store, tmp_path)
     failing, hooks, seen = PurgeHooks(), PurgeHooks(), []
-
-    def locked(target):
-        raise OSError("index locked")
-
     failing.register("index", locked)
     hooks.register("index", seen.append)
     first = await purge.purge_blob(db, blob_store, made_.files["c"], hooks=failing)
