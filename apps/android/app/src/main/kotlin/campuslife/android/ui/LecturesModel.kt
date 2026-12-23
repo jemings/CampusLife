@@ -319,7 +319,6 @@ class LecturesModel(
     private fun forget() = synchronized(lock) {
         closing()
         reader.drop()
-        making.forgetUndo()
         refusal.value = null
         on(LectureEvent.Left)
     }
