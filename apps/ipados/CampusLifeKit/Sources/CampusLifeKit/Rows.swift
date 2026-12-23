@@ -382,7 +382,7 @@ extension StoreDatabase {
         try connection.run(
             """
             UPDATE mutation_outbox SET retries = 0, answered_at_ms =
-                CASE WHEN op = 'capture.commit' AND state IN ('held', 'pending') THEN answered_at_ms END
+                NULL
             """
         )
     }
@@ -568,7 +568,7 @@ extension StoreDatabase {
             SELECT a.sha256 AS sha256, a.capture_id AS capture_id,
                 (SELECT o.state FROM mutation_outbox o WHERE o.op = 'capture.commit' AND o.entity = 'capture'
                     AND o.entity_id = a.capture_id ORDER BY o.seq DESC LIMIT 1) AS commit_state,
-                EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS capture_cached,
+                EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture') AS capture_cached,
                 (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feed_row
             FROM local_attachment a
             """

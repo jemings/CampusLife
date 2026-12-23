@@ -51,7 +51,7 @@ internal fun CampusLifeDatabase.replaceCommit(row: OutboxRow, gone: Set<String>,
     check(old is CommitCapture) { "the Mutation ${row.mutationId} is no capture.commit" }
     val left = old.capture.attachments.filterNot { it.blobSha256 in gone }
     val commit = CommitCapture(UUID.randomUUID().toString(), old.capture.copy(attachments = left))
-    outbox().replace(row.seq, commit.mutationId, wireJson.encodeToString(MutationSerializer, commit), state.column)
+    enqueue(commit, state)
     for (sha256 in gone) captures().removeAttachments(row.entityId, sha256)
 }
 
