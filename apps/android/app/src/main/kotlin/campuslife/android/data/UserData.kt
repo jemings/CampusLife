@@ -130,7 +130,7 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                 val from = requireNotNull(over[key]) { "$key was not drawn" }
                 val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
                 // The value drawn is a choice only once this device wrote since.
-                val isChoice = before != to || (from.by != null && from.by != drawn.mark.by[key])
+                val isChoice = before != to || (from.by != null && !Mutants.on("drawn-is-never-a-choice") && (from.by != drawn.mark.by[key] || Mutants.on("drawn-own-is-a-choice")))
                 val gone = isChoice && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
                 when {
                     from.value != to -> {
