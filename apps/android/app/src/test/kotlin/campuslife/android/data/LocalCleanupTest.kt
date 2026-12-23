@@ -903,7 +903,6 @@ class LocalCleanupTest {
         val id = sent.capture.id
         lacks(id, ABC_SHA)
         val rest = commit(id)
-        val asked = cleanup.plan()
 
         refuse(rest, RejectReason.ID_REUSE)
 
@@ -911,7 +910,6 @@ class LocalCleanupTest {
         assertEquals(0L, sync.backlog().rejectedMutations)
         clock.now = BACKUP.plus(Duration.ofDays(400))
         assertEquals(0, cleanup.auto())
-        assertEquals(0, cleanup.free(asked))
         assertEquals(setOf(NIST_448_SHA), cleanup.plan().notBackedUp)
 
         pull(whole(sent))
@@ -921,6 +919,38 @@ class LocalCleanupTest {
         assertEquals(setOf(NIST_448_SHA), cleanup.plan().notBackedUp)
         assertEquals(CaptureOutbox.CaptureTransfer.COMMITTED, views().single().transfer)
         assertTrue(files.has(NIST_448_SHA))
+    }
+
+    /** The dialog was open since before the restore, when the copy left was in a backup: it warned of nothing. */
+    @Test
+    fun `a plan made before the restore takes no copy it did not warn of`() {
+        val id = partlyPurged().capture.id
+        lacks(id, ABC_SHA, NIST_448_SHA)
+        storeBlob(NIST_448_SHA)
+        settle(id)
+        val rest = commit(id)
+        backedUp(id, BACKUP)
+        val asked = cleanup.plan()
+        assertEquals(setOf(NIST_448_SHA), asked.copies)
+        assertEquals(emptySet<String>(), asked.notBackedUp)
+
+        sync.epochChanged(EPOCH)
+        refuse(rest, RejectReason.ID_REUSE)
+
+        assertEquals(0, cleanup.free(asked))
+        assertTrue(files.has(NIST_448_SHA))
+    }
+
+    @Test
+    fun `an id_reuse of any other mutation a Hub took is refused as before`() {
+        val create = commitOf(UserData(db).create(ItemData(ItemKind.COURSE, "자료구조", fields = JsonObject(emptyMap()))))
+        answer(create, MutationOutcome.APPLIED)
+        pull(emptyList())
+        sync.epochChanged(RESTORED_EPOCH)
+
+        sync.onResults(listOf(MutationResult(create, MutationOutcome.REJECTED, reason = RejectReason.ID_REUSE)))
+
+        assertEquals(TransferState.REJECTED.column, checkNotNull(db.outbox().byMutationId(create)).state)
     }
 
     @Test

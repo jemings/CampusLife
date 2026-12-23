@@ -93,8 +93,11 @@ enum class OutboxEvent : TransferEvent {
     PULL_BEGUN,
     PULL_DONE,
 
-    /** The Hub answered 409 epoch_changed: a Mutation kept as sent goes to it again; the rejected stay for the user (D24). */
+    /** The Hub answered 409 epoch_changed: a Mutation kept as sent goes to it again; the rejected stay as they are (D24). */
     EPOCH_CHANGED,
+
+    /** The whole feed is read and holds every row that a Mutation refused with link_target_missing names (#253). */
+    TARGETS_BACK,
 
     /** The device paired with another Hub: a Mutation the previous Hub refused goes to the new one (decision B). */
     HUB_CHANGED,
@@ -128,6 +131,7 @@ val TRANSITIONS: Map<Pair<TransferState, TransferEvent>, TransferState> = mapOf(
     (ACKED to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (PULLING to OutboxEvent.EPOCH_CHANGED) to PENDING,
     (SETTLED to OutboxEvent.EPOCH_CHANGED) to PENDING,
+    (REJECTED to OutboxEvent.TARGETS_BACK) to PENDING,
     (REJECTED to OutboxEvent.HUB_CHANGED) to PENDING,
     (ACKED to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,
     (PULLING to OutboxEvent.HUB_CHANGED) to PREVIOUS_HUB,

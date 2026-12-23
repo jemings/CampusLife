@@ -191,8 +191,11 @@ open class HubCopies(
     /** The copy of [sha256], as it is; null when there is none. */
     fun look(sha256: String): File? = copyFile(sha256).takeIf { it.isFile }
 
-    /** The time of a file fetched ahead: before that of every file opened, and among its like the first fetched goes first. */
-    private fun unseen(): Long = clock.millis() - UNSEEN_MS
+    /**
+     * The time of a file fetched ahead: before that of every file opened, and the earlier the later it came. Pages are
+     * fetched ahead in the order they are read, so the one furthest off goes first.
+     */
+    private fun unseen(): Long = maxOf(0L, UNSEEN_MS - clock.millis())
 
     /**
      * Drops each copy and part of a Blob not in [named], and anything else in the folder; a fetch whose part goes is
@@ -304,8 +307,8 @@ open class HubCopies(
          */
         const val ROOM_MARGIN = 200_000_000L
 
-        /** Ten years, longer than any copy opened lies here. */
-        private const val UNSEEN_MS = 10L * 365 * 24 * 60 * 60 * 1000
+        /** What the time of a file fetched ahead and the time it came add up to: until 2065 it is years before any opened. */
+        private const val UNSEEN_MS = 3_000_000_000_000L
 
         private const val PART = ".part"
         private const val BUFFER_BYTES = 64 * 1024

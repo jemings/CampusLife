@@ -57,10 +57,10 @@ class InkTest {
         fun says(ink: Ink, page: Int) = ink.told(page, at = 0)?.said()?.why
 
         assertEquals(Missing.Coming, says(ink, 4))
-        assertEquals(Missing.NotAhead(Ink.Stop.METERED), says(ink.copy(metered = true), 4))
+        assertEquals(Missing.NotAhead(Ink.Stop.METERED), says(ink.copy(unreached = Ink.Stop.METERED), 4))
         assertEquals(Missing.NotAhead(Ink.Stop.NO_ROOM), says(ink.copy(ended = Ink.Stop.NO_ROOM), 4))
-        assertEquals(Missing.NotAhead(Ink.Stop.CLEARED), says(ink.copy(metered = true, ended = Ink.Stop.CLEARED), 4))
-        assertEquals(Missing.Coming, says(ink.copy(metered = true), 3))
+        assertEquals(Missing.NotAhead(Ink.Stop.CLEARED), says(ink.copy(unreached = Ink.Stop.METERED, ended = Ink.Stop.CLEARED), 4))
+        assertEquals(Missing.Coming, says(ink.copy(unreached = Ink.Stop.METERED), 3))
         assertEquals(null, says(ink, 5))
     }
 

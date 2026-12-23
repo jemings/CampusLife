@@ -16,12 +16,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
 
 /**
  * The "할 일" tab (#117): the list of decision 3, the check of decision 4, and the Item [openItem], which the list reports
@@ -36,14 +39,32 @@ class AgendaModel(
     private val today: Today = Today(clock),
 ) {
     /**
-     * What "되돌리기" puts back: the progress [before] as the row showed it, over the completed the check wrote. It is
-     * "right after" the check (decision 4) until [until] on the injected clock, the tab left, or another check.
+     * The check "되돌리기" takes back. It is "right after" it (decision 4) until [until] on the injected clock, the tab left,
+     * another progress chosen or another check, and as long as what it wrote stands: a check that was not stored, met a
+     * conflict or was refused leaves nothing to take back (#239 decision 4).
      */
-    data class Undo(val itemId: String, val before: JsonElement, val until: Instant)
+    class Undo internal constructor(val itemId: String, val until: Instant) {
+        /** What the check wrote, once it is stored. */
+        internal val wrote = MutableStateFlow<UserData.Wrote?>(null)
+    }
 
     private val opened = MutableStateFlow<String?>(null)
     private val undoing = MutableStateFlow<Undo?>(null)
     private var expiry: Job? = null
+
+    /** The tab's writes, the list's and the Item screen's: one at a time, in the order pressed (#239 decision 2). */
+    private val writes = InOrder(scope)
+
+    init {
+        scope.launch {
+            undoing.collectLatest { undo ->
+                if (undo == null) return@collectLatest
+                val made = undo.wrote.filterNotNull().first()
+                data.observeStands(item(undo.itemId), made, PROGRESS).first { !it }
+                undoing.compareAndSet(undo, null)
+            }
+        }
+    }
 
     /** The Items as shown; null until the first read. */
     val items: StateFlow<List<UserData.ItemView>?> = data.observeItems().stateIn(scope, SharingStarted.Eagerly, null)
@@ -52,7 +73,7 @@ class AgendaModel(
     val conflicted: StateFlow<Set<String>> = data.observeConflicted().map { it.keys }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
-    val editor = ItemEditor(data, scope, onProgress = ::endUndo)
+    val editor = ItemEditor(data, writes, onProgress = ::endUndo)
 
     /** The tab's create form (#117 decision 7). It open means no Item open, and an Item opened ends it (#15 decision 15). */
     val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem)
@@ -97,19 +118,22 @@ class AgendaModel(
     fun lookAgain() = today.lookAgain()
 
     /**
-     * Marks [row] completed over the progress it showed (decision 4); "되돌리기" puts that back for [UNDO_FOR] after,
-     * until the tab is left ([forgetUndo]) or the next check.
+     * Marks [row] completed over the progress it showed (decision 4); "되돌리기" puts back what the check went over for
+     * [UNDO_FOR] after, until the tab is left ([forgetUndo]) or the next check. Pressed again before the row shows it, it is
+     * the same check.
      */
     fun check(row: AgendaList.Row) {
         if (!row.checkable || row.checked) return
-        val undo = Undo(row.itemId, row.shownProgress, clock.instant().plus(UNDO_FOR))
+        val undo = Undo(row.itemId, clock.instant().plus(UNDO_FOR))
         undoing.value = undo
         expiry?.cancel()
         expiry = scope.launch {
             delay(UNDO_FOR.toMillis())
             undoing.compareAndSet(undo, null)
         }
-        write(row.itemId, progress(Progress.COMPLETED), row.shownProgress)
+        write(row.itemId, ended = { made ->
+            if (made == null) undoing.compareAndSet(undo, null) else undo.wrote.value = made
+        }) { set(row, Progress.COMPLETED) }
     }
 
     /** The tab is left: the check is no longer "right after". */
@@ -121,7 +145,7 @@ class AgendaModel(
     fun uncheck(row: AgendaList.Row) {
         if (!row.checkable || !row.checked) return
         undoing.value = null
-        write(row.itemId, progress(Progress.PLANNED), row.shownProgress)
+        write(row.itemId) { set(row, Progress.PLANNED) }
     }
 
     /** The progress of [itemId] was set after its check: what the check wrote is no longer there to take back. */
@@ -129,27 +153,32 @@ class AgendaModel(
         undoing.update { undo -> undo?.takeUnless { it.itemId == itemId } }
     }
 
-    /** Puts back the progress the last check wrote over, as that row showed it. */
+    /** Puts back the progress the last check went over, as it is there now ([UserData.takeBack]). */
     fun undo() {
-        val undo = undoing.value ?: return
-        undoing.value = null
+        val undo = undoing.getAndUpdate { null } ?: return
         // A timer that ran late, as on a phone asleep, still lets no late undo through.
         if (!clock.instant().isBefore(undo.until)) return
-        write(undo.itemId, undo.before, progress(Progress.COMPLETED))
+        // The check is before this in [writes]: by then it is stored, or there is nothing to take back.
+        write(undo.itemId) { undo.wrote.value?.also { data.takeBack(item(undo.itemId), it, PROGRESS) } }
     }
 
-    /** A write not stored leaves nothing to take back, and is told as the editor's writes of the Item are (#205). */
-    private fun write(itemId: String, to: JsonElement, seen: JsonElement) {
+    /** Runs [store] after the writes pressed before it. One the store fails is told as the editor's writes of the Item are (#205). */
+    private fun write(itemId: String, ended: (UserData.Wrote?) -> Unit = {}, store: () -> UserData.Wrote?) {
         editor.dismissFailed(itemId)
-        scope.launch {
-            val outcome = written { data.patch(EntityRef(MutableEntity.ITEM, itemId), mapOf(PROGRESS to to), mapOf(PROGRESS to seen)) }
-            if (outcome == Written.STORED) return@launch
-            endUndo(itemId)
+        writes.add {
+            var made: UserData.Wrote? = null
+            val outcome = written { made = store() }
             if (outcome.failed) editor.tellFailed(itemId)
+            ended(made)
         }
     }
 
-    private fun progress(value: Progress): JsonElement = wireJson.encodeToJsonElement(Progress.serializer(), value)
+    private fun set(row: AgendaList.Row, to: Progress): UserData.Wrote? {
+        val value = wireJson.encodeToJsonElement(Progress.serializer(), to)
+        return data.patch(item(row.itemId), UserData.Drawn(mapOf(PROGRESS to row.shownProgress), row.mark)) { mapOf(PROGRESS to value) }
+    }
+
+    private fun item(id: String) = EntityRef(MutableEntity.ITEM, id)
 
     companion object {
         /** How long after a check "되돌리기" stays: a snackbar's while. */

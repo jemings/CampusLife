@@ -69,7 +69,9 @@ public final class SyncStore {
 
     /// The Hub answered 409 epoch_changed, as after a restore (D24): the cache goes, the feed is read from 0 under
     /// epoch, and every Mutation kept as sent goes to the Hub again ahead of the unsent ones, each group in its first
-    /// order. The rejected list stays as it is: whether to send a refused Mutation again is the user's to decide.
+    /// order. An unsent capture.commit counts its retry answers afresh, as the restored Hub gave none of them. The
+    /// rejected list stays as it is: what it holds for a missing target goes again once the feed has it (applyPage), and
+    /// whether to send any other again is the user's to decide.
     public func epochChanged(_ epoch: String) throws {
         try db.inTransaction {
             guard try db.restart(epoch: epoch) == 1 else {
@@ -84,8 +86,7 @@ public final class SyncStore {
                 try db.removeOutbox(seq: row.seq)
                 try db.addOutbox(
                     mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID, body: row.body,
-                    state: try TransferState.of(row.state), result: row.result, answeredAtMs: row.answeredAtMs,
-                    retries: row.retries
+                    state: try TransferState.of(row.state), result: row.result, answeredAtMs: row.answeredAtMs
                 )
             }
         }
@@ -200,6 +201,7 @@ public final class SyncStore {
     /// go, kept or not: that is how a purge reaches them. Before that, as after an epoch change, the cache does not
     /// tell. The Blobs named are read with the page, so a page whose cache cannot be read is not written, and only
     /// while a copy is here, as on Android; the prune itself fails nothing: a copy it leaves goes at the next whole pull.
+    /// What was refused for a missing target goes again with the last page, once the cache has the target (#253).
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
         var named: Set<String>?
@@ -216,12 +218,35 @@ public final class SyncStore {
             }
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
+                try sendAgainWhatFoundItsTargets()
                 if !copies.isEmpty { named = try opened() }
             }
         }
         if let named {
             copies.prune(named: named)
         }
+    }
+
+    /// Sends each capture.commit and Relation again that the Hub refused with link_target_missing and whose every target
+    /// the cache now holds: after a restore a target comes back with the device that made it, or later from this one
+    /// (#253). The Hub judges it anew. A target in the trash is there for the Hub too, and a purged one leaves no row, so
+    /// what can never be taken is not asked for again. One whose row the user deleted since stays, whatever its targets.
+    /// A body this build cannot read stays as well: thrown here, it would stop every pull.
+    private func sendAgainWhatFoundItsTargets() throws {
+        for row in try db.outboxRows(in: [.rejected]) {
+            guard decidedResult(row.result)?["reason"] == .string(RejectReason.linkTargetMissing.rawValue),
+                  let targets = try? jsonValue(Mutation.self, from: row.body).targets, !targets.isEmpty,
+                  try targets.allSatisfy(isCached),
+                  try db.lastOutbox(entity: row.entity, entityID: row.entityID)?.op != "delete"
+            else { continue }
+            try db.sendAgain(row, state: TransferState.rejected.after(.targetsBack))
+        }
+    }
+
+    /// Whether the cache holds the row ref, "entity:id", names.
+    private func isCached(_ ref: String) throws -> Bool {
+        guard let colon = ref.firstIndex(of: ":") else { return false }
+        return try db.cached(entity: String(ref[..<colon]), id: String(ref[ref.index(after: colon)...])) != nil
     }
 
     /// The Blobs a screen may open: each cached Attachment's, and each cached Artifact's body. A row this build cannot
@@ -305,10 +330,11 @@ public final class SyncStore {
         case .retriesSpent:
             try db.end(seq: row.seq, to: to, result: try jsonText(result))
         default:
+            let kept = try event == .refused ? row.refusal(result) : jsonText(result)
             if result.result == .duplicate {
-                try db.remembered(seq: row.seq, to: to, result: try jsonText(result), nowMs: now().millisecondsSinceEpoch)
+                try db.remembered(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
             } else {
-                try db.decided(seq: row.seq, to: to, result: try jsonText(result), nowMs: now().millisecondsSinceEpoch)
+                try db.decided(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
             }
         }
     }

@@ -188,6 +188,9 @@ class CampusModel(
 
     private val editors = MutableStateFlow(Forms())
 
+    /** What the editors store, one at a time and in the order pressed (#239 decision 2). */
+    private val writes = InOrder(scope)
+
     val forms: StateFlow<Forms> = editors.asStateFlow()
 
     val timetable: StateFlow<Campus.Timetable> = feed.over(campus.observe()) { shown, read -> shown.copy(read = read) }
@@ -299,7 +302,10 @@ class CampusModel(
     /** Text the user typed that does not read as its field. */
     private class Unread(val notice: Notice) : Exception()
 
-    /** Runs [write] of the editor open, and ends on that editor whichever is open by then; one at a time for each. */
+    /**
+     * Runs [write] of the editor open, after those pressed before it, and ends on that editor whichever is open by then; one
+     * at a time for each.
+     */
     private fun store(stored: Notice, write: (Editing) -> Unit) {
         var pressed: Form? = null
         editors.update { now ->
@@ -308,7 +314,7 @@ class CampusModel(
             if (form == null) now else now.with(form.copy(storing = true, notice = null))
         }
         val form = pressed ?: return
-        scope.launch {
+        writes.add {
             var unread: Notice? = null
             val outcome = written {
                 try {
@@ -321,7 +327,7 @@ class CampusModel(
                 Written.STORED -> null
                 Written.GONE -> Notice.REFUSED
                 Written.FAILED -> Notice.FAILED
-                Written.BROKEN -> Notice.BROKEN
+                Written.NOT_HELD, Written.BROKEN -> Notice.BROKEN
             }
             editors.update { now ->
                 if (why != null) return@update now.with(form.copy(notice = why))

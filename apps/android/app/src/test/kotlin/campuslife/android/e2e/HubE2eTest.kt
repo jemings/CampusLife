@@ -14,6 +14,7 @@ import campuslife.android.data.Review
 import campuslife.android.data.SyncStore
 import campuslife.android.data.TransferState
 import campuslife.android.data.UserData
+import campuslife.android.data.enqueue
 import campuslife.android.sync.Answer
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.HubClock
@@ -25,6 +26,7 @@ import campuslife.wire.AttachmentRole
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.CloudPolicy
+import campuslife.wire.CreateRelation
 import campuslife.wire.ErrorCode
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
@@ -40,6 +42,8 @@ import campuslife.wire.Platform
 import campuslife.wire.Proposal
 import campuslife.wire.Rating
 import campuslife.wire.RejectReason
+import campuslife.wire.RelationData
+import campuslife.wire.RelationType
 import campuslife.wire.Suggestion
 import campuslife.wire.wireJson
 import java.io.File
@@ -48,6 +52,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.ZoneId
 import java.util.Collections
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -139,7 +144,7 @@ class HubE2eTest {
         assertEquals(SyncOutcome.Synced(), engine.run(false))
         assertEquals(listOf(chunk(large, 1), chunk(small, 0)), puts)
 
-        val commit = commitOf(capture)
+        val commit = rowOf(capture)
         assertEquals(TransferState.SETTLED.column, commit.state)
         val epoch = store.standing()!!.epoch
         val resent = (hub.mutations(epoch, listOf(commit.body)) as Answer.Ok).value.results.single()
@@ -169,10 +174,11 @@ class HubE2eTest {
         store.epochChanged(STALE_EPOCH)
         assertEquals(SyncOutcome.Synced(), engine.run(false))
         assertEquals(epoch, store.standing()!!.epoch)
-        assertEquals(TransferState.SETTLED.column, commitOf(capture).state)
+        assertEquals(TransferState.SETTLED.column, rowOf(capture).state)
         assertEquals(listOf(chunk(large, 1), chunk(small, 0)), puts)
         assertFed(course, capture)
         assertRecalled(recalls, flashcard)
+        assertARelationSentBeforeItsCaptureIsMadeOnceTheCaptureIsThere(hub)
 
         val reissued = (hub.reissue() as Answer.Ok).value
         assertEquals(paired.deviceId, reissued.deviceId)
@@ -180,8 +186,38 @@ class HubE2eTest {
         assertEquals(ErrorCode.UNAUTHORIZED, (hub.hub() as Answer.Refused).code)
     }
 
-    private fun commitOf(captureId: String) =
-        db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == captureId }
+    /**
+     * #253: the Capture waits for an unmetered network and the evidence Relation to it does not, so the Hub refuses the
+     * Relation. Once the Capture went and the feed has it, the Relation goes again without the user, and once.
+     */
+    private fun assertARelationSentBeforeItsCaptureIsMadeOnceTheCaptureIsThere(hub: HubClient) {
+        val engine = SyncEngine(store, hub, clock, APP_VERSION, largeBlobBytes = 1)
+        val capture = captures.open(Origin(OriginType.CAMERA))
+        captures.addFile(capture, "e2e 늦게 가는 사진".toByteArray().inputStream(), photo)
+        captures.seal(capture)
+        val note = items.create(ItemData(kind = ItemKind.NOTE, title = "먼저 간 노트", fields = JsonObject(emptyMap())))
+        val relation = "item:$note|evidence|capture:$capture"
+        val data = RelationData("item:$note", RelationType.EVIDENCE, "capture:$capture")
+        db.enqueue(CreateRelation(UUID.randomUUID().toString(), relation, data), TransferState.PENDING)
+
+        assertEquals(SyncOutcome.Synced(largeWaiting = true), engine.run(false))
+        assertNotNull(db.cache().get("item", note))
+        val refusal = wireJson.decodeFromString(MutationResult.serializer(), rowOf(relation).result!!)
+        assertEquals(RejectReason.LINK_TARGET_MISSING, refusal.reason)
+
+        assertEquals(SyncOutcome.Synced(), engine.run(true))
+        assertNotNull(db.cache().get("capture", capture))
+        assertEquals(SyncOutcome.Synced(), engine.run(true))
+
+        assertNotNull(db.cache().get("relation", relation))
+        val made = rowOf(relation)
+        assertEquals(TransferState.SETTLED.column, made.state)
+        assertEquals(SyncOutcome.Synced(), engine.run(true))
+        assertEquals(made, rowOf(relation))
+    }
+
+    private fun rowOf(entityId: String) =
+        db.outbox().inStates(TransferState.entries.map { it.column }).single { it.entityId == entityId }
 
     /** One recall of [card] counts, which the Hub has too, and one is told as refused for its time. */
     private fun assertRecalled(recalls: Recalls, card: String) {
