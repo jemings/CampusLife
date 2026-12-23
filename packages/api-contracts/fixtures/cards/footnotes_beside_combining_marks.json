@@ -1,0 +1,68 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "cafe[^1]\u0301",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "question",
+      "text": "x[^\u0308y",
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "question",
+      "text": "x[^1]\u0308",
+      "refs": []
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "block_type": "question",
+      "text": "a[\u0308^1]",
+      "refs": []
+    }
+  ],
+  "cards": [],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "café",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "x[ ^\u0308y",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "kind": "flashcard",
+        "title": "ẍ",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": {
+        "kind": "flashcard",
+        "title": "a[\u0308^1]",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    "made": []
+  }
+}

@@ -7,6 +7,10 @@
   "properties": {
     "course_id": { "description": "id of the course Item the card is reviewed with; there are no decks.", "$ref": "../../common/uuid.json" },
     "forked_from_artifact": { "$ref": "../../common/forked_from_artifact.json" },
+    "forked_from_block": {
+      "description": "id of the block of the note forked_from_artifact names (artifact/body) the card was made of, by which every device knows that the block has its card, however the card was edited since (HARNESS \"cards vector\"). It says nothing without forked_from_artifact, and is taken without it: a patch is judged key by key (D18), so a card may lose the one and keep the other. An id the Hub does not know is taken, as forked_from_artifact's is.",
+      "$ref": "../../common/sha256.json"
+    },
     "refs": { "$ref": "../../common/evidence_refs.json" },
     "mcq": { "$ref": "#/$defs/mcq" }
   },

@@ -1,0 +1,54 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)"
+        ],
+        "answer": 1
+      },
+      "refs": []
+    }
+  ],
+  "cards": [],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mcq": {
+            "choices": [
+              "O(1)",
+              "O(log n)"
+            ],
+            "answer": 1
+          }
+        }
+      }
+    },
+    "made": []
+  }
+}

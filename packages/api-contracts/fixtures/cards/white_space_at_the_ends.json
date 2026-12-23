@@ -1,0 +1,56 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "\u0085균형 잡힌 이진 탐색 트리의 탐색 시간은?\u001f",
+      "payload": {
+        "choices": [
+          "\u3000O(1)\u00a0",
+          "\u001cO(log n)\u2028"
+        ],
+        "answer": 1,
+        "explanation": "\u0085높이가\u0085log n이다.\u202f"
+      },
+      "refs": []
+    }
+  ],
+  "cards": [],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mcq": {
+            "choices": [
+              "O(1)",
+              "O(log n)"
+            ],
+            "answer": 1
+          }
+        },
+        "body": "높이가\u0085log n이다."
+      }
+    },
+    "made": []
+  }
+}

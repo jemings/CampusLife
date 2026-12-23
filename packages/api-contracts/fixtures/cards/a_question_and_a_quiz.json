@@ -1,0 +1,133 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+  "blocks": [
+    {
+      "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "block_type": "heading",
+      "text": "이진 트리",
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "paragraph",
+      "text": "삽입은 리프에 붙인다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "slide",
+          "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+          "slide": 3
+        }
+      ]
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "slide",
+          "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+          "slide": 3
+        },
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+          "start_ms": 45990,
+          "end_ms": 100000
+        }
+      ]
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)"
+        ],
+        "answer": 1,
+        "explanation": "높이가 log n이다."
+      },
+      "refs": [
+        {
+          "v": 1,
+          "kind": "media_time",
+          "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+          "start_ms": 45990,
+          "end_ms": 100000
+        }
+      ]
+    }
+  ],
+  "cards": [],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "course_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "refs": [
+            {
+              "key": "1",
+              "locators": [
+                {
+                  "v": 1,
+                  "kind": "slide",
+                  "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+                  "slide": 3
+                },
+                {
+                  "v": 1,
+                  "kind": "media_time",
+                  "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+                  "start_ms": 45990,
+                  "end_ms": 100000
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "course_id": "6ba7b810-9dad-41d1-80b4-00c04fd430c8",
+          "refs": [
+            {
+              "key": "1",
+              "locators": [
+                {
+                  "v": 1,
+                  "kind": "media_time",
+                  "capture": "6a3eccd2-2d1e-4110-aa5b-2e1fec9660e6",
+                  "start_ms": 45990,
+                  "end_ms": 100000
+                }
+              ]
+            }
+          ],
+          "mcq": {
+            "choices": [
+              "O(1)",
+              "O(log n)"
+            ],
+            "answer": 1
+          }
+        },
+        "body": "높이가 log n이다."
+      }
+    },
+    "made": []
+  }
+}

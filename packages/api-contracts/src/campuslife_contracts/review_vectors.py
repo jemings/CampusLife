@@ -1,5 +1,6 @@
 """The review vectors (#64 decision 6): how a Locator reads, and which rows make the Inbox; and the planner vectors
-(#117 decision 2): on which days an Item's dates fall, and its reminders after or moved with its due time.
+(#117 decision 2): on which days an Item's dates fall, and its reminders after or moved with its due time; and the card
+vectors (#236 decision 4): what a note's blocks make cards of, and which of them have one.
 
 fixtures/locator_text/<case>.json: {"locator": <locator/locator>, "text": "<what the Hub shows>"}
 fixtures/inbox/<case>.json:
@@ -10,14 +11,18 @@ fixtures/reminders/late/<case>.json: {"due_at": <date value>|null, "reminders": 
 fixtures/reminders/moved/<case>.json:
     {"reminders": <common/reminders>, "from": <date value>, "to": <date value>, "moved": <common/reminders>|null}
 fixtures/done/progress.json: {"progress": [<common/progress>, ...]}, the progress of a done Item
+fixtures/cards/<case>.json:
+    {"artifact_id", "course_id": <id>|null, "blocks": [<artifact/body block>, ...], "cards": [<item/item>, ...],
+     "expected": {"data": {<block id>: <the data of a create item>, ...}, "made": [<block id>, ...]}}
 
-The Hub is the Python reference: review_admin.locator_text, inbox.compute, agenda.entries, item_form.late_reminders
-and item_form.moved_with run over these files in its tests, and planner_admin.DONE is held to the done vector. Here the contract checks that each vector is well formed
+The Hub is the Python reference: review_admin.locator_text, inbox.compute, agenda.entries, item_form.late_reminders,
+item_form.moved_with, cards.data_of and cards.made_of run over these files in its tests, and planner_admin.DONE is held to the done vector. Here the contract checks that each vector is well formed
 and that its inputs are values the contract accepts.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -25,12 +30,13 @@ from pathlib import Path
 from .contract import Contract
 from .jsonio import NotStrictJson, read_strict
 from .vector_dirs import OperationVector, discover_operation_vectors, operation_layout_problems
-from .violations import Violation, describe
+from .violations import Rule, RuleViolation, Violation, describe
 
 LOCATOR_TEXT_DIR = "locator_text"
 INBOX_DIR = "inbox"
 DONE_DIR = "done"
-FLAT_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR, DONE_DIR)
+CARDS_DIR = "cards"
+FLAT_DIRS = (LOCATOR_TEXT_DIR, INBOX_DIR, DONE_DIR, CARDS_DIR)
 AGENDA_DIR = "agenda"
 REMINDERS_DIR = "reminders"
 OPERATION_DIRS = {AGENDA_DIR: ("entries",), REMINDERS_DIR: ("late", "moved")}
@@ -69,6 +75,10 @@ def discover_inbox_vectors(root: Path) -> list[ReviewVector]:
 
 def discover_done_vectors(root: Path) -> list[ReviewVector]:
     return _discover(root, DONE_DIR)
+
+
+def discover_cards_vectors(root: Path) -> list[ReviewVector]:
+    return _discover(root, CARDS_DIR)
 
 
 def discover_entries_vectors(root: Path) -> list[OperationVector]:
@@ -320,3 +330,45 @@ def done_vector_problems(vector: ReviewVector, contract: Contract) -> list[str]:
             or any(contract.validate("common/progress", value) for value in progress)):
         return ["progress must be progress values, sorted and each once"]
     return []
+
+
+CARDS_MEMBERS = {"artifact_id", "course_id", "blocks", "cards", "expected"}
+
+
+def _create_violations(contract: Contract, data: object) -> list[Violation]:
+    """What keeps the Hub from taking data as the data of a client's create of an Item."""
+    some_id = "00000000-0000-4000-8000-000000000000"
+    return contract.validate("mutation/mutation", {"mutation_id": some_id, "op": "create", "entity": "item", "id": some_id, "data": data})
+
+
+def cards_vector_problems(vector: ReviewVector, contract: Contract) -> list[str]:
+    """Empty when the blocks are those of an Artifact body, but for text not in NFC and payloads out of shape, which the
+    rule is there to take, the cards are Items, once each, the data of each block is one a client may create, and made names blocks that make a card, in the
+    order of the blocks."""
+    data, problems = _read(vector, CARDS_MEMBERS)
+    if data is None:
+        return problems
+    for member in ("artifact_id", "course_id"):
+        if (member == "artifact_id" or data[member] is not None) and (violations := contract.validate("common/uuid", data[member])):
+            problems.append(f"{member} is not an id: {_said(violations)}")
+    violations = [each for each in contract.validate("artifact/body", {"v": 1, "blocks": data["blocks"]})
+                  if not re.match(r"/blocks/\d+/payload", each.path) and each != RuleViolation(each.path, Rule.NFC)]
+    if violations:
+        problems.append(f"blocks are not an Artifact body's: {_said(violations)}")
+    if not isinstance(data["cards"], list):
+        return [*problems, "cards must be a list"]
+    problems += [f"cards: {problem}" for problem in _item_problems(contract, data["cards"])]
+    expected = data["expected"]
+    if not isinstance(expected, dict) or set(expected) != {"data", "made"} or not isinstance(expected["data"], dict):
+        return [*problems, "expected members must be exactly data, made"]
+    if problems:
+        return problems
+    for block_id, made in expected["data"].items():
+        if violations := _create_violations(contract, made):
+            problems.append(f"expected data of {block_id} is not a create's: {_said(violations)}")
+    offered = [block["id"] for block in data["blocks"] if block["id"] in expected["data"]]
+    if len(offered) != len(expected["data"]):
+        problems.append("expected data must be of the blocks, each once")
+    if expected["made"] != [block_id for block_id in offered if block_id in expected["made"]]:
+        problems.append("made must name blocks that make a card, in the order of the blocks")
+    return problems

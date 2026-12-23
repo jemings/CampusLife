@@ -1,0 +1,170 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "quiz",
+      "text": "다음 중 옳은 것은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "다음 중 옳은 것은?",
+      "payload": {
+        "choices": [
+          "다",
+          "라"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "quiz",
+      "text": "다음 중 옳은 것은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 1
+      },
+      "refs": []
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "block_type": "question",
+      "text": "다음 중 옳은 것은?",
+      "refs": []
+    },
+    {
+      "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "block_type": "quiz",
+      "text": "다음 중 옳은 것은?",
+      "payload": {
+        "choices": [
+          "나",
+          "가"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000007",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "다음 중 옳은 것은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "mcq": {
+          "choices": [
+            "가",
+            "나"
+          ],
+          "answer": 0
+        }
+      },
+      "rev": 7
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000008",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "다음 중 옳은 것은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "forked_from_block": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "rev": 8
+    }
+  ],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "mcq": {
+            "choices": [
+              "가",
+              "나"
+            ],
+            "answer": 0
+          }
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mcq": {
+            "choices": [
+              "다",
+              "라"
+            ],
+            "answer": 0
+          }
+        }
+      },
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "mcq": {
+            "choices": [
+              "가",
+              "나"
+            ],
+            "answer": 1
+          }
+        }
+      },
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "mcq": {
+            "choices": [
+              "나",
+              "가"
+            ],
+            "answer": 0
+          }
+        }
+      }
+    },
+    "made": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    ]
+  }
+}

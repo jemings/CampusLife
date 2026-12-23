@@ -1,0 +1,62 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "paragraph",
+      "text": "삽입은 리프에 붙인다.",
+      "refs": [
+        {
+          "v": 1,
+          "kind": "slide",
+          "blob": "40df226e7f269f96a7576d4ff2506ebb7fd15d383a20cab6e49333c95131cc34",
+          "slide": 3
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000017",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "forked_from_block": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "rev": 23
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-000000000018",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "rev": 24
+    }
+  ],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "made": []
+  }
+}

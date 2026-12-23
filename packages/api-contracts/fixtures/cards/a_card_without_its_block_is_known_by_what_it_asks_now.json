@@ -1,0 +1,147 @@
+{
+  "artifact_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "course_id": null,
+  "blocks": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "block_type": "question",
+      "text": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "refs": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "block_type": "quiz",
+      "text": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+      "payload": {
+        "choices": [
+          "O(1)",
+          "O(log n)"
+        ],
+        "answer": 1
+      },
+      "refs": []
+    },
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "block_type": "question",
+      "text": "큐는?",
+      "refs": []
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "block_type": "quiz",
+      "text": "다음 중 옳은 것은?",
+      "payload": {
+        "choices": [
+          "가",
+          "나"
+        ],
+        "answer": 0
+      },
+      "refs": []
+    }
+  ],
+  "cards": [
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-00000000000b",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "rev": 11,
+      "body": "내 해설"
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-00000000000c",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은? ",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "mcq": {
+          "choices": [
+            "O(1)",
+            "O(log n)"
+          ],
+          "answer": 1
+        }
+      },
+      "rev": 12
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-00000000000d",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "고친 질문",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "rev": 13
+    },
+    {
+      "id": "1b4e28ba-2fa1-4d2e-883f-00000000000e",
+      "kind": "flashcard",
+      "schema_version": 1,
+      "title": "다음 중 옳은 것은?",
+      "fields": {
+        "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      "rev": 14
+    }
+  ],
+  "expected": {
+    "data": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "kind": "flashcard",
+        "title": "삽입 뒤 트리가 한쪽으로 기울면 무엇이 느려지는가?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "kind": "flashcard",
+        "title": "균형 잡힌 이진 탐색 트리의 탐색 시간은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mcq": {
+            "choices": [
+              "O(1)",
+              "O(log n)"
+            ],
+            "answer": 1
+          }
+        }
+      },
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "kind": "flashcard",
+        "title": "큐는?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": {
+        "kind": "flashcard",
+        "title": "다음 중 옳은 것은?",
+        "fields": {
+          "forked_from_artifact": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "forked_from_block": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "mcq": {
+            "choices": [
+              "가",
+              "나"
+            ],
+            "answer": 0
+          }
+        }
+      }
+    },
+    "made": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  }
+}

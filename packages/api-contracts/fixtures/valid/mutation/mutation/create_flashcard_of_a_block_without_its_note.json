@@ -1,0 +1,13 @@
+{
+  "mutation_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "op": "create",
+  "entity": "item",
+  "id": "1b4e28ba-2fa1-4d2e-883f-0016d3cca427",
+  "data": {
+    "kind": "flashcard",
+    "title": "스택은 무엇인가?",
+    "fields": {
+      "forked_from_block": "7c2312c428b07ff48fc97f1f5741638c9974ab732c4c13348aec3870cf13691f"
+    }
+  }
+}
