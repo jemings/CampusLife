@@ -85,7 +85,7 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
         }
         val last = (listOfNotNull(shown) + since).lastOrNull { it.end != End.REFUSED }
         if (last == null || last.id == over.by) return over
-        return Over(over.value, over.by, Beyond(last.id, if (last.end == End.WAITS) last.to else null))
+        return Over(over.value, over.by, Beyond(last.id, if (last.end == End.WAITS || Mutants.on("answered-counts-as-waiting")) last.to else null))
     }
 
     /** What [write] went over, and what that went over in turn as long as the Hub refused it: what is there without them. */
