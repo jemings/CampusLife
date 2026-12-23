@@ -49,10 +49,10 @@ internal fun CampusLifeDatabase.enqueue(mutation: Mutation, state: TransferState
 internal fun CampusLifeDatabase.replaceCommit(row: OutboxRow, gone: Set<String>, state: TransferState) {
     val old = wireJson.decodeFromString(MutationSerializer, row.body)
     check(old is CommitCapture) { "the Mutation ${row.mutationId} is no capture.commit" }
-    val left = old.capture.attachments.filterNot { it.blobSha256 in gone }
+    val left = old.capture.attachments
     val commit = CommitCapture(UUID.randomUUID().toString(), old.capture.copy(attachments = left))
-    enqueue(commit, state)
-    for (sha256 in gone) captures().removeAttachments(row.entityId, sha256)
+    outbox().replace(row.seq, commit.mutationId, wireJson.encodeToString(MutationSerializer, commit), state.column)
+    for (sha256 in gone) blobs().addIfAbsent(BlobRow(sha256, 0, TransferState.WAITING.column))
 }
 
 /**

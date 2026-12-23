@@ -75,7 +75,7 @@ class SettingsModel(
 
     /** The user confirmed [plan], the one the dialog showed them; nothing goes unless they are being asked. */
     fun confirmFree(plan: LocalCleanup.Plan) {
-        val plan = current.value.freeing ?: return
+        if (current.value.freeing == null) return
         current.update { it.copy(freeing = null) }
         work {
             val freed = cleanup.free(plan)
