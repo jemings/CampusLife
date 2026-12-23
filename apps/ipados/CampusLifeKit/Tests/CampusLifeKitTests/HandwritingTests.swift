@@ -64,7 +64,7 @@ final class HandwritingTests {
         var held: [String] = []
         for strokes in [[1, 2], [1, 2, 3], [2, 3]] {
             canvas = try #require(try write(strokes, from: canvas))
-            held.append(try rows()[1].mutationID)
+            held.append(try #require(try rows().last).mutationID)
         }
         try upload()
 
@@ -113,7 +113,7 @@ final class HandwritingTests {
         let item = try store.create("자료구조")
         _ = try write([2], on: InkPage(target: page.target, number: 2), from: nil)
         try upload()
-        #expect(try store.batch() == sent + [item, try rows()[1].mutationID])
+        #expect(try store.batch() == sent + [item, try #require(try rows().last).mutationID])
     }
 
     /// The process dies after a save is queued, before anything went: all of it is there when the app starts again.
