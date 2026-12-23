@@ -71,7 +71,7 @@ class CitedEvidence(
         /** The material open, when [under] cites it. */
         fun materialUnder(under: String?): OpenMaterial? = material.takeIf { under != null && open?.under == under }
 
-        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, before?.locator, asked?.locator, refused?.locator)
+        internal val locators: Set<Locator> get() = setOfNotNull(open?.locator, asked?.locator, refused?.locator)
     }
 
     private val now = MutableStateFlow(State())
@@ -137,9 +137,11 @@ class CitedEvidence(
         synchronized(lock) {
             if (now.value.asked != ask) return
             if (ask.under != cites() || evidence.saving()) return now.update { it.copy(asked = null) }
+            val was = now.value.open
+            now.update { it.copy(open = ask, asked = null) }
             evidence.cite(ask.locator)
             val opened = evidence.refused.value == null
-            now.update { if (opened) it.copy(open = ask, before = it.open, asked = null) else it.copy(asked = null, refused = ask) }
+            now.update { if (opened) it.copy(open = ask, before = was) else it.copy(open = was, refused = ask) }
         }
     }
 
