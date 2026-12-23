@@ -69,7 +69,12 @@ struct OwnPresses {
     var last: Int? { presses.last?.number }
 
     /// The last act of this device here, by its number, while it can be taken back, and what that puts back.
-    var undo: (press: Int, putsBack: JSONValue)? { undo(before: presses.count).map { ($0.press, $0.putsBack) } }
+    var undo: (press: Int, putsBack: JSONValue)? {
+        guard let undo = undo(before: presses.count), case .press(let left) = undo.left.by else { return nil }
+        // Another device's value came over it. One pressed before that goes out all the same.
+        if let drew = drew.last, drew.press == nil, drew.read >= presses[left].since { return nil }
+        return (undo.press, undo.putsBack)
+    }
 
     /// What an edit of a screen goes over, where the read drawing drew value.
     func standing(_ value: JSONValue, drawing: Int) -> JSONValue {
@@ -186,14 +191,11 @@ struct OwnPresses {
     }
 
     /// The press to take back as those before end stand, what it left there and what to put back: the last act of this
-    /// device on the Item alone, in whichever window (decision 3 of 2026-12-23), and only while what it left stands
-    /// and shows.
+    /// device on the Item alone, in whichever window (decision 3 of 2026-12-23), and only while what it left stands.
     private func undo(before end: Int) -> (press: Int, left: Stood, putsBack: JSONValue)? {
         guard let last = presses[..<end].last(where: { $0.end != .undone }) else { return nil }
         // One that changed nothing says again what the press under it wrote.
         guard let left = lastStanding(before: end), last.changes ? presses[left].number == last.number : last.over.isPress(left) else { return nil }
-        // Another device's value came over it.
-        if let drew = drew.last, drew.press == nil, drew.read >= presses[left].since { return nil }
         let before = root(presses[left].over).value
         return before == presses[left].wrote ? nil : (last.number, wrote(left), before)
     }
