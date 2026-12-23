@@ -88,7 +88,7 @@ class CitedEvidence(
     val evidence: EvidenceModel = EvidenceModel(
         found,
         object : EvidenceModel.Kept {
-            override val takes: Boolean get() = now.value.open.let { it != null && it.under == cites() }
+            override val takes: Boolean get() = now.value.run { asked ?: open }.let { it != null && it.under == cites() }
             override val material: OpenMaterial? get() = now.value.material
             override val materials: Flow<OpenMaterial?> = now.map { it.material }
 
@@ -96,6 +96,8 @@ class CitedEvidence(
                 val left = if (event == LectureEvent.MaterialClosed) it.copy(open = null, before = null) else it
                 left.copy(material = it.material.after(event))
             }
+
+            override fun gaveUp() = now.update { it.copy(open = it.before, before = null) }
         },
         data,
         fetch,
@@ -133,15 +135,11 @@ class CitedEvidence(
 
     private fun open(ask: Cited) {
         synchronized(lock) {
-            val was = now.value
-            if (was.asked != ask) return
-            val opens = ask.under == cites() && !evidence.saving()
-            val before = if (evidence.isNaming) was.before else was.open
-            // At once, as [found] is of these: without either it would have no rows to open from.
-            now.update { if (opens) it.copy(open = ask, before = before, asked = null) else it.copy(asked = null) }
-            if (!opens) return
+            if (now.value.asked != ask) return
+            if (ask.under != cites() || evidence.saving()) return now.update { it.copy(asked = null) }
             evidence.cite(ask.locator)
-            if (evidence.refused.value != null) now.update { it.copy(open = was.open, refused = ask) }
+            val opened = evidence.refused.value == null
+            now.update { if (opened) it.copy(open = ask, before = it.open, asked = null) else it.copy(asked = null, refused = ask) }
         }
     }
 
@@ -160,7 +158,7 @@ class CitedEvidence(
     /** Another destination is shown, or another app: what plays here stops, and stays open. What is still looked up does not open. */
     fun hush() = synchronized(lock) {
         now.update { it.copy(asked = null) }
-        if (evidence.unname()) now.update { it.copy(open = it.before, before = null) }
+        evidence.giveUp()
         evidence.hush()
     }
 
