@@ -151,6 +151,48 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
+    /// What page draws, with what this device wrote as it is here now.
+    public func ink(on page: InkPage) throws -> PageInk {
+        try files.written.locked {
+            let written = try files.written.entries().map(\.note)
+            return try db.snapshot { store in
+                let shown = try store.shownInk(on: page, device: deviceID(), written: written)
+                return try store.pageInk(of: shown, on: page) { file($0) != nil }
+            }
+        }
+    }
+
+    /// What a canvas on page starts from. The files of this device's own layer that are gone from here, as once their save
+    /// was kept its time, are fetched with open, which is MaterialFiles.open. Waits for what it fetches.
+    public func start(on page: InkPage, open: (_ sha256: String) throws -> MaterialFiles.Opened) throws -> InkStart {
+        let shown = try shown(on: page)
+        guard let canvas = shown.canvas, let layer = shown.layers.first(where: { $0.id == canvas.layerID }) else {
+            return .ready(nil, drawing: nil)
+        }
+        if let strokes = data(layer.strokes), let drawing = data(layer.drawing) {
+            return Strokes.isWhollyKnown(strokes) ? .ready(canvas, drawing: drawing) : .newer
+        }
+        var fetched: [URL] = []
+        for sha256 in [layer.drawing, layer.strokes] {
+            switch try open(sha256) {
+            case .ready(let file): fetched.append(file)
+            case .unavailable(let reason): return .unavailable(reason)
+            case .large, .progress: return .unavailable(.offline)
+            }
+        }
+        do {
+            let drawing = try Data(contentsOf: fetched[0])
+            return .ready(try goOn(in: layer, drawing: fetched[0], strokes: fetched[1]), drawing: drawing)
+        } catch is NewerThanThisApp {
+            return .newer
+        }
+    }
+
+    /// The bytes of a layer's file, whose place may change as it is queued.
+    private func data(_ sha256: String) -> Data? {
+        files.written.locked { file(sha256).flatMap { try? Data(contentsOf: $0) } }
+    }
+
     /// The file of a layer's drawing or strokes; nil when it has to be fetched first. It is to be read at once: the file of
     /// what was just written moves when it is queued, so one that is gone is asked for again.
     public func file(_ sha256: String) -> URL? {
@@ -163,9 +205,10 @@ public final class Handwriting: @unchecked Sendable {
 
     /// Keeps what the canvas holds and queues it. canvas is where it went on, as shown gave it or the save before; nil for
     /// the first handwriting of this device on the page. Returns where it goes on now; nil when nothing was written yet.
-    /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after.
+    /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after. sends: false
+    /// leaves asking for a pass to send(), as while the user still writes.
     @discardableResult
-    public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?) throws -> Canvas? {
+    public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?, sends: Bool = true) throws -> Canvas? {
         let copy = try files.copyIn(InputStream(data: try strokes.written()))
         defer { files.discard(copy) }
         if canvas == nil && !strokes.strokes.contains(where: { !$0.points.isEmpty }) { return nil }
@@ -178,7 +221,12 @@ public final class Handwriting: @unchecked Sendable {
         )
         let save = SaveLayer(mutationID: newID(), layer: layer, baseStrokes: canvas?.strokes)
         try files.written.locked { try keep(note(save, [copy, drawn]), [copy, drawn]) }
-        return queued(save, as: save.mutationID)
+        return queued(save, as: save.mutationID, sends: sends)
+    }
+
+    /// Has what was saved without sending sent.
+    public func send() {
+        wrote()
     }
 
     /// Goes on in another Device's layer: the Hub copies it to a new one of this Device's, and the original is drawn no
@@ -222,10 +270,10 @@ public final class Handwriting: @unchecked Sendable {
 
     /// Queues what is written when nothing holds the store now, and has it sent. A failure to queue it leaves it where it is
     /// for the next hold. Returns where the canvas goes on; id is the mutation_id of the note.
-    private func queued(_ save: SaveLayer, as id: String) -> Canvas {
+    private func queued(_ save: SaveLayer, as id: String, sends: Bool = true) -> Canvas {
         let written = Canvas(layerID: save.layer.id, strokes: save.layer.strokesBlob)
         let canvases = try? gate.ifBetweenPasses { try queue.take() }
-        wrote()
+        if sends { wrote() }
         return canvases?[id] ?? written
     }
 

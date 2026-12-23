@@ -1374,6 +1374,105 @@ final class HandwritingTests {
         #expect(try store.sync.hasInkToSend())
     }
 
+    // MARK: what a page draws, and where its canvas starts
+
+    private func overlay(_ id: String, of strokes: [Int], at created: String = "2026-03-02T00:00:00.000Z") -> Change {
+        Change(entity: .artifact, id: id, rev: 1, deleted: false, data: [
+            "id": .string(id), "artifact_type": .string("overlay"), "subject_ref": .string("blob:\(self.strokes(strokes))"),
+            "job_key": .string(id), "pipeline_version": .string("1"), "input_hashes": .array([]),
+            "content_blob": .string(Self.sha(id)), "created_at": .string(created),
+        ])
+    }
+
+    @Test func aPageDrawsItsOwnFromTheDrawingAndTheRestFromTheHubsOverlayInTheOrderOfTheirIds() throws {
+        try pull([
+            layer("c", [1], by: Self.other), layer("a", [2], by: Self.other), layer("b", [3], by: Self.other),
+            layer("e", [], by: Self.other), layer("f", [4], by: Self.other, adoptedBy: "x"),
+            overlay("old", of: [1]), overlay("new", of: [1], at: "2026-03-03T00:00:00.000Z"), overlay("other", of: [2]),
+        ])
+        let own = try #require(try write([5], from: nil))
+
+        let shown = try ink.ink(on: page)
+
+        let expected: [String: PageInk.Look] = [
+            "a": .overlay(Self.sha("other")), "b": .notDrawn, "c": .overlay(Self.sha("new")), own.layerID: .drawing(drawing([5])),
+        ]
+        #expect(shown.layers.map(\.id) == expected.keys.sorted())
+        #expect(Dictionary(uniqueKeysWithValues: shown.layers.map { ($0.id, $0.look) }) == expected)
+        #expect(shown.own == own.layerID && shown.conflicts == 0 && shown.refused == 0)
+    }
+
+    /// What this device wrote is drawn as soon as it is written, also while a pass holds the store.
+    @Test func whatIsWrittenWhileAPassRunsIsDrawnAtOnce() throws {
+        try whileAPassRuns {
+            _ = try write([1], from: nil)
+            #expect(try ink.ink(on: page).layers.map(\.look) == [.drawing(drawing([1]))])
+        }
+    }
+
+    /// The files of an answered save go after their time: the layer is drawn as any other then.
+    @Test func ownHandwritingWhoseFilesAreGoneIsDrawnFromTheOverlay() throws {
+        try pull([layer("a", [1]), overlay("drawn", of: [1])])
+        #expect(try ink.ink(on: page).layers.map(\.look) == [.overlay(Self.sha("drawn"))])
+        #expect(try ink.ink(on: page).own == "a")
+    }
+
+    @Test func aPageCountsWhatWaitsForAChoiceAndWhatWasRefused() throws {
+        try pull([layer("a", [1], by: Self.other), layer("b", [2], by: Self.other, conflictOf: "a")])
+        _ = try write([3], from: nil)
+        try upload()
+        try refuse(try only().mutationID, .schema)
+
+        let shown = try ink.ink(on: page)
+
+        #expect(shown.conflicts == 1 && shown.refused == 1)
+        #expect(shown.layers.map(\.id) == ["a", "b"])
+    }
+
+    private struct NotAsked: Error {}
+
+    @Test func aCanvasStartsEmptyOnAPageThisDeviceHasNotWrittenOn() throws {
+        try pull([layer("a", [1], by: Self.other)])
+        #expect(try ink.start(on: page) { _ in throw NotAsked() } == .ready(nil, drawing: nil))
+    }
+
+    @Test func aCanvasStartsFromWhatThisDeviceKeeps() throws {
+        let canvas = try write([1], from: nil)
+        #expect(try ink.start(on: page) { _ in throw NotAsked() } == .ready(canvas, drawing: drawingFile([1])))
+    }
+
+    /// Never an empty canvas over handwriting that did not come: the first stroke would take its place.
+    @Test func aCanvasFetchesOwnHandwritingWhoseFilesAreGoneOrDoesNotStart() throws {
+        try pull([layer("a", [1])])
+        #expect(try ink.start(on: page) { _ in .unavailable(.offline) } == .unavailable(.offline))
+
+        let files = try written([1])
+        let started = try ink.start(on: page) { sha256 in .ready(sha256 == self.drawing([1]) ? files.0 : files.1) }
+
+        #expect(started == .ready(Handwriting.Canvas(layerID: "a", strokes: strokes([1])), drawing: drawingFile([1])))
+    }
+
+    @Test(arguments: [#"{"v":2,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[]}"#,
+                      #"{"v":1,"page_box":{"w":1,"h":1,"rotation":0},"strokes":[],"notes":[]}"#])
+    func aCanvasDoesNotStartOnWhatANewerAppWrote(newer: String) throws {
+        var change = layer("a", [1])
+        change.data?["strokes_blob"] = .string(Self.sha(newer))
+        try pull([change])
+        let files = try written([1])
+        try Data(newer.utf8).write(to: files.1)
+
+        #expect(try ink.start(on: page) { sha256 in .ready(sha256 == self.drawing([1]) ? files.0 : files.1) } == .newer)
+        #expect(try inkRows() == 0)
+    }
+
+    @Test func aSaveWhileTheUserStillWritesAsksForNoPassUntilItIsSent() throws {
+        _ = try ink.save(file([1]), drawing: drawingFile([1]), on: page, from: nil, sends: false)
+        #expect(wrote.times == 0)
+        #expect(try rows().count == 1, "it is queued all the same")
+        ink.send()
+        #expect(wrote.times == 1)
+    }
+
     // MARK: helpers
 
     struct PassRuns: StoreGate {
