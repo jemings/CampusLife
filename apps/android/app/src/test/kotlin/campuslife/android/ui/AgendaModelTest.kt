@@ -615,11 +615,10 @@ class AgendaModelTest {
     @Test
     fun `a partly applied edit shows the line for the key it lost only`() {
         pull(task(TASK, "보고서", "planned"))
-        UserData(db).patch(
-            EntityRef(MutableEntity.ITEM, TASK),
-            mapOf(DUE to JsonPrimitive("2026-03-06T01:00:00.000Z"), REMINDERS to Json.parseToJsonElement("""["2026-03-06T00:00:00.000Z"]""")),
-            mapOf(DUE to JsonPrimitive("2026-03-05T01:00:00.000Z"), REMINDERS to JsonNull),
-        )
+        val drawn = UserData.Drawn(mapOf(DUE to JsonPrimitive("2026-03-05T01:00:00.000Z"), REMINDERS to JsonNull))
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), drawn) {
+            mapOf(DUE to JsonPrimitive("2026-03-06T01:00:00.000Z"), REMINDERS to Json.parseToJsonElement("""["2026-03-06T00:00:00.000Z"]"""))
+        }
         val id = sync.nextBatch().single().mutationId
         sync.onResults(listOf(MutationResult(id, MutationOutcome.CONFLICT, appliedFields = listOf(DUE), conflictedFields = listOf(REMINDERS))))
 
@@ -633,7 +632,7 @@ class AgendaModelTest {
     @Test
     fun `a conflict answered after an applied edit shows the line`() {
         pull(task(TASK, "보고서", "planned"))
-        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), mapOf("title" to JsonPrimitive("보고서 2")), mapOf("title" to JsonPrimitive("보고서")))
+        patch(TASK, "title", JsonPrimitive("보고서 2"), JsonPrimitive("보고서"))
         answer(MutationOutcome.APPLIED)
         model.check(row(TASK))
         answer(MutationOutcome.CONFLICT)
@@ -654,7 +653,7 @@ class AgendaModelTest {
 
     /** Queues a patch of [key] of the Item [id] over [seen], as an edit on another screen of this device does. */
     private fun patch(id: String, key: String, to: JsonElement, seen: JsonElement) {
-        UserData(db).patch(EntityRef(MutableEntity.ITEM, id), mapOf(key to to), mapOf(key to seen))
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, id), UserData.Drawn(mapOf(key to seen))) { mapOf(key to to) }
     }
 
     /** The keys this device lost per Item, as the Outbox holds them now. */

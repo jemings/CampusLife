@@ -49,7 +49,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         val start: DateValue?,
         val end: DateValue?,
         val allDay: Boolean,
-        /** fields.progress as shown, JsonNull when absent: the `seen` of a check (D18). */
+        /** fields.progress as shown, JsonNull when absent: what a check goes over (D18). */
         val shownProgress: JsonElement,
         /** The progress shown; null when there is none, or one this build does not know. */
         val progress: Progress?,
@@ -57,6 +57,8 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         val pending: Boolean,
         /** The Hub kept another device's value over one of this device's (#117 decision 5). */
         val conflicted: Boolean,
+        /** What this device had written of the Item as it was read, which a check goes over with [shownProgress]. */
+        val mark: UserData.Mark = UserData.Mark(),
     ) {
         val key: String get() = "$itemId:${role?.wire ?: UNDATED_KEY}"
 
@@ -132,6 +134,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
             progress = Agenda.progressOf(item.fields),
             pending = view.pending,
             conflicted = item.id in conflicted,
+            mark = view.mark,
         )
 
         /**

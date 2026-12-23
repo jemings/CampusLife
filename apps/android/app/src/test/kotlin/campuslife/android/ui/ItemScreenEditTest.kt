@@ -497,14 +497,15 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `a due time saved twice on one drawing starts the second time from the first save, its reminders too`() {
+    fun `a due time saved twice on one drawing goes the second time over the first save, its reminders too`() {
         val drawn = view(TASK)
         model.editor.startDue(drawn)
         model.editor.typeDue("2026-03-05", "11:00")
         model.editor.saveDue(drawn)
 
+        // Typing starts at what the screen draws (#239), where the iPad's starts at the first save: that is not drawn yet.
         model.editor.startDue(drawn)
-        assertEquals("11:00", model.editor.due.value?.time)
+        assertEquals("10:00", model.editor.due.value?.time)
         model.editor.typeDue("2026-03-05", "12:00")
         model.editor.saveDue(drawn)
 
@@ -516,6 +517,20 @@ class ItemScreenEditTest {
         )
     }
 
+    /** What the fields show is what is saved, though it is the due time still drawn. */
+    @Test
+    fun `a due time put back before its save is drawn is stored`() {
+        val drawn = view(TASK)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "11:00")
+        model.editor.saveDue(drawn)
+        model.editor.startDue(drawn)
+        model.editor.typeDue("2026-03-05", "10:00")
+        model.editor.saveDue(drawn)
+
+        assertEquals(JsonPrimitive("2026-03-05T01:00:00.000Z"), sentPatches().last().set.getValue(DUE).to)
+    }
+
     /**
      * Fix 1 row 6 (U1): a press on a new drawing that still shows what the first write went over, before that write is
      * stored, goes over the first: no drawing can hold it yet. The store is held, as a busy IO thread holds it.
@@ -523,12 +538,12 @@ class ItemScreenEditTest {
     @Test
     fun `a press before the first write is stored goes over it, though drawn anew with the value it went over`() {
         val held = Held()
-        val editor = ItemEditor(UserData(store.db), store.scope(held))
+        val editor = ItemEditor(UserData(store.db), InOrder(store.scope(held)))
         val drawn = view(TASK)
 
         editor.setProgress(drawn, Progress.IN_PROGRESS)
         editor.setProgress(drawn.copy(), Progress.BLOCKED)
-        held.runAll()
+        held.release()
 
         assertEquals(
             listOf(
@@ -614,15 +629,15 @@ class ItemScreenEditTest {
     }
 
     /**
-     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2). A second save of
-     * it would go out over the value drawn, not over the first save, and be a conflict with this device's own write.
+     * #205 Fix 2: a due time being stored is locked, as the create form being stored is (decision 2): what is stored is what
+     * was typed as it was pressed.
      */
     @Test
     fun `a due time being stored takes no typing and no second save, and closes once it is stored`() {
         val held = Held()
         val scope = CoroutineScope(SupervisorJob() + held)
         try {
-            val editor = ItemEditor(UserData(store.db), scope)
+            val editor = ItemEditor(UserData(store.db), InOrder(scope))
             val drawn = view(TASK)
             editor.startDue(drawn)
             editor.typeDue("2026-03-05", "12:00")
