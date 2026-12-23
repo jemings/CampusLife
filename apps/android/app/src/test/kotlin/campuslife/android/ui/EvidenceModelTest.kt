@@ -100,7 +100,7 @@ class EvidenceModelTest {
         assertEquals(Playing.Paused(Stop.AWAY), one.heard.value?.playing)
         assertEquals("blob:$A", one.open.value?.material?.key)
         assertEquals(Place.Time(12_000), one.open.value?.material?.place)
-        assertEquals("blob:$A", one.transcript.value?.blob)
+        eventually(one.transcript) { it?.blob == A }
         one.play()
         one.until(Playing.Sounding)
         assertEquals(12_000L, sounding(A).atMs)
