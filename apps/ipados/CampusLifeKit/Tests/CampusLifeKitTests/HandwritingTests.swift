@@ -1056,7 +1056,7 @@ final class HandwritingTests {
         }
         let chosen = try #require(try store.db.inkRows().last).mutationID
 
-        try pull([layer(chosen, [1, 3, 5])])
+        try pull([gone(first.layerID), gone(sibling), layer(chosen, [1, 3, 5])])
 
         #expect(try rows().map(\.layer.strokesBlob) == [[1], [1, 2], [1, 3], [1, 3, 4], [1, 3, 5]].map(strokes))
     }
@@ -1141,7 +1141,7 @@ final class HandwritingTests {
     /// The copy as seen waits for the answer of its adopt, which the feed cannot have yet.
     @Test func aCopyAsSeenWithoutAnAnswerStaysThoughTheFeedHasNoSuchLayer() throws {
         let (canvas, _) = try adopted([5])
-        try pull([layer("source", [5], by: Self.other)])
+        try pull([layer("source", [5, 6], by: Self.other)])
         #expect(try rows().map(\.layer.id) == [canvas.layerID])
     }
 
