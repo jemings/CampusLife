@@ -402,9 +402,12 @@ extension AgendaModelTests {
         }
     }
 
-    /// The app ends over it, said to be made or changed once more since: what was typed comes back, and why it is not stored.
-    @Test(arguments: Edit.allCases, [false, true])
-    func aFormChangedSinceItMadeItsItemsComesBackWithItsWindow(edit: Edit, isTypedOn: Bool) throws {
+    /// What was done last in a form said to be made as the app ends.
+    enum Last: CaseIterable { case nothing, typed, saved }
+
+    /// The app ends over it: what was typed comes back, and why it is not stored.
+    @Test(arguments: Edit.allCases, Last.allCases)
+    func aFormChangedSinceItMadeItsItemsComesBackWithItsWindow(edit: Edit, last: Last) throws {
         if edit == .title { typed() } else { try repeating(weeks: 5) }
         let form = try kept()
         window.saveNew()
@@ -416,10 +419,15 @@ extension AgendaModelTests {
         changed.fill(edit.make)
         gate.release()
         work.idle()
-        if isTypedOn { changed.fill { $0.title += " 2" } }
+        if last == .typed { changed.fill { $0.title += " 2" } }
+        gate.hold()
+        if last == .saved { changed.saveNew() }
+        let text = try #require(changed.state.kept)
+        gate.release()
+        work.idle()
 
         let again = try restarted().window()
-        again.restore(try #require(changed.state.kept))
+        again.restore(text)
         work.idle()
 
         #expect(again.state.new?.draft == changed.state.new?.draft)
@@ -504,23 +512,23 @@ extension AgendaModelTests {
         #expect(second.state.new?.refusal == .made)
     }
 
-    /// The first of its Items was deleted for good since, and the others are here.
+    /// The first of its Items was deleted for good since, and the others are here. From what they were made is forgotten.
     @Test func aRepeatWhoseFirstItemIsGoneIsMadeStill() throws {
         try repeating(weeks: 5)
-        let form = try kept(), storing = try keptAsItIsStored()
+        let form = try keptAsItIsStored()
         let first = try #require(try creates().first)
         try hubTakes(try creates())
         try pull([Change(entity: .item, id: first.id, rev: rev + 1, deleted: true)])
         let again = model.window(), changed = model.window()
         gate.hold()
-        again.restore(storing)
+        again.restore(form)
         changed.restore(form)
         changed.fill(Edit.longer.make)
         changed.saveNew()
         gate.release()
         work.idle()
 
-        #expect(again.state.new == nil)
+        #expect(again.state.new?.refusal == .made)
         #expect(changed.state.new?.refusal == .made)
         #expect(try creates().isEmpty)
     }
@@ -564,8 +572,9 @@ extension AgendaModelTests {
         #expect(again.state.new?.refusal == nil)
     }
 
-    /// The app ended, and the first window's text is from before: the Item made from the other window is this form's.
-    @Test func aLostOneStoredFromAnotherWindowDoesNotComeBackOnceTheAppStartsAgain() throws {
+    /// The app ended, and the first window's text is from before: the Item made from the other window is this form's. What it
+    /// says is stored or not, which it tells; it never comes back as one that failed.
+    @Test(arguments: [false, true]) func aLostOneStoredFromAnotherWindowIsMadeOnceTheAppStartsAgain(isChanged: Bool) throws {
         try fillTheDisk()
         typed()
         gate.hold()
@@ -577,7 +586,7 @@ extension AgendaModelTests {
         try emptyTheDisk()
         let other = model.window()
         other.reopen(try #require(model.state.lost.first))
-        other.fill { $0.title = "보고서 2" }
+        if isChanged { other.fill { $0.title = "보고서 2" } }
         other.saveNew()
         work.idle()
         #expect(try creates().count == 1)
@@ -586,7 +595,10 @@ extension AgendaModelTests {
         again.restore(form)
         work.idle()
 
-        #expect(again.state.new == nil)
+        #expect(again.state.new?.draft.title == (isChanged ? "보고서" : nil))
+        #expect(again.state.new?.refusal == (isChanged ? .made : nil))
+        again.saveNew()
+        work.idle()
         #expect(try creates().count == 1)
     }
 
