@@ -98,12 +98,20 @@ private func ofLayer(_ member: String, of row: String = "mutation_outbox") -> St
 
 /// Whether a layer.save needs the PDF it is on, in SQL: one on its way or kept as sent, as a restored Hub may ask for it, and
 /// a refused one, which is drawn on it until the user saves it again or drops it. Not one refused because the PDF was
-/// purged: what the user purged does not stay for its sake. A duplicate's reason is its original's (decidedResult).
-private let needsPDF = """
-    (state <> 'rejected' OR COALESCE(CASE WHEN json_valid(result) THEN CASE json_extract(result, '$.result')
+/// purged, nor one whose PDF was purged since (notePurges): what the user purged does not stay for its sake.
+private let needsPDF = "(state <> 'rejected' OR NOT \(refusedAsPurged) AND COALESCE(\(targetPurged), 0) = 0)"
+
+/// Whether the Hub refused a rejected row because its target was purged, in SQL. A duplicate's reason is its original's
+/// (decidedResult).
+private let refusedAsPurged = """
+    COALESCE(CASE WHEN json_valid(result) THEN CASE json_extract(result, '$.result')
         WHEN 'duplicate' THEN json_extract(result, '$.original.reason') ELSE json_extract(result, '$.reason') END END, '')
         IN ('deleted', 'link_target_missing')
     """
+
+/// The member the device adds to the refusal it keeps of a layer.save, in SQL: 1 when the PDF was purged since, 0 when it is
+/// in the feed again after a purge, NULL when neither was seen.
+private let targetPurged = "CASE WHEN json_valid(result) THEN json_extract(result, '$.target_purged') END"
 
 extension StoreDatabase {
     /// The Blobs the Hub needs before it can take the Mutation of row: a capture.commit's files, and a layer.save's
@@ -355,7 +363,59 @@ extension StoreDatabase {
             try removeBlob(sha256: sha256)
         }
     }
+
+    // MARK: a PDF purged after its handwriting was refused
+
+    /// The PDFs that refused handwriting is on.
+    func refusedInkTargets() throws -> Set<String> {
+        let rows = try connection.rows(
+            "SELECT DISTINCT \(ofLayer("target_blob_sha256")) AS target FROM mutation_outbox WHERE \(isSave) AND state = 'rejected'"
+        )
+        return Set(rows.compactMap { $0.text("target") })
+    }
+
+    /// Which of targets the feed's row of entity and id named, to be asked before its tombstone takes it from the cache. The
+    /// cache does not have it after a restore; an Attachment made here is known all the same.
+    func targets(_ targets: Set<String>, namedBy entity: String, _ id: String) throws -> Set<String> {
+        guard namesPDFs.contains(entity) else { return [] }
+        let row = try cached(entity: entity, id: id)
+        let here = entity == EntityName.attachment.rawValue
+            ? try connection.rows("SELECT sha256 FROM local_attachment WHERE id = ?", [.text(id)]).first?.text("sha256") : nil
+        return targets.filter { row?.data.contains($0) == true || $0 == here }
+    }
+
+    /// Notes on the refused saves of each of targets whether the user purged the PDF. gone: those that a tombstone of this page
+    /// named; isWhole: the cache holds the whole feed.
+    ///
+    /// That no row names a PDF is no purge, as after a restore to before it came, or on another Hub. Two things tell of one:
+    /// a tombstone of what named it, as only a purge takes the last, and that the Hub refused other handwriting on it for it.
+    /// Once a row names the PDF again it is there, and what the Hub said before tells of no purge any more.
+    func notePurges(among targets: Set<String>, gone: Set<String>, isWhole: Bool) throws {
+        for target in targets {
+            let saves = "\(isSave) AND state = 'rejected' AND instr(body, ?1) > 0 AND \(ofLayer("target_blob_sha256")) = ?1"
+            func note(_ isPurged: Bool, where condition: String) throws {
+                try connection.run(
+                    """
+                    UPDATE mutation_outbox SET result = json_set(COALESCE(result, '{}'), '$.target_purged', json('\(isPurged)'))
+                    WHERE \(saves) AND (result IS NULL OR json_valid(result)) AND \(condition)
+                    """,
+                    [.text(target)]
+                )
+            }
+            if try namesPDFs.contains(where: { try !cached(entity: $0, holding: target).isEmpty }) {
+                try note(false, where: "(\(refusedAsPurged) OR \(targetPurged) = 1)")
+                continue
+            }
+            let wasRefused = try isWhole && !connection.rows(
+                "SELECT 1 FROM mutation_outbox WHERE \(saves) AND \(refusedAsPurged) AND \(targetPurged) IS NOT 0 LIMIT 1", [.text(target)]
+            ).isEmpty
+            if gone.contains(target) || wasRefused { try note(true, where: "1") }
+        }
+    }
 }
+
+/// The rows of the feed that name a PDF. The Hub takes them away together as it purges one, in this order.
+private let namesPDFs = [EntityName.artifact, .attachment, .annotationLayer].map(\.rawValue)
 
 /// Where this device has the bytes of a Blob it may have to upload: its own originals, and for a PDF written on also the
 /// copies fetched from the Hub.

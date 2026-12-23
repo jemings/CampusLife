@@ -286,6 +286,7 @@ public final class SyncStore {
     /// go, kept or not: that is how a purge reaches them. Before that, as after an epoch change, the cache does not
     /// tell. The Blobs named are read with the page, so a page whose cache cannot be read is not written, and only
     /// while a copy is here, as on Android; the prune itself fails nothing: a copy it leaves goes at the next whole pull.
+    /// That the PDF under refused handwriting was purged is kept with each page, as its tombstone comes once.
     /// What was refused for a missing target goes again with the last page, once the cache has the target (#253).
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
@@ -296,13 +297,17 @@ public final class SyncStore {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
             }
+            let refused = try db.refusedInkTargets()
+            var gone: Set<String> = []
             for (change, text) in zip(page.changes, received.rowTexts) {
                 if let text, !change.deleted {
                     try db.putCached(CachedRow(entity: change.entity.rawValue, id: change.id, rev: change.rev, data: text))
                 } else {
+                    if !refused.isEmpty { gone.formUnion(try db.targets(refused, namedBy: change.entity.rawValue, change.id)) }
                     try db.removeCached(entity: change.entity.rawValue, id: change.id)
                 }
             }
+            try db.notePurges(among: refused, gone: gone, isWhole: !page.hasMore)
             if !page.hasMore {
                 try moveAll(.pulling, .pullDone)
                 // no answer comes any more to a create and its delete that an earlier build left here answered
