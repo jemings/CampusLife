@@ -259,13 +259,8 @@ class MaterialsModel(
      */
     private suspend fun followInk(from: InkSource) = coroutineScope {
         val documents = current.map(::documentOf).distinctUntilChanged()
-        documents.collectLatest {
-            if (it == null) return@collectLatest
-            coroutineScope {
-                launch { followWritten(it, from) }
-                followWanted(it, from)
-            }
-        }
+        launch { documents.collectLatest { if (it != null) followWritten(it, from) } }
+        launch { documents.collectLatest { if (it != null) followWanted(it, from) } }
     }
 
     private suspend fun followWritten(document: Document, from: InkSource) = coroutineScope {
@@ -303,7 +298,7 @@ class MaterialsModel(
                 Overlay.TooMuch -> ink.tooMuch(want.overlay)
                 is Overlay.Unavailable -> {
                     val now = route.value
-                    if (came.reason == Reason.OFFLINE && now != over && false) ink.rerouted(now.metered) else ink.unavailable(want, came.reason, page)
+                    if (came.reason == Reason.OFFLINE && now != over) ink.rerouted(now.metered) else ink.unavailable(want, came.reason, page)
                 }
             }
         }
@@ -385,7 +380,8 @@ class MaterialsModel(
         val same = current.value?.takeIf { it.purpose == Purpose.View && session.purpose == Purpose.View && blobOf(it) == blobOf(session) }
             ?: return anew
         return when (same.step) {
-            is Step.Choosing -> anew
+            Step.Purged -> anew
+            is Step.Unavailable -> anew.copy(shown = same.ink.shown)
             else -> same.ink.reopened()
         }
     }
@@ -424,7 +420,7 @@ class MaterialsModel(
 
     override fun retry() {
         val now = current.value ?: return
-        begin(now)
+        begin(now.copy(ink = inkOf(now)))
     }
 
     override fun close() = synchronized(lock) {

@@ -17,11 +17,11 @@ data class Route(val network: String?, val metered: Boolean)
 
 /** The [Route] now, and again each time it is another. */
 internal fun ConnectivityManager.routes(): Flow<Route> = callbackFlow {
-    trySend(Route(null, isMetered()))
+    trySend(Route(activeNetwork?.toString(), isMetered()))
     // The callback is given the capabilities: asking the manager from within it may still answer for the network before.
     val told = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            trySend(Route(null, capabilities.isMetered()))
+            trySend(Route(network.toString(), capabilities.isMetered()))
         }
 
         override fun onLost(network: Network) {

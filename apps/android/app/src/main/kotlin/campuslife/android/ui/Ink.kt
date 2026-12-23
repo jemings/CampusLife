@@ -159,13 +159,13 @@ data class Ink(
     /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
     fun told(index: Int, at: Int): Page? {
         val page = pages[index] ?: return null
-        val why = stop?.takeIf { index < 0 && at < 0 } ?: return page
+        val why = stop?.takeUnless { onScreen(index, at) } ?: return page
         return page.copy(layers = page.layers.map { if (waits(it)) it.copy(missing = Missing.NotAhead(why)) else it })
     }
 
     /** The overlays drawn on the pages on screen. */
     fun seen(at: Int): List<String> =
-        pages.filterKeys { it < 0 && at < 0 }.values.flatMap { it.layers }.filter { it.missing == null }.mapNotNull { it.overlay }
+        pages.filterKeys { onScreen(it, at) }.values.flatMap { it.layers }.filter { it.missing == null }.mapNotNull { it.overlay }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
 
@@ -215,7 +215,7 @@ data class Ink(
 
     /** The way to the Hub is another now, [metered] or not: what found none over the one before is tried again. */
     fun rerouted(metered: Boolean): Ink =
-        each { if (!metered && it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
+        each { if (it.missing == Missing.Unavailable(Reason.OFFLINE)) it.copy(missing = Missing.Coming) else it }.copy(metered = metered)
 
     /** As the same document is opened again without being closed: what the user chose for it stays. */
     fun reopened(): Ink = copy(pages = emptyMap())
@@ -314,6 +314,6 @@ private fun textOf(said: Ink.Said): String {
 /** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
 internal fun unknownText(ink: Ink): Int? = when (ink.read) {
     FeedRead.AGAIN -> R.string.pdf_ink_again
-    FeedRead.UNKNOWN -> null
+    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here.takeIf { ink.pages.isEmpty() }
     FeedRead.WHOLE -> null
 }
