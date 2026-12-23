@@ -184,6 +184,7 @@ final class HeldPDFTests {
         try hold(.originalOfACapture)
         try refusedInk(.schema)
         try store.sync.epochChanged(F.epoch2)
+        try store.answer(store.commitOf(captureHere), .applied)
 
         try pull([row(.capture, captureHere), gone(.attachment, Self.onTheHub), gone(.attachment, attachmentHere)])
         try cleanUp()

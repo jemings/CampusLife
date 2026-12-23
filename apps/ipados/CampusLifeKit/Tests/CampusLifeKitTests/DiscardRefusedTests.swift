@@ -286,7 +286,7 @@ final class DiscardRefusedTests {
 
         #expect(store.files.has(F.abcSHA))
         #expect(try store.captures.recent().isEmpty)
-        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try store.db.namedBlobs(waiting: []).isEmpty)
     }
 
     // MARK: the links to it

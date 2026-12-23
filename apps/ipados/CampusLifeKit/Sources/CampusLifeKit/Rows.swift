@@ -595,15 +595,16 @@ extension StoreDatabase {
         }
     }
 
-    /// Whether a local Capture holds a file of sha256, or handwriting here is made of it.
-    func attachmentNames(sha256: String) throws -> Bool {
+    /// Whether a local Capture holds a file of sha256, or handwriting here is made of it or needs it (inkBlobs).
+    func attachmentNames(sha256: String, waiting: Set<String>) throws -> Bool {
         let held = try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
         ).first?.integer("named") == 1
-        return try held || inkNames(sha256: sha256)
+        return try held || inkNames(sha256: sha256, waiting: waiting)
     }
 
-    /// Whether a local Capture other than captureID holds a file of sha256.
+    /// Whether a local Capture other than captureID holds a file of sha256. One whose file the Hub purged does not: the next
+    /// cleanup takes it.
     func attachmentNames(sha256: String, besides captureID: String) throws -> Bool {
         try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ? AND capture_id <> ?) AS named",
@@ -630,13 +631,13 @@ extension StoreDatabase {
         }
     }
 
-    /// The sha256 of every Blob a row names.
-    func namedBlobs() throws -> Set<String> {
+    /// The sha256 of every Blob a row names, or handwriting that waits (inkBlobs).
+    func namedBlobs(waiting: Set<String>) throws -> Set<String> {
         let rows = Set(
             try connection.rows("SELECT sha256 FROM local_attachment UNION SELECT sha256 FROM blob_transfer")
                 .map { try $0.required("sha256") }
         )
-        return try rows.union(inkBlobs())
+        return try rows.union(inkBlobs(waiting: waiting))
     }
 
     /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256, or a layer.save held

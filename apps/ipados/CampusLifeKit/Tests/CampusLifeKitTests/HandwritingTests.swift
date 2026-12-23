@@ -781,7 +781,7 @@ final class HandwritingTests {
     func aPDFIsHeldByTheHandwritingOnItUnlessItWasPurged(reason: RejectReason?, duplicate: Bool) throws {
         _ = try write([1], from: nil)
         try upload()
-        #expect(try store.db.attachmentNames(sha256: page.target))
+        #expect(try store.db.attachmentNames(sha256: page.target, waiting: []))
         let id = try only().mutationID
 
         if let reason, duplicate {
@@ -797,10 +797,10 @@ final class HandwritingTests {
 
         let holds = reason != .linkTargetMissing && reason != .deleted
         #expect(try ink.refused().count == 1)
-        #expect(try store.db.attachmentNames(sha256: page.target) == holds)
-        #expect(try store.db.inkBlobs().contains(page.target) == holds)
+        #expect(try store.db.attachmentNames(sha256: page.target, waiting: []) == holds)
+        #expect(try store.db.inkBlobs(waiting: []).contains(page.target) == holds)
         #expect(store.copies.holds(page.target) == holds)
-        #expect(try store.db.attachmentNames(sha256: strokes([1])))
+        #expect(try store.db.attachmentNames(sha256: strokes([1]), waiting: []))
     }
 
     /// Nothing asks for the PDF once the save is refused. Saved again, the Hub asks for it and gets it.

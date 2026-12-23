@@ -342,7 +342,7 @@ final class LocalCleanupTests {
         #expect(try cleanup().auto() == LocalCleanup.Dropped(deleted: [F.abcSHA, F.nist448SHA], left: []))
 
         #expect(try left() == [])
-        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try store.db.namedBlobs(waiting: []).isEmpty)
         #expect(try captures.recent().isEmpty)
         #expect(try commits(of: inNoBackup).isEmpty)
         #expect(try commits(of: inABackup).isEmpty)
@@ -912,7 +912,7 @@ final class LocalCleanupTests {
         #expect(dropped.left.map(\.sha256) == [F.abcSHA])
         #expect(files.has(F.abcSHA))
         #expect(try store.db.keptAttachments().isEmpty)
-        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try store.db.namedBlobs(waiting: []).isEmpty)
         #expect(try cleanup().sweepUnnamed().left.map(\.sha256) == [F.abcSHA])
 
         removal.failing = []
@@ -948,7 +948,7 @@ final class LocalCleanupTests {
         try store.loseDatabase()
         try store.reopen()
 
-        #expect(try store.db.namedBlobs().isEmpty)
+        #expect(try store.db.namedBlobs(waiting: []).isEmpty)
         #expect(try cleanup().sweepUnnamed().deleted == [])
         try store.reopen()
         #expect(try cleanup().sweepUnnamed().deleted == [])
@@ -1040,7 +1040,7 @@ final class LocalCleanupTests {
         let reader = Box(try StoreDatabase(path: store.root.appending(path: "store.db").path))
         let seen = Box<[String]>([])
         removal.before = {
-            let named = (try? reader.value.namedBlobs())?.count ?? -1
+            let named = (try? reader.value.namedBlobs(waiting: []))?.count ?? -1
             seen.value.append("held \(gate.holding), rows \(named)")
         }
 

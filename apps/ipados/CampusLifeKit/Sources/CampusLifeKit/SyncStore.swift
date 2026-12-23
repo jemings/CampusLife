@@ -146,7 +146,7 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
-        try holdPDFs(try db.inkTargets()) { _ in copies.clear() }
+        try holdPDFs { _ in copies.clear() }
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
@@ -210,16 +210,18 @@ public final class SyncStore {
         if event == .copyLost {
             return try lose(sha256)
         }
+        let waiting = try event == .sessionLost ? files.written.targets() : []
         try db.inTransaction {
-            if event == .sessionLost, try askAgain(for: sha256) { return }
+            if event == .sessionLost, try askAgain(for: sha256, waiting: waiting) { return }
             try moveBlob(sha256, event)
         }
     }
 
     /// Has the Hub asked again for each PDF written on that did not get there, before any of it is uploaded.
     public func askAgainForPDFs() throws {
+        let waiting = try files.written.targets()
         try db.inTransaction {
-            for sha256 in try db.inkTargets() { _ = try askAgain(for: sha256) }
+            for sha256 in try db.inkTargets(waiting: waiting) { _ = try askAgain(for: sha256, waiting: waiting) }
         }
     }
 
@@ -228,9 +230,9 @@ public final class SyncStore {
     /// the PDF is not stored tells that a Hub asked for it, whatever became of the save it asked with. A save takes back the
     /// retry answer it had, as no upload was accepted after it. False when no handwriting is on sha256, or a Capture on its
     /// way needs it too.
-    private func askAgain(for sha256: String) throws -> Bool {
+    private func askAgain(for sha256: String, waiting: Set<String>) throws -> Bool {
         guard let state = try db.blob(sha256: sha256)?.state, state != TransferState.stored.column,
-              try db.inkTargets().contains(sha256), try !db.captureStillNeeds(sha256: sha256)
+              try db.inkTargets(waiting: waiting).contains(sha256), try !db.captureStillNeeds(sha256: sha256)
         else { return false }
         for row in try db.inkRows(in: [.held]) where row.retries > 0 && row.savedLayer?.layer.targetBlobSHA256 == sha256 {
             try db.retried(seq: row.seq, to: .held, retries: row.retries - 1)
@@ -288,7 +290,8 @@ public final class SyncStore {
     public func applyPage(_ received: ReceivedPage) throws {
         let page = received.page
         var named: Set<String>?
-        var targets: Set<String> = []
+        // read before the transaction, as who writes may wait for it. What is written after loses no more than a transfer row
+        let waiting = try files.written.targets()
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
@@ -307,23 +310,20 @@ public final class SyncStore {
                 try sendAgainWhatFoundItsTargets()
                 // not told which Device this is, as when the Keychain cannot be read, it leaves them to the next pull
                 if let device = deviceID() { try db.forgetPurgedInk(device: device) }
-                try db.forgetUnnamedBlobs()
-                if !copies.isEmpty {
-                    targets = try db.inkTargets()
-                    named = try opened().union(targets)
-                }
+                try db.forgetUnnamedBlobs(waiting: waiting)
+                if !copies.isEmpty { named = try opened() }
             }
         }
         if let named {
-            try holdPDFs(targets) { copies.prune(named: named.union($0)) }
+            try holdPDFs { copies.prune(named: named.union($0)) }
         }
     }
 
-    /// Holds the PDFs in targets and those of the handwriting not queued yet, and of no other, then runs body on all of
-    /// them. Nothing is written meanwhile, so none that is just written on is let go.
-    private func holdPDFs(_ targets: Set<String>, _ body: (Set<String>) -> Void) throws {
+    /// Holds the copies of the PDFs that handwriting here needs, and of no other, then runs body on all of them. Nothing is
+    /// written meanwhile, so none that is just written on is let go.
+    private func holdPDFs(_ body: (Set<String>) -> Void) throws {
         try files.written.locked {
-            let held = targets.union(try files.written.targets())
+            let held = try db.inkTargets(waiting: files.written.targets())
             copies.hold(only: held)
             body(held)
         }

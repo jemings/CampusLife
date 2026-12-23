@@ -102,7 +102,7 @@ private func ofLayer(_ member: String, of row: String = "mutation_outbox") -> St
 private let needsPDF = """
     (state <> 'rejected' OR COALESCE(CASE WHEN json_valid(result) THEN CASE json_extract(result, '$.result')
         WHEN 'duplicate' THEN json_extract(result, '$.original.reason') ELSE json_extract(result, '$.reason') END END, '')
-        NOT IN ('deleted', 'link_target_missing'))
+        IN ('deleted', 'link_target_missing')
     """
 
 extension StoreDatabase {
@@ -119,13 +119,15 @@ extension StoreDatabase {
     }
 
     /// Every Blob the handwriting on this device is made of: the drawing and strokes of each layer.save in the Outbox, a
-    /// refused one too, and of each cached layer, and the PDF of each save that needs it.
-    func inkBlobs() throws -> Set<String> {
-        var named: Set<String> = []
+    /// refused one too, and of each cached layer, and each PDF it needs (inkTargets).
+    ///
+    /// waiting is what is not queued yet (WrittenInk.targets). Whoever asks before a deletion asks with it, and deletes the
+    /// file while nothing can be written (WrittenInk.locked).
+    func inkBlobs(waiting: Set<String>) throws -> Set<String> {
+        var named = try inkTargets(waiting: waiting)
         let rows = try connection.rows(
             """
-            SELECT \(ofLayer("drawing_blob")) AS drawing, \(ofLayer("strokes_blob")) AS strokes,
-                CASE WHEN \(needsPDF) THEN \(ofLayer("target_blob_sha256")) END AS target
+            SELECT \(ofLayer("drawing_blob")) AS drawing, \(ofLayer("strokes_blob")) AS strokes
             FROM mutation_outbox WHERE \(isSave)
             """
         )
@@ -137,7 +139,8 @@ extension StoreDatabase {
     }
 
     /// Whether inkBlobs has sha256.
-    func inkNames(sha256: String) throws -> Bool {
+    func inkNames(sha256: String, waiting: Set<String>) throws -> Bool {
+        if waiting.contains(sha256) { return true }
         let saved = try connection.rows(
             """
             SELECT EXISTS (SELECT 1 FROM mutation_outbox WHERE \(isSave) AND instr(body, ?1) > 0
@@ -154,12 +157,12 @@ extension StoreDatabase {
         (try? jsonValue(AnnotationLayer.self, from: row.data)).map { InkBlobs($0).payload } ?? SyncStore.sha256s(in: row.data)
     }
 
-    /// The PDFs that the saves here need.
-    func inkTargets() throws -> Set<String> {
+    /// The PDFs that the handwriting here needs, queued or waiting.
+    func inkTargets(waiting: Set<String>) throws -> Set<String> {
         let rows = try connection.rows(
             "SELECT DISTINCT \(ofLayer("target_blob_sha256")) AS target FROM mutation_outbox WHERE \(isSave) AND \(needsPDF)"
         )
-        return Set(rows.compactMap { $0.text("target") })
+        return waiting.union(rows.compactMap { $0.text("target") })
     }
 
     /// Every row of handwriting. A page is read, and a save made, without it: thousands are kept as sent (D24).
@@ -345,10 +348,10 @@ extension StoreDatabase {
 
     /// Forgets the transfer of each Blob that no Capture holds and no handwriting here is made of, so that its file goes
     /// too (LocalCleanup.sweepUnnamed).
-    func forgetUnnamedBlobs() throws {
+    func forgetUnnamedBlobs(waiting: Set<String>) throws {
         let unnamed = try blobsOfNoCapture()
         if unnamed.isEmpty { return }
-        for sha256 in try unnamed.subtracting(inkBlobs()) {
+        for sha256 in try unnamed.subtracting(inkBlobs(waiting: waiting)) {
             try removeBlob(sha256: sha256)
         }
     }

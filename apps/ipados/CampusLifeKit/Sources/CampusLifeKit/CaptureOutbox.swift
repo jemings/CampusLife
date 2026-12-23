@@ -216,9 +216,12 @@ public final class CaptureOutbox: @unchecked Sendable {
             try files.place(copies)
             return try record()
         } catch {
-            for sha256 in new {
-                guard (try? db.attachmentNames(sha256: sha256)) == false else { continue }
-                try? files.drop(sha256)
+            files.written.locked {
+                guard let waiting = try? files.written.targets() else { return }
+                for sha256 in new {
+                    guard (try? db.attachmentNames(sha256: sha256, waiting: waiting)) == false else { continue }
+                    try? files.drop(sha256)
+                }
             }
             throw error
         }
@@ -227,7 +230,8 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// The latest limit Captures, newest first.
     public func recent(limit: Int = CaptureOutbox.recentCount) throws -> [Listed] {
         try gate.betweenPasses {
-            try db.recentCaptures(limit: limit).map(listed)
+            let waiting = try files.written.targets()
+            return try db.recentCaptures(limit: limit).map { try listed($0, waiting: waiting) }
         }
     }
 
@@ -240,27 +244,30 @@ public final class CaptureOutbox: @unchecked Sendable {
     public func discardRejected(_ asked: Refused) throws -> Discarded {
         let captureID = asked.captureID
         return try gate.betweenPasses {
-            var unnamed: [String] = []
-            let discarded = try db.inTransaction { () throws -> Discarded in
-                guard try db.capture(id: captureID) != nil else { return .gone }
-                guard try refused(captureID)?.isAs(asked) == true else { return .changed }
-                for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
-                let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
-                for row in try db.outboxRows(entity: EntityName.capture.rawValue, entityID: captureID) {
-                    try db.removeOutbox(seq: row.seq)
+            try files.written.locked {
+                let waiting = try files.written.targets()
+                var unnamed: [String] = []
+                let discarded = try db.inTransaction { () throws -> Discarded in
+                    guard try db.capture(id: captureID) != nil else { return .gone }
+                    guard try refused(captureID, waiting: waiting)?.isAs(asked) == true else { return .changed }
+                    for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
+                    let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
+                    for row in try db.outboxRows(entity: EntityName.capture.rawValue, entityID: captureID) {
+                        try db.removeOutbox(seq: row.seq)
+                    }
+                    try db.removeCapture(id: captureID)
+                    for sha256 in shas.sorted() {
+                        if try db.attachmentNames(sha256: sha256, waiting: waiting) { continue }
+                        try db.removeBlob(sha256: sha256)
+                        unnamed.append(sha256)
+                    }
+                    return .dropped
                 }
-                try db.removeCapture(id: captureID)
-                for sha256 in shas.sorted() {
-                    if try db.attachmentNames(sha256: sha256) || inkNames(sha256) { continue }
-                    try db.removeBlob(sha256: sha256)
-                    unnamed.append(sha256)
+                for sha256 in unnamed {
+                    try? files.drop(sha256)
                 }
-                return .dropped
+                return discarded
             }
-            for sha256 in unnamed {
-                try? files.drop(sha256)
-            }
-            return discarded
         }
     }
 
@@ -356,35 +363,31 @@ public final class CaptureOutbox: @unchecked Sendable {
         return true
     }
 
-    private func listed(_ row: CaptureSummary) throws -> Listed {
+    private func listed(_ row: CaptureSummary, waiting: Set<String>) throws -> Listed {
         let draft = try jsonValue(CaptureCommit.self, from: row.draft)
         let first = try row.firstFile.map { try jsonValue(CommitAttachment.self, from: $0) }
         return Listed(
             id: row.id, origin: draft.origin, createdAt: draft.createdAt, transfer: Self.transferOf(row),
-            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files), refused: try refused(row.id)
+            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files), refused: try refused(row.id, waiting: waiting)
         )
     }
 
-    /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit.
-    private func refused(_ captureID: String) throws -> Refused? {
+    /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit. waiting:
+    /// the PDFs of the handwriting not queued yet.
+    private func refused(_ captureID: String, waiting: Set<String>) throws -> Refused? {
         guard let commit = try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID),
               commit.op == captureCommit, let refusal = try db.refusalID(of: commit), let capture = try db.capture(id: captureID)
         else { return nil }
         let draft = try jsonValue(CaptureCommit.self, from: capture.draft)
         let here = try Set(db.attachments(captureID: captureID).map(\.sha256)).filter(files.has)
         let shared = try here.filter { try db.attachmentNames(sha256: $0, besides: captureID) }
-        let inked = try here.subtracting(shared).filter(inkNames)
+        let inked = try here.subtracting(shared).filter { try db.inkNames(sha256: $0, waiting: waiting) }
         return Refused(
             captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit),
             originals: here.subtracting(shared).subtracting(inked), inked: inked, hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty,
             isShared: !shared.isEmpty,
             links: try db.linksToGo(to: captureID).count
         )
-    }
-
-    /// Whether handwriting here needs the file of sha256, that which is written and not queued yet too.
-    private func inkNames(_ sha256: String) throws -> Bool {
-        try db.inkNames(sha256: sha256) || files.written.targets().contains(sha256)
     }
 
     /// The transfer of a Capture as Android's transferOf reads it: the Hub's answer to its commit first, then its Blobs.
