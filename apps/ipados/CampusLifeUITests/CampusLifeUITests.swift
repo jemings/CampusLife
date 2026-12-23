@@ -879,6 +879,45 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(edit.exists, "the Suggestion is gone")
     }
 
+    /// An accept with nothing changed fails while "버릴까요?" is asked of a line: its notice comes once the question is
+    /// answered.
+    func testAFailureThatComesUnderAQuestionIsSaidAfterIt() {
+        let app = launch(later: "pass", trouble: "full-disk")
+        open(app, section: "inbox")
+        let edit = element(app, "inbox.edit")
+        expect(app, edit, "the Suggestion is not in the Inbox")
+        edit.tap()
+        let title = element(app, "accept.title")
+        expect(app, title, "the accept editor does not open")
+        title.tap()
+        title.typeText(" 2")
+        comes()
+        button(app, "accept.send").tap()
+        expect(app, element(app, "accept.storing"), "the accept does not wait for the pass")
+        element(app, "accept.close").tap()
+        XCTAssertTrue(gone(title), "the editor does not close")
+        comes()
+        let lost = element(app, "inbox.lost")
+        expect(app, lost, "the accept that failed was never said")
+
+        comes()
+        let accept = button(app, "inbox.accept")
+        accept.tap()
+        XCTAssertTrue(gone(accept), "the accept does not wait for the pass")
+        button(app, "inbox.lost.drop").tap()
+        let discard = dropping(app, besides: "inbox.lost.drop")
+        expect(app, discard, "the edits go without asking")
+        comes()
+        _ = accept.waitForExistence(timeout: 5)
+        discard.tap()
+
+        let notice = app.alerts.firstMatch
+        expect(app, notice, "the failure was never said")
+        notice.buttons["확인"].tap()
+        XCTAssertTrue(gone(notice), "the notice does not go")
+        XCTAssertFalse(lost.exists, "what was thrown away is still said")
+    }
+
     /// #239 decision 8: another device classifies the record a title is typed for: the title is a line over the list until
     /// the user throws it away.
     func testATitleWhoseRecordWasClassifiedElsewhereIsSaidOverTheInbox() {

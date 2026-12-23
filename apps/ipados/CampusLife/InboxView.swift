@@ -19,6 +19,8 @@ struct InboxView: View {
     @State private var droppingTitle: InboxWindow.Stray?
     /// The editor's sheet is on screen, for a moment longer than the editor is open.
     @State private var isSheetUp = false
+    /// The question "버릴까요?" is on screen, or was a moment ago.
+    @State private var isQuestionUp = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -78,6 +80,17 @@ struct InboxView: View {
         }
         .asksToDrop("고친 내용을 버릴까요?", $dropping) { window.drop($0) }
         .asksToDrop("적은 제목을 버릴까요?", $droppingTitle) { window.dropTitle(of: $0.id) }
+        .task(id: isAsking) {
+            if isAsking {
+                isQuestionUp = true
+            } else if isQuestionUp {
+                // Nothing tells that a confirmation dialog has gone: it is by then.
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { isQuestionUp = false }
+            }
+        }
+        // Not in front, as in the app switcher too, where the window may be closed.
+        .onChange(of: phase) { _, phase in if phase != .active { window.wentBehind() } }
         // A line under the editor, or drawn while the app is behind, is told once it can be seen.
         .onChange(of: isListSeen ? lines : [], initial: true) { _, lines in
             for line in lines { announcer.tell(line.text, once: line.about) }
@@ -90,7 +103,9 @@ struct InboxView: View {
     /// Whether the list is what the user has before him.
     private var isListSeen: Bool { phase == .active && !isCovered }
 
-    private var isCovered: Bool { window.open != nil || isSheetUp }
+    private var isCovered: Bool { window.open != nil || isSheetUp || isAsking || isQuestionUp }
+
+    private var isAsking: Bool { dropping != nil || droppingTitle != nil }
 
     /// A line over the list, by what it is about.
     private struct Line: Equatable {
@@ -123,7 +138,7 @@ struct InboxView: View {
 
     /// A title whose capture left. This device does not know whether it was classified, was deleted or did not come yet.
     static func text(_ stray: InboxWindow.Stray) -> String {
-        "제목을 적던 기록이 이미 분류되었거나 이 iPad에 없어 '\(stray.title)' 항목을 만들지 않았습니다. 기록이 다시 보이면 제목도 돌아옵니다."
+        "제목을 적던 기록이 이미 분류되었거나 이 iPad에 없어 '\(stray.title)' 항목을 만들지 않았습니다. 창을 닫거나 앱이 끝나면 사라지고, 그 전에 기록이 다시 보이면 제목도 돌아옵니다."
     }
 
     @ViewBuilder private func more(_ count: Int) -> some View {
@@ -151,8 +166,8 @@ struct InboxView: View {
         Binding(get: { window.open != nil }, set: { if !$0 { window.close() } })
     }
 
-    /// Over the list alone: UIKit drops an alert asked for while the sheet is still there, closing too, and does not show
-    /// it later.
+    /// Over the list alone: UIKit drops an alert asked for while the sheet or a question is still there, closing too, and
+    /// does not show it later.
     private var noticed: Binding<Bool> {
         Binding(get: { screen.state.notice != nil && !isCovered }, set: { if !$0 { screen.noticeSeen() } })
     }

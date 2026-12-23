@@ -564,6 +564,135 @@ final class InboxModelTests {
         #expect(window.open?.editor.misses == 2)
     }
 
+    /// How a failure and its user's leaving meet: the window goes behind, or another section opens, before or just after.
+    enum Unseen: CaseIterable {
+        case failsBehind, failsThenBehind, failsThenElsewhere
+    }
+
+    /// Nobody has the editor in front, and its window may be closed there: the failure is every window's, and the edits are
+    /// open nowhere else.
+    @Test(arguments: Unseen.allCases) func aChangedAcceptThatFailsInAnEditorNotInFrontIsLost(how: Unseen) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        var window: InboxWindow? = model.window()
+        try acceptHeld(id, in: #require(window))
+        try fillTheDisk()
+        if how == .failsBehind { window?.wentBehind() }
+        work.release()
+        if how == .failsThenBehind { window?.wentBehind() }
+        if how == .failsThenElsewhere { window?.leave() }
+
+        #expect(window?.open == nil)
+        window?.dismissed()
+        window?.wentBehind()
+        window = nil
+        #expect(model.state.lost.map(\.card.id) == [id])
+        #expect(model.state.notice == nil)
+        #expect(try queued() == 0)
+    }
+
+    /// With nothing changed: while it is stored it is let go, and the notice tells; once it failed its editor still says so.
+    @Test(arguments: [false, true]) func anUnchangedAcceptThatFailsBehindIsStillTold(failsFirst: Bool) throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        try fillTheDisk()
+        try acceptHeld(id, title: nil, in: window)
+        if failsFirst { work.release() }
+        window.wentBehind()
+        work.release()
+
+        #expect(model.state.lost.isEmpty)
+        #expect((window.open?.editor.saving == .failed) == failsFirst)
+        #expect((model.state.notice != nil) == !failsFirst)
+    }
+
+    /// What was not asked for is not failed: the editor is there as the user comes back.
+    @Test func anEditorBeingTypedInStaysAsItsWindowGoesBehind() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        window.change(.title, .text("메모 (고침)"))
+        window.wentBehind()
+        #expect(window.open?.editor.changes == [.title: .text("메모 (고침)")])
+        #expect(model.state.lost.isEmpty)
+    }
+
+    /// The sheet may be swiped away while the accept is stored, and the swipe ends after it failed.
+    @Test func aSwipeThatEndsAfterTheFailureTakesNoEdits() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        try acceptHeld(id, in: window)
+        try fillTheDisk()
+        work.release()
+        window.close()
+        window.dismissed()
+
+        #expect(window.open == nil)
+        #expect(model.state.lost.map(\.card.id) == [id])
+    }
+
+    /// Accepted as it was proposed from its open editor, and decided on another device meanwhile: the editor says so.
+    @Test func anUnchangedAcceptNotTakenInItsOpenEditorIsToldThere() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        _ = try review.dismiss(id)
+        window.accept()
+        #expect(window.open?.editor.saving == .failed)
+        #expect(window.open?.decided == true)
+        #expect(model.state.notice == nil)
+        window.leave()
+        #expect(window.open == nil)
+    }
+
+    /// Changed and typed back it stays as its window shows another section, as one that is changed does.
+    @Test func anEditorTypedBackStaysAsItsWindowShowsAnotherSection() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        window.edit(try card(id))
+        window.change(.title, .text("다른 제목"))
+        window.change(.title, .text("메모"))
+        window.leave()
+        #expect(window.open != nil)
+    }
+
+    /// A card whose decision was taken takes no other until the Inbox shows it.
+    @Test func aCardIsPressedUntilTheInboxShowsItsDecision() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        work.hold()
+        model.accept(try card(id))
+        work.step()
+        #expect(model.state.pressed == [id])
+        #expect(model.state.waiting == 0)
+        work.release()
+        #expect(model.state.pressed.isEmpty)
+    }
+
+    /// The read after an accept that was taken fails: the card is offered again, and takes no second accept.
+    @Test func aCardWhoseDecisionCannotBeReadIsNotPressedForEverAndGoesOutOnce() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let window = model.window()
+        try acceptHeld(id, in: window)
+        window.requestClose()
+        work.step()
+        try store.db.connection.execute(script: "ALTER TABLE entity_cache RENAME TO away")
+        work.release()
+        #expect(model.state.pressed.isEmpty)
+        try store.db.connection.execute(script: "ALTER TABLE away RENAME TO entity_cache")
+
+        window.edit(try card(id))
+        window.change(.title, .text("또"))
+        window.accept()
+        #expect(try queued() == 1)
+    }
+
     /// #239 decision 7: what goes out is what was there as it was pressed, so nothing typed meanwhile is lost with it.
     @Test func anEditorWhoseAcceptIsBeingStoredTakesNoChangeAndNoQuestion() throws {
         let id = try suggestion(Self.note("메모"))
@@ -848,6 +977,17 @@ final class InboxModelTests {
         #expect(window.open == nil)
         #expect(try queued() == 0)
         #expect(try card(id).decision == .open)
+    }
+
+    /// Opened while the sheet of the last editor still closes: the end of that sheet closes nothing.
+    @Test func theEndOfTheLastSheetClosesNoEditorOpenedMeanwhile() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        let lost = try lose(id)
+        let window = model.window()
+        window.reopen(lost)
+        window.dismissed()
+        #expect(window.open?.editor.changes == lost.changes)
     }
 
     /// The editor open is the user's: the lost one waits for it.

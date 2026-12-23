@@ -14,7 +14,7 @@ import Wire
 @Suite(.serialized)
 final class InboxAppTests {
     static let lost = "'새 항목: 트리 순회 정리'에 고친 수락을 보내지 못했습니다. 다시 열면 고친 것이 그대로 있습니다. 앱이 끝나면 사라집니다."
-    static let stray = "제목을 적던 기록이 이미 분류되었거나 이 iPad에 없어 '스터디룸' 항목을 만들지 않았습니다. 기록이 다시 보이면 제목도 돌아옵니다."
+    static let stray = "제목을 적던 기록이 이미 분류되었거나 이 iPad에 없어 '스터디룸' 항목을 만들지 않았습니다. 창을 닫거나 앱이 끝나면 사라지고, 그 전에 기록이 다시 보이면 제목도 돌아옵니다."
 
     let app: AgendaAppTests
     var inbox: InboxScreen { app.services.inbox }
@@ -95,6 +95,30 @@ final class InboxAppTests {
         #expect(try await app.eventually { host.presentedViewController == nil })
         #expect(try await !app.eventually(times: 20) { !app.told.texts.isEmpty })
 
+        host.rootView = draw(window, in: .active)
+        #expect(try await app.eventually { app.told.texts == [Self.lost] })
+    }
+
+    /// The window is behind as its accept fails, and may be closed there: its editor does not keep the failure to itself. It
+    /// is a line, told as a window comes to the front.
+    @Test(arguments: [ScenePhase.inactive, .background]) func anAcceptThatFailsBehindIsALine(phase: ScenePhase) async throws {
+        let card = try await card()
+        let window = inbox.window()
+        let (shown, host) = try app.show(draw(window, in: .active))
+        defer { shown.isHidden = true }
+        window.edit(card)
+        window.change(.title, .text("트리 순회 정리 2"))
+        #expect(try await app.eventually { host.presentedViewController != nil })
+        try fillTheDisk()
+        let release = await app.holdTheStore()
+        window.accept()
+        host.rootView = draw(window, in: phase)
+        host.view.layoutIfNeeded()
+        release.signal()
+
+        #expect(try await app.eventually { inbox.state.lost.count == 1 && host.presentedViewController == nil })
+        #expect(window.open == nil)
+        #expect(app.told.texts.isEmpty)
         host.rootView = draw(window, in: .active)
         #expect(try await app.eventually { app.told.texts == [Self.lost] })
     }

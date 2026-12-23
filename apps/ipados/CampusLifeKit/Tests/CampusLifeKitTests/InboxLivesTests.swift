@@ -80,7 +80,7 @@ final class InboxLivesTests {
             }
             let card = model.state.cards.isEmpty ? nil : model.state.cards[random.next(model.state.cards.count)]
             let capture = model.state.captures.isEmpty ? nil : model.state.captures[random.next(model.state.captures.count)].id
-            switch random.next(24) {
+            switch random.next(26) {
             case 0, 1:
                 // The sheet covers the list.
                 guard window.open == nil, let card, model.state.offersDecisions(card) else { return }
@@ -115,9 +115,19 @@ final class InboxLivesTests {
             case 12:
                 window.leave()
                 log.append("w\(at) leaves")
+            case 22:
+                window.wentBehind()
+                log.append("w\(at) goes behind")
+            case 23:
+                // A swipe ends: one that began while the accept was stored may end after it failed.
+                guard let open = window.open?.editor, open.saving != .notYet || !open.isChanged else { return }
+                window.close()
+                window.dismissed()
+                log.append("w\(at) is swiped away")
             case 13:
-                // What is typed in a window goes with it, but for what is on its way.
-                if let open = window.open?.editor, open.saving != .storing { forget(title(open)) }
+                // What is typed in a window goes with it, but for what was asked to go out. It went behind before.
+                window.wentBehind()
+                forget(title(window.open?.editor))
                 for title in Array(typed) where isTitled(title, in: window) {
                     if asked.contains(title) { orphans.insert(title) } else { forget(title) }
                 }
@@ -163,7 +173,7 @@ final class InboxLivesTests {
                 if disk { try rig.emptyTheDisk() } else { try rig.fillTheDisk() }
                 disk.toggle()
                 log.append("disk \(disk ? "full" : "free")")
-            case 22:
+            case 24:
                 try sortElsewhere(card, capture)
             default:
                 guard !disk else { return }

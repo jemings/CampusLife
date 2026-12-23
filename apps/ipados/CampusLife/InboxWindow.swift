@@ -41,6 +41,9 @@ final class InboxWindowScreen: ObservableObject {
     /// The window shows another section.
     func leave() { window.leave() }
 
+    /// The window is not in front of the user any more.
+    func wentBehind() { window.wentBehind() }
+
     func accept() { window.accept() }
 
     func reopen(_ lost: LostAccept) { window.reopen(lost) }

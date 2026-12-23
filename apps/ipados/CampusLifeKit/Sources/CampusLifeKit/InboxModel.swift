@@ -132,11 +132,16 @@ public final class InboxModel {
             guard !ended(how) else { return }
             if case .taken = how { return }
             if editor.isChanged {
-                self?.state.lost.append(LostAccept(card: editor.card, changes: changes))
+                self?.lose(editor)
             } else {
                 self?.tell(how)
             }
         })
+    }
+
+    /// Keeps the changed accept of editor, which was not taken and is open nowhere any more.
+    func lose(_ editor: AcceptEditor) {
+        state.lost.append(LostAccept(card: editor.card, changes: editor.changes))
     }
 
     /// Takes lost from the lost ones, opened again or thrown away: it is over. False when it is none of them, as after

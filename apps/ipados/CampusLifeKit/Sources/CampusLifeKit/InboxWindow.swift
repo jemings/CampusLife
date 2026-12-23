@@ -81,23 +81,35 @@ public final class InboxWindow {
     /// The answer "버리기": the changes go and the editor closes. None goes out after it, so one being stored is not
     /// thrown away.
     public func discard() {
-        if editor?.saving != .storing { close() }
+        if editor?.saving != .storing { editor = nil }
     }
 
     /// The answer "취소": the editor stays as it is.
     public func keepEditing() { update { $0.asking = false } }
 
-    public func close() { editor = nil }
+    /// Closes the editor without asking, as the swipe that ends does. One begun while the accept was being stored may end
+    /// after it failed: what was changed is lost then, to be opened again.
+    public func close() {
+        if let editor, editor.saving == .failed, editor.isChanged { model.lose(editor) }
+        editor = nil
+    }
+
+    /// The window is not in front of the user any more, and may be closed there: a failed accept is not left to it alone.
+    /// One being stored goes on without the editor, and one that failed is lost, to be opened again in any window.
+    public func wentBehind() {
+        guard let editor else { return }
+        if editor.saving == .storing || editor.saving == .failed && editor.isChanged { close() }
+    }
 
     /// The editor's sheet is gone from the screen: with its card, if the user did not close it.
     public func dismissed() {
         if open == nil { close() }
     }
 
-    /// The window shows another section: an editor in which nothing was changed does not open again as it comes back, nor
-    /// one being stored, whose failure would be told by nothing on screen.
+    /// The window shows another section: an editor in which nothing was changed does not open again as it comes back, and
+    /// an accept is no more left to the window than when it goes behind.
     public func leave() {
-        if editor?.wasChanged == false || editor?.saving == .storing { close() }
+        if editor?.wasChanged == false { close() } else { wentBehind() }
     }
 
     /// Accepts the card with the editor's changes; the editor closes once the Outbox takes them.
