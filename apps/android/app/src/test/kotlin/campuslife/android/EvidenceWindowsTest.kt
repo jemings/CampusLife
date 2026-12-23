@@ -75,9 +75,9 @@ class EvidenceWindowsTest(private val window: String, private val twoPanes: Bool
                 press(TIME)
                 plays(cited)
                 val pause = hasText(app.getString(R.string.player_pause))
-                // In a low window the player scrolls with the transcript.
-                val scrolls = compose.onAllNodes(pause and hasAnyAncestor(hasTestTag(TRANSCRIPT))).fetchSemanticsNodes().isNotEmpty()
-                if (scrolls) compose.onNode(pause).performScrollTo()
+                // In a low window the player scrolls with the transcript, which is at the line cited.
+                val apart = compose.onAllNodes(pause and !hasAnyAncestor(hasTestTag(TRANSCRIPT))).fetchSemanticsNodes().isNotEmpty()
+                if (!apart) compose.onNodeWithTag(TRANSCRIPT).performScrollToNode(pause)
                 compose.onNode(pause).assertIsDisplayed()
                 compose.onNodeWithText(app.getString(R.string.materials_close)).assertIsDisplayed()
                 for (text in listOf(LectureRows.SPOKEN, "29. ${LectureRows.LONG}")) {

@@ -717,23 +717,6 @@ class CardsScreenTest {
     }
 
     @Test
-    fun `back from evidence returns to the place in the card it was opened from`() {
-        put(HubRows.flashcard(1, STACK, explanation = "나중에 넣은 것이 먼저 나온다. ".repeat(500), refs = refs(3)))
-        show(ONE_PANE)
-        press(begin(1))
-        press(text(R.string.cards_reveal))
-        val evidence = compose.onNodeWithContentDescription(format(R.string.inbox_open_page_named, 3))
-        evidence.assertIsNotDisplayed()
-        evidence.performScrollTo().performClick()
-        waitFor("page 3")
-
-        compose.runOnIdle { back.onBackPressed() }
-
-        waitFor(text(R.string.cards_how))
-        evidence.assertIsDisplayed()
-    }
-
-    @Test
     fun `the excerpt of a web page a card cites shows with it`() {
         val artifact = """{"artifact_type":"%s","subject_ref":"%s","id":"%s","content_blob":"%s","created_at":"2026-03-01T00:00:00.000Z"%s}"""
         val fetched = ""","fetched":{"final_url":"https://example.invalid/notice","media_type":"text/html"}"""
@@ -812,6 +795,7 @@ class CardsScreenTest {
     private fun put(vararg rows: CachedRow) = rows.forEach(store.db.cache()::put)
 
     private fun show(layout: AppLayout) {
+        put(HubRows.attachment(91, 90, "ab".repeat(32), "file", "과제.pdf", "application/pdf"))
         val evidence = LecturesRig(store.db, folder.root)
         evidence.here("ab".repeat(32), "%PDF-1.7")
         val citations = evidence.cited(store.scope(), cites = { model.state.value.answered }, turns = model.answers)

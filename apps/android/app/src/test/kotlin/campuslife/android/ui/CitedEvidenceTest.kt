@@ -82,6 +82,12 @@ class CitedEvidenceTest {
 
     private fun CitedEvidence.sounds() = eventually(evidence.heard) { it?.playing == Playing.Sounding }!!
 
+    /** [blob] sounds, and not what sounded before it. */
+    private fun CitedEvidence.sounds(blob: String) = runBlocking {
+        withTimeout(TIMEOUT) { while (rig.sounds.sounding()?.file?.name != blob) delay(5) }
+        sounds()
+    }
+
     private fun CitedEvidence.refuses(why: Refused) = eventually(evidence.refused) { it == why }
 
     /** Long enough for what is not to happen to have happened. */
@@ -125,12 +131,11 @@ class CitedEvidenceTest {
         list.sounds()
         sounds.sounding()!!.end()
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SECOND}" }
-        list.sounds()
-        assertEquals(EvidenceRows.SECOND, sounds.sounding()!!.file.name)
+        list.sounds(EvidenceRows.SECOND)
 
         list.cite(timeOf(MediaAnchor.Blob(EvidenceRows.SOUND), 9_000))
         eventually(list.state) { it.material?.key == "blob:${EvidenceRows.SOUND}" }
-        list.sounds()
+        list.sounds(EvidenceRows.SOUND)
         assertEquals(9_000L, sounds.sounding()!!.atMs)
     }
 

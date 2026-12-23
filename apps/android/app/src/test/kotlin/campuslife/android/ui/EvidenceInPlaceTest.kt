@@ -382,6 +382,8 @@ class EvidenceInPlaceTest {
     private fun showInbox(layout: AppLayout) {
         cite(rig.cited(store.scope()), Screen.INBOX, layout)
         compose.waitUntil(TIMEOUT) { inbox.shown.value?.cards?.isNotEmpty() == true }
+        compose.waitForIdle()
+        compose.onNodeWithTag(INBOX_LIST).performScrollToKey(cardKey(id(1)))
         waitFor(CITING)
     }
 
