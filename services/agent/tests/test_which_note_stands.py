@@ -1106,6 +1106,18 @@ async def test_a_reprocess_of_a_file_it_has_read_again_already_sends_the_note_it
         assert it.sent == ["A C", "A C2", "A B C2"] and await it.current() == "A B C2"
 
 
+@pytest.mark.parametrize("before", [held_and_let_go, failed_unsent_beside_a_note])
+async def test_cancelling_the_reading_again_sends_the_note_that_never_went(tmp_path, monkeypatch, before):
+    """The Reprocess would have sent it had it read nothing again; it was planned before, and came to rest unsent."""
+    async with lecture(tmp_path) as it:
+        await before(it, monkeypatch)
+        await read_once_more(it, "B")
+        assert it.sent == ["A C"]
+        await cancelled(it)
+        await it.hub.settle(retries=2)
+        assert it.sent == ["A C", "A B C"] and await it.current() == "A B C"
+
+
 async def test_cancelling_all_that_reads_a_scan_again_sends_nothing(tmp_path):
     """Neither its pages, whose job the user said no to as well, nor the note, which is written of what there is."""
     async with lecture(tmp_path) as it:
