@@ -108,8 +108,9 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      * own writes since the drawing are followed, and another device's value is not, so the Hub answers that with a conflict
      * (D18). [changes] is given the values the edit goes over, and gives null for no edit. A value that is there already is not
      * sent; but one that another device's value took the place of since, or that comes after a write another device's value
-     * won over, goes out over what the screen drew, though it is the same, for the Hub to keep it in a conflict. Returns the
-     * Mutation that sets what was chosen, this one or an earlier one of this device; null when no write of its own does.
+     * won over, goes out over what the screen drew, though it is the same, for the Hub to keep it in a conflict. It does not
+     * while the last write of this device waits to set the same. Returns the Mutation that sets what was chosen, this one or
+     * an earlier one of this device; null when no write of its own does.
      */
     fun patch(ref: EntityRef, drawn: Drawn, changes: (Map<String, JsonElement>) -> Map<String, JsonElement>?): Wrote? {
         var queued: String? = null
@@ -128,13 +129,16 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
                 val to = OwnWrites.seenOf(ref.entity, key, value)
                 val from = requireNotNull(over[key]) { "$key was not drawn" }
                 val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
-                val gone = before != to && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
+                // The value drawn is a choice only once this device wrote since.
+                val isChoice = before != to || (from.by != null && from.by != drawn.mark.by[key])
+                val gone = isChoice && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
                 when {
                     from.value != to -> {
                         set[key] = SetEntry(from.value, value.canonical())
                         from.by?.let { standing[key] = it }
                     }
-                    from.beyond || gone -> set[key] = SetEntry(before, value.canonical())
+                    from.beyond != null && from.beyond.waiting == to -> there = from.beyond.id
+                    from.beyond != null || gone -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
             }

@@ -277,6 +277,66 @@ class SentAgainTest {
         assertEquals(listOf(delete.mutationId), batch())
     }
 
+    /** The delete is forgotten in time and the refusal is not, so the refused create goes with the delete's answer. */
+    @Test
+    fun `a Relation the user deleted stays deleted once its delete is forgotten, and goes to no other Hub`() {
+        val refused = relation("item:$NOTE", "capture:$PHOTO")
+        refuse(refused.mutationId)
+        val other = relation("item:$COURSE", "capture:$PHOTO")
+        refuse(other.mutationId)
+        val delete = Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, refused.id)
+        db.enqueue(delete, TransferState.PENDING)
+
+        answer(delete.mutationId, MutationOutcome.APPLIED)
+        assertEquals("one not deleted is still the user's", listOf(other.mutationId), refusedRows().map { it.mutationId })
+        pull()
+        clock.now = clock.now.plus(Duration.ofDays(61))
+        assertEquals(1, sync.forgetSent())
+        pull(item(NOTE), row(EntityName.CAPTURE, PHOTO))
+        assertEquals(emptyList<String>(), batch())
+
+        sync.changeHub()
+        assertEquals(listOf(other.id), db.outbox().inState(TransferState.PENDING.column).map { it.entityId })
+    }
+
+    @Test
+    fun `an Item made and deleted before the Hub refused it leaves the Outbox with the refusal`() {
+        val id = items.create(ItemData(kind = ItemKind.COURSE, title = "만든 과목", fields = JsonObject(emptyMap())))
+        items.delete(EntityRef(MutableEntity.ITEM, id))
+
+        refuse(batch().first(), RejectReason.SCHEMA)
+
+        assertEquals(emptyList<OutboxRow>(), refusedRows())
+        assertEquals(1, batch().size)
+    }
+
+    @Test
+    fun `a create refused stays when its row was restored after the delete`() {
+        val refused = relation("item:$NOTE", "capture:$PHOTO")
+        val delete = Delete(UUID.randomUUID().toString(), MutableEntity.RELATION, refused.id)
+        val restore = Restore(UUID.randomUUID().toString(), MutableEntity.RELATION, refused.id)
+        for (each in listOf(delete, restore)) db.enqueue(each, TransferState.PENDING)
+
+        refuse(refused.mutationId)
+        answer(delete.mutationId, MutationOutcome.APPLIED)
+
+        assertEquals(TransferState.REJECTED.column, stateOf(refused.mutationId))
+    }
+
+    /** A commit is no create: it is what tells of the originals here, and stays as long as they do (D24). */
+    @Test
+    fun `a commit refused stays though its Capture was deleted since`() {
+        val id = recording(LECTURE)
+        val sent = commit(id)
+        refuse(sent.mutationId)
+        val delete = Delete(UUID.randomUUID().toString(), MutableEntity.CAPTURE, id)
+        db.enqueue(delete, TransferState.PENDING)
+
+        answer(delete.mutationId, MutationOutcome.APPLIED)
+
+        assertEquals(TransferState.REJECTED.column, stateOf(sent.mutationId))
+    }
+
     /** The last Mutation of its row tells what the user wants of it: an edit or a restore after the commit loses nothing. */
     @Test
     fun `a Capture the user deleted since goes again only once they restored it`() {

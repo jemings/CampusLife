@@ -7,6 +7,7 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
+import campuslife.android.play.Player
 import campuslife.android.play.Sounds
 import campuslife.android.play.Speaker
 import campuslife.android.sync.MaterialFiles.Opened
@@ -52,13 +53,16 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
 
     fun on(sha256: String, open: () -> Flow<Opened>) = synchronized(opens) { opens[sha256] = open }
 
-    fun model(scope: CoroutineScope): LecturesModel {
+    /** The app's one player. */
+    fun onePlayer(scope: CoroutineScope): Player = Player(Speaker(sounds::open, sounds, recording), scope)
+
+    fun model(scope: CoroutineScope, player: Player = onePlayer(scope)): LecturesModel {
         val shelf = MaterialShelf(db)
         return LecturesModel(
             Lectures(db, UserData(db), feed),
             ::open,
             shelf::named,
-            Speaker(sounds::open, sounds, recording),
+            player,
             { files -> MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed) },
             moves,
             CardMaker(db, UserData(db), feed),

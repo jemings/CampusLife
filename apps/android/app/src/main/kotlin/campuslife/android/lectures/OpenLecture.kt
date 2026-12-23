@@ -89,21 +89,24 @@ sealed interface LectureEvent {
     /** The user asked for [version] of the note. */
     data class NoteChosen(val version: NoteVersion) : LectureEvent
 
-    data class MaterialOpened(val material: OpenMaterial) : LectureEvent
+    /** What happens to the material open, whatever destination has it: [OpenMaterial] and these are the same on each (#236). */
+    sealed interface OfMaterial : LectureEvent
+
+    data class MaterialOpened(val material: OpenMaterial) : OfMaterial
 
     /** The slides of [deck] were counted. */
-    data class Counted(val deck: String, val slides: Slides) : LectureEvent
+    data class Counted(val deck: String, val slides: Slides) : OfMaterial
 
     /** The document [slide] is in turned out to have [pages] pages. */
-    data class SlidePlaced(val slide: Place.Slide, val pages: Int) : LectureEvent
+    data class SlidePlaced(val slide: Place.Slide, val pages: Int) : OfMaterial
 
     /** The viewer of the material [key] shows [page]. */
-    data class Turned(val key: String, val page: Int) : LectureEvent
+    data class Turned(val key: String, val page: Int) : OfMaterial
 
     /** The audio file [key] rests at [ms]. */
-    data class Rested(val key: String, val ms: Long) : LectureEvent
+    data class Rested(val key: String, val ms: Long) : OfMaterial
 
-    data object MaterialClosed : LectureEvent
+    data object MaterialClosed : OfMaterial
 
     /** To the list of lectures, whatever is open. */
     data object Left : LectureEvent
@@ -115,17 +118,20 @@ fun OpenLecture?.after(event: LectureEvent): OpenLecture? = when (event) {
     LectureEvent.Left -> null
     is LectureEvent.NoteShown -> this?.let { if (it.session == event.session && it.note == null) it.copy(note = event.version) else it }
     is LectureEvent.NoteChosen -> this?.copy(note = event.version)
-    is LectureEvent.MaterialOpened -> this?.copy(material = event.material)
-    LectureEvent.MaterialClosed -> this?.copy(material = null)
-    is LectureEvent.Counted -> placed { place -> if (place is Place.Slide && place.deck == event.deck) place.copy(counted = event.slides) else place }
-    is LectureEvent.SlidePlaced -> this?.let { open ->
-        val material = open.material?.takeIf { it.place == event.slide } ?: return@let open
-        val page = event.slide.page(event.pages)
-        open.copy(material = material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null }))
-    }
-    is LectureEvent.Rested -> if (this?.material?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
-    is LectureEvent.Turned -> if (this?.material?.key == event.key) placed { Place.Page(event.page) } else this
+    is LectureEvent.OfMaterial -> this?.copy(material = material.after(event))
 }
 
-private fun OpenLecture?.placed(change: (Place) -> Place): OpenLecture? =
-    this?.copy(material = material?.let { it.copy(place = change(it.place)) })
+/** The material open once [event] happened; null is none. */
+fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (event) {
+    is LectureEvent.MaterialOpened -> event.material
+    LectureEvent.MaterialClosed -> null
+    is LectureEvent.Counted -> placed { place -> if (place is Place.Slide && place.deck == event.deck) place.copy(counted = event.slides) else place }
+    is LectureEvent.SlidePlaced -> this?.takeIf { it.place == event.slide }?.let { material ->
+        val page = event.slide.page(event.pages)
+        material.copy(place = Place.Page(page ?: 0), unfound = event.slide.slide.takeIf { page == null })
+    } ?: this
+    is LectureEvent.Rested -> if (this?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
+    is LectureEvent.Turned -> if (this?.key == event.key) placed { Place.Page(event.page) } else this
+}
+
+private fun OpenMaterial?.placed(change: (Place) -> Place): OpenMaterial? = this?.copy(place = change(place))

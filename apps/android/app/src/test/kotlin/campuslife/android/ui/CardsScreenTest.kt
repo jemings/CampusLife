@@ -221,6 +221,19 @@ class CardsScreenTest {
         compose.onNodeWithText(format(R.string.cards_none_due, tomorrow())).assertDoesNotExist()
     }
 
+    /** The day after the last one a calendar holds is none (Srs.schedule). */
+    @Test
+    fun `cards none of which has a day to come are said to have none, and of a course chosen, of it`() {
+        put(HubRows.course(10, COURSE), HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "9999-12-31T14:00:00.000Z"))
+        show(TWO_PANES)
+        sees(text(R.string.cards_never_due))
+
+        choose(COURSE)
+
+        sees(text(R.string.cards_never_due_of_course))
+        compose.onNodeWithText(text(R.string.cards_never_due)).assertDoesNotExist()
+    }
+
     private fun choose(course: String) {
         compose.onNode(hasText(course) and hasClickAction()).performClick()
         compose.waitForIdle()

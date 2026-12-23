@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import campuslife.android.data.CardMaker
+import campuslife.android.lectures.NoteVersion
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -30,12 +31,15 @@ class CardMaking(
     private val clock: Clock,
     private val scope: CoroutineScope,
 ) {
-    class Shown(val note: CardMaker.Note, val cards: CardMaker.Cards)
+    class Shown(val note: CardMaker.Note, val cards: CardMaker.Cards) {
+        /** The cards of the note [version] alone: another version's are not drawn on it while they are found. */
+        fun of(version: NoteVersion?): CardMaker.Cards? = cards.takeIf { note.id == version?.id }
+    }
 
-    /** The cards last made, which can be taken back [until]. */
-    class Undo(val made: List<CardMaker.Made>, val until: Instant)
+    /** The cards last made, of the lecture [session], which can be taken back [until]. */
+    class Undo(val session: String, val made: List<CardMaker.Made>, val until: Instant)
 
-    /** What the last press led to that the page does not show by itself. */
+    /** What the last press led to that the page of its lecture does not show by itself. */
     sealed interface Told {
         data object NotStored : Told
 
@@ -49,9 +53,14 @@ class CardMaking(
         val writing: Boolean = false,
         val undo: Undo? = null,
         val told: Told? = null,
+        /** The lecture [told] is of. */
+        val toldOf: String? = null,
         /** Counts the times the lecture was left: what is stored after is no longer to be taken back. */
         val left: Int = 0,
-    )
+    ) {
+        /** What is told on the page of the lecture [session]: "press again" on another would make other cards. */
+        fun toldOn(session: String): Told? = told.takeIf { toldOf == session }
+    }
 
     private val now = MutableStateFlow(State())
 
@@ -70,12 +79,13 @@ class CardMaking(
         scope.launch {
             var made = emptyList<CardMaker.Made>()
             val outcome = written { made = data.make(note, only) }
-            val undo = made.takeIf { it.isNotEmpty() }?.let { Undo(it, clock.instant().plus(UNDO_FOR)) }
+            val undo = made.takeIf { it.isNotEmpty() }?.let { Undo(note.session, it, clock.instant().plus(UNDO_FOR)) }
             now.update { state ->
                 state.copy(
                     writing = false,
                     undo = if (state.left != begun.left) null else undo ?: state.undo,
                     told = Told.NotStored.takeIf { outcome != Written.STORED },
+                    toldOf = note.session,
                 )
             }
             if (undo == null) return@launch
@@ -94,7 +104,7 @@ class CardMaking(
             var kept = 0
             val outcome = written { kept = data.takeBack(undo.made) }
             val told = if (outcome != Written.STORED) Told.NotTakenBack else Told.Kept(kept).takeIf { kept > 0 }
-            now.update { it.copy(writing = false, told = told) }
+            now.update { it.copy(writing = false, told = told, toldOf = undo.session) }
         }
     }
 
