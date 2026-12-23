@@ -31,12 +31,12 @@ class MutantsTest(private val mutant: String, private val type: String, private 
         fun faults(): List<Array<Any?>> = listOf(
             arrayOf<Any?>("none", "campuslife.android.ui.WriteEndsTest", "a choice pressed again on one drawing while it waits goes out once"),
             arrayOf<Any?>("none", "campuslife.android.ui.WriteEndsTest", "a choice another device's value took the place of goes out once however often it is pressed"),
-            arrayOf<Any?>("none", "campuslife.android.ui.WriteEndsTest", "a check that finds its value waiting is taken back"),
+            arrayOf<Any?>("none", "campuslife.android.ui.WriteEndsTest", "a check that finds its value waiting ends as that one loses"),
             arrayOf<Any?>("none", "campuslife.android.ui.WriteEndsTest", "a choice of the value drawn goes out though one pressed on an older drawing waits to meet a conflict"),
             arrayOf<Any?>("waiting-sent-again", "campuslife.android.ui.WriteEndsTest", "a choice pressed again on one drawing while it waits goes out once"),
             arrayOf<Any?>("waiting-sent-again", "campuslife.android.ui.WriteEndsTest", "a choice another device's value took the place of goes out once however often it is pressed"),
             arrayOf<Any?>("answered-counts-as-waiting", "campuslife.android.ui.WriteEndsTest", "a choice pressed again on one drawing while it waits goes out once"),
-            arrayOf<Any?>("not-the-waiting-one", "campuslife.android.ui.WriteEndsTest", "a check that finds its value waiting is taken back"),
+            arrayOf<Any?>("not-the-waiting-one", "campuslife.android.ui.WriteEndsTest", "a check that finds its value waiting ends as that one loses"),
             arrayOf<Any?>("waiting-any-value", "campuslife.android.ui.WriteEndsTest", "a choice of the value drawn goes out though one pressed on an older drawing waits to meet a conflict"),
         )
     }
