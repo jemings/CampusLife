@@ -116,6 +116,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
       - 새 mutation_id로 보냅니다. Hub가 앞의 거부를 기억하기 때문입니다. 자리는 Outbox의 원래 자리입니다. Capture와 그것을 가리키는 Relation이 함께 거부됐으면 Capture가 먼저 가고, Relation은 그 Capture가 피드에 온 다음 pass에 갑니다.
       - 보관 시작점(아래)을 비웁니다. 거부도 시작점을 남기므로, 그대로 두면 Hub가 받은 적 없는 commit을 "일부만 남은 Capture"의 규칙이 받은 것으로 읽습니다. 거부 전에 Hub가 받은 commit이면 시작점을 둡니다. 앱은 그런 commit의 거부를 적을 때 결과에 자기 표시(`taken_before`)를 더해 두고 그것으로 압니다.
       - 그 뒤에 사용자가 지운 것(그 행의 마지막 Mutation이 `delete`)은 다시 보내지 않습니다. 다른 op(`recall`, `suggestion.accept`, `layer.*`, patch)도 다시 보내지 않습니다.
+      - 거부된 `create` 뒤에 같은 id의 `delete`가 Outbox에 있으면, 둘 다 답을 받은 때 그 `create`를 Outbox에서 지웁니다. 답의 순서와 entity는 가리지 않습니다. `delete`는 보관 기간이 끝나면 잊지만 거부된 `create`는 남으므로, 그대로 두면 사용자가 지운 것이 그 뒤에 다시 나갑니다(#256 리뷰). Android는 #236 PR3에서 같은 규칙을 넣습니다.
     - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 사용자가 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
     - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
     - 거부된 `capture.commit`은 이 화면이 아니라 "수집" 목록의 그 Capture 행에서 버립니다. 한 트랜잭션에서 Outbox 행, `local_capture`, 다른 Capture가 쓰지 않는 `blob_transfer`를 지우고, 원본 사본은 그 뒤에 지웁니다.
