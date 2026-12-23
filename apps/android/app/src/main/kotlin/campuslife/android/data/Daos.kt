@@ -107,7 +107,8 @@ interface OutboxDao {
     /**
      * Removes each refused create whose row's last Mutation is a delete: the refusal has no end and the delete has, so it
      * would go to a Hub again once the delete is forgotten. A capture.commit is no create (D24). Of the deletes, those in
-     * the states [deletes].
+     * the states [deletes]: where an answer is written any, and at the last page of a pull and on a move to another Hub only
+     * those answered, as a pending one is still to be sent.
      */
     @Query(
         """
