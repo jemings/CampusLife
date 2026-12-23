@@ -147,7 +147,7 @@ class SyncStore(
      */
     fun forgetSent(): Int {
         // While the delete that tells of it is here still.
-        db.outbox().removeRefusedCreatesOfDeleted(ANSWERED)
+        db.outbox().removeRefusedCreatesOfDeleted()
         return db.outbox().forget(clock.millis() - Duration.ofDays(SENT_RETENTION_DAYS).toMillis())
     }
 

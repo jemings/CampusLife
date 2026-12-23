@@ -132,7 +132,7 @@ fun CardsScreen(
     }
     BackHandler(enabled = round != null && open == null, onBack = model::close)
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
-    if (answered != null) LaunchedEffect(place, rests, deck) { place.known = model.cited(rests) }
+    LaunchedEffect(place, rests, deck) { place.known = model.cited(rests) }
     Panes(
         layout,
         detailOpen = open != null || round != null,
@@ -186,7 +186,7 @@ class CardPlace(val scroll: ScrollState) {
 
     /** [source] for this card: an excerpt asked for again begins as it last was, and stays so until the answer. */
     fun excerpts(source: ExcerptSource): ExcerptSource = object : ExcerptSource {
-        override fun kept(ask: Excerpts.Ask) = source.kept(ask) ?: said[ask]
+        override fun kept(ask: Excerpts.Ask) = source.kept(ask)
 
         override fun of(ask: Excerpts.Ask, large: Boolean) =
             source.of(ask, large).filter { it != Excerpt.Coming }.onEach { said[ask] = it }
@@ -453,9 +453,9 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
-    if (answered != null && known != null) {
+    if (answered != null) {
         val asking = EvidenceSources(sources.cited, place.excerpts(sources.excerpts), sources.onPair, sources.onSettings, sources.viewer)
-        RestsOn(card, known, asking, enabled = !round.storing) { sources.cited.cite(it, answered) }
+        RestsOn(card, known ?: Recalls.Cited(), asking, enabled = !round.storing) { sources.cited.cite(it, answered) }
     }
     val notOpened = refusalOf(sources.cited, answered)
     // A card a process before this one asked about is drawn with its refusal known already.
