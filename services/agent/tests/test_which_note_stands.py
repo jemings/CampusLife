@@ -1233,6 +1233,46 @@ async def test_cancelling_what_is_read_again_sends_nothing_and_the_page_says_wha
         assert it.sent == [*sent, whole] and await it.current() == whole
 
 
+async def policy_of(it, letters, to):
+    for letter in letters:
+        await patched(it.hub, it.files[letter]["id"], *(("cloud_allowed", "local_only") if to == "local_only" else ("local_only", "cloud_allowed")))
+
+
+async def test_a_note_held_back_whose_file_was_read_again_since_is_written_when_asked(tmp_path):
+    """The note of B and C, which rests, is not the one planning would write now: that reads B again and nothing planned it."""
+    async with lecture(tmp_path) as it:
+        await unlinked(it, "A")
+        for letter in "BC":
+            await it.add(letter)
+        await it.plan()
+        await policy_of(it, "BC", "local_only")
+        await it.hub.settle()
+        await policy_of(it, "BC", "cloud_allowed")
+        for letter in "BC":
+            await read_once_more(it, letter)
+        while len(await reading_again(it)) > 1:
+            assert await it.hub.runner.run_one() is not None
+        await cancelled(it)
+        await it.hub.settle(retries=2)
+        assert it.sent == [] and NO_NOTE[held_by_its_policy] in said(await it.shown())
+        await pressed_twice(it)
+        assert it.sent == ["B2 C"] and await it.current() == "B2 C"
+
+
+async def test_a_rewrite_held_back_beside_a_note_of_all_there_is_has_no_button(tmp_path):
+    """The note there lacks nothing: the Retry on the Jobs page writes it again, as the page says."""
+    async with lecture(tmp_path) as it:
+        await unlinked(it, "A")
+        await it.add("B")
+        await it.hub.settle()
+        await it.post(it.page, f"{it.page}/regenerate")
+        await policy_of(it, "B", "local_only")
+        await it.hub.settle()
+        await policy_of(it, "B", "cloud_allowed")
+        shown = said(await it.shown())
+        assert it.sent == ["B"] and "The note job is blocked (policy_blocked)" in shown and "다시 만들기" not in shown
+
+
 async def a_file_comes(it):
     await it.add("D")
 
