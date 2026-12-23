@@ -67,7 +67,7 @@ import campuslife.android.sync.SyncScheduler
 import campuslife.android.sync.SyncWorkerFactory
 import campuslife.android.sync.WorkManagerSchedule
 import campuslife.android.sync.isMetered
-import campuslife.android.sync.meteredChanges
+import campuslife.android.sync.routes
 import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
@@ -313,7 +313,14 @@ class AppGraph(
             shelf::observeNamed,
             store.moves,
             store.feed,
-            InkSource(Handwriting(db)::observe, materials::overlayHeld, materials::overlay, materials::clears, connectivity().meteredChanges()),
+            InkSource(
+                Handwriting(db)::observe,
+                materials::overlayHeld,
+                materials::overlaySeen,
+                materials::overlay,
+                materials::clears,
+                connectivity().routes(),
+            ),
         )
     }
 
