@@ -331,13 +331,13 @@ final class DiscardRefusedTests {
         #expect(try Rejected(db: store.db, files: store.files).shown().map(\.waits) == [true])
     }
 
-    /// The new Hub gets it from nobody: the link stays refused and says nothing of going again. Those to a Capture that is
-    /// still here, or that the feed had from another device, go to the new Hub.
+    /// The new Hub gets it from nobody here: the link stays refused and says nothing of going again, one to a Capture of
+    /// which nothing is known the same. Those to a Capture that is still here, or that the feed had from another device, go to the new Hub.
     @Test func afterAMoveToAnotherHubALinkToADroppedCaptureStillDoesNotSayThatItGoes() throws {
-        let dropped = try capture([F.abc]), here = try capture([F.nist448]), elsewhere = newID()
+        let dropped = try capture([F.abc]), here = try capture([F.nist448]), elsewhere = newID(), unknown = newID()
         try refuse(dropped, .schema)
         try pull([Change(entity: .capture, id: elsewhere, rev: 1, deleted: false, data: [:])])
-        let links = try [dropped, here, elsewhere].map { try relation("item:\(Self.note)", "capture:\($0)") }
+        let links = try [dropped, unknown, here, elsewhere].map { try relation("item:\(Self.note)", "capture:\($0)") }
         for link in links { try refuse(mutation: link.mutationID, .linkTargetMissing) }
         #expect(try store.captures.discardRejected(asked(dropped)) == .dropped)
 
@@ -345,12 +345,12 @@ final class DiscardRefusedTests {
         try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
 
         let rejected = Rejected(db: store.db, files: store.files)
-        #expect(try rejected.shown().map(\.entityID) == [links[0].id])
-        #expect(try rejected.shown().map(\.waits) == [false])
-        #expect(try Set(store.batch()).isSuperset(of: links.dropFirst().map(\.mutationID)))
+        #expect(try Set(rejected.shown().map(\.entityID)) == [links[0].id, links[1].id])
+        #expect(try rejected.shown().map(\.waits) == [false, false])
+        #expect(try Set(store.batch()).isSuperset(of: links.dropFirst(2).map(\.mutationID)))
 
         try pull([Change(entity: .capture, id: dropped, rev: 1, deleted: false, data: [:]), item(Self.note)])
-        #expect(try rejected.shown().isEmpty, "the new Hub has it after all")
+        #expect(try rejected.shown().map(\.entityID) == [links[1].id], "the new Hub has the first after all")
     }
 
     // MARK: what handwriting needs

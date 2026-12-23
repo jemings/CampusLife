@@ -1043,6 +1043,52 @@ final class HandwritingTests {
         #expect(try rows().last?.layer.strokesBlob == strokes([1, 3, 4]))
     }
 
+    /// Two conflicts one after the other: the feed keeps the last sibling alone, two steps from the layer that began it.
+    @Test func whatLedToTheChosenSiblingGoesAgainThoughNoneOfItsLayersIsLeft() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+        let on = Handwriting.Canvas(layerID: sibling, strokes: strokes([1, 3]))
+        for ink in [[1, 3, 4], [1, 3, 5]] {
+            _ = try write(ink, from: on)
+            try upload(); try takeAll()
+        }
+        let chosen = try #require(try store.db.inkRows().last).mutationID
+
+        try pull([layer(chosen, [1, 3, 5])])
+
+        #expect(try rows().map(\.layer.strokesBlob) == [[1], [1, 2], [1, 3], [1, 3, 4], [1, 3, 5]].map(strokes))
+    }
+
+    /// A canvas opened before the choice is on the layer that went. Its strokes are in the sibling the user chose.
+    @Test func aCanvasOfTheLayerNotChosenGoesOnInTheOneThatHoldsItsStrokes() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(sibling, [1, 3])])
+
+        _ = try write([1, 3, 4], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 3])))
+
+        #expect(try rows().last?.layer.id == sibling)
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 3, 4])])
+    }
+
+    /// The process died between the two steps of queuing: the handwriting is in the Outbox, and its folder is still there.
+    @Test func whatIsQueuedWithItsFolderStillThereIsDrawnOnce() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+        try whileAPassRuns { _ = try write([1, 3, 4], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 3]))) }
+        let folder = waiting.appending(path: try #require(try folders().first)), aside = store.root.appending(path: "aside")
+        try FileManager.default.copyItem(at: folder, to: aside)
+        try store.sync.queueWrittenInk()
+        try FileManager.default.moveItem(at: aside, to: folder)
+
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3, 4])])
+    }
+
     /// The copy as seen became a sibling of an older copy, and the user chose it. The adopt goes again with it: without it
     /// a Hub restored to before both draws the original beside the copy.
     @Test func anAdoptGoesAgainAfterItsCopyAsSeenWasChosen() throws {
@@ -1094,9 +1140,8 @@ final class HandwritingTests {
 
     /// The copy as seen waits for the answer of its adopt, which the feed cannot have yet.
     @Test func aCopyAsSeenWithoutAnAnswerStaysThoughTheFeedHasNoSuchLayer() throws {
-        let (canvas, adopt) = try adopted([5])
+        let (canvas, _) = try adopted([5])
         try pull([layer("source", [5], by: Self.other)])
-        try refuse(adopt, .linkTargetMissing)
         #expect(try rows().map(\.layer.id) == [canvas.layerID])
     }
 
