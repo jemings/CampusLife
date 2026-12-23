@@ -124,7 +124,7 @@ fun OpenLecture?.after(event: LectureEvent): OpenLecture? = when (event) {
 /** The material open once [event] happened; null is none. */
 fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (event) {
     is LectureEvent.MaterialOpened -> event.material
-    LectureEvent.MaterialClosed -> this
+    LectureEvent.MaterialClosed -> null
     is LectureEvent.Counted -> placed { place -> if (place is Place.Slide && place.deck == event.deck) place.copy(counted = event.slides) else place }
     is LectureEvent.SlidePlaced -> this?.takeIf { it.place == event.slide }?.let { material ->
         val page = event.slide.page(event.pages)

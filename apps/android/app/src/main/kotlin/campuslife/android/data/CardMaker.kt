@@ -123,7 +123,7 @@ class CardMaker(
                 val shown = items.item(card.id)
                 when {
                     last?.state == TransferState.REJECTED.column -> db.outbox().remove(last.seq)
-                    shown == null -> Unit
+                    shown == null -> return@count true
                     shown.row.asWritten() != card.row.asWritten() || db.cache().holding(RECALL, card.id).isNotEmpty() -> return@count true
                     else -> {
                         db.enqueue(Delete(UUID.randomUUID().toString(), MutableEntity.ITEM, card.id), TransferState.PENDING)

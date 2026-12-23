@@ -102,15 +102,14 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             synchronized(lock) {
                 if (now.value == null || source?.attempt == attempt) return
                 silence()
-                if (free()) open(file, attempt) else source = Source.Closed(file, attempt)
+                open(file, attempt)
             }
         }
 
         /** Holding [lock]: whether the player is this one's, or would be without another's sound, had or awaited, ending. */
         private fun free(): Boolean = when (holder?.takeIf { it !== this }?.now?.value?.playing) {
             null, is Playing.Paused, is Playing.Unplayable -> true
-            is Playing.Undecided -> true
-            is Playing.Waiting, Playing.Sounding -> false
+            is Playing.Undecided, is Playing.Waiting, Playing.Sounding -> false
         }
 
         /** Holding [lock]: the player is this one's from now on. The one that had it stops where it is, and opens its file anew to go on. */
@@ -125,6 +124,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             stop(Stop.AWAY)
             val was = source
             silence()
+            source = was?.let { Source.Closed(it.file, it.attempt) }
         }
 
         /** Holding [lock]. */
@@ -274,7 +274,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                 was.playing == Playing.Sounding -> hush(was, playing)
                 else -> now.value = was.copy(playing = playing)
             }
-            if (playing is Playing.Silent && holder === this) speaker.focus.give()
+            if (playing is Playing.Silent) speaker.focus.give()
         }
 
         /** Holding [lock]. */
@@ -296,8 +296,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                 it.pause()
                 it.atMs
             } ?: was.ms
-            now.value = was.copy(playing = playing, ms = at)
             owner.rests(at)
+            now.value = was.copy(playing = playing, ms = at)
         }
 
         /** Holding [lock]: nothing sounds, and what still opens will not. */

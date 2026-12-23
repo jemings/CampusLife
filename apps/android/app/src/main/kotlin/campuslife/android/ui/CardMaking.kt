@@ -33,7 +33,7 @@ class CardMaking(
 ) {
     class Shown(val note: CardMaker.Note, val cards: CardMaker.Cards) {
         /** The cards of the note [version] alone: another version's are not drawn on it while they are found. */
-        fun of(version: NoteVersion?): CardMaker.Cards? = cards
+        fun of(version: NoteVersion?): CardMaker.Cards? = cards.takeIf { note.id == version?.id }
     }
 
     /** The cards last made, of the lecture [session], which can be taken back [until]. */
@@ -59,7 +59,7 @@ class CardMaking(
         val left: Int = 0,
     ) {
         /** What is told on the page of the lecture [session]: "press again" on another would make other cards. */
-        fun toldOn(session: String): Told? = told.takeIf { toldOf == session }
+        fun toldOn(session: String): Told? = told
     }
 
     private val now = MutableStateFlow(State())
@@ -90,7 +90,6 @@ class CardMaking(
             }
             if (undo == null) return@launch
             delay(UNDO_FOR.toMillis())
-            now.update { it.copy(undo = null) }
         }
     }
 
@@ -104,7 +103,7 @@ class CardMaking(
             var kept = 0
             val outcome = written { kept = data.takeBack(undo.made) }
             val told = if (outcome != Written.STORED) Told.NotTakenBack else Told.Kept(kept).takeIf { kept > 0 }
-            now.update { it.copy(writing = false, told = told, toldOf = null) }
+            now.update { it.copy(writing = false, told = told, toldOf = undo.session) }
         }
     }
 
