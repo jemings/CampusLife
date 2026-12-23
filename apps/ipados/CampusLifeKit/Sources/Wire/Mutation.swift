@@ -286,6 +286,12 @@ public struct SaveLayer: Sendable, Hashable, Codable {
     /// The strokes_blob the drawing was made from; nil for the layer's first save, and then written as null.
     public var baseStrokes: String?
 
+    public init(mutationID: String, layer: LayerRevision, baseStrokes: String?) {
+        self.mutationID = mutationID
+        self.layer = layer
+        self.baseStrokes = baseStrokes
+    }
+
     enum CodingKeys: String, CodingKey {
         case layer
         case mutationID = "mutation_id"
@@ -314,6 +320,12 @@ public struct AdoptLayer: Sendable, Hashable, Codable {
     public var sourceID: String
     public var id: String
 
+    public init(mutationID: String, sourceID: String, id: String) {
+        self.mutationID = mutationID
+        self.sourceID = sourceID
+        self.id = id
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case mutationID = "mutation_id"
@@ -330,6 +342,17 @@ public struct ResolveLayer: Sendable, Hashable, Codable {
     public var originalID: String
     public var originalStrokes: String
     public var keep: LayerKept
+
+    public init(
+        mutationID: String, siblingID: String, siblingStrokes: String, originalID: String, originalStrokes: String, keep: LayerKept
+    ) {
+        self.mutationID = mutationID
+        self.siblingID = siblingID
+        self.siblingStrokes = siblingStrokes
+        self.originalID = originalID
+        self.originalStrokes = originalStrokes
+        self.keep = keep
+    }
 
     enum CodingKeys: String, CodingKey {
         case keep

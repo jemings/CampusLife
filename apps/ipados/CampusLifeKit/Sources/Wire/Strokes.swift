@@ -6,6 +6,12 @@ public struct Strokes: Sendable, Hashable, Codable {
     /// In the order drawn; empty when everything was erased.
     public var strokes: [Stroke]
 
+    public init(pageBox: PageBox, strokes: [Stroke]) {
+        v = 1
+        self.pageBox = pageBox
+        self.strokes = strokes
+    }
+
     enum CodingKeys: String, CodingKey {
         case v, strokes
         case pageBox = "page_box"
@@ -17,6 +23,12 @@ public struct PageBox: Sendable, Hashable, Codable {
     public var w: Double
     public var h: Double
     public var rotation: Int64
+
+    public init(w: Double, h: Double, rotation: Int64) {
+        self.w = w
+        self.h = h
+        self.rotation = rotation
+    }
 }
 
 public struct Stroke: Sendable, Hashable, Codable {
@@ -27,6 +39,13 @@ public struct Stroke: Sendable, Hashable, Codable {
     public var width: Double
     /// Points on the curve, joined by straight segments; one point is a dot.
     public var points: [StrokePoint]
+
+    public init(ink: Ink, color: String, width: Double, points: [StrokePoint]) {
+        self.ink = ink
+        self.color = color
+        self.width = width
+        self.points = points
+    }
 }
 
 public struct StrokePoint: Sendable, Hashable, Codable {
@@ -36,4 +55,11 @@ public struct StrokePoint: Sendable, Hashable, Codable {
     public var width: Double?
     /// How much of the color's own alpha is left here: all of it when absent.
     public var opacity: Double?
+
+    public init(x: Double, y: Double, width: Double? = nil, opacity: Double? = nil) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.opacity = opacity
+    }
 }
