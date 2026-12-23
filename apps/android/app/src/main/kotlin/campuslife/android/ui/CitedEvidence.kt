@@ -97,7 +97,7 @@ class CitedEvidence(
                 left.copy(material = it.material.after(event))
             }
 
-            override fun gaveUp() = now.update { it.copy(open = it.before, before = null) }
+            override fun gaveUp() = Unit
         },
         data,
         fetch,
