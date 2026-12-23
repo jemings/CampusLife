@@ -266,7 +266,7 @@ class EvidenceModel(
 
     /** Opens the part [blob] of [of] at [ms], [playing] as it is to. */
     private fun turnTo(blob: String, ms: Long, of: LectureRecording, playing: Playing) =
-        view(Subject.Cited(blob, null), materialOf(blob, ms, of), playing)
+        view(Subject.Cited(blob, null), materialOf(blob, ms, of), playing, within = true)
 
     private fun materialOf(blob: String, ms: Long, of: LectureRecording) =
         OpenMaterial(Subject.Cited.keyOf(blob), null, Place.Time(ms), taken = Taken(of.at))

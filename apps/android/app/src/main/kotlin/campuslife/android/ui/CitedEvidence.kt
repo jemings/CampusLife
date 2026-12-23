@@ -93,7 +93,7 @@ class CitedEvidence(
             override val materials: Flow<OpenMaterial?> = now.map { it.material }
 
             override fun on(event: LectureEvent.OfMaterial) = now.update {
-                val left = if (event == LectureEvent.MaterialClosed) it.copy(open = null) else it
+                val left = if (event == LectureEvent.MaterialClosed) it.copy(open = null, before = null) else it
                 left.copy(material = it.material.after(event))
             }
         },
