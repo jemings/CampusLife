@@ -170,7 +170,7 @@ class EvidenceModel(
         scope.launch { opener.session.collect { hand() } }
         scope.launch { followTranscript() }
         // Only while one is told of: the rows of "강의" are read as long as someone follows them.
-        scope.launch { refusal.map { it != null }.distinctUntilChanged().collectLatest { told -> if (told) found.collect { judgeAgain() } } }
+        scope.launch { refusal.map { it != null }.distinctUntilChanged().collectLatest { told ->  } }
     }
 
     override fun cite(locator: Locator) {
@@ -457,7 +457,6 @@ class EvidenceModel(
 
     /** Holding [lock]. */
     private fun closing() {
-        naming?.cancel()
         counting?.cancel()
         seat.drop()
         opener.close()

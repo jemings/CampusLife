@@ -172,7 +172,6 @@ class MainActivity : ComponentActivity() {
                                 onSettings = { tab = Destination.SETTINGS },
                             ),
                             list = cardsList,
-                            place = cardPlace,
                             onOpenItem = ::openItem,
                         )
                     }
@@ -194,8 +193,6 @@ class MainActivity : ComponentActivity() {
         val graph = (application as CampusLifeApplication).graph
         graph.player.hush()
         // What is still looked up has no part in the player yet.
-        graph.citations.hush()
-        graph.cardCitations.hush()
     }
 
     /**

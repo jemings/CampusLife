@@ -117,7 +117,7 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
                     return@launch
                 } catch (unreadable: IOException) {
                     Log.w(TAG, "a recording does not play", unreadable)
-                    return@launch synchronized(lock) { if (source === closed) happened(PlayEvent.Failed) }
+                    return@launch synchronized(lock) { if (source === closed) Unit }
                 }
                 synchronized(lock) { if (source === closed) measured(length) }
             }

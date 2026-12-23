@@ -132,7 +132,7 @@ internal fun StatusArea(lines: List<StatusLine>, each: Boolean = false) {
                 scroll.scrollTo(to)
             } catch (dragged: CancellationException) {
                 // The user has hold of the area, and it stays where they put it.
-                currentCoroutineContext().ensureActive()
+                throw dragged
             }
         }
         // Only now: when another line leaves meanwhile this starts over, and still has to go there.
