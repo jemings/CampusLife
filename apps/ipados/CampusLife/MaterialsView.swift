@@ -372,7 +372,7 @@ struct MediaPane: View {
         HStack(spacing: 0) {
             VideoPlayer(player: playback.player)
                 .accessibilityIdentifier("media-pane")
-            TranscriptList(reading: transcript, shownMs: playback.shownMs, seek: playback.seek)
+            TranscriptList(reading: transcript, shownMs: playback.shownMs, play: playback.play(from:))
                 .frame(width: 380)
         }
         .task(id: file) {
@@ -396,24 +396,36 @@ struct MediaPane: View {
 @MainActor
 final class Playback: ObservableObject {
     @Published private(set) var player: AVPlayer?
-    @Published private(set) var shownMs: Int64 = 0
+    @Published private var playhead = Playhead()
 
+    /// The time whose line the transcript marks.
+    var shownMs: Int64 { playhead.ms }
+
+    /// Shows file at ms, silent until the user plays it.
     func load(file: URL, mediaType: String?, at ms: Int64) {
         let next = MediaPane.player(file: file, mediaType: mediaType)
         player = next
         seek(ms)
     }
 
-    /// Plays from ms; the transcript marks the line heard there at once.
-    func seek(_ ms: Int64) {
-        player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
-        shownMs = ms
+    /// Plays from ms, as the user asks with a tap on its line.
+    func play(from ms: Int64) {
+        seek(ms)
+        player?.play()
+    }
+
+    /// Goes to ms, playing or not as before; the transcript marks the line there at once.
+    private func seek(_ ms: Int64) {
+        let move = playhead.move(to: ms)
+        player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.playhead.ended(move) }
+        }
     }
 
     /// Where the player is now, while it plays.
     func follow() {
         guard let player, player.rate > 0 else { return }
-        shownMs = Int64((player.currentTime().seconds * 1000).rounded(.down))
+        playhead.follow(Int64((player.currentTime().seconds * 1000).rounded(.down)))
     }
 }
 
@@ -421,7 +433,8 @@ final class Playback: ObservableObject {
 struct TranscriptList: View {
     let reading: ShelfModel.TranscriptReading
     let shownMs: Int64
-    let seek: (Int64) -> Void
+    /// Plays from a time.
+    let play: (Int64) -> Void
 
     var body: some View {
         switch reading {
@@ -435,7 +448,7 @@ struct TranscriptList: View {
             let now = transcript.line(at: shownMs)
             List(Array(transcript.lines.enumerated()), id: \.element.id) { index, line in
                 Button {
-                    if let start = line.startMs { seek(start) }
+                    if let start = line.startMs { play(start) }
                 } label: {
                     HStack(alignment: .firstTextBaseline) {
                         Text(line.startMs.map(Self.clock) ?? "").font(.caption.monospacedDigit()).foregroundStyle(.secondary)

@@ -3,33 +3,6 @@ import Combine
 import Foundation
 import Wire
 
-/// A screen's store work: run off the main thread between passes, as a pass may hold the store for as long as the Hub
-/// takes, and its result handed back on the main actor.
-struct StoreWork: Sendable {
-    let gate: any StoreGate
-    let run: @Sendable (@escaping @Sendable () -> Void) -> Void
-
-    func perform<T: Sendable>(
-        _ work: @escaping @Sendable () throws -> T, then done: @escaping @MainActor (Result<T, any Error>) -> Void
-    ) {
-        let gate = gate
-        let back = OnMain(call: done)
-        run {
-            let result = Result<T, any Error> { try gate.betweenPasses(work) }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { back.call(result) }
-            } else {
-                DispatchQueue.main.async { MainActor.assumeIsolated { back.call(result) } }
-            }
-        }
-    }
-}
-
-/// A callback made on the main actor that crosses to the work's thread and back: it is called only on the main actor.
-private struct OnMain<T>: @unchecked Sendable {
-    let call: @MainActor (T) -> Void
-}
-
 /// "노트": the user's notes, a new note, and the save of a draft (#16 PR8 decision 6).
 @MainActor
 final class NotesScreen: ObservableObject {
