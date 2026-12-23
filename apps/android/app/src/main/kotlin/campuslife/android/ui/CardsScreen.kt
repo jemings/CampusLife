@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import campuslife.android.cards.Deck
 import campuslife.android.cards.Exam
 import campuslife.android.cards.StudyCard
 import campuslife.android.data.Recalls
+import campuslife.android.lectures.Playing
 import campuslife.android.ui.CardsModel.Round
 import campuslife.wire.Locator
 import campuslife.wire.Rating
@@ -69,8 +71,8 @@ const val CARDS_ROUND = "cards-round"
 
 /**
  * "카드 복습" (#66): the cards due today, those often got wrong and the exams to come, of one course or of all, and beside
- * them or in their place the review going on. [sources] open the PDF pages a card cites, over the review. [list] is where
- * the list is scrolled.
+ * them or in their place the review going on. [sources] open what a card rests on over the review, once its answer shows
+ * and never before (#236 decision 9). [list] is where the list is scrolled.
  */
 @Composable
 fun CardsScreen(
@@ -84,25 +86,32 @@ fun CardsScreen(
     val shown by model.deck.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
-    val page by sources.citations.session.collectAsStateWithLifecycle()
+    val evidence = sources.cited.evidence
+    val session by evidence.material.collectAsStateWithLifecycle()
+    val heard by evidence.heard.collectAsStateWithLifecycle()
+    val cited by sources.cited.state.collectAsStateWithLifecycle()
     // Pressed for while another review goes on, and not begun yet.
     var wanted by rememberSaveable { mutableStateOf<Wanted?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
-    MaterialExport(sources.citations, page)
+    KeepLit(heard?.playing == Playing.Sounding)
+    MaterialExport(evidence, session)
     val deck = shown
     if (deck == null) {
         Text(stringResource(R.string.agenda_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
         return
     }
-    val cited = page
     val round = state.round?.takeIf { state.open }
+    // Of the card this draws, and not of the one [sources] had it open for: the two are told of apart.
+    val answered = state.answered
+    val open = cited.shown(session, answered)
+    val material = cited.materialUnder(answered)
     // An original being saved stays until that is told, and no review takes its place.
-    val opens = cited?.exporting != true
-    val closePage = { if (opens) sources.citations.close() }
+    val opens = session?.exporting != true
+    val closeEvidence = { if (opens) sources.cited.close() }
     val begin: (Wanted) -> Unit = {
         if (model.start(it.course, it.every)) {
             wanted = null
-            closePage()
+            closeEvidence()
         }
     }
     val going = state.round?.takeIf { it.card != null }
@@ -115,13 +124,17 @@ fun CardsScreen(
             else -> AskToQuit(going.front, onQuit = { begin(asked) }, onKeep = leave)
         }
     }
-    BackHandler(enabled = round != null && cited == null, onBack = model::close)
+    BackHandler(enabled = round != null && open == null, onBack = model::close)
+    // Kept while evidence covers the review, so that it is there again as it was left, at the place it was left at.
+    val scroll = rememberSaveable(round?.id, round?.card, saver = ScrollState.Saver) { ScrollState(0) }
+    val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
+    val known by produceState(Recalls.Cited(), rests, deck) { value = model.cited(rests) }
     Panes(
         layout,
-        detailOpen = cited != null || round != null,
+        detailOpen = open != null || round != null,
         modifier,
         detailTitle = when {
-            cited != null -> cited.subject.name ?: stringResource(R.string.materials_unnamed)
+            open != null -> titleOf(open, material)
             round != null -> if (round.card == null) stringResource(R.string.cards_ended) else round.front
             else -> null
         },
@@ -137,7 +150,7 @@ fun CardsScreen(
                     Modifier.weight(1f),
                     onStart = { if (going == null) begin(it) else wanted = it },
                     onResume = {
-                        closePage()
+                        closeEvidence()
                         model.resume()
                     },
                     onOpenItem = onOpenItem,
@@ -146,10 +159,10 @@ fun CardsScreen(
         },
         detail = {
             when {
-                cited != null -> MaterialOpen(cited, sources.citations, sources.onPair, sources.onSettings, viewer = sources.viewer)
+                open != null -> CitedPane(open, material, sources)
                 // Each card from its top.
                 round != null -> key(round.id, round.card) {
-                    Review(deck, round, model, model::cited, sources, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
+                    Review(deck, round, answered, model, known, sources, scroll, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
                 }
                 else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
             }
@@ -335,19 +348,24 @@ private fun BeforeExam(exam: Exam, count: Int, deck: Deck, opens: Boolean, onSta
     }
 }
 
-/** The review going on: its card, what became of it, or that there is no other. [back] in one pane, which has no list. */
+/**
+ * The review going on: its card, what became of it, or that there is no other. [answered] names the card once its answer
+ * shows ([CardsModel.State.answered]). [back] in one pane, which has no list.
+ */
 @Composable
 private fun Review(
     deck: Deck,
     round: Round,
+    answered: String?,
     actions: CardsActions,
-    cited: suspend (List<Locator>) -> Recalls.Cited,
+    known: Recalls.Cited,
     sources: EvidenceSources,
+    scroll: ScrollState,
     back: Boolean,
     phoneAhead: Boolean,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CARDS_ROUND),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp).testTag(CARDS_ROUND),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (back) TextButton(onClick = actions::close) { Text(stringResource(R.string.item_back)) }
@@ -364,7 +382,7 @@ private fun Review(
                 )
                 Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
             }
-            else -> Asked(deck, card, round, actions, cited, sources)
+            else -> Asked(deck, card, round, answered, actions, known, sources)
         }
     }
 }
@@ -388,8 +406,9 @@ private fun Asked(
     deck: Deck,
     card: StudyCard,
     round: Round,
+    answered: String?,
     actions: CardsActions,
-    cited: suspend (List<Locator>) -> Recalls.Cited,
+    known: Recalls.Cited,
     sources: EvidenceSources,
 ) {
     val left = stringResource(R.string.cards_left, deck.left(round.course, round.every, card.id))
@@ -402,12 +421,13 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed) Answer(card)
     }
-    val known by produceState(Recalls.Cited(), card.evidence, deck) { value = cited(card.evidence) }
-    if (round.revealed) RestsOn(card, known, sources)
+    if (answered != null) RestsOn(card, known, sources, enabled = !round.storing) { sources.cited.cite(it, answered) }
+    val notOpened = refusalOf(sources.cited, answered)
     // A card a process before this one asked about is drawn with its refusal known already.
     val region = regionIsKnown()
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed && region) {
+            if (notOpened != null) BroughtNotice(stringResource(notOpened), below = known)
             card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason)), below = known) }
             if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored), below = known)
         }
@@ -450,11 +470,11 @@ private fun Answer(card: StudyCard) {
 
 /** Where the card's evidence is, with what is [known] of it, as an Inbox card shows it. */
 @Composable
-private fun RestsOn(card: StudyCard, known: Recalls.Cited, sources: EvidenceSources) {
+private fun RestsOn(card: StudyCard, known: Recalls.Cited, sources: EvidenceSources, enabled: Boolean, onCite: (Locator) -> Unit) {
     if (card.evidence.isEmpty()) return
     val words = locatorWords()
     Text(stringResource(R.string.cards_evidence), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-    for (locator in card.evidence) Evidence(locator, known.snapshots, known.extractions, words, sources, opens = true)
+    for (locator in card.evidence) Evidence(locator, known.snapshots, known.extractions, words, sources, enabled, onCite)
 }
 
 /** One of the four answers to "how well", with what it does to when the card is next asked about. */

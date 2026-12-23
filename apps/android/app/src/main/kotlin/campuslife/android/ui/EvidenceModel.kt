@@ -75,8 +75,8 @@ interface EvidenceActions : MaterialActions {
 
     fun readTranscriptAgain()
 
-    /** The document [slide] is in has [pages] pages. */
-    fun placed(slide: Place.Slide, pages: Int)
+    /** The document that [place], cited, is in has [pages] pages, one at least. */
+    fun placed(place: Place.InPages, pages: Int)
 
     /** Ends what is told of a citation that did not open. */
     fun dismissRefused()
@@ -130,6 +130,9 @@ class EvidenceModel(
 
     /** How far the material open came; null while none is, or the one that was is not found again yet. */
     val material: StateFlow<MaterialsModel.Session?> get() = opener.session
+
+    /** Whether the file open is no longer among the Hub's ([MaterialsModel.removed]). */
+    val removed: StateFlow<Boolean> get() = opener.removed
 
     /** Whether this phone records now: nothing plays meanwhile. */
     val recording: StateFlow<Boolean> = player.recording
@@ -391,7 +394,12 @@ class EvidenceModel(
         kept.on(LectureEvent.MaterialClosed)
     }
 
-    override fun placed(slide: Place.Slide, pages: Int) = kept.on(LectureEvent.SlidePlaced(slide, pages))
+    override fun placed(place: Place.InPages, pages: Int) = kept.on(
+        when (place) {
+            is Place.Slide -> LectureEvent.SlidePlaced(place, pages)
+            is Place.Page -> LectureEvent.PagePlaced(place, pages)
+        },
+    )
 
     /** A viewer on its way out for another open tells of the page it had, which is not the one to show. */
     override fun turned(attempt: Int, page: Int) {
