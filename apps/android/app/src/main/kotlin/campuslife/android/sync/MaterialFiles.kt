@@ -176,12 +176,12 @@ class MaterialFiles(
     fun overlayHeld(sha256: String): File? = when {
         !isSha256(sha256) -> null
         originals.has(sha256) -> originals.file(sha256)
-        else -> copies.copy(sha256)
+        else -> copies.look(sha256)
     }?.takeIf { it.length() <= MOST_OVERLAY_BYTES }
 
     /** The page the overlay [sha256] lies on is on the screen: from now on its copy stays as long as another opened now. */
     fun overlaySeen(sha256: String) {
-        copies.look(sha256)
+        copies.copy(sha256)
     }
 
     /** How many times the copies were cleared. */
@@ -193,7 +193,6 @@ class MaterialFiles(
     /** The file of [sha256] here, opened now unless the [terms] are of one ahead of its need. */
     private fun here(sha256: String, terms: Terms): Opened.Ready? = when {
         originals.has(sha256) -> originals.file(sha256)
-        terms.aheadSince != null -> copies.look(sha256)
         else -> copies.copy(sha256)
     }?.let(Opened::Ready)
 

@@ -420,7 +420,7 @@ class MaterialsModel(
 
     override fun retry() {
         val now = current.value ?: return
-        begin(now)
+        begin(now.copy(ink = inkOf(now)))
     }
 
     override fun close() = synchronized(lock) {

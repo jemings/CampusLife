@@ -59,7 +59,7 @@ data class Ink(
         private fun whyOf(layers: List<Layer>): Missing = layers.map { it.missing ?: Missing.Unreadable }.minBy { rank(it) }
 
         /** Whether the user can have something of the page fetched. */
-        fun fetchable(): Boolean = layers.any { it.missing is Missing.Unavailable }
+        fun fetchable(): Boolean = layers.any { it.missing is Missing.Unavailable || it.missing is Missing.NotAhead }
     }
 
     /** Why nothing is fetched ahead. */
@@ -154,7 +154,7 @@ data class Ink(
         return Want(pages.getValue(page).layers.first(::waits).overlay!!, clears.takeUnless { onScreen(page, at) })
     }
 
-    private val stop: Stop? get() = ended ?: Stop.METERED.takeIf { metered }
+    private val stop: Stop? get() = ended
 
     /** Page [index] as a viewer whose first page on screen is [at] tells of it: what is not on its way does not say that it comes. */
     fun told(index: Int, at: Int): Page? {
@@ -165,7 +165,7 @@ data class Ink(
 
     /** The overlays drawn on the pages on screen. */
     fun seen(at: Int): List<String> =
-        pages.values.flatMap { it.layers }.filter { it.missing == null }.mapNotNull { it.overlay }
+        pages.filterKeys { onScreen(it, at) }.values.flatMap { it.layers }.filter { it.missing == null }.mapNotNull { it.overlay }
 
     private fun waits(layer: Layer): Boolean = layer.missing == Missing.Coming && layer.overlay != null
 
@@ -234,7 +234,7 @@ data class Ink(
         /** Of several reasons on one page the least is told: what the user can act on first, what passes by itself last. */
         private fun rank(why: Missing): Int = when (why) {
             is Missing.Unavailable -> 0
-            is Missing.NotAhead -> 6
+            is Missing.NotAhead -> 1
             Missing.TooMuch -> 2
             Missing.Unreadable -> 3
             Missing.NotDrawn -> 4
@@ -314,6 +314,6 @@ private fun textOf(said: Ink.Said): String {
 /** What the document says of its handwriting while the feed it is from is not known to be whole; null when there is nothing to say. */
 internal fun unknownText(ink: Ink): Int? = when (ink.read) {
     FeedRead.AGAIN -> R.string.pdf_ink_again
-    FeedRead.UNKNOWN -> null
+    FeedRead.UNKNOWN -> R.string.pdf_ink_none_here.takeIf { ink.pages.isEmpty() }
     FeedRead.WHOLE -> null
 }
