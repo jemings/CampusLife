@@ -2106,7 +2106,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 충돌 해소는 Hub `/conflicts`를 따르고, 규칙은 kit `Conflicts` 한 곳에 있습니다.
     - 휴지통 대상에 값을 채택할 때만 `[restore, conflict.resolve]`를 보냅니다. 그 전에 채택값이 Item 규칙(`Wire.ItemRules`)을 지키는지 봅니다.
     - 보낼 차례인 resolve는 화면에 낙관적으로 겹쳐 보입니다(D18).
-  - "확인 필요"(rejected 목록)는 거부된 Mutation을 모두 보이고, `capture.commit`이 아닌 행에만 "버리기"를 둡니다. 거부된 `capture.commit`도 이 목록에 보이지만, 버리기는 "수집" 목록의 그 Capture 행에서 합니다(#16 P12). 같은 내용 다시 보내기는 없습니다(MULTI §3.3).
+  - "확인 필요"(rejected 목록)는 거부된 Mutation을 모두 보이고, `capture.commit`이 아닌 행에만 "버리기"를 둡니다. 거부된 `capture.commit`도 이 목록에 보이지만, 버리기는 "수집" 목록의 그 Capture 행에서 합니다(#16 P12). 같은 내용을 다시 보내는 버튼은 없습니다. 대상이 없어 거부된 연결과 `capture.commit`만, 대상이 돌아오면 앱이 저절로 다시 보냅니다(MULTI §3.3, #253).
   - Note 편집은 `note` Item의 `title`·`body`만 다루고, 바꾼 키만 patch합니다.
     - 저장은 명시적 "저장"뿐이고 자동 저장은 없습니다. patch 수만큼 CAS 기록이 생길 수 있어서입니다. 단점: 앱이 죽으면 저장하지 않은 글을 잃습니다.
     - 삭제는 없습니다.
