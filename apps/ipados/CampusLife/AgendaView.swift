@@ -114,14 +114,7 @@ struct AgendaRows: View {
                 Text(Self.unreadable).foregroundStyle(.red).accessibilityIdentifier("agenda.unreadable")
             }
             ForEach(lost) { new in
-                VStack(alignment: .leading) {
-                    Text(Self.text(new)).foregroundStyle(.red).accessibilityIdentifier("agenda.lost")
-                    HStack {
-                        Button("다시 열기") { onReopen(new) }.accessibilityIdentifier("agenda.lost.open")
-                        Button("버리기", role: .destructive) { dropping = new }.accessibilityIdentifier("agenda.lost.drop")
-                    }
-                    .buttonStyle(.borderless)
-                }
+                LostRow(text: Self.text(new), name: "agenda.lost", onOpen: { onReopen(new) }, onDrop: { dropping = new })
             }
             if let unread {
                 Text("할 일을 읽지 못했습니다: \(unread)").foregroundStyle(.red)
@@ -144,13 +137,7 @@ struct AgendaRows: View {
         .safeAreaInset(edge: .bottom) {
             if let line { answer(line) }
         }
-        .confirmationDialog(
-            "적은 내용을 버릴까요?", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
-            titleVisibility: .visible, presenting: dropping
-        ) { new in
-            Button("버리기", role: .destructive) { onDrop(new) }
-            Button("취소", role: .cancel) {}
-        }
+        .asksToDrop("적은 내용을 버릴까요?", $dropping, drop: onDrop)
     }
 
     /// line below the list: in it the line would move the rows as it comes and goes, and stay out of sight of a row further
