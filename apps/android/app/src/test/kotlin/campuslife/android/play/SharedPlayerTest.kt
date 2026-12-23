@@ -66,6 +66,8 @@ class SharedPlayerTest {
 
         fun until(playing: Playing) = runBlocking { withTimeout(TIMEOUT) { seat.heard.first { it?.playing == playing } } }!!
 
+        fun lengthMs() = runBlocking { withTimeout(TIMEOUT) { seat.heard.first { it?.lengthMs != null } } }?.lengthMs
+
         /** Its recording is opened and plays from [ms]. */
         fun plays(ms: Long = 0): Sounds.Made {
             seat.begin(ms, Playing.Waiting())
@@ -169,10 +171,55 @@ class SharedPlayerTest {
         lecture.seat.load(lecture.file, 1)
         shortly()
         assertSame(sounding, cards.sounding())
-        assertEquals(1, sounds.made.size)
 
         lecture.seat.play()
         assertEquals(4_000L, lecture.sounding().atMs)
+    }
+
+    /** The bar is there before "재생" is pressed, as with one that came in silence. */
+    @Test
+    fun `a file that comes while the other sounds has its length, and says when the place is past it`() {
+        lecture.seat.begin(4_000, Playing.Waiting())
+        val sounding = cards.plays()
+
+        lecture.seat.load(lecture.file, 1)
+
+        assertEquals(60_000L, lecture.lengthMs())
+        assertTrue(sounds.made.filter { it.file == lecture.file }.all { it.closed })
+        assertEquals(4_000L, lecture.seat.heard.value?.ms)
+        assertEquals(Playing.Paused(Stop.AWAY), lecture.seat.heard.value?.playing)
+        lecture.seat.begin(90_000, Playing.Paused())
+        lecture.seat.load(lecture.file, 2)
+        lecture.until(Playing.Paused(Stop.PAST_END))
+        assertSame(sounding, cards.sounding())
+        assertNotNull("the phone's sound is still held", sounds.lost)
+    }
+
+    /** What the closed sound of the one before still tells is of nothing that is open. */
+    @Test
+    fun `what the sound before tells after another took the player changes neither`() {
+        for (late in listOf<(Sounds.Made) -> Unit>({ it.fail() }, { it.die() }, { it.end() })) {
+            val old = lecture.plays()
+            val sounding = cards.plays()
+            late(old)
+            assertEquals(Playing.Paused(Stop.AWAY), lecture.seat.heard.value?.playing)
+            assertSame(sounding, cards.sounding())
+            assertEquals(0, lecture.ends)
+        }
+    }
+
+    @Test
+    fun `one that does not play keeps the player from none`() {
+        sounds.unplayable += cards.file.name
+        cards.seat.begin(0, Playing.Waiting())
+        cards.seat.load(cards.file, 1)
+        cards.until(Playing.Unplayable())
+
+        lecture.seat.begin(2_000, Playing.Paused())
+        lecture.seat.load(lecture.file, 1)
+
+        assertEquals(60_000L, lecture.lengthMs())
+        assertFalse("it is opened to play, and not for its length alone", sounds.made.last().closed)
     }
 
     @Test
@@ -240,7 +287,7 @@ class SharedPlayerTest {
         cards.seat.begin(2_000, Playing.Paused())
         cards.seat.load(cards.file, 1)
 
-        assertEquals(60_000L, runBlocking { withTimeout(TIMEOUT) { cards.seat.heard.first { it?.lengthMs != null } } }?.lengthMs)
+        assertEquals(60_000L, cards.lengthMs())
         assertFalse(sounds.made.last().sounds)
         assertTrue(before.closed)
         lecture.seat.play()

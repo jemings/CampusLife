@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -282,17 +285,29 @@ class InboxEvidenceTest {
         compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertDoesNotExist()
     }
 
+    /** A web page's text is its excerpt, and there is no page to open (#236 decision 13). */
     @Test
-    fun `only a pdf_page offers to open`() {
+    fun `every kind of evidence offers to open but what a web page says`() {
         val cited = suggestion(
-            """[{"v":1,"kind":"slide","blob":"$RENDITION","slide":3},{"v":1,"kind":"document","blob":"$RENDITION"},
-                {"v":1,"kind":"doc_path","blob":"$OTHER","heading_path":[],"block_index":0},
-                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7}]""",
+            """[{"v":1,"kind":"slide","blob":"$OTHER","slide":3},{"v":1,"kind":"document","blob":"$OTHER"},
+                {"v":1,"kind":"media_time","capture":"$ARTIFACT","start_ms":62000,"end_ms":63000},
+                {"v":1,"kind":"image_region","blob":"$OTHER","box":[0,0,1,1]},
+                {"v":1,"kind":"pdf_page","blob":"$RENDITION","page":7},
+                {"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"},
+                {"v":1,"kind":"doc_path","blob":"$SNAPSHOT","heading_path":[],"block_index":0},
+                {"v":1,"kind":"hologram","depth":3}]""",
         )
         compose.setContent { InboxPanes(ONE_PANE, shownOf(cited), NoInboxActions, sources = sources()) }
 
-        compose.onAllNodesWithText(text(R.string.inbox_open_page)).assertCountEquals(1)
-        compose.onNodeWithContentDescription(text(R.string.inbox_open_page_named, 7)).assertIsDisplayed()
+        val offered = compose.onAllNodes(hasClickAction() and hasAnyDescendant(hasText("열기", substring = true) or hasText(text(R.string.inbox_play))), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }
+        assertEquals(
+            listOf(
+                text(R.string.inbox_open_slide_named, 3L), text(R.string.inbox_open_file_named), text(R.string.inbox_play_named, "00:01:02"),
+                text(R.string.inbox_open_photo_named), text(R.string.inbox_open_page_named, 7),
+            ),
+            offered,
+        )
     }
 
     @Test
