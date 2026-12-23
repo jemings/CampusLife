@@ -462,6 +462,26 @@ class AppGraphTest {
         assertEquals(MaterialFiles.Opened.Large(LARGE_BLOB_BYTES + 1), opened)
     }
 
+    /** Cut from either, a phone that only syncs or only opens material would not tell its clock is ahead (D41). */
+    @Test
+    fun `a pass tells the Hub's clock to the reviews, as the app wires it`() = tellsTheClock { graph.sync.run(false) }
+
+    @Test
+    fun `a material fetched tells the Hub's clock to the reviews, as the app wires it`() = tellsTheClock {
+        runBlocking { withTimeout(10_000) { graph.materials.open(LARGE).last() } }
+    }
+
+    private fun tellsTheClock(asks: () -> Unit) {
+        val hub = FakeHub(hubId = HUB_ID).apply { date = "Wed, 04 Mar 2026 01:00:00 GMT" }
+        graph = AppGraph(app, http = { OkHttpClient.Builder().addInterceptor(hub).build() }) { key }
+        linked("https://hub.example.invalid/")
+        assertNull(graph.hubClock.heard.value)
+
+        offMain(asks)
+
+        assertEquals(Instant.parse("2026-03-04T01:00:00Z"), graph.hubClock.heard.value?.at)
+    }
+
     @Test
     fun `clearing downloaded material in settings empties the app's copies`() {
         val copy = File(File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }, LARGE).apply { writeText("사본") }

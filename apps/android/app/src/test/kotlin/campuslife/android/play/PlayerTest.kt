@@ -49,6 +49,9 @@ class PlayerTest {
 
     private fun shortly() = runBlocking { delay(200) }
 
+    /** Past the next time the player is asked where it is. */
+    private fun untilAskedAgain() = runBlocking { delay(600) }
+
     private fun until(playing: Playing) = runBlocking { withTimeout(10_000) { player.heard.first { it?.playing == playing } } }!!
 
     private fun sounding(): Sounds.Made {
@@ -96,7 +99,7 @@ class PlayerTest {
         val first = sounding()
         player.playFrom(20_000)
         first.loseServer()
-        shortly()
+        untilAskedAgain()
         assertEquals("the place is asked for before the news of it", 20_000L, player.heard.value?.ms)
         first.die()
 
