@@ -128,7 +128,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 전에 Hub가 받았는지는 아직 보낼 commit에 보관 시작점(위)이 있는지로 압니다. 시작점은 Hub가 답을 정했을 때만 생깁니다. 받은 적 없는 commit의 원본이 없어진 것은 사고이므로 그대로 rejected 목록으로 갑니다. 남은 원본이 하나도 없을 때도 같습니다. 받은 commit이라도 연속 `retry`로 rejected 목록에 간 뒤 다른 Hub로 옮기면 시작점이 지워져, 원본 일부가 없을 때 받은 적 없는 commit처럼 다룹니다.
   - 뺀 Attachment를 가리키는 Mutation은 Hub가 모르는 대상이라 평소처럼 거부됩니다(Relation은 `link_target_missing`으로 rejected 목록, patch는 ConflictRecord). 남은 Attachment를 가리키는 것도 commit보다 먼저 나가면 똑같이 거부됩니다(위의 FIFO 예외).
   - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `rejected{id_reuse}`로 답합니다. 전에 Hub가 받은 `capture.commit`이면 이 답을 `applied`로 읽습니다. Capture의 id는 그 기기만 만들고 새 commit은 앞의 것보다 적게만 담으므로, Hub에는 같은 Capture가 같거나 더 온전하게 있기 때문입니다. 거기서 purge한 파일만 없을 수 있고, 기기는 평소처럼 그 purge를 따릅니다.
-    - 사본을 지워도 되는지는 이 답이 아니라 그 뒤에 받는 Hub의 행으로 정합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
+    - 이 답만으로는 사본을 저절로 지우지 않습니다. 자동 정리는 그 뒤에 받는 Hub의 행을 봅니다. 사용자가 누르는 "공간 확보"는 `applied`를 받은 뒤처럼 그 행이 오기 전에도 지울 수 있고, 그때는 "노트북에만 있음"이라고 먼저 말합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
     - 받은 적 없는 commit의 `id_reuse`와 다른 이유의 거부는 그대로 rejected 목록으로 갑니다.
 - `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
