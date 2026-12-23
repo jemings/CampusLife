@@ -192,6 +192,21 @@ final class InkWhileAPassRunsTests: @unchecked Sendable {
         #expect(tight.holds(other.target), "it is held, not only there")
     }
 
+    @Test func roomMadeWhileThePassWaitsDoesNotTakeThePDFJustWrittenOn() throws {
+        let slides = "%PDF-1.7 other synthetic slides"
+        let other = InkPage(target: HandwritingTests.sha(slides), number: 3)
+        try fetch(slides)
+        let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1)
+
+        let stays = try whilePassWaits { _ in
+            _ = try self.write([1], on: other, from: nil)
+            try self.fetch("%PDF-1.7 a third", into: tight)
+            return tight.holds(other.target)
+        }
+
+        #expect(stays)
+    }
+
     // MARK: helpers
 
     /// What a new process opens on the files of store.

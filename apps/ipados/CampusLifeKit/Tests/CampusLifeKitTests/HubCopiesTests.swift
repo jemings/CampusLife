@@ -136,6 +136,19 @@ struct HubCopiesTests {
         #expect(!rig.exists(rig.copy(a)) && !rig.exists(rig.copy(b)))
     }
 
+    @Test func aPDFWrittenOnDrivesOutNoOtherCopy() throws {
+        let (a, b, c) = three()
+        let copies = rig.copies(mostBytes: 2_000)
+        let materials = rig.materials(copies)
+        try open(materials, a)
+        try copies.hold(a)
+        try open(materials, b)
+
+        try open(materials, c)
+
+        #expect(rig.exists(rig.copy(b)) && rig.exists(rig.copy(c)), "the two others are within the bound")
+    }
+
     @Test func withoutRoomAPDFWrittenOnStaysThoughItIsTheOldest() throws {
         let (a, b, c) = three()
         let rig = rig
