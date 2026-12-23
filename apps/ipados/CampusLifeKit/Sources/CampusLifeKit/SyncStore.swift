@@ -270,6 +270,8 @@ public final class SyncStore {
             event = .applied
         case .conflict:
             event = (decided.appliedFields ?? []).isEmpty ? .conflicted : .partlyApplied
+        case .rejected where takenBefore(row, decided.reason):
+            event = .applied
         case .rejected:
             event = (decided.conflictRecordIDs ?? []).isEmpty ? .refused : .recorded
         case .retry:
@@ -309,6 +311,13 @@ public final class SyncStore {
                 try db.decided(seq: row.seq, to: to, result: try jsonText(result), nowMs: now().millisecondsSinceEpoch)
             }
         }
+    }
+
+    /// Whether an id_reuse says that the Hub has the Capture. Only this device makes its id, and a new commit names only
+    /// files the one before did (replaceCommit), so once a Hub took one, other content under the id is that Capture with
+    /// at least the files of row, but those purged there (#218).
+    private func takenBefore(_ row: OutboxRow, _ reason: RejectReason?) -> Bool {
+        row.op == "capture.commit" && row.answeredAtMs != nil && reason == .idReuse
     }
 
     /// Blobs the Hub does not have, some of them gone here: each goes up again, or its row goes once no Capture on its

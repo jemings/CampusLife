@@ -40,8 +40,8 @@ CREATE TABLE entity_cache (
 -- mutation/mutation JSON, sent unchanged on every resend. entity and entity_id name the row it
 -- writes (capture for capture.commit, suggestion for suggestion.*, conflict_record for conflict.resolve).
 -- state: held (a capture.commit whose Blobs are not all stored), pending (to send), acked (applied,
--- or a conflict with applied_fields, waiting for a pull that began after the ACK), pulling (such a
--- pull is running), settled (the result is in entity_cache, or the Hub wrote nothing and kept the
+-- a conflict with applied_fields, or id_reuse for a capture.commit a Hub took before, waiting for a
+-- pull that began after the ACK), pulling (such a pull is running), settled (the result is in entity_cache, or the Hub wrote nothing and kept the
 -- keys in a ConflictRecord: a conflict without applied_fields, a rejected with conflict_record_ids),
 -- rejected (the rejected list, for the user: refused without a ConflictRecord, a Blob of a
 -- capture.commit lost from this device, or a capture.commit answered retry 3 times in a row),
