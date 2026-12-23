@@ -132,7 +132,7 @@ class CitedEvidence(
             // At once, as [found] is of these: without either it would have no rows to open from.
             now.update { if (opens) it.copy(open = ask, asked = null) else it.copy(asked = null) }
             if (!opens) return
-            before = was.open
+            if (!evidence.isNaming) before = was.open
             evidence.cite(ask.locator)
             if (evidence.refused.value != null) now.update { it.copy(open = was.open, refused = ask) }
         }
