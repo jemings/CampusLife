@@ -17,6 +17,7 @@ import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.wire.CreateItem
 import campuslife.wire.MutationSerializer
 import campuslife.wire.wireJson
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +26,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -122,6 +127,35 @@ class CardMakingTest {
 
         eventually(making.state) { !it.writing && it.undo == null }
         assertEquals(listOf("create"), ops())
+    }
+
+    @Test
+    fun `되돌리기 goes by itself after a while, and the timer of one press leaves the next one's`() {
+        val time = TestCoroutineScheduler()
+        val clock = TestClock { Instant.parse("2026-03-04T01:00:00Z").plusMillis(time.currentTime) }
+        val timed = CardMaking(
+            CardMaker(store.db, UserData(store.db), rig.feed),
+            flowOf(making.shown.value!!.note),
+            clock,
+            store.scope(UnconfinedTestDispatcher(time)),
+        )
+        fun pass(ms: Long) {
+            time.advanceTimeBy(ms)
+            time.runCurrent()
+        }
+        store.scope(Dispatchers.Default).shows(timed.shown)
+        eventually(timed.shown) { it != null }
+
+        timed.make("a")
+        pass(9_000)
+        timed.make("b")
+        val second = timed.state.value.undo
+        pass(CardMaking.UNDO_FOR.toMillis() - 9_000 + 1)
+        assertNotNull(second)
+        assertSame(second, timed.state.value.undo)
+
+        pass(9_000)
+        assertNull(timed.state.value.undo)
     }
 
     @Test
