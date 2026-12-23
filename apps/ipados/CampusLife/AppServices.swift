@@ -18,6 +18,8 @@ final class AppServices {
     let status: SyncStatus
     let schedule: ForegroundSchedule
     let materials: MaterialsScreen
+    /// The handwriting on the documents of "Hub의 자료" (#17).
+    let ink: InkWorks
     let inbox: InboxScreen
     let notes: NotesScreen
     let lectures: LecturesScreen
@@ -59,6 +61,7 @@ final class AppServices {
         self.status = status
         schedule = parts.schedule
         materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+        ink = InkWorks(ink: parts.ink, files: parts.materials)
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,
             fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
@@ -161,6 +164,7 @@ final class AppServices {
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
+        ink.reload()
         lectures.reload()
         agenda.reload()
         inbox.reload()

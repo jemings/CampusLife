@@ -32,7 +32,11 @@ struct CampusLifeApp: App {
             case .active:
                 services.schedule.becameActive()
                 Task { await services.becameActive() }
-            case .background: services.schedule.wentToBackground()
+            case .background:
+                services.ink.settle()
+                services.schedule.wentToBackground()
+            // The passes still run here: what was written is sent before the app is stopped.
+            case .inactive: services.ink.settle()
             default: break
             }
         }
@@ -189,7 +193,7 @@ struct RootView: View {
             case .capture:
                 CaptureView(screen: services.capture)
             case .materials:
-                MaterialsView(screen: services.materials, toPairing: { go(.link) })
+                MaterialsView(screen: services.materials, works: services.ink, toPairing: { go(.link) })
             case .notes:
                 NotesView(
                     screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
