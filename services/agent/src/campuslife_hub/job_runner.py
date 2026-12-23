@@ -409,7 +409,6 @@ class JobRunner:
         await self.context.db.write(ended)
         if running is not None:
             await running.settled.wait()
-        self.wake()
         return await self._record(lambda tx: jobs.get(tx, job_id))
 
     async def skip(self, job_id: str, skipping: Callable[[Job], bool] = lambda job: True) -> Job | None:
