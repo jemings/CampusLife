@@ -388,3 +388,21 @@ async def test_a_classification_that_waits_sends_nothing_once_a_page_it_lacks_wa
         await approve_waiting(hub, client, CLASSIFY)
         [first, _] = await hub.jobs(CLASSIFY)
         assert first.state is JobState.FAILED and "not the current reading" in first.error and len(classified(hub)) == 1
+
+
+async def test_a_scans_classification_that_waits_sends_nothing_once_the_one_its_reprocess_brought_went(tmp_path):
+    """Its new extraction holds no text either, and the page read off it is the same: the two read the same text."""
+    async with lecture_hub(tmp_path, answer=seeing({"says": "포스터의 글"}), inbox=True) as hub, admin_client(hub) as client:
+        capture = await hub.unfiled(pdf_bytes([IMAGE]), name="scan.pdf", mime="application/pdf")
+        while not await hub.jobs(CLASSIFY):
+            assert await hub.runner.run_one() is not None
+        await confirm_sends(hub)
+        await hub.settle()
+        [waits] = await hub.jobs(CLASSIFY)
+        assert jobs.awaiting_approval(waits)
+        await confirm_sends(hub, False)
+        await _reprocess(client, capture)
+        await hub.settle(retries=1)
+        await approve_waiting(hub, client, CLASSIFY)
+        [first, second] = await hub.jobs(CLASSIFY)
+        assert (first.id, first.state, second.state) == (waits.id, JobState.FAILED, JobState.SUCCEEDED) and len(classified(hub)) == 1
