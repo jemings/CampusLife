@@ -42,6 +42,11 @@ public enum Rejection: Sendable, Hashable {
     }
 }
 
+extension Rejection {
+    /// What a refused row says in place of text while it goes again by itself (#253 decision 5).
+    public static let waiting = "이어 줄 대상이 아직 Hub에 없습니다. 돌아오면 저절로 다시 보냅니다."
+}
+
 /// The members of the result that decided a Mutation: a duplicate's original, else the result itself; nil when there
 /// is none or it is not a JSON object.
 func decidedResult(_ result: String?) -> [String: JSONValue]? {

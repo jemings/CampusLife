@@ -145,7 +145,11 @@ final class RejectedScreen: ObservableObject {
         let model = model
         let seq = entry.seq
         work.perform({ try model.discard(seq) }, then: { [weak self] result in
-            if case .failure(let error) = result { self?.failure = "\(error)" }
+            switch result {
+            case .success(.changed): self?.failure = "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
+            case .success: self?.failure = nil
+            case .failure(let error): self?.failure = "\(error)"
+            }
             self?.reload()
         })
     }

@@ -134,6 +134,39 @@ final class UserDataScreensTests {
         screen.discard(entry)
 
         #expect(screen.entries.isEmpty)
+        #expect(screen.failure == nil)
+    }
+
+    /// Its target came back while the user was asked: the link went to the Hub again, and the screen does not let them think
+    /// that it was dropped (#253).
+    @Test func aLinkSentAgainWhileItWasAskedIsSaidNotToBeDropped() throws {
+        let capture = "6d1f0a52-7c3e-4b8f-9a21-5e4d3c2b1a03"
+        try pull(Change(entity: .capture, id: capture, rev: 1, deleted: false, data: [
+            "id": .string(capture), "device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"),
+            "created_at": .string("2026-03-02T00:30:00.000Z"), "origin": .object(["type": .string("manual")]),
+        ]))
+        let item = try #require(try Review(db: db).makeItem(captureID: capture, title: "스터디룸", kind: .task))
+        let sent = try sync.nextBatch()
+        try #require(sent.count == 2)
+        try sync.onResults([
+            MutationResult(mutationID: sent[0].mutationID, result: .applied),
+            MutationResult(mutationID: sent[1].mutationID, result: .rejected, reason: .linkTargetMissing),
+        ])
+        let screen = RejectedScreen(rejected: Rejected(db: db), work: work)
+        screen.reload()
+        let entry = try #require(screen.entries.first)
+        #expect(entry.waits)
+        rev = 2
+        try pull(Change(entity: .item, id: item, rev: 2, deleted: false, data: [
+            "id": .string(item), "kind": .string("task"), "schema_version": .integer(1), "title": .string("스터디룸"),
+            "fields": .object([:]), "rev": .integer(2),
+        ]))
+
+        screen.discard(entry)
+
+        #expect(screen.failure == "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다.")
+        #expect(screen.entries.isEmpty)
+        #expect(try sync.nextBatch().count == 1)
     }
 
     @Test func storeWorkRunsBetweenPassesOffTheMainThreadAndAnswersOnIt() async throws {

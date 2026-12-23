@@ -348,8 +348,50 @@ final class CaptureScreenTests {
         _ = services
     }
 
-    /// A refused capture.commit, discarded from its row, leaves the list.
+    // MARK: "버리기" (P12, #253)
+
+    /// A refused capture.commit, discarded from its row, leaves the list; the same question answered in another window says
+    /// nothing more.
     @Test func aRefusedCaptureIsDiscardedFromItsRow() throws {
+        let (screen, parts) = try refused(["https://example.invalid/refused"])
+        let row = try #require(screen.rows.first)
+        #expect(row.transfer == .needsAttention)
+        let asked = try #require(row.refused)
+
+        screen.discard(asked)
+        #expect(screen.rows.isEmpty)
+        #expect(try parts.captures.recent().isEmpty)
+
+        screen.discard(asked)
+        #expect(screen.notice == .kept)
+    }
+
+    /// The file asked about stayed with another Capture, which has gone since: the original is not deleted unsaid. The row
+    /// says that it stays until the user answers what is asked now.
+    @Test func oneThatChangedWhileItWasAskedStaysAndItsRowSaysSo() throws {
+        let (screen, parts) = try refused(["같은 메모", "같은 메모"])
+        let ids = screen.rows.map(\.id)
+        let before = try screen.rows.map { try #require($0.refused) }
+        #expect(before.allSatisfy(\.originals.isEmpty))
+        screen.discard(before[1])
+
+        screen.discard(before[0])
+
+        #expect(screen.notice == .notDropped(id: ids[0], why: nil))
+        #expect(CaptureView.left(ids[0], screen.notice) == "그 사이 이 기록이 달라져 버리지 않았습니다.")
+        #expect(CaptureView.left(ids[1], screen.notice) == nil)
+        #expect(screen.notice.flatMap { CaptureView.text($0) } == nil)
+        let now = try #require(screen.rows.first?.refused)
+        #expect(now.originals.count == 1)
+
+        screen.discard(now)
+
+        #expect(screen.notice == nil)
+        #expect(try parts.captures.recent().isEmpty)
+    }
+
+    /// The Captures of texts, each pasted alone, that the Hub refused.
+    private func refused(_ texts: [String]) throws -> (CaptureScreen, Parts) {
         let refusing = try UITestHub.launch("seeded", trouble: "refuses-captures")
         let parts = try Parts(
             at: refusing.directory, deviceName: "시험 iPad", keychainService: refusing.keychainService, transports: refusing.transports,
@@ -357,16 +399,10 @@ final class CaptureScreenTests {
         )
         refusing.started(parts)
         let screen = CaptureScreen(parts: parts, inbox: inbox, time: time, run: { $0() })
-        screen.paste(["https://example.invalid/refused"])
-        let id = try #require(screen.rows.first).id
+        for text in texts { screen.paste([text]) }
         _ = try parts.link.sync(allowLarge: true)
         screen.reload()
-        #expect(screen.rows.first?.transfer == .needsAttention)
-
-        screen.discard(id)
-
-        #expect(screen.rows.isEmpty)
-        #expect(try parts.captures.recent().isEmpty)
+        return (screen, parts)
     }
 
     final class Flag: @unchecked Sendable {

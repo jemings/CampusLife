@@ -17,6 +17,8 @@ final class CaptureScreen: ObservableObject {
         /// A folder was picked; only files are taken.
         case folder
         case failed(String)
+        /// "버리기" left the Capture id: it was not as the user was asked any more, or the store could not do it (why).
+        case notDropped(id: String, why: String?)
     }
 
     /// A folder among the files picked.
@@ -97,11 +99,15 @@ final class CaptureScreen: ObservableObject {
         keep(quietWhenNothing: false) { try shares.keep(origin: Origin(type: .manual), text: text, files: []) }
     }
 
-    /// Drops a Capture whose capture.commit the Hub refused, with its files no other Capture holds (P12).
-    func discard(_ id: String) {
+    /// The user agreed to drop the refused Capture asked about, with its files no other Capture holds (P12).
+    func discard(_ asked: CaptureOutbox.Refused) {
         let captures = captures
-        work.perform({ try captures.discardRejected(captureID: id) }, then: { result in
-            if case .failure(let error) = result { self.notice = .failed("\(error)") }
+        work.perform({ try captures.discardRejected(asked) }, then: { result in
+            switch result {
+            case .success(.changed): self.notice = .notDropped(id: asked.captureID, why: nil)
+            case .success: if case .notDropped = self.notice { self.notice = nil }
+            case .failure(let error): self.notice = .notDropped(id: asked.captureID, why: "\(error)")
+            }
             self.reload()
         })
     }

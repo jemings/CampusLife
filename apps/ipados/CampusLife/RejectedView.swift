@@ -3,7 +3,7 @@ import SwiftUI
 import Wire
 
 /// "확인 필요": what the Hub did not take, latest answer first, with why; each can be read, dropped, or followed to the
-/// note or the conflict it was about. Nothing here sends it again (#16 PR8 decision 5).
+/// note or the conflict it was about. Nothing here sends it again (#16 PR8 decision 5); what waits for its target says so.
 struct RejectedView: View {
     @ObservedObject var screen: RejectedScreen
     let notes: Set<String>
@@ -12,10 +12,15 @@ struct RejectedView: View {
     let toConflict: (String) -> Void
     let toNote: (String) -> Void
     @State private var viewing: Rejected.Entry?
+    /// To be asked about once the sheet that shows it has gone: a question asked while one closes may never show.
+    @State private var next: Rejected.Entry?
     @State private var discarding: Rejected.Entry?
 
     var body: some View {
         List {
+            if let failure = screen.failure {
+                Text(failure).font(.caption).foregroundStyle(.red)
+            }
             if screen.entries.isEmpty {
                 Text("확인할 것이 없습니다.")
                     .foregroundStyle(.secondary)
@@ -26,7 +31,7 @@ struct RejectedView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Self.what(entry))
-                        Text(entry.refusal.text).font(.caption).foregroundStyle(.secondary)
+                        Text(entry.why).font(.caption).foregroundStyle(.secondary)
                         if let milliseconds = entry.answeredAtMs {
                             Text(Self.when(answeredAtMs: milliseconds)).font(.caption2).foregroundStyle(.secondary)
                         }
@@ -40,7 +45,10 @@ struct RejectedView: View {
             }
         }
         .navigationTitle("확인 필요")
-        .sheet(item: $viewing) { entry in
+        .sheet(item: $viewing, onDismiss: {
+            if let next { discarding = next }
+            next = nil
+        }) { entry in
             NavigationStack {
                 ScrollView {
                     Text(Self.pretty(entry.body))
@@ -72,8 +80,8 @@ struct RejectedView: View {
                         }
                         if entry.discardable {
                             Button("버리기", role: .destructive) {
+                                next = entry
                                 viewing = nil
-                                discarding = entry
                             }
                         }
                     }
@@ -84,6 +92,8 @@ struct RejectedView: View {
             "이 변경을 버릴까요? Hub에 다시 보내지 않습니다.", isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
+        } message: { entry in
+            if entry.waits { Text(Rejection.waiting) }
         }
         .onAppear { screen.reload() }
     }
