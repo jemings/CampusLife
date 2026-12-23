@@ -26,7 +26,8 @@ import Wire
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
 /// its end, "decide" another device's dismissal of the Suggestion and "classify" its Item of the memo, pulled at once, and
-/// "items" the Items of "misses-items", back as from another device, and a pass.
+/// "items" the Items of "misses-items", back as from another device, and a pass; "items-no-links" too, and from then on
+/// each Relation is rejected for another reason.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -51,6 +52,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case decide
         case classify
         case items
+        case itemsNoLinks = "items-no-links"
     }
 
     /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
@@ -116,6 +118,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private var results: [String: JSONValue] = [:]
     /// The Items "misses-items" rejected, by id.
     private var missed: [String: [String: JSONValue]] = [:]
+    private var takesNoLinks = false
     private var blobs: [String: Data] = [:]
     /// The upload sessions open, by sha256: the size and the chunks received.
     private var uploads: [String: (size: Int64, chunks: [Int64: Data])] = [:]
@@ -220,8 +223,9 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                         ])
                     }
                     pass.schedule?.requestSync()
-                case .items:
+                case .items, .itemsNoLinks:
                     hub.lock.withLock {
+                        hub.takesNoLinks = later == .itemsNoLinks
                         for (id, item) in hub.missed { hub.write("item", id, item) }
                         hub.missed = [:]
                     }
@@ -317,6 +321,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                         return refused(id, "schema")
                     }
                     if entity == "relation", lacks(data["from"]) || lacks(data["to"]) { return refused(id, "link_target_missing") }
+                    if entity == "relation", takesNoLinks { return refused(id, "deleted") }
                 }
                 write(entity, rowID, data)
             }

@@ -121,37 +121,67 @@ final class ConflictsScreen: ObservableObject {
 /// "확인 필요": the rejected list (#16 PR8 decision 5).
 @MainActor
 final class RejectedScreen: ObservableObject {
-    @Published private(set) var entries: [Rejected.Entry] = []
-    @Published var failure: String?
-    private let model: Rejected
-    private let work: StoreWork
-
-    init(rejected: Rejected, work: StoreWork) {
-        model = rejected
-        self.work = work
+    /// What "버리기" left: its row says so, or the head of the list when it has none any more.
+    struct NotDropped: Equatable {
+        let seq: Int64
+        let text: String
+        let hasRow: Bool
     }
 
-    func reload() {
+    @Published private(set) var entries: [Rejected.Entry] = []
+    /// Why the list could not be read last.
+    @Published private(set) var failure: String?
+    /// Until the row changes, another is dropped, or the screen is left.
+    @Published private(set) var notDropped: NotDropped?
+    private let model: Rejected
+    private let work: StoreWork
+    private let announcer: Announcer
+
+    init(rejected: Rejected, work: StoreWork, announcer: Announcer) {
+        model = rejected
+        self.work = work
+        self.announcer = announcer
+    }
+
+    func reload(then: (@MainActor () -> Void)? = nil) {
         let model = model
         work.perform({ try model.shown() }, then: { [weak self] result in
+            guard let self else { return }
             switch result {
-            case .success(let entries): self?.entries = entries
-            case .failure(let error): self?.failure = "\(error)"
+            case .success(let entries):
+                if let seq = notDropped?.seq, entries.first(where: { $0.seq == seq }) != self.entries.first(where: { $0.seq == seq }) {
+                    notDropped = nil
+                }
+                self.entries = entries
+                failure = nil
+            case .failure(let error): failure = "\(error)"
             }
+            then?()
         })
     }
 
     func discard(_ entry: Rejected.Entry) {
         let model = model
-        let seq = entry.seq
-        work.perform({ try model.discard(seq) }, then: { [weak self] result in
+        notDropped = nil
+        work.perform({ try model.discard(entry) }, then: { [weak self] result in
+            // Said over the list as it is by then.
             switch result {
-            case .success(.changed): self?.failure = "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
-            case .success: self?.failure = nil
-            case .failure(let error): self?.failure = "\(error)"
+            case .success(.changed): self?.reload { self?.left(entry.seq) }
+            case .success: self?.reload()
+            case .failure(let error): self?.reload { self?.left(entry.seq, why: "\(error)") }
             }
-            self?.reload()
         })
+    }
+
+    /// The user leaves the screen: what was said here and seen is not said again on return.
+    func seen() { notDropped = nil }
+
+    private func left(_ seq: Int64, why: String? = nil) {
+        let hasRow = entries.contains { $0.seq == seq }
+        let changed = hasRow ? "그 사이 이 변경이 달라져 버리지 않았습니다." : "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
+        let text = why.map { "버리지 못했습니다. \($0)" } ?? changed
+        notDropped = NotDropped(seq: seq, text: text, hasRow: hasRow)
+        announcer.tell(text, once: UUID())
     }
 }
 

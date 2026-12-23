@@ -10,7 +10,7 @@ struct CaptureView: View {
     @ObservedObject var screen: CaptureScreen
     @State private var importing = false
     /// The Capture this window asks about before it drops it, as its row was then.
-    @State private var dropping: CaptureOutbox.Refused?
+    @State private var dropping: CaptureOutbox.Listed?
 
     var body: some View {
         List {
@@ -36,7 +36,7 @@ struct CaptureView: View {
                 ForEach(screen.rows) { row in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.name ?? Self.unnamed(row))
+                            Text(Self.name(row))
                             Text("\(Self.origin(row.origin)) · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(Self.transfer(row.transfer)).font(.caption)
@@ -50,8 +50,8 @@ struct CaptureView: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("capture.row")
                         Spacer()
-                        if let refused = row.refused {
-                            Button("버리기", role: .destructive) { dropping = refused }
+                        if row.refused != nil {
+                            Button("버리기", role: .destructive) { dropping = row }
                                 .buttonStyle(.borderless)
                                 .accessibilityIdentifier("capture.discard")
                         }
@@ -63,12 +63,20 @@ struct CaptureView: View {
         .sheet(isPresented: $importing) {
             ImportSheet(screen: screen)
         }
-        .alert("이 기록을 버릴까요?", isPresented: asking, presenting: dropping) { refused in
-            Button("버리기", role: .destructive) { screen.discard(refused) }
+        .alert("이 기록을 버릴까요?", isPresented: asking, presenting: dropping) { row in
+            Button("버리기", role: .destructive) {
+                if let refused = row.refused { screen.discard(refused) }
+            }
             Button("취소", role: .cancel) {}
-        } message: { refused in
-            Text(refused.warning)
+        } message: { row in
+            Text(Self.question(row))
         }
+        .onDisappear { screen.seen() }
+    }
+
+    /// What the question says: which Capture, as its row names it, and what goes with it.
+    static func question(_ row: CaptureOutbox.Listed) -> String {
+        "\(name(row)) · \(RejectedView.when(answeredAtMs: row.createdAt.millisecondsSinceEpoch))\n\(row.refused?.warning ?? "")"
     }
 
     private var asking: Binding<Bool> {
@@ -114,8 +122,8 @@ struct CaptureView: View {
         }
     }
 
-    private static func unnamed(_ row: CaptureOutbox.Listed) -> String {
-        row.files == 0 ? "내용 없음" : "이름 없는 파일 \(row.files)개"
+    private static func name(_ row: CaptureOutbox.Listed) -> String {
+        row.name ?? (row.files == 0 ? "내용 없음" : "이름 없는 파일 \(row.files)개")
     }
 }
 

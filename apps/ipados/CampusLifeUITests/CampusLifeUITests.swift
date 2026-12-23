@@ -6,10 +6,10 @@ import XCTest
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
 /// asked again, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row once the user
-/// says yes, a file and a link whose target comes back while that is asked, a link dropped from its sheet, the original of a
-/// sent file freed after its warning, what a tapped reminder and a file opened here do to typed text, a
-/// check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a title whose record
-/// another device classified.
+/// says yes, a file and a link whose target comes back while that is asked, a link refused anew while that is asked, a link
+/// dropped from its sheet, the original of a sent file freed after its warning, what a tapped reminder and a file opened here
+/// do to typed text, a check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a
+/// title whose record another device classified.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -1348,6 +1348,7 @@ final class CampusLifeUITests: XCTestCase {
         discard.tap()
         let question = app.alerts["이 기록을 버릴까요?"]
         expect(app, question, "버리기 asks nothing")
+        XCTAssertTrue(saying(question, "https://example.invalid/refused-notice · ").exists, "the question does not name the paste")
         XCTAssertTrue(saying(question, "적어 둔 링크나 메모가 지워집니다.").exists, "the question does not say that the link goes")
         XCTAssertFalse(saying(question, "원본").exists, "the question speaks of an original")
         question.buttons["취소"].tap()
@@ -1367,10 +1368,11 @@ final class CampusLifeUITests: XCTestCase {
     }
 
     static let waiting = "이어 줄 대상이 아직 Hub에 없습니다. 돌아오면 저절로 다시 보냅니다."
+    static let unlessDropped = "버리지 않으면, 이어 줄 대상이 Hub에 돌아올 때 저절로 다시 보냅니다."
 
     /// A file imported into a lecture that the Hub does not have, as after a restore: its row says that it waits, "버리기"
-    /// says that the original goes, and as the lecture comes back while that is asked, a yes deletes nothing: the file is
-    /// sent (#253).
+    /// says that the original goes, and as the lecture comes back while that is asked, a yes deletes nothing: the row says so
+    /// until the screen is left, and the file is sent (#253).
     func testAFileWhoseLectureComesBackWhileItsDropIsAskedIsKeptAndSent() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -1393,17 +1395,21 @@ final class CampusLifeUITests: XCTestCase {
         element(app, "capture.discard").tap()
         let question = app.alerts["이 기록을 버릴까요?"]
         expect(app, question, "버리기 asks nothing")
+        XCTAssertTrue(saying(question, "합성 강의자료.pdf · ").exists, "the question does not name the file")
         XCTAssertTrue(saying(question, "이 iPad에 있는 원본도 지워지고").exists, "the question does not say that the original goes")
-        XCTAssertTrue(saying(question, Self.waiting).exists, "the question does not say that it goes again by itself")
+        XCTAssertTrue(saying(question, Self.unlessDropped).exists, "the question does not say that it goes again unless it is dropped")
         comes()
         // The pass the lecture comes with; the list under the question may not be read meanwhile.
         _ = eventually(within: 8) { row.exists && !row.label.contains("확인 필요") }
         question.buttons["버리기"].tap()
 
         XCTAssertTrue(gone(question), "the question does not go")
-        XCTAssertTrue(
-            eventually { row.exists && row.label.contains("그 사이 이 기록이 달라져 버리지 않았습니다.") }, "nothing says that the file stays"
-        )
+        let left = "그 사이 이 기록이 달라져 버리지 않았습니다."
+        XCTAssertTrue(eventually { row.exists && row.label.contains(left) }, "nothing says that the file stays")
+        open(app, section: "notes")
+        open(app, section: "capture")
+        expect(app, row, "수집 does not come back")
+        XCTAssertFalse(row.label.contains(left), "what was seen and left is said again")
         comes()
         XCTAssertTrue(eventually { row.exists && row.label.contains("보냄") }, "the file is not sent: \(row.label)")
     }
@@ -1454,13 +1460,11 @@ final class CampusLifeUITests: XCTestCase {
         row.swipeLeft()
         let drop = button(app, "rejected.discard")
         expect(app, drop, "a swipe shows no 버리기")
-        // The row says it too, and is still there under the question.
-        let waits = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", Self.waiting))
-        let before = waits.count
         drop.tap()
         let discard = dropping(app, besides: "rejected.discard")
         expect(app, discard, "버리기 asks nothing")
-        XCTAssertGreaterThan(waits.count, before, "the question does not say that it goes again by itself")
+        XCTAssertTrue(showing(app, "연결 만들기 · ").exists, "the question does not name the link")
+        XCTAssertTrue(showing(app, Self.unlessDropped).exists, "the question does not say that it goes again unless it is dropped")
         comes()
         // The pass the Item comes with; the list under the question may not be read meanwhile.
         _ = eventually(within: 8) { false }
@@ -1473,6 +1477,29 @@ final class CampusLifeUITests: XCTestCase {
         open(app, section: "rejected")
         expect(app, showing(app, "항목 만들기"), "확인 필요 does not come back")
         XCTAssertFalse(said.exists, "what was seen and left is said again")
+    }
+
+    /// The Hub refuses the link anew while its drop is asked: a yes does not drop it, and its row says so (#253).
+    func testALinkRefusedAnewWhileItsDropIsAskedStaysAndItsRowSaysSo() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "misses-items", "-UITestHubLater", "items-no-links"]
+        app.launch()
+        let row = refusedLink(app)
+        row.swipeLeft()
+        button(app, "rejected.discard").tap()
+        let discard = dropping(app, besides: "rejected.discard")
+        expect(app, discard, "버리기 asks nothing")
+        // The pass the Item comes with, and the one that sends the link again.
+        for _ in 0..<2 {
+            comes()
+            _ = eventually(within: 5) { false }
+        }
+        discard.tap()
+
+        XCTAssertTrue(
+            eventually { row.exists && row.label.contains("그 사이 이 변경이 달라져 버리지 않았습니다.") }, "the row does not say that the link stays"
+        )
+        XCTAssertFalse(row.label.contains(Self.waiting), "the link still waits: \(row.label)")
     }
 
     // MARK: 저장 공간 (#168)

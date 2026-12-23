@@ -17,7 +17,25 @@ struct RejectedView: View {
     @State private var discarding: Rejected.Entry?
 
     var body: some View {
+        ScrollViewReader { list in
+            rows
+                // Its row may be gone, or be the newest of the list now: the user is brought to where it is said, once it is drawn.
+                .onChange(of: screen.notDropped) { _, left in
+                    guard let left else { return }
+                    Task { @MainActor in
+                        if left.hasRow { list.scrollTo(left.seq) } else { list.scrollTo(Self.head) }
+                    }
+                }
+        }
+    }
+
+    private static let head = "rejected.head"
+
+    private var rows: some View {
         List {
+            if let left = screen.notDropped, !left.hasRow {
+                Text(left.text).font(.caption).foregroundStyle(.red).id(Self.head)
+            }
             if let failure = screen.failure {
                 Text(failure).font(.caption).foregroundStyle(.red)
             }
@@ -34,6 +52,9 @@ struct RejectedView: View {
                         Text(entry.why).font(.caption).foregroundStyle(.secondary)
                         if let milliseconds = entry.answeredAtMs {
                             Text(Self.when(answeredAtMs: milliseconds)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if let left = screen.notDropped, left.hasRow, left.seq == entry.seq {
+                            Text(left.text).font(.caption).foregroundStyle(.red)
                         }
                     }
                 }
@@ -95,15 +116,20 @@ struct RejectedView: View {
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
         } message: { entry in
-            if entry.waits { Text(Rejection.waiting) }
+            Text(Self.question(entry))
         }
         .onAppear { screen.reload() }
-        // What was said here and seen is not said again on return; what fails after that is.
-        .onDisappear { screen.failure = nil }
+        .onDisappear { screen.seen() }
     }
 
     private var discardAsked: Binding<Bool> {
         Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
+    }
+
+    /// What the question says besides that it goes: which one, as its row names it, and that it would go again.
+    static func question(_ entry: Rejected.Entry) -> String {
+        let name = [what(entry), entry.answeredAtMs.map { when(answeredAtMs: $0) }].compactMap { $0 }.joined(separator: " · ")
+        return entry.waits ? "\(name)\n\(Rejection.unlessDropped)" : name
     }
 
     static func what(_ entry: Rejected.Entry) -> String {

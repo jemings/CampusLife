@@ -1,6 +1,8 @@
 import CampusLifeKit
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 import Wire
 
 @testable import CampusLife
@@ -36,16 +38,19 @@ final class UserDataScreensTests {
     let sync: SyncStore
     let gate: Gate
     let work: StoreWork
+    let clock: AgendaAppTests.SetClock
+    let told = AgendaAppTests.Told()
     var rev: Int64 = 0
 
     init() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "screens-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
+        let clock = try AgendaAppTests.SetClock("2026-03-02T01:00:00.000Z")
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory)),
             copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
-            now: { try! Instant(parsing: "2026-03-02T01:00:00.000Z") }
+            now: { clock.now }
         )
         try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)
         let gate = Gate()
@@ -53,6 +58,7 @@ final class UserDataScreensTests {
         self.db = db
         self.sync = sync
         self.gate = gate
+        self.clock = clock
         work = StoreWork(gate: gate, run: { $0() })
     }
 
@@ -126,7 +132,7 @@ final class UserDataScreensTests {
         _ = try data.create(ItemData(kind: .course, title: "자료구조", fields: [:]))
         let sent = try #require(try sync.nextBatch().first)
         try sync.onResults([MutationResult(mutationID: sent.mutationID, result: .rejected, reason: .schema)])
-        let screen = RejectedScreen(rejected: Rejected(db: db), work: work)
+        let screen = rejectedScreen()
         screen.reload()
         let entry = try #require(screen.entries.first)
         #expect(entry.refusal == .reason(.schema))
@@ -134,12 +140,153 @@ final class UserDataScreensTests {
         screen.discard(entry)
 
         #expect(screen.entries.isEmpty)
-        #expect(screen.failure == nil)
+        #expect(screen.notDropped == nil)
+        #expect(told.texts.isEmpty)
     }
 
+    static let sentAgain = "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
+    static let refusedAnew = "그 사이 이 변경이 달라져 버리지 않았습니다."
+
     /// Its target came back while the user was asked: the link went to the Hub again, and the screen does not let them think
-    /// that it was dropped (#253).
+    /// that it was dropped (#253). It has no row to say so in, and once it has one again, that is another refusal.
     @Test func aLinkSentAgainWhileItWasAskedIsSaidNotToBeDropped() throws {
+        let (screen, asked, item) = try refusedLink()
+        let refused = RejectedView.when(answeredAtMs: try #require(asked.answeredAtMs))
+        #expect(RejectedView.question(asked) == "연결 만들기 · \(refused)\n버리지 않으면, 이어 줄 대상이 Hub에 돌아올 때 저절로 다시 보냅니다.")
+        try itComesBack(item)
+
+        screen.discard(asked)
+
+        #expect(screen.notDropped == RejectedScreen.NotDropped(seq: asked.seq, text: Self.sentAgain, hasRow: false))
+        #expect(told.texts == [Self.sentAgain])
+        #expect(screen.entries.isEmpty)
+        #expect(try sync.nextBatch().count == 1)
+
+        try refuseTheRest(.deleted)
+        screen.reload()
+
+        #expect(screen.entries.map(\.seq) == [asked.seq])
+        #expect(screen.notDropped == nil)
+    }
+
+    /// Sent again and refused anew, it has its row, which says so until the user leaves the screen.
+    @Test func aLinkRefusedAnewWhileItWasAskedSaysInItsRowThatItWasNotDropped() throws {
+        let (screen, asked, item) = try refusedLink()
+        try itComesBack(item)
+        try refuseTheRest(.deleted)
+
+        screen.discard(asked)
+
+        #expect(screen.notDropped == RejectedScreen.NotDropped(seq: asked.seq, text: Self.refusedAnew, hasRow: true))
+        #expect(told.texts == [Self.refusedAnew])
+        screen.reload()
+        #expect(screen.notDropped != nil)
+        let now = try #require(screen.entries.first)
+        let refused = RejectedView.when(answeredAtMs: try #require(now.answeredAtMs))
+        #expect(RejectedView.question(now) == "연결 만들기 · \(refused)")
+
+        screen.seen()
+        #expect(screen.notDropped == nil)
+        screen.discard(now)
+        #expect(screen.entries.isEmpty)
+    }
+
+    @Test func aDropOfAnotherRowTakesAwayWhatWasSaidOfTheLast() throws {
+        let (screen, asked, item) = try refusedLink()
+        _ = try UserData(db: db).create(ItemData(kind: .course, title: "자료구조", fields: [:]))
+        try refuseTheRest(.schema)
+        try itComesBack(item)
+        screen.discard(asked)
+        #expect(screen.notDropped != nil)
+
+        screen.discard(try #require(screen.entries.first))
+
+        #expect(screen.notDropped == nil)
+        #expect(screen.entries.isEmpty)
+    }
+
+    @Test func aDropThatTheStoreCannotDoIsSaidInItsRowEachTime() throws {
+        let (screen, asked, _) = try refusedLink()
+        let store = try SQLiteConnection(path: root.appending(path: "store.db").path)
+        try store.execute(script: "CREATE TRIGGER stuck BEFORE DELETE ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'stuck'); END;")
+
+        screen.discard(asked)
+        screen.discard(asked)
+
+        let left = try #require(screen.notDropped)
+        #expect(left.hasRow && left.seq == asked.seq)
+        #expect(left.text.hasPrefix("버리지 못했습니다. ") && left.text.contains("stuck"), "\(left.text)")
+        #expect(told.texts == [left.text, left.text])
+        #expect(screen.entries == [asked])
+
+        try store.execute(script: "DROP TRIGGER stuck;")
+        screen.discard(asked)
+        #expect(screen.notDropped == nil)
+        #expect(screen.entries.isEmpty)
+    }
+
+    @Test func aListReadAgainNoLongerSaysThatItCouldNotBeRead() throws {
+        let (screen, asked, _) = try refusedLink()
+        let store = try SQLiteConnection(path: root.appending(path: "store.db").path)
+        try store.execute(script: "ALTER TABLE mutation_outbox RENAME TO away;")
+        screen.reload()
+        #expect(screen.failure != nil)
+
+        try store.execute(script: "ALTER TABLE away RENAME TO mutation_outbox;")
+        screen.reload()
+
+        #expect(screen.failure == nil)
+        #expect(screen.entries == [asked])
+    }
+
+    /// Far down a long list, the user is brought to where it is said: the head once the row is gone, and the row, which a new
+    /// refusal has made the first. It is said until the user leaves the screen.
+    @Test(arguments: [false, true]) func theListGoesToWhatIsSaidOfALinkThatWasNotDropped(refusedAnew: Bool) async throws {
+        let (screen, asked, item) = try refusedLink()
+        let data = UserData(db: db)
+        for number in 0..<60 { _ = try data.create(ItemData(kind: .course, title: "과목 \(number)", fields: [:])) }
+        try clock.set("2026-03-02T01:01:00.000Z")
+        try refuseTheRest(.schema)
+        screen.reload()
+        #expect(screen.entries.last == asked)
+        let app = try AgendaAppTests()
+        let view = RejectedView(screen: screen, notes: [], records: [], toConflict: { _ in }, toNote: { _ in })
+        let (window, host) = try app.show(AnyView(view))
+        defer { window.isHidden = true }
+        var shown: UICollectionView?
+        #expect(try await app.eventually {
+            host.view.layoutIfNeeded()
+            shown = Self.list(in: host.view)
+            return shown.map { $0.contentSize.height > $0.bounds.height * 1.5 } == true
+        })
+        let list = try #require(shown)
+        let first = IndexPath(item: 0, section: 0)
+        list.scrollToItem(at: IndexPath(item: 60, section: 0), at: .bottom, animated: false)
+        #expect(try await app.eventually { !list.indexPathsForVisibleItems.isEmpty && !list.indexPathsForVisibleItems.contains(first) })
+
+        try itComesBack(item)
+        try clock.set("2026-03-02T01:02:00.000Z")
+        if refusedAnew { try refuseTheRest(.deleted) }
+        screen.discard(asked)
+
+        #expect(screen.notDropped?.hasRow == refusedAnew)
+        #expect(try await app.eventually { list.indexPathsForVisibleItems.contains(first) }, "\(list.contentOffset)")
+
+        host.rootView = AnyView(EmptyView())
+        #expect(try await app.eventually { screen.notDropped == nil }, "what was seen and left is said again")
+    }
+
+    static func list(in view: UIView) -> UICollectionView? {
+        if let list = view as? UICollectionView { return list }
+        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
+    }
+
+    func rejectedScreen() -> RejectedScreen {
+        RejectedScreen(rejected: Rejected(db: db), work: work, announcer: Announcer(post: { [told] in told.tell($0) }))
+    }
+
+    /// The link from an Item to the record it was made of, refused as the Hub does not have the Item, which is returned.
+    func refusedLink() throws -> (RejectedScreen, Rejected.Entry, String) {
         let capture = "6d1f0a52-7c3e-4b8f-9a21-5e4d3c2b1a03"
         try pull(Change(entity: .capture, id: capture, rev: 1, deleted: false, data: [
             "id": .string(capture), "device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"),
@@ -152,21 +299,26 @@ final class UserDataScreensTests {
             MutationResult(mutationID: sent[0].mutationID, result: .applied),
             MutationResult(mutationID: sent[1].mutationID, result: .rejected, reason: .linkTargetMissing),
         ])
-        let screen = RejectedScreen(rejected: Rejected(db: db), work: work)
+        let screen = rejectedScreen()
         screen.reload()
         let entry = try #require(screen.entries.first)
         #expect(entry.waits)
+        return (screen, entry, item)
+    }
+
+    /// The Item is on the Hub again, and what waited for it goes again.
+    func itComesBack(_ item: String) throws {
         rev = 2
         try pull(Change(entity: .item, id: item, rev: 2, deleted: false, data: [
             "id": .string(item), "kind": .string("note"), "schema_version": .integer(1), "title": .string("스터디룸"),
             "fields": .object([:]), "rev": .integer(2),
         ]))
+    }
 
-        screen.discard(entry)
-
-        #expect(screen.failure == "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다.")
-        #expect(screen.entries.isEmpty)
-        #expect(try sync.nextBatch().count == 1)
+    func refuseTheRest(_ reason: RejectReason) throws {
+        while case let sent = try sync.nextBatch(), !sent.isEmpty {
+            try sync.onResults(sent.map { MutationResult(mutationID: $0.mutationID, result: .rejected, reason: reason) })
+        }
     }
 
     @Test func storeWorkRunsBetweenPassesOffTheMainThreadAndAnswersOnIt() async throws {

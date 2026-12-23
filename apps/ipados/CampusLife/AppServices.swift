@@ -71,9 +71,9 @@ final class AppServices {
         self.routes = routes
         self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
-        rejected = RejectedScreen(rejected: parts.rejected, work: work)
+        rejected = RejectedScreen(rejected: parts.rejected, work: work, announcer: announcer)
         capture = CaptureScreen(
-            parts: parts, inbox: opened, picks: picks, firstDay: firstDay,
+            parts: parts, inbox: opened, picks: picks, firstDay: firstDay, announcer: announcer,
             run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         let captured = capture
