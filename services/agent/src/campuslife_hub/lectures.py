@@ -1522,7 +1522,7 @@ def _note_let_go(tx: Tx, registry: JobRegistry, session_id: str, takes: Collecti
     note would, or while an input is being read, whose end plans it. Its own job runs again when it rests, a policy
     having held it back (fact A of #8 PR4); one that is over makes way for the same note under nonce, as the current
     note is another (fact B). nonce is None for a session that only holds the same bytes as what was let go: the user
-    asked for no note of it, so nothing that was sent there, or turned away, is sent again (_unread); its page says what
+    asked for no note of it, so nothing that was sent there, or turned away, is sent again (_is_sent); its page says what
     its note lacks (lacking). Whether to send is not asked of _standing, for which any note there would do: the user who
     pressed wants the current one to read what was let go."""
     note = queue_plan(tx, registry, session_id, takes=takes, blobs=blobs)
@@ -2149,7 +2149,7 @@ class Lectures:
 
     async def plan(self, view: CaptureView, context: JobContext) -> list[JobSpec]:
         """What the sessions the Capture is about need, but for the note: one that waits for nothing, every input being
-        read already, is made the one that stands here (_settle, #245 decision 3), sent when it is _unread, unless a file
+        read already, is made the one that stands here (_settle, #245 decision 3), sent as _is_sent says, unless a file
         of its session is to be read again (rereads), whose end plans it then. Nothing on a Hub without a provider
         gateway."""
         gateway = context.gateway

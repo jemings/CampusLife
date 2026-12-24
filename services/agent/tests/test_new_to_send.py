@@ -1400,7 +1400,12 @@ async def another_file_comes(it):
     await an_unrelated_file(it.hub, it.client, it.session)
 
 
-@pytest.mark.parametrize("then", [the_button_again, another_file_comes])
+async def the_same_photo_comes(it):
+    """Nothing has to be read for it."""
+    await it.hub.photos(it.session, SECOND_PHOTO)
+
+
+@pytest.mark.parametrize("then", [the_button_again, another_file_comes, the_same_photo_comes])
 @pytest.mark.parametrize("asked", [False, True])
 async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the_next_plan(tmp_path, asked, then):
     """The photo whose reading was cancelled keeps what was read of it before."""
@@ -1414,6 +1419,19 @@ async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the
                 await then(it)
             await it.hub.settle(retries=1)
             assert sent_since(it) == [["둘째 칠판", *([] if asked else ["첫 화면"]), "A의 글"]]
+
+
+async def test_a_note_asked_for_again_goes_too_as_its_text_is_let_go_in_another_session(tmp_path):
+    async with two_photos_read_again(tmp_path, first_reads="", asked=True) as it:
+        assert (await it.client.post(f"/jobs/{it.reading.id}/cancel", headers=ORIGIN)).status_code == 303
+        other = await it.hub.session(title="4주차", date="2026-03-09")
+        await it.hub.document(other, "A의 글".encode(), name="A.txt", mime="text/plain", policy="local_only")
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == []
+        page = f"/lectures/{other}"
+        let_go = await it.client.post(f"{page}/allow-cloud", headers=ORIGIN, data=form_of(await it.client.get(page), f"{page}/allow-cloud"))
+        await it.hub.settle(retries=1)
+        assert let_go.status_code == 303 and sorted(sent_since(it)) == [["A의 글"], ["둘째 칠판", "A의 글"]]
 
 
 async def test_a_session_whose_note_never_waited_gets_none_in_the_trash(tmp_path):
