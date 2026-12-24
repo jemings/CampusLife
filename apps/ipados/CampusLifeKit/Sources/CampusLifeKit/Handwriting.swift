@@ -22,6 +22,10 @@ public final class Handwriting: @unchecked Sendable {
         public let isOwn: Bool
         /// The layer this one was written beside without either knowing of the other; the user is asked which to keep.
         public let conflictOf: String?
+
+        func beside(_ other: String?) -> Layer {
+            Layer(id: id, page: page, drawing: drawing, strokes: strokes, isOwn: isOwn, conflictOf: other)
+        }
     }
 
     /// Where the editing canvas goes on: a layer, and the strokes the drawing in the canvas was made from. The layer is one

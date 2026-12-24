@@ -34,11 +34,23 @@ extension StoreDatabase {
     ) throws -> (drawn: [Handwriting.Layer], last: String?, beside: [String: String]) {
         typealias Layer = Handwriting.Layer
         var layers: [String: Layer] = [:]
-        for layer in try cachedLayers(on: page) where layer.adoptedBy == nil {
-            layers[layer.id] = Layer(
-                id: layer.id, page: page, drawing: layer.drawingBlob, strokes: layer.strokesBlob,
-                isOwn: layer.authorDeviceID == device, conflictOf: layer.conflictOf
+        /// Those a copy is drawn in place of, by the id of the copy.
+        var adopted: [String: (Layer, by: String)] = [:]
+        for cached in try cachedLayers(on: page) {
+            let layer = Layer(
+                id: cached.id, page: page, drawing: cached.drawingBlob, strokes: cached.strokesBlob,
+                isOwn: cached.authorDeviceID == device, conflictOf: cached.conflictOf
             )
+            if let copy = cached.adoptedBy { adopted[layer.id] = (layer, copy) } else { layers[layer.id] = layer }
+        }
+        /// The layer the Hub puts beside what comes for one that is adopted.
+        func root(of id: String) -> String? {
+            var root = id, passed: Set<String> = []
+            while passed.insert(root).inserted, let copy = adopted[root]?.by { root = copy }
+            return layers[root].map { $0.conflictOf ?? $0.id }
+        }
+        func moveSiblings(of id: String, to stays: String) {
+            for sibling in layers.values where sibling.conflictOf == id { layers[sibling.id] = sibling.beside(stays) }
         }
         let kept = try lastKeptSave(in: layers.values.filter(\.isOwn).map(\.id))
         let unsentCopy = try inkRows(in: unsentStates).last { row in
@@ -67,7 +79,9 @@ extension StoreDatabase {
         /// beside that layer, under its mutation_id.
         func lay(_ save: SaveLayer) throws {
             var layer = save.layer
-            guard let now = layers[layer.id], now.isOwn, let base = save.baseStrokes, now.strokes != base else {
+            // One another Device goes on in is not changed any more, whatever its strokes.
+            let gone = layers[layer.id] == nil ? adopted[layer.id].map { $0.0.beside(root(of: layer.id)) } : nil
+            guard let now = layers[layer.id] ?? gone, now.isOwn, let base = save.baseStrokes, now.strokes != base || gone != nil else {
                 if !save.isCopyAsSeen || layers[layer.id] == nil { lay(layer, conflictOf: layers[layer.id]?.conflictOf) }
                 return
             }
@@ -89,16 +103,17 @@ extension StoreDatabase {
             case .save(let save, _, _): try lay(save)
             case .adopt(let adopt, let copy):
                 let source = layers.removeValue(forKey: adopt.sourceID)
-                if layers[adopt.id] == nil { lay(copy, conflictOf: source?.conflictOf) }
+                if layers[adopt.id] == nil { lay(copy, conflictOf: source == nil ? root(of: adopt.sourceID) : source?.conflictOf) }
+                moveSiblings(of: adopt.sourceID, to: adopt.id)
             case .resolve(let resolve):
                 guard let sibling = layers[resolve.siblingID], let original = layers[resolve.originalID],
-                      sibling.strokes == resolve.siblingStrokes, original.strokes == resolve.originalStrokes
+                      sibling.conflictOf == original.id, sibling.strokes == resolve.siblingStrokes, original.strokes == resolve.originalStrokes
                 else { continue }
-                let kept = resolve.keep == .original ? original : sibling
-                layers[kept.id] = Layer(
-                    id: kept.id, page: page, drawing: kept.drawing, strokes: kept.strokes, isOwn: kept.isOwn, conflictOf: nil
-                )
-                if resolve.keep != .both { layers[resolve.keep == .original ? sibling.id : original.id] = nil }
+                if resolve.keep != .original { layers[sibling.id] = sibling.beside(nil) }
+                if resolve.keep == .both { continue }
+                let (stays, lost) = resolve.keep == .original ? (original, sibling) : (sibling, original)
+                layers[lost.id] = nil
+                moveSiblings(of: lost.id, to: stays.id)
             }
         }
         return (layers.values.sorted { $0.id < $1.id }, last, beside)
