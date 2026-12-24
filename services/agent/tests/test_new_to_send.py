@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from fake_provider import FAKE, KEY, FakeProvider, set_up
-from jpeg_files import camera_photo
+from jpeg_files import APP0, DHT, DQT, SCAN, SOF0, camera_photo, jpeg
 from lecture_harness import LLM, admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
@@ -20,8 +20,8 @@ from test_inbox_producer import NOTICE, classified, classifying
 from test_lecture_admin import HELD_BY_ITS_POLICY
 from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
-    DOWN, approved, awaiting, done, failed, file_added, lecture, photo_put_in_later, planned, recorded_and_cancelled, reprocessed, restarted,
-    retried, retrying, said, skipped, tightened, turned_away, written_again,
+    DOWN, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, photo_put_in_later, planned,
+    recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
 )
 
 from campuslife_hub import jobs, lectures, mutations
@@ -134,6 +134,13 @@ async def over_the_budget(it, monkeypatch):
     await planned(it, monkeypatch)
     await it.hub.core.db.write(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(0), job_cap_usd=None))
     await it.hub.settle()
+
+
+async def planned_and_put_off(it, monkeypatch):
+    """Queued, behind what else the Hub has to run."""
+    await planned(it, monkeypatch)
+    later = f"{it.hub.clock() + timedelta(hours=1):%Y-%m-%dT%H:%M:%S.000Z}"
+    await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE job_type = ? AND state = 'pending'", (later, NOTE)))
 
 
 async def without_a_key(it, monkeypatch):
@@ -408,8 +415,10 @@ async def test_a_session_without_text_names_no_button_for_pages_no_reading_takes
         await hub.document(session, pdf_bytes([IMAGE] * 2), name="scan.pdf")
         await hub.settle()
         page = await client.get(f"/lectures/{session}")
+        pressed = await client.post(f"/lectures/{session}/regenerate", headers=ORIGIN, data={"nonce": new_id()})
     assert NO_TEXT not in page.text and "1 scanned page was not read, as Pages not read below says." in page.text
     assert "못 읽은 쪽만 다시 읽기" not in page.text
+    assert pressed.status_code == 409 and "1 scanned page was not read" in pressed.text
 
 
 REPLACED = "The note was written from a reading of a photo that a later one replaced, and the later one holds no text"
@@ -436,6 +445,17 @@ async def test_beside_a_note_of_a_photo_that_holds_no_text_any_more_the_page_say
         await hub.settle()
         after = await client.get(f"/lectures/{session}")
     assert f"{REPLACED}." in words(page) and REPLACED not in words(before) + words(after)
+
+
+async def test_photos_that_hold_no_text_any_more_are_told_by_their_number(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("칠판의 글", "화면의 글", "", "")) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo(), jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2"))
+        await hub.settle()
+        await _reprocess(client, capture)
+        await hub.settle()
+        page = await client.get(f"/lectures/{session}")
+    assert "The note was written from readings of 2 photos that later ones replaced, and the later ones hold no text, so" in words(page)
 
 
 async def test_a_note_whose_files_hold_no_text_any_more_is_kept_and_offers_no_other(tmp_path):
@@ -527,6 +547,21 @@ async def test_a_note_its_provider_has_no_key_for_goes_once_by_the_provider_set_
     assert "fake cannot be sent to for generate" in page.text and "other cannot be sent to" not in page.text
 
 
+async def test_a_note_planned_while_no_provider_was_set_goes_to_the_one_set_since(tmp_path):
+    async with lecture_hub(tmp_path, routes=False) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        before = await client.get(f"/lectures/{session}")
+        await hub.core.db.write(set_up)
+        page = await client.get(f"/lectures/{session}")
+        await pressed_again(hub, client, session)
+        await hub.settle()
+        assert len(hub.sent(Capability.GENERATE)) == 1
+    assert "No provider is set for generate" in words(before) and "/regenerate" not in before.text
+    assert "is missing" not in words(page) and "fake was not set up for generate when it was tried, and is now" in words(page)
+
+
 async def test_a_note_with_nothing_left_for_the_provider_set_since_is_offered_no_other(tmp_path):
     async with lecture_hub(tmp_path, key=False, others=[FakeProvider(name="other")]) as hub, admin_client(hub) as client:
         session = await hub.session()
@@ -564,6 +599,165 @@ async def test_a_note_that_waits_for_its_provider_again_has_nothing_else_read(tm
         await it.hub.settle()
         [note] = await it.notes()
         assert jobs.waits(note, {OutcomeCode.NOT_SET_UP}) and len(it.hub.sent(Capability.SEE)) == seen
+
+
+# A note that waits as a file it reads is read again: text a later reading replaced is never sent.
+
+async def nothing_beside(it, monkeypatch):
+    """The session has A alone."""
+    async def no_file(letter):
+        """B does not come."""
+    monkeypatch.setattr(it, "add", no_file)
+
+
+async def text_beside(it, monkeypatch):
+    """The session has the text file B beside A."""
+
+
+async def everything_is_let_go(it):
+    """The user approves what waits and tries each blocked or failed note again, and the Hub starts anew."""
+    for job in await it.awaiting():
+        await it.decide(job)
+    for job in await it.notes():
+        if job.state in (JobState.BLOCKED, JobState.FAILED):
+            await it.client.post(f"/jobs/{job.id}/retry", headers=ORIGIN)
+    await restarted(it)
+    await it.hub.settle(retries=1)
+
+
+async def _reads_may_go(it):
+    """A is read again without a word from the user, and by a provider that answers."""
+    await confirm_sends(it.hub, False)
+    await it.hub.core.db.write(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(100), job_cap_usd=None))
+    it.writes = NOTE_JSON
+
+
+UNSENT = [planned_and_put_off, awaiting, over_the_budget, retrying, failed_unsent, failed]
+
+
+@pytest.mark.parametrize("beside", [text_beside, nothing_beside])
+@pytest.mark.parametrize("state", UNSENT)
+async def test_a_note_of_text_a_later_reading_replaced_with_none_is_never_sent(tmp_path, monkeypatch, state, beside):
+    """What is left goes once, and with nothing left the page says so and no page asks for the send."""
+    async with lecture(tmp_path) as it:
+        await beside(it, monkeypatch)
+        await state(it, monkeypatch)
+        await _reads_may_go(it)
+        it.sent.clear()
+        it.see = ["", ""]
+        await reprocessed(it)
+        await it.hub.settle()
+        waiting, asked = await it.awaiting(), (await it.client.get("/approvals")).text
+        await everything_is_let_go(it)
+        page = await it.client.get(it.page)
+        assert it.see == [] and waiting == [] and "/skip" not in asked
+        assert (it.sent, await it.current()) == ((["B"], "B") if beside is text_beside else ([], ""))
+        assert (NO_TEXT in page.text) == (beside is nothing_beside) == (f"{it.page}/regenerate" not in page.text)
+
+
+async def test_a_note_its_policy_held_ends_once_text_it_reads_was_replaced(tmp_path, monkeypatch):
+    """The note of A was written meanwhile, so nothing goes by itself; B goes alone once it is let go."""
+    async with lecture(tmp_path) as it:
+        await held_by_a_file(it, monkeypatch)
+        it.see = ["", ""]
+        await reprocessed(it)
+        await it.hub.settle()
+        assert it.sent == ["A"] and not [job for job in await it.notes() if job.state is JobState.BLOCKED]
+        await allowed(it)
+        await it.hub.settle()
+        await everything_is_let_go(it)
+        assert it.sent == ["A", "B"]
+
+
+async def a_reading_that_failed(it):
+    it.see = [REFUSED, REFUSED]
+    await reprocessed(it)
+    await it.hub.settle()
+
+
+async def a_reading_that_was_cancelled(it):
+    await reprocessed(it)
+    while not (waiting := [job for job in await it.hub.jobs(OCR) if job.state is JobState.PENDING]):
+        assert await it.hub.runner.run_one() is not None
+    assert (await it.client.post(f"/jobs/{waiting[0].id}/cancel", headers=ORIGIN)).status_code == 303
+
+
+async def a_reading_yet_to_end(it):
+    await confirm_sends(it.hub)
+    await reprocessed(it)
+    await it.hub.settle()
+    await confirm_sends(it.hub, False)
+
+
+@pytest.mark.parametrize("reads", [a_reading_that_failed, a_reading_that_was_cancelled, a_reading_yet_to_end])
+async def test_a_reading_that_made_nothing_replaces_nothing(tmp_path, monkeypatch, reads):
+    async with lecture(tmp_path) as it:
+        await awaiting(it, monkeypatch)
+        await confirm_sends(it.hub, False)
+        await reads(it)
+        [note] = [job for job in await it.awaiting() if job.job_type == NOTE]
+        await it.decide(note)
+        await it.hub.settle()
+        assert it.sent == ["A B"]
+
+
+GONE = "사라진 글"
+
+
+def _reads(payload):
+    return [text for text in (GONE, "A의 글") if text in payload.text]
+
+
+async def retry_all(hub, client):
+    await client.post("/providers/retry", headers=ORIGIN)
+    await hub.settle(retries=1)
+
+
+async def a_key_and_retry_all(hub, client, session):
+    KeyStore(hub.core.layout.provider_keys).store("other", KEY)
+    await retry_all(hub, client)
+
+
+async def a_key_and_a_file(hub, client, session):
+    """The note of what is left goes first, as the file is read, and then the old one is tried again."""
+    KeyStore(hub.core.layout.provider_keys).store("other", KEY)
+    await hub.document(session, b"%PDF-1.7 broken", name="Z.pdf")
+    await hub.settle()
+    await retry_all(hub, client)
+
+
+async def another_provider_and_then_a_key(hub, client, session):
+    """The note goes to the provider that has a key, and then the first is given one."""
+    await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+    if f"/lectures/{session}/regenerate" in (await client.get(f"/lectures/{session}")).text:
+        await pressed_again(hub, client, session)
+    await hub.settle()
+    await a_key_and_retry_all(hub, client, session)
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["text beside", "nothing beside"])
+@pytest.mark.parametrize("sends", [a_key_and_retry_all, a_key_and_a_file, another_provider_and_then_a_key])
+@pytest.mark.parametrize("kind", ["photo", "scan"])
+async def test_of_two_notes_that_wait_for_a_key_only_the_one_of_what_is_read_now_goes(tmp_path, kind, sends, beside):
+    other = FakeProvider(name="other", answer=lambda *asked: NOTE_JSON)
+    async with lecture_hub(tmp_path, answer=reader(GONE, ""), others=[other]) as hub, admin_client(hub) as client:
+        await hub.core.db.write(lambda tx: set_up(tx, route=Route("other", "other-llm")))
+        session = await hub.session()
+        capture = await (hub.photos(session, camera_photo()) if kind == "photo" else hub.document(session, pdf_bytes([IMAGE]), name="scan.pdf"))
+        if beside:
+            await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        await _reprocess(client, capture)
+        await hub.settle()
+        await sends(hub, client, session)
+        for job in await hub.jobs(NOTE):
+            if job.state in (JobState.BLOCKED, JobState.FAILED):
+                await client.post(f"/jobs/{job.id}/retry", headers=ORIGIN)
+        await hub.settle(retries=1)
+        sent = [_reads(payload) for payload in [*(payload for _, _, payload, _ in other.calls), *hub.sent(Capability.GENERATE)]]
+        page = await client.get(f"/lectures/{session}")
+    assert sent == ([["A의 글"]] if beside else [])
+    assert (NO_TEXT in page.text) != beside
 
 
 # The Inbox's classifications.
