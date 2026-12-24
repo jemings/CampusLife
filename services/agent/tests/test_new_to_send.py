@@ -3,6 +3,7 @@ has read (lectures._unread), or because the user asked. Synthetic files and the 
 process."""
 
 import re
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fake_provider import FAKE, KEY, FakeProvider, set_up
 from jpeg_files import APP0, DHT, DQT, SCAN, SOF0, camera_photo, jpeg
-from lecture_harness import LLM, admin_client, form_of, lecture_hub, new_id
+from lecture_harness import LLM, SEGMENT_1, admin_client, form_of, lecture_hub, new_id
 from pdf_files import IMAGE, Page, pdf_bytes
 from test_admin import ORIGIN
 from test_approvals_admin import approve_waiting
@@ -20,14 +21,14 @@ from test_inbox_producer import NOTICE, classified, classifying
 from test_lecture_admin import HELD_BY_ITS_POLICY
 from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
-    DOWN, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, photo_put_in_later, planned,
+    DOWN, NOT_JSON, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, photo_put_in_later, planned,
     recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
 )
 
-from campuslife_hub import jobs, lectures, mutations
+from campuslife_hub import jobs, lectures, mutations, purge
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import EXTRACTION, IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT, SEE
+from campuslife_hub.lectures import EXTRACTION, IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT, SEE, TRANSCRIPT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.keys import KeyStore
@@ -139,6 +140,10 @@ async def over_the_budget(it, monkeypatch):
 async def planned_and_put_off(it, monkeypatch):
     """Queued, behind what else the Hub has to run."""
     await planned(it, monkeypatch)
+    await _put_off(it)
+
+
+async def _put_off(it):
     later = f"{it.hub.clock() + timedelta(hours=1):%Y-%m-%dT%H:%M:%S.000Z}"
     await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE job_type = ? AND state = 'pending'", (later, NOTE)))
 
@@ -562,6 +567,15 @@ async def test_a_note_planned_while_no_provider_was_set_goes_to_the_one_set_sinc
     assert "is missing" not in words(page) and "fake was not set up for generate when it was tried: retry it on the Providers page." in words(page)
 
 
+async def test_a_key_that_is_stored_but_cannot_be_used_is_to_be_checked_before_the_retry(tmp_path):
+    async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
+        KeyStore(hub.core.layout.provider_keys).path(FAKE).write_bytes(b"")
+        await hub.document(session := await hub.session(), "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        page = await client.get(f"/lectures/{session}")
+    assert "fake was not set up for generate when it was tried: check its key, then retry it on the Providers page." in words(page)
+
+
 async def test_a_key_stored_for_a_provider_this_hub_has_no_adapter_for_sets_nothing_up(tmp_path):
     async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
         await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("ghost", "ghost-llm")))
@@ -861,6 +875,434 @@ async def test_of_two_notes_that_wait_for_a_key_only_the_one_of_what_is_read_now
         page = await client.get(f"/lectures/{session}")
     assert sent == ([["A의 글"]] if beside else [])
     assert (NO_TEXT in page.text) != beside
+
+
+# Two of a file's readings, one after the other: what one that ended replaced is not sent, though the next has yet to end.
+
+async def _photo(hub, session):
+    return await hub.photos(session, camera_photo())
+
+
+async def _image_file(hub, session):
+    return await hub.document(session, camera_photo(), name="board.jpg", mime="image/jpeg")
+
+
+async def _recording(hub, session):
+    return await hub.recording(session, segments=(SEGMENT_1,))
+
+
+async def _scan(hub, session):
+    return await hub.document(session, pdf_bytes([IMAGE]), name="scan.pdf")
+
+
+async def _typed_and_scanned(hub, session):
+    return await hub.document(session, pdf_bytes([Page(text="첫 쪽"), IMAGE]), name="mixed.pdf")
+
+
+async def _text(hub, session):
+    return await hub.document(session, "다시 읽을 글".encode(), name="text.txt", mime="text/plain")
+
+
+READ_BY = [(_photo, IMAGE_DESCRIPTION), (_image_file, IMAGE_DESCRIPTION), (_recording, TRANSCRIPT), (_scan, OCR_TEXT), (_typed_and_scanned, OCR_TEXT), (_text, EXTRACTION)]
+
+
+async def note_awaits_approval(hub):
+    """Everything the session was given is read, and its note waits for the user."""
+    while not await hub.jobs(NOTE):
+        assert await hub.runner.run_one() is not None
+    await confirm_sends(hub)
+    await hub.settle()
+    await confirm_sends(hub, False)
+
+
+async def made_of(hub, capture, artifact_type):
+    """The Artifacts of this type made of the Capture's one file, the first made first."""
+    return [each["id"] for each in await hub.artifacts(artifact_type) if each["subject_ref"] == f"blob:{capture['attachments'][0]['blob_sha256']}"]
+
+
+async def read_until(hub, capture, artifact_type, times):
+    while len(await made_of(hub, capture, artifact_type)) < times:
+        assert await hub.runner.run_one() is not None
+
+
+@pytest.mark.parametrize("comes, artifact_type", READ_BY, ids=[comes.__name__[1:] for comes, _ in READ_BY])
+async def test_a_note_of_replaced_text_ends_at_once_though_its_file_is_read_a_third_time(tmp_path, comes, artifact_type):
+    """The user pressed Reprocess twice. One note goes, of the last reading, and the user is asked for no other."""
+    async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await comes(hub, session)
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await note_awaits_approval(hub)
+        await _reprocess(client, capture)
+        await _reprocess(client, capture)
+        await read_until(hub, capture, artifact_type, 2)
+        assert [job for job in await hub.jobs() if job.state is JobState.PENDING and job.job_type != NOTE]
+        assert [job.state for job in await hub.jobs(NOTE)] == [JobState.CANCELLED]
+        await hub.settle(retries=1)
+        [_, note] = await hub.jobs(NOTE)
+        *_, last = await made_of(hub, capture, artifact_type)
+        assert note.state is JobState.SUCCEEDED and last in note.params["inputs"] and len(hub.sent(Capability.GENERATE)) == 1
+
+
+@pytest.mark.parametrize("again", ["둘째로 읽은 글", ""], ids=["other text", "no text"])
+@pytest.mark.parametrize("comes", [_photo, _scan])
+async def test_a_failed_note_of_replaced_text_is_not_tried_again_while_its_file_is_read_a_third_time(tmp_path, comes, again):
+    """The third reading waits for the user, and the note's Retry is pressed meanwhile."""
+    see, note = reader(GONE, again, "셋째로 읽은 글"), {"says": NOT_JSON}
+
+    def answer(capability, payload):
+        return note["says"] if capability is Capability.GENERATE else see(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await comes(hub, session)
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        note["says"] = NOTE_JSON
+        await confirm_sends(hub)
+        for _ in range(2):
+            await _reprocess(client, capture)
+            await hub.settle()
+        second, third = [job for job in await hub.jobs() if jobs.awaiting_approval(job)]
+        await decide(hub, client, second)
+        await confirm_sends(hub, False)
+        [failed] = await hub.jobs(NOTE)
+        assert failed.state is JobState.FAILED and (await client.post(f"/jobs/{failed.id}/retry", headers=ORIGIN)).status_code == 303
+        await hub.settle()
+        assert len(hub.sent(Capability.GENERATE)) == 1
+        await decide(hub, client, third)
+        sent = [[text for text in (GONE, "둘째로 읽은 글", "셋째로 읽은 글") if text in each.text] for each in hub.sent(Capability.GENERATE)]
+        assert sent == [[GONE], ["셋째로 읽은 글"]]
+
+
+# 다시 만들기 whose note ends as its text is replaced: it goes once, of what is left.
+
+async def for_approval(it):
+    await confirm_sends(it.hub)
+    await written_again(it)
+    await it.hub.settle()
+
+
+async def for_the_budget(it):
+    await it.hub.core.db.write(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(0), job_cap_usd=None))
+    await written_again(it)
+    await it.hub.settle()
+
+
+async def for_its_next_try(it):
+    it.writes = DOWN
+    await written_again(it)
+    await it.hub.settle()
+
+
+async def for_its_key(it):
+    KeyStore(it.hub.core.layout.provider_keys).remove(FAKE)
+    await written_again(it)
+    await it.hub.settle()
+    it.hub.store_key()
+
+
+async def for_its_turn(it):
+    await written_again(it)
+    await _put_off(it)
+
+
+async def a_is_read_again(it, *pages):
+    """A, a scan of two pages, reads as pages say, whatever sends are confirmed."""
+    it.see = list(pages)
+    await reprocessed(it)
+    await it.hub.settle()
+
+
+async def written_and_pressed(it, waits):
+    """[A B] is written, and 다시 만들기 waits."""
+    await it.add("B")
+    await it.hub.settle()
+    await waits(it)
+    await _reads_may_go(it)
+    it.sent.clear()
+
+
+async def comes_to_nothing_more(it):
+    """Files that bring no text and a restart bring no other note."""
+    await a_broken_pdf(it)
+    await it.hub.settle(retries=1)
+    await restarted(it)
+    await a_local_only_file(it)
+    await it.hub.settle(retries=1)
+    assert await it.awaiting() == []
+
+
+@pytest.mark.parametrize("beside", [text_beside, nothing_beside])
+@pytest.mark.parametrize("waits", [for_approval, for_the_budget, for_its_next_try, for_its_key, for_its_turn])
+async def test_a_note_asked_for_again_is_written_of_what_is_left(tmp_path, monkeypatch, waits, beside):
+    """What is left was read by the note there, which is no reason not to write the one the user asked for."""
+    async with lecture(tmp_path) as it:
+        await beside(it, monkeypatch)
+        await written_and_pressed(it, waits)
+        await a_is_read_again(it, "", "")
+        await it.hub.settle(retries=1)
+        sent, page = list(it.sent), await it.client.get(it.page)
+        await comes_to_nothing_more(it)
+        left = ["B"] if beside is text_beside else []
+        assert (sent, it.sent, await it.current()) == (left, left, "B" if left else "A")
+        assert (NO_TEXT in page.text) == (beside is nothing_beside) == (f"{it.page}/regenerate" not in page.text)
+
+
+async def _waits_for_the_user(it):
+    """What is queued of the notes runs, and waits for the user's word; what is read from then on does not."""
+    await confirm_sends(it.hub)
+    await it.hub.settle()
+    await confirm_sends(it.hub, False)
+    [note] = await it.awaiting()
+    return note
+
+
+async def _read_again_until_a_note_is_planned(it, *pages):
+    notes = len(await it.notes())
+    it.see = list(pages)
+    await reprocessed(it)
+    while len(await it.notes()) == notes:
+        assert await it.hub.runner.run_one() is not None
+
+
+async def is_replaced_too(it):
+    """A reads as text again, whose note takes its place, and then as none."""
+    await _waits_for_the_user(it)
+    await _read_again_until_a_note_is_planned(it, "셋째로 읽은 글", "")
+    await _waits_for_the_user(it)
+    await a_is_read_again(it, "", "")
+
+
+async def gives_way_to_a_photo_that_is_replaced(it):
+    await _waits_for_the_user(it)
+    it.see = ["칠판의 글"]
+    photo = await it.hub.photos(it.session, camera_photo())
+    it.files["C"] = photo["attachments"][0]
+    while len(await it.hub.artifacts(IMAGE_DESCRIPTION)) == 0:
+        assert await it.hub.runner.run_one() is not None
+    await _waits_for_the_user(it)
+    it.see = [""]
+    await _reprocess(it.client, photo)
+    await it.hub.settle()
+
+
+async def is_skipped(it):
+    await it.decide(await _waits_for_the_user(it), "/skip")
+
+
+async def is_cancelled(it):
+    [note] = await it.standing()
+    assert (await it.client.post(f"/jobs/{note.id}/cancel", headers=ORIGIN)).status_code == 303
+
+
+async def is_sent_and_fails(it):
+    it.writes = NOT_JSON
+    await it.hub.settle()
+    it.writes = NOTE_JSON
+
+
+async def is_refused_by_the_budget(it):
+    """It waits on the Approvals page, alone, whatever comes, and goes once approved."""
+    await it.hub.core.db.write(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(0), job_cap_usd=None))
+    await it.hub.settle()
+    await an_empty_text(it)
+    await it.hub.settle()
+    [note] = await it.awaiting()
+    assert it.sent == [] and note.outcome_code is OutcomeCode.BUDGET_BLOCKED
+    await it.decide(note)
+    await _reads_may_go(it)
+
+
+BECOMES = [
+    (is_replaced_too, ["B"]), (gives_way_to_a_photo_that_is_replaced, ["B"]), (is_skipped, []), (is_cancelled, []),
+    (is_sent_and_fails, ["B " + NOT_JSON]), (is_refused_by_the_budget, ["B"]),
+]
+
+
+@pytest.mark.parametrize("becomes, sent", BECOMES, ids=[becomes.__name__ for becomes, _ in BECOMES])
+async def test_the_note_of_what_is_left_goes_once_unless_the_user_turns_it_away(tmp_path, becomes, sent):
+    """It took the place of the one asked for, is queued, and meets what any note can."""
+    async with lecture(tmp_path) as it:
+        await written_and_pressed(it, for_approval)
+        await _read_again_until_a_note_is_planned(it, "", "")
+        await becomes(it)
+        await it.hub.settle(retries=1)
+        assert it.sent == sent
+        await comes_to_nothing_more(it)
+        assert it.sent == sent
+
+
+# The last of what is read again ends in another way than by being read: the note comes once all the same.
+
+SECOND_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2")
+OLD, NEW = ("첫 칠판", "둘째 칠판"), ("첫 화면", "둘째 화면")
+
+
+@asynccontextmanager
+async def two_photos_read_again(tmp_path, *, first_reads=NEW[0], asked=False):
+    """The note of two photos and A.txt waits for its approval, 다시 만들기 having been pressed for it when asked. Both
+    photos are read again, the first already, as first_reads, which ended that note, and the second is next."""
+    see, trouble = reader(*OLD, first_reads, NEW[1]), []
+
+    def answer(capability, payload):
+        if capability is Capability.SEE and trouble:
+            raise trouble.pop()
+        return see(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        photos = await hub.photos(session, camera_photo(), SECOND_PHOTO)
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await note_awaits_approval(hub)
+        if asked:
+            await decide(hub, client, (await hub.jobs(NOTE))[0])
+            await confirm_sends(hub)
+            await pressed_again(hub, client, session)
+            await hub.settle()
+            await confirm_sends(hub, False)
+        await _reprocess(client, photos)
+        await read_until(hub, photos, IMAGE_DESCRIPTION, 2)
+        [reading] = [job for job in await hub.jobs(SEE) if job.state is JobState.PENDING]
+        assert (await hub.jobs(NOTE))[-1].state is JobState.CANCELLED
+        yield SimpleNamespace(hub=hub, client=client, session=session, second=photos["attachments"][1], reading=reading, trouble=trouble,
+                              before=len(hub.sent(Capability.GENERATE)))
+
+
+def sent_since(it):
+    """What each note sent since the photos were read again was written of."""
+    return [[text for text in (*OLD, *NEW, "A의 글") if text in each.text] for each in it.hub.sent(Capability.GENERATE)[it.before:]]
+
+
+async def _purged(it):
+    await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, it.second["blob_sha256"], hooks=it.hub.core.purge_hooks)
+
+
+async def purged_before_it_is_read(it, monkeypatch):
+    await _purged(it)
+
+
+async def purged_as_it_waits_to_be_tried_again(it, monkeypatch):
+    it.trouble.append(RuntimeError(DOWN))
+    assert (await it.hub.runner.run_one()).state is JobState.RETRY_WAIT
+    await _purged(it)
+
+
+async def purged_as_it_is_read(it, monkeypatch):
+    see = it.hub.gateway.see
+
+    async def while_it_is_out(*asked, **options):
+        await _purged(it)
+        return await see(*asked, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(it.hub.gateway, "see", while_it_is_out)
+        await it.hub.runner.run_one()
+
+
+async def read_in_the_trash(it, monkeypatch):
+    await put_in_the_trash(it.hub, it.session)
+    await it.hub.settle()
+    await out_of_the_trash(it.hub, it.session)
+
+
+async def purged_in_the_trash(it, monkeypatch):
+    await put_in_the_trash(it.hub, it.session)
+    await _purged(it)
+    await it.hub.settle()
+    await out_of_the_trash(it.hub, it.session)
+
+
+ENDS_AS = [
+    (purged_before_it_is_read, ["첫 화면", "A의 글"]), (purged_as_it_waits_to_be_tried_again, ["첫 화면", "A의 글"]), (purged_as_it_is_read, ["첫 화면", "A의 글"]),
+    (read_in_the_trash, ["첫 화면", "둘째 화면", "A의 글"]), (purged_in_the_trash, ["첫 화면", "A의 글"]),
+]
+
+
+@pytest.mark.parametrize("ends, reads", ENDS_AS, ids=[ends.__name__ for ends, _ in ENDS_AS])
+async def test_the_note_comes_once_however_the_last_reading_ends(tmp_path, monkeypatch, ends, reads):
+    async with two_photos_read_again(tmp_path) as it:
+        await ends(it, monkeypatch)
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == [reads]
+        await an_unrelated_file(it.hub, it.client, it.session)
+        await restarted(it)
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == [reads]
+
+
+@pytest.mark.parametrize("ends", [purged_before_it_is_read, purged_in_the_trash])
+async def test_a_note_asked_for_again_comes_once_however_the_last_reading_ends(tmp_path, monkeypatch, ends):
+    """Of A alone, which the note before it read: the first photo holds no text any more."""
+    async with two_photos_read_again(tmp_path, first_reads="", asked=True) as it:
+        await ends(it, monkeypatch)
+        await it.hub.settle(retries=1)
+        await an_unrelated_file(it.hub, it.client, it.session)
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == [["A의 글"]]
+
+
+async def the_button_again(it):
+    await pressed_again(it.hub, it.client, it.session)
+
+
+async def another_file_comes(it):
+    await an_unrelated_file(it.hub, it.client, it.session)
+
+
+@pytest.mark.parametrize("then", [the_button_again, another_file_comes])
+@pytest.mark.parametrize("asked", [False, True])
+async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the_next_plan(tmp_path, asked, then):
+    """The photo whose reading was cancelled keeps what was read of it before."""
+    async with two_photos_read_again(tmp_path, first_reads="" if asked else NEW[0], asked=asked) as it:
+        assert (await it.client.post(f"/jobs/{it.reading.id}/cancel", headers=ORIGIN)).status_code == 303
+        await it.hub.settle(retries=1)
+        await restarted(it)
+        assert sent_since(it) == [] and "/regenerate" in (await it.client.get(f"/lectures/{it.session}")).text
+        for _ in range(2):
+            if then is another_file_comes or sent_since(it) == []:
+                await then(it)
+            await it.hub.settle(retries=1)
+            assert sent_since(it) == [["둘째 칠판", *([] if asked else ["첫 화면"]), "A의 글"]]
+
+
+async def test_a_session_whose_note_never_waited_gets_none_in_the_trash(tmp_path):
+    """Nothing of it was asked for or put off: its photo, read for the first time there, is read, and no note is sent."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.photos(session, camera_photo())
+        while not await hub.jobs(SEE):
+            assert await hub.runner.run_one() is not None
+        await put_in_the_trash(hub, session)
+        await hub.settle()
+        assert len(await hub.artifacts(IMAGE_DESCRIPTION)) == 1 and await hub.jobs(NOTE) == []
+
+
+async def test_a_note_for_a_provider_on_this_computer_is_judged_by_what_that_one_takes(tmp_path):
+    """The photo may not go to the provider set since, which says nothing of whether the note that waits is of old text."""
+    said_by, see = {"note": DOWN}, reader(GONE, "다시 읽은 글")
+
+    def answer(capability, payload):
+        if capability is Capability.GENERATE and said_by["note"] == DOWN:
+            raise RuntimeError(DOWN)
+        return see(capability, payload)
+
+    local = FakeProvider(name="local", local=True, answer=answer)
+    async with lecture_hub(tmp_path, answer=answer, others=[local]) as hub, admin_client(hub) as client:
+        for capability, model in ((Capability.GENERATE, "fake-local-llm"), (Capability.SEE, "fake-local-eye")):
+            await hub.core.db.write(lambda tx, capability=capability, model=model: provider_settings.set_route(tx, capability, Route("local", model)))
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo(), policy="local_only")
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+        said_by["note"] = NOTE_JSON
+        await _reprocess(client, capture)
+        await read_until(hub, capture, IMAGE_DESCRIPTION, 2)
+        await hub.settle(retries=1)
+        tried = [payload.text for capability, _, payload, _ in local.calls if capability is Capability.GENERATE]
+        sent = [each.text for each in hub.sent(Capability.GENERATE)]
+    assert len(tried) == 1 and len(sent) == 1 and "A의 글" in sent[0] and GONE not in sent[0]
 
 
 # The Inbox's classifications.
