@@ -1260,6 +1260,29 @@ async def test_a_note_asked_for_again_is_not_owed_once_a_file_it_waited_with_is_
         assert it.see == [] and it.sent == []
 
 
+async def test_a_note_that_came_back_after_it_gave_way_was_not_asked_for(tmp_path):
+    """Its job is named by the one that gave way, as a note asked for is by the press."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        it.sent.clear()
+        it.see = ["칠판의 글", ""]
+        photo = await it.hub.photos(it.session, camera_photo())
+        it.files["C"] = photo["attachments"][0]
+        while len(await it.notes()) == 1:
+            assert await it.hub.runner.run_one() is not None
+        gave_way = await _waits_for_the_user(it)
+        await confirm_sends(it.hub)
+        await it.add("B")
+        await it.hub.settle()
+        await purged(it)
+        back = await _waits_for_the_user(it)
+        assert back.params["reprocess"] == gave_way.id and back.params["inputs"] == gave_way.params["inputs"]
+        await _reprocess(it.client, photo)
+        await it.hub.settle()
+        await comes_to_nothing_more(it)
+        assert it.see == [] and it.sent == []
+
+
 # The last of what is read again ends in another way than by being read: the note comes once all the same.
 
 SECOND_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2")
