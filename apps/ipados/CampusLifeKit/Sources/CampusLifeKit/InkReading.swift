@@ -58,7 +58,10 @@ extension StoreDatabase {
             let sent = steps.compactMap { step -> SaveLayer? in
                 if case .save(let sent, let state, let isNew) = step, state != .held && !isNew { sent } else { nil }
             }
-            return Set(sent.drop { $0 != save }.filter { $0.layer.id == save.layer.id }.map(\.layer.strokesBlob))
+            // only what goes on from it: the open canvas may come back to strokes that were there before a late save
+            return sent.drop { $0 != save }.filter { $0.layer.id == save.layer.id }.reduce(into: []) { made, next in
+                if next == save || next.baseStrokes.map(made.contains) == true { made.insert(next.layer.strokesBlob) }
+            }
         }
         /// As the Hub takes it: into the layer it names, or the one of its family that holds what it was made from, and else
         /// beside that layer, under its mutation_id.
