@@ -945,6 +945,22 @@ async def test_a_note_of_replaced_text_ends_at_once_though_its_file_is_read_a_th
         assert note.state is JobState.SUCCEEDED and last in note.params["inputs"] and len(hub.sent(Capability.GENERATE)) == 1
 
 
+async def test_a_note_of_the_pages_of_a_scan_ends_once_its_file_is_read_again_without_them(tmp_path, monkeypatch):
+    """The reader of a later build may find a text layer where an earlier one found a scan."""
+    async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await _scan(hub, session)
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await note_awaits_approval(hub)
+        monkeypatch.setattr(lectures, "_textless", lambda path: ())
+        await _reprocess(client, capture)
+        await hub.settle(retries=1)
+        [waited, note] = await hub.jobs(NOTE)
+        [pages] = await made_of(hub, capture, OCR_TEXT)
+        assert waited.error == jobs.OUTDATED and pages in waited.params["inputs"]
+        assert note.state is JobState.SUCCEEDED and pages not in note.params["inputs"] and len(hub.sent(Capability.GENERATE)) == 1
+
+
 @pytest.mark.parametrize("again", ["둘째로 읽은 글", ""], ids=["other text", "no text"])
 @pytest.mark.parametrize("comes", [_photo, _scan])
 async def test_a_failed_note_of_replaced_text_is_not_tried_again_while_its_file_is_read_a_third_time(tmp_path, comes, again):
