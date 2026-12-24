@@ -53,7 +53,12 @@ final class CampusLifeUITests: XCTestCase {
 
     /// The "버리기" that answers a question, not the one of the row that asked it.
     func dropping(_ app: XCUIApplication, besides asked: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "버리기", asked)).firstMatch
+        answering(app, "버리기", besides: [asked])
+    }
+
+    /// The button that answers a question, not those of the same label that ask it.
+    func answering(_ app: XCUIApplication, _ label: String, besides asked: [String]) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier IN %@", label, asked)).firstMatch
     }
 
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
@@ -157,11 +162,11 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(showing(app, "Hub가 그린 때").exists)
         keep.tap()
         XCTAssertTrue(showing(app, "모든 기기에서 사라지고, 앱에서 되돌릴 수 없습니다.").waitForExistence(timeout: Self.wait))
-        button(app, "matters.keep-one-yes").tap()
+        answering(app, "이것만 두기", besides: ["matters.keep.original", "matters.keep.sibling"]).tap()
         XCTAssertTrue(eventually { !keep.exists }, "the two are still asked about")
 
         button(app, "matters.go-on").tap()
-        let yes = button(app, "matters.go-on-yes")
+        let yes = answering(app, "이어 쓰기", besides: ["matters.go-on"])
         XCTAssertTrue(yes.waitForExistence(timeout: Self.wait))
         yes.tap()
         draw(app, from: CGVector(dx: 0.3, dy: 0.6), to: CGVector(dx: 0.7, dy: 0.6))

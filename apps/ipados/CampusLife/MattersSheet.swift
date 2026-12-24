@@ -45,8 +45,8 @@ struct MattersSheet: View {
         .confirmationDialog(title, isPresented: isAsked, titleVisibility: .visible, presenting: asked) { asked in
             switch asked {
             case .keep(let keep, let conflict):
-                Button("이것만 두기", role: .destructive) { screen.choose(keep, of: conflict) }.accessibilityIdentifier("matters.keep-one-yes")
-            case .goOn(let side): Button("이어 쓰기") { screen.goOn(in: side) }.accessibilityIdentifier("matters.go-on-yes")
+                Button("이것만 두기", role: .destructive) { screen.choose(keep, of: conflict) }
+            case .goOn(let side): Button("이어 쓰기") { screen.goOn(in: side) }
             }
         } message: { asked in
             switch asked {
