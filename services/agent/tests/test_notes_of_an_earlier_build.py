@@ -146,6 +146,19 @@ async def test_a_file_that_brings_no_text_sends_only_the_note_that_never_went(tm
         assert await it.sent() == {UNSENT: 1, WAITS: 1} and await it.left_out(WAITS) == (2, 0)
 
 
+async def test_a_photo_of_nothing_read_again_to_nothing_leaves_the_note_that_waits(tmp_path, monkeypatch, left_by):
+    """The one the earlier build left names the photo's first reading, which held no text to replace."""
+    async with upgraded(tmp_path, monkeypatch, left_by) as it:
+        hub = it.hub
+        [waits] = [job for job in await hub.jobs(NOTE) if jobs.awaiting_approval(job)]
+        inputs = await hub.core.db.read(lambda snap: lectures.session_inputs(snap, it.sessions[WAITS]))
+        [photo] = [each for each in inputs if each.attachment["role"] == "photo"]
+        assert (await it.client.post(f"/captures/{photo.capture['id']}/reprocess", headers=ORIGIN)).status_code == 303
+        await hub.settle(retries=2)
+        assert len([each for each in await hub.artifacts(lectures.IMAGE_DESCRIPTION) if each["subject_ref"] == f"blob:{photo.sha256}"]) == 2
+        assert [job.id for job in await hub.jobs(NOTE) if jobs.awaiting_approval(job)] == [waits.id]
+
+
 async def test_new_text_has_each_note_written_once(tmp_path, monkeypatch, left_by):
     async with upgraded(tmp_path, monkeypatch, left_by) as it:
         hub = it.hub
