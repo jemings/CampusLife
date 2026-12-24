@@ -67,7 +67,7 @@ struct ShelfModelTests {
     }
 
     func shelf(_ materials: MaterialFiles, rows: [CachedRow] = [], run: @escaping (@escaping @Sendable () -> Void) -> Void) -> ShelfModel {
-        ShelfModel(rows: { rows }, files: materials, exports: exports, run: run)
+        ShelfModel(rows: { rows }, files: materials, exports: exports, clearCopies: { materials.copies.clear() }, run: run)
     }
 
     /// The Hub sends the Blob's body 64 bytes a read and waits before its read number at until release is signalled.
@@ -260,7 +260,8 @@ struct ShelfModelTests {
         let keeps = HeldKeeps(copies)
         let threads = Threads()
         let shelf = ShelfModel(
-            rows: { rows }, files: rig.materials(copies), exports: exports, run: threads.run, keptBlobs: { keeps.kept() }
+            rows: { rows }, files: rig.materials(copies), exports: exports, clearCopies: { copies.clear() }, run: threads.run,
+            keptBlobs: { keeps.kept() }
         )
         shelf.reload()
         try #require(keeps.read.wait(timeout: .now() + 30) == .success)
@@ -331,7 +332,7 @@ struct ShelfModelTests {
         let keeps = HeldKeeps(copies)
         let later = Later()
         let shelf = ShelfModel(
-            rows: { cache.now }, files: rig.materials(copies), exports: exports, run: later.run,
+            rows: { cache.now }, files: rig.materials(copies), exports: exports, clearCopies: { copies.clear() }, run: later.run,
             keptBlobs: { keeps.kept() }
         )
         shelf.reload()

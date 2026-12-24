@@ -146,7 +146,7 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
-        try holdPDFs { _ in copies.clear() }
+        HeldPDFs(db: db, files: files, copies: copies).clear()
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
@@ -339,17 +339,7 @@ public final class SyncStore {
             }
         }
         if let named {
-            try holdPDFs { copies.prune(named: named.union($0)) }
-        }
-    }
-
-    /// Holds the copies of the PDFs that handwriting here needs, and of no other, then runs body on all of them. Nothing is
-    /// written meanwhile, so none that is just written on is let go.
-    private func holdPDFs(_ body: (Set<String>) -> Void) throws {
-        try files.written.locked {
-            let held = try db.inkTargets(waiting: files.written.held())
-            copies.hold(only: held)
-            body(held)
+            try HeldPDFs(db: db, files: files, copies: copies).hold { copies.prune(named: named.union($0)) }
         }
     }
 

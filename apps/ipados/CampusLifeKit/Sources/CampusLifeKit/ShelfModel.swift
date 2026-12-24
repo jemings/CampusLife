@@ -47,6 +47,7 @@ public final class ShelfModel: @unchecked Sendable {
     private let keptBlobs: @Sendable () -> Set<String>
     private let files: MaterialFiles
     private let exports: URL
+    private let clearCopies: @Sendable () -> Void
     private let run: (@escaping @Sendable () -> Void) -> Void
     private let lock = NSRecursiveLock()
     private var current = State()
@@ -60,9 +61,10 @@ public final class ShelfModel: @unchecked Sendable {
 
     /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheet's copies go in, and
     /// what a sheet left there when the app quit goes now; run starts work off the caller's thread, none of it waiting
-    /// for another; keptBlobs reads which Blobs the user keeps offline, by default from the copies of files.
+    /// for another; clearCopies is Handwriting.clearCopies; keptBlobs reads which Blobs the user keeps offline, by default
+    /// from the copies of files.
     public init(
-        rows: @escaping @Sendable () throws -> [CachedRow], files: MaterialFiles, exports: URL,
+        rows: @escaping @Sendable () throws -> [CachedRow], files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void,
         run: @escaping (@escaping @Sendable () -> Void) -> Void, keptBlobs: (@Sendable () -> Set<String>)? = nil
     ) {
         self.rows = rows
@@ -70,6 +72,7 @@ public final class ShelfModel: @unchecked Sendable {
         self.keptBlobs = keptBlobs ?? { copies.keptBlobs() }
         self.files = files
         self.exports = exports
+        self.clearCopies = clearCopies
         self.run = run
         try? FileManager.default.removeItem(at: exports)
     }
@@ -124,10 +127,10 @@ public final class ShelfModel: @unchecked Sendable {
         }
     }
 
-    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too, and the copies saved elsewhere. A fetch
-    /// running now ends as cleared.
+    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too, and the copies saved elsewhere; not those
+    /// of the PDFs written on or open. A fetch running now ends as cleared.
     public func clear() {
-        files.clear()
+        clearCopies()
         try? FileManager.default.removeItem(at: exports)
         keepsWritten { state in
             state.kept = []

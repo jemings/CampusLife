@@ -60,7 +60,9 @@ final class AppServices {
         pairing = PairingScreen(model: parts.pairing)
         self.status = status
         schedule = parts.schedule
-        materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+        materials = MaterialsScreen(
+            link: link, files: parts.materials, exports: parts.exports, clearCopies: { [ink = parts.ink] in ink.clearCopies() }
+        )
         ink = InkWorks(ink: parts.ink, files: parts.materials)
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,

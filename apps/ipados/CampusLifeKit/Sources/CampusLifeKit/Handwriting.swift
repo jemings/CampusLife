@@ -123,20 +123,29 @@ public final class Handwriting: @unchecked Sendable {
     public final class OpenPDF: Sendable {
         private let target: String
         private let written: WrittenInk
+        private let copies: HubCopies
 
-        fileprivate init(_ target: String, _ written: WrittenInk) {
-            (self.target, self.written) = (target, written)
+        fileprivate init(_ target: String, _ written: WrittenInk, _ copies: HubCopies) {
+            (self.target, self.written, self.copies) = (target, written, copies)
             written.opened(target)
+            copies.opened(target)
         }
 
-        deinit { written.closed(target) }
+        deinit {
+            copies.closed(target)
+            written.closed(target)
+        }
     }
 
     /// Holds the PDF sha256 for a page that is about to show it. A file that is gone already is to be fetched again.
     public func open(_ sha256: String) -> OpenPDF {
-        let open = OpenPDF(sha256, files.written)
-        try? copies.hold(sha256)
-        return open
+        OpenPDF(sha256, files.written, copies)
+    }
+
+    /// "내려받은 자료 지우기": every copy fetched from the Hub goes, the kept ones too, but those of the PDFs written on or
+    /// open now. It waits for no pass, but for what is being written or cleaned up: not to be called on the main thread.
+    public func clearCopies() {
+        HeldPDFs(db: db, files: files, copies: copies).clear()
     }
 
     public func shown(on page: InkPage) throws -> Shown {
