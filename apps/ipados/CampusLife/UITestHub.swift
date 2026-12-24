@@ -2,6 +2,7 @@
 import AVFoundation
 import CampusLifeKit
 import Foundation
+import PencilKit
 import UIKit
 import Wire
 
@@ -21,7 +22,8 @@ import Wire
 /// 503; "refuses-captures" rejects every capture.commit; "misses-items" rejects the create of each Item, and with
 /// link_target_missing what names an Item it does not hold, as after a restore; "takes-no-uploads" answers every upload
 /// request 404, as before it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
-/// paired, nothing more goes into its Outbox. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
+/// paired, nothing more goes into its Outbox; "two-inks" puts another device's handwriting on the PDF's first page and
+/// this one's beside it, each drawn. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
@@ -42,6 +44,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case takesNoUploads = "takes-no-uploads"
         case conflictsOnTask = "conflicts-on-task"
         case fullDisk = "full-disk"
+        case twoInks = "two-inks"
     }
 
     enum Later: String {
@@ -105,11 +108,15 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let task = "07c9e1a3-5b7d-4f9b-8d3f-5b7d9f1b3d5f"
     static let memo = "29e1a3c5-7d9f-4b1d-8f5b-7d9f1b3d5f7b"
 
+    static let inkOfAnother = "3a03b4d6-8eb0-4c2f-9a6c-8e0a2c4e6a8c"
+    static let inkBesideIt = "4b14c5e7-9fc1-4d3a-8b7d-9f1b3d5f7b9d"
+
     private struct Row {
         let entity: String
         let id: String
         let rev: Int64
         let data: [String: JSONValue]
+        var isDeleted = false
     }
 
     private let lock = NSLock()
@@ -372,6 +379,23 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                 return refused(id, "schema")
             }
             save(layer, strokes)
+        case .string("layer.adopt")?:
+            guard case .string(let source)? = mutation["source_id"], case .string(let copy)? = mutation["id"],
+                  var row = rows["annotation_layer/\(source)"]?.data
+            else { return refused(id, "link_target_missing") }
+            row["adopted_by"] = .string(copy)
+            write("annotation_layer", source, row)
+            row["adopted_by"] = nil
+            row["id"] = .string(copy)
+            row["author_device_id"] = .string(Self.deviceID)
+            write("annotation_layer", copy, row)
+        case .string("layer.resolve")?:
+            guard case .string(let sibling)? = mutation["sibling_id"], case .string(let original)? = mutation["original_id"],
+                  case .string(let keep)? = mutation["keep"], var row = rows["annotation_layer/\(sibling)"]?.data
+            else { return refused(id, "schema") }
+            row["conflict_of"] = nil
+            if keep != "original" { write("annotation_layer", sibling, row) }
+            if keep != "both" { remove("annotation_layer", keep == "original" ? sibling : original) }
         case .string("conflict.resolve")?:
             if case .string(let recordID)? = mutation["conflict_record_id"], let record = rows["conflict_record/\(recordID)"],
                case .string(let target)? = record.data["entity_ref"], let colon = target.firstIndex(of: ":") {
@@ -470,14 +494,18 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: row)
     }
 
+    private func remove(_ entity: String, _ id: String) {
+        seq += 1
+        rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: [:], isDeleted: true)
+    }
+
     private func changes(since: Int64, limit: Int) -> HubResponse {
         let after = rows.values.filter { $0.rev > since }.sorted { $0.rev < $1.rev }
         let page = after.prefix(limit)
         let changes: [JSONValue] = page.map { row in
             .object([
-                "entity": .string(row.entity), "id": .string(row.id), "rev": .integer(row.rev), "deleted": .bool(false),
-                "data": .object(row.data),
-            ])
+                "entity": .string(row.entity), "id": .string(row.id), "rev": .integer(row.rev), "deleted": .bool(row.isDeleted),
+            ].merging(row.isDeleted ? [:] : ["data": .object(row.data)]) { $1 })
         }
         return ok(200, [
             "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "changes": .array(changes),
@@ -636,6 +664,42 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         if trouble == .dropsFirstExcerpt { evidence.append(page()) }
         suggest(citing: sha, evidence: evidence)
         lecture(pdf: sha)
+        if trouble == .twoInks {
+            handwriting(Self.inkOfAnother, by: Self.recording, on: sha, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
+            handwriting(Self.inkBesideIt, by: Self.deviceID, on: sha, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z", beside: Self.inkOfAnother)
+        }
+    }
+
+    /// A layer of one level stroke on the first page of the PDF sha, with the overlay the Hub drew of it.
+    private func handwriting(_ id: String, by device: String, on sha: String, from: CGPoint, at created: String, beside: String? = nil) {
+        let size = CGSize(width: 600, height: 800)
+        let places = [0, 0.2, 0.4].map { CGPoint(x: (from.x + $0) * size.width, y: from.y * size.height) }
+        let points = places.map {
+            PKStrokePoint(location: $0, timeOffset: 0, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 0))
+        let drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: path)])
+        let box = PageBox(w: size.width, h: size.height, rotation: 0)
+        let overlay = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in
+            context.beginPage()
+            UIColor.black.setFill()
+            context.fill(CGRect(x: places[0].x, y: places[0].y, width: places[2].x - places[0].x, height: 4))
+        }
+        let files = [drawing.dataRepresentation(), (try? WireJSON.encode(PencilInk.strokes(of: drawing, on: box))) ?? Data(), overlay]
+        let names = files.map(Self.digest)
+        for (name, file) in zip(names, files) { blobs[name] = file }
+        var row: [String: JSONValue] = [
+            "id": .string(id), "target_blob_sha256": .string(sha), "page_number": .integer(1), "author_device_id": .string(device),
+            "drawing_blob": .string(names[0]), "strokes_blob": .string(names[1]), "has_ink": .bool(true), "rev": .integer(1),
+        ]
+        row["conflict_of"] = beside.map { .string($0) }
+        write("annotation_layer", id, row)
+        let artifact = UUID().uuidString.lowercased()
+        write("artifact", artifact, [
+            "id": .string(artifact), "artifact_type": .string("overlay"), "subject_ref": .string("blob:\(names[1])"),
+            "job_key": .string("overlay:\(id)"), "pipeline_version": .string("1"), "input_hashes": .array([]),
+            "content_blob": .string(names[2]), "created_at": .string(created),
+        ])
     }
 
     /// The lecture session, whose next note the Hub is making, its recording of one three-second segment and that

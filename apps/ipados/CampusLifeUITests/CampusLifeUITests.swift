@@ -139,6 +139,39 @@ final class CampusLifeUITests: XCTestCase {
         }
     }
 
+    /// #17 PR6b: another device's handwriting and this iPad's conflict on a page. One goes once both were shown and the
+    /// user said yes, and the pen then goes on in the other device's, which is copied with its stroke.
+    func testTheUserKeepsOneOfTwoInksAndGoesOnInTheOtherDevices() throws {
+        let app = launch("seeded", trouble: "two-inks")
+        open(app, section: "materials")
+        let file = showing(app, "트리.pdf")
+        XCTAssertTrue(file.waitForExistence(timeout: Self.wait))
+        file.tap()
+        let matters = button(app, "ink.matters")
+        XCTAssertTrue(matters.waitForExistence(timeout: Self.wait), "nothing leads to the handwriting of the page")
+        matters.tap()
+
+        let keep = button(app, "matters.keep.original")
+        XCTAssertTrue(eventually { keep.exists && keep.isEnabled }, "both were not shown")
+        XCTAssertTrue(showing(app, "다른 기기").exists && showing(app, "이 iPad").exists)
+        XCTAssertTrue(showing(app, "Hub가 그린 때").exists)
+        keep.tap()
+        XCTAssertTrue(showing(app, "모든 기기에서 사라지고, 앱에서 되돌릴 수 없습니다.").waitForExistence(timeout: Self.wait))
+        button(app, "matters.keep-one-yes").tap()
+        XCTAssertTrue(eventually { !keep.exists }, "the two are still asked about")
+
+        button(app, "matters.go-on").tap()
+        let yes = button(app, "matters.go-on-yes")
+        XCTAssertTrue(yes.waitForExistence(timeout: Self.wait))
+        yes.tap()
+        draw(app, from: CGVector(dx: 0.3, dy: 0.6), to: CGVector(dx: 0.7, dy: 0.6))
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+
+        let took = element(app, "uitest.took")
+        XCTAssertTrue(eventually { took.exists && took.label.hasPrefix("p1 2 ") }, "the Hub took \(took.exists ? took.label : "nothing")")
+    }
+
     /// The reader scrolled to another page first: "필기" stays on it, and the stroke is of that page.
     func testWritingStartsOnThePageTheReaderScrolledTo() throws {
         let app = launch("seeded")
