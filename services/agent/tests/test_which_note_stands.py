@@ -1722,6 +1722,30 @@ async def test_a_text_stopped_here_that_is_read_for_the_inbox_is_waited_for(tmp_
         assert it.sent == ["A B"] and await reads_b(it)
 
 
+async def test_a_photo_stopped_here_is_not_read_for_what_the_inbox_holds_of_it(tmp_path):
+    """Nobody stopped the one in the Inbox, and nobody asked for it to be read in this session."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await a_photo(it)
+        await all_cancelled(it)
+        await it.hub.unfiled(camera_photo(), name="B.jpg", mime="image/jpeg")
+        assert await the_button(it) == (303, False)
+        await it.hub.settle()
+        assert len(it.sent) == 1 and not await reads_b(it) and await it.hub.jobs(SEE) == []
+
+
+async def test_a_scan_that_comes_back_after_a_purge_is_read_whatever_was_stopped_of_it_before(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await a_scan(it)
+        await up_to(it, "identify")
+        await all_cancelled(it)
+        await purged(it)
+        await a_scan(it)
+        await it.hub.settle(retries=2)
+        assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
+
+
 async def test_a_photo_stopped_in_another_session_is_read_in_this_one(tmp_path):
     """Its bytes came by another Capture, from the Inbox, which was put in this session later: nobody stopped that one."""
     async with lecture(tmp_path) as it:
@@ -1914,6 +1938,19 @@ async def test_a_photo_the_allow_list_holds_back_is_not_named_as_not_read(tmp_pa
 
 
 READING = "still being read; the note comes by itself once they are, so press again only if it does not"
+
+
+async def test_making_the_note_again_says_what_waits_for_the_user(tmp_path):
+    """The note comes by itself then: a press as well would have it written twice."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await confirm_sends(it.hub)
+        await a_photo(it)
+        await it.hub.settle()
+        page = await it.client.get(it.page)
+        reply = await it.client.post(f"{it.page}/regenerate", headers=ORIGIN, data=form_of(page, f"{it.page}/regenerate"))
+        assert reply.status_code == 409 and ("the note comes by itself once each is approved or skipped, so press again only if it does not."
+                                             in html.unescape(reply.text))
 
 
 async def test_making_the_note_again_says_what_it_waits_for_when_nothing_is_read(tmp_path):
