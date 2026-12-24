@@ -714,6 +714,24 @@ async def test_a_reading_that_made_nothing_replaces_nothing(tmp_path, monkeypatc
         assert it.sent == ["A B"]
 
 
+async def test_a_note_waits_on_when_a_page_it_lacks_is_found_blank(tmp_path):
+    """The reading that found it so added no text, and so replaced none."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", REFUSED, "")) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        await hub.document(session, pdf_bytes([IMAGE] * 2), name="scan.pdf")
+        while not await hub.jobs(NOTE):
+            assert await hub.runner.run_one() is not None
+        await confirm_sends(hub)
+        await hub.settle()
+        await confirm_sends(hub, False)
+        await read_again(client, await client.get(f"/lectures/{session}"))
+        await hub.settle()
+        [note] = await hub.jobs(NOTE)
+        assert len(await hub.artifacts(OCR_TEXT)) == 2 and jobs.awaiting_approval(note)
+        await decide(hub, client, note)
+        assert len(hub.sent(Capability.GENERATE)) == 1
+
+
 async def test_a_note_of_replaced_text_ends_at_once_though_another_file_is_yet_to_be_read(tmp_path):
     async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
         session = await hub.session()
