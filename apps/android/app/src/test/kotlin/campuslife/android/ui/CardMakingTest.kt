@@ -171,6 +171,8 @@ class CardMakingTest {
         make("a")
         model.leave()
         assertNull(making.state.value.undo)
+        // What was shown before the leave stays until the page follows it (#271).
+        eventually(making.shown) { it == null }
 
         openLecture(1)
         eventually(making.shown) { it != null }
@@ -209,19 +211,25 @@ class CardMakingTest {
         assertEquals(emptyList<String>(), creates())
     }
 
-    /** The order `leaving the lecture ends the taking back` fell into now and then (#271): its wait, and then the emptying. */
+    /** #271: that cards show right after says nothing of the note read again. */
     @Test
-    fun `a lecture left and opened again has its cards once its note is read again`() {
+    fun `a lecture left and opened again shows the cards of before, then none, then those of its note read again`() {
         val late = lateModel()
         val read = CompletableDeferred<Unit>()
         rig.on(NOTE) { flow { read.await().also { emit(Opened.Ready(File(folder.root, NOTE))) } } }
 
+        val before = late.making.shown.value
         late.leave()
         late.open(lecture(late, 1))
-        eventually(late.making.shown) { it != null }
+        assertSame(before, late.making.shown.value)
         turnsUntil { late.making.shown.value == null }
 
+        read.complete(Unit)
+        turnsUntil { late.making.shown.value != null }
         assertEquals(id(41), late.making.shown.value!!.note.id)
+        late.making.make("a")
+        turnsUntil { !late.making.state.value.writing }
+        assertEquals(listOf("a"), creates())
     }
 
     @Test
