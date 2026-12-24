@@ -1629,7 +1629,7 @@ async def test_only_a_reprocess_of_its_capture_reads_what_the_user_stopped(tmp_p
         assert "Not read" not in said(await it.shown())
 
 
-@pytest.mark.parametrize("left", [text_stopped_before_it_was_identified, recording_stopped, photo_stopped, image_stopped_as_recorded])
+@pytest.mark.parametrize("left", [text_stopped_before_it_was_identified, recording_stopped, photo_stopped, scan_stopped_as_recorded, image_stopped_as_recorded])
 async def test_a_press_as_the_reprocess_of_what_was_stopped_has_yet_to_start_waits_for_it(tmp_path, monkeypatch, left):
     """It is read by the Reprocess alone, and the note comes once, with it."""
     async with lecture(tmp_path) as it:
