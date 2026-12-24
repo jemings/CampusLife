@@ -1706,6 +1706,21 @@ async def test_the_pages_of_a_scan_are_read_though_the_reprocess_that_waits_neve
         assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
 
 
+async def test_a_reprocess_of_a_scan_stopped_here_reads_its_pages_though_they_were_read_elsewhere(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        elsewhere = await it.hub.document(await it.hub.session(), pdf_bytes([IMAGE] * 3), name="B.pdf")
+        it.files["B"] = elsewhere["attachments"][0]
+        await it.hub.settle()
+        await a_scan(it)
+        await all_cancelled(it)
+        read = len(await it.hub.jobs(OCR))
+        await b_is_reprocessed(it)
+        await it.hub.settle(retries=2)
+        again = (await it.hub.jobs(OCR))[read:]
+        assert [(job.state, lectures.REPROCESS in job.params) for job in again] == [(JobState.SUCCEEDED, True)]
+
+
 async def test_what_nobody_stopped_is_read_twice_when_its_reprocess_goes_on(tmp_path):
     """What the user asked for: whether the Reprocess will read it is not known as the first ingest runs."""
     async with lecture(tmp_path) as it:
