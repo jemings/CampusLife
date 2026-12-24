@@ -2,6 +2,7 @@ import CampusLifeKit
 import Combine
 import SwiftUI
 import UIKit
+import Wire
 import os
 
 /// "이 쪽의 필기": what the user can do about the handwriting of one page (#17 PR6b). It asks what the kit says there is to

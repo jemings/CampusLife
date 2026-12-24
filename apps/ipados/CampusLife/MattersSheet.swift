@@ -1,5 +1,6 @@
 import CampusLifeKit
 import SwiftUI
+import Wire
 
 struct MattersSheet: View {
     @ObservedObject var screen: MattersScreen
