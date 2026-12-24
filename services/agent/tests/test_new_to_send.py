@@ -143,9 +143,9 @@ async def planned_and_put_off(it, monkeypatch):
     await _put_off(it)
 
 
-async def _put_off(it):
+async def _put_off(it, job_type=NOTE):
     later = f"{it.hub.clock() + timedelta(hours=1):%Y-%m-%dT%H:%M:%S.000Z}"
-    await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE job_type = ? AND state = 'pending'", (later, NOTE)))
+    await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET next_attempt_at = ? WHERE job_type = ? AND state = 'pending'", (later, job_type)))
 
 
 async def without_a_key(it, monkeypatch):
@@ -1221,23 +1221,43 @@ async def test_a_note_asked_for_again_that_still_waits_is_not_owed(tmp_path):
         assert len(await it.notes()) == notes and len(await it.awaiting()) == 1
 
 
-async def test_a_note_asked_for_again_is_not_owed_once_the_one_before_was_written_instead(tmp_path):
+async def the_one_before_is_written_instead(it):
     """The one before had failed, and the user tried it again while the one asked for waited for its provider."""
+    it.writes = NOT_JSON
+    await it.hub.settle()
+    await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("gone", "gone-llm")))
+    await written_again(it)
+    await it.hub.settle()
+    [before, asked_for] = await it.notes()
+    assert before.state is JobState.FAILED and jobs.waits(asked_for, {OutcomeCode.NOT_SET_UP})
+    it.writes = NOTE_JSON
+    it.sent.clear()
+    await it.client.post(f"/jobs/{before.id}/retry", headers=ORIGIN)
+    await it.hub.settle()
+    await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+
+
+async def test_a_note_asked_for_again_is_not_owed_once_the_one_before_was_written_instead(tmp_path):
     async with lecture(tmp_path) as it:
-        it.writes = NOT_JSON
-        await it.hub.settle()
-        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("gone", "gone-llm")))
-        await written_again(it)
-        await it.hub.settle()
-        [before, asked_for] = await it.notes()
-        assert before.state is JobState.FAILED and jobs.waits(asked_for, {OutcomeCode.NOT_SET_UP})
-        it.writes = NOTE_JSON
-        it.sent.clear()
-        await it.client.post(f"/jobs/{before.id}/retry", headers=ORIGIN)
-        await it.hub.settle()
-        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+        await the_one_before_is_written_instead(it)
         await comes_to_nothing_more(it)
         assert it.sent == ["A"]
+
+
+async def test_a_purge_of_what_is_read_for_the_first_time_plans_no_note_where_none_ended_for_its_text(tmp_path):
+    """The last note gave way to one that was written. C is read, and waits for the photo with the button."""
+    async with lecture(tmp_path) as it:
+        await the_one_before_is_written_instead(it)
+        photo = await it.hub.photos(it.session, camera_photo())
+        while not await it.hub.jobs(SEE):
+            assert await it.hub.runner.run_one() is not None
+        await _put_off(it, SEE)
+        await it.add("C")
+        await it.hub.settle()
+        it.files["B"] = photo["attachments"][0]
+        await purged(it)
+        await it.hub.settle(retries=1)
+        assert it.sent == ["A"] and f"{it.page}/regenerate" in (await it.client.get(it.page)).text
 
 
 async def test_a_note_asked_for_again_is_not_owed_once_a_file_it_waited_with_is_purged(tmp_path):
