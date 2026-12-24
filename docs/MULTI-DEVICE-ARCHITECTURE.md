@@ -105,7 +105,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
 - 열린 기록(`set`이 있음)은 어느 기기에서든 `conflict.resolve {conflict_record_id, entity, set?}`로 해소합니다. `set`은 patch와 같은 compare-and-set이고, 그사이 바뀐 키는 다시 새 기록이 됩니다. `set` 없는 해소는 Hub 값을 유지하고 기록만 닫습니다. 휴지통의 Item에 값을 채택하려면 `[restore, conflict.resolve]`를 한 배치로 보냅니다(Hub가 암묵적으로 복원하지 않음). 배치는 Mutation마다 따로 적용되어 원자적이지 않습니다. 그래서 restore를 보내기 전에 채택할 값이 Item으로 성립하는지 먼저 확인합니다. 그러지 않으면 해소가 거부되어도 restore만 남습니다.
 - 결과 종류: `applied | duplicate | conflict | rejected | retry | not_attempted`(E12). 첫 `retry` 뒤는 `not_attempted`이고, 그 Mutation부터 다시 보냅니다. 예외로 `capture.commit`이 `retry`를 받으면, 앱은 그 원본을 올리기 전에 뒤의 Mutation을 먼저 보냅니다. `rejected`는 큐를 막지 않습니다(아래 "보낸 Mutation과 rejected 목록").
 - 클라이언트는 로컬에 낙관적으로 먼저 반영하고, conflict 응답을 받으면 Hub 상태로 덮어씁니다. 클라이언트에는 병합 로직이 없습니다.
-- 한 장치의 outbox는 만든 순서(`seq`)로 보내되 `held`인 행은 건너뜁니다. 그래서 "Course 생성 → capture.commit" 같은 의존 순서는 지켜지고, 업로드가 미뤄지는 동안에도 다른 편집은 나갑니다. `held`는 원본이 다 올라가기를 기다리는 `capture.commit`이고, 뒤의 Mutation이 그것을 앞지릅니다. 그래서 원본을 올리는 중이거나 복원된 Hub에 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부될 수 있습니다. 그런 Relation은 Capture가 피드에 온 뒤 다시 보냅니다(아래 "대상이 없어 거부된 것").
+- 한 장치의 outbox는 만든 순서(`seq`)로 보내되 `held`인 행은 건너뜁니다. 그래서 "Course 생성 → capture.commit" 같은 의존 순서는 지켜지고, 업로드가 미뤄지는 동안에도 다른 편집은 나갑니다. `held`는 원본이 다 올라가기를 기다리는 `capture.commit`이나, 자기 Blob 또는 같은 쪽 앞 필기의 답을 기다리는 `layer.save`이고(iPad, #17), 뒤의 Mutation이 그것을 앞지릅니다. 그래서 원본을 올리는 중이거나 복원된 Hub에 다시 올리는 Capture에서는, 그 Capture나 Attachment를 가리키는 Relation이 commit보다 먼저 닿아 `link_target_missing`으로 거부될 수 있습니다. 그런 Relation은 Capture가 피드에 온 뒤 다시 보냅니다(아래 "대상이 없어 거부된 것").
 
 **보낸 Mutation과 rejected 목록** (D24 결정 5·6, #3·#16이 구현):
 - Hub가 답한 Mutation은 결과에 따라 두 곳 중 한 곳으로 갑니다. `duplicate`는 함께 온 `original`(처음 결과)로 가릅니다.
@@ -115,8 +115,8 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
       - 때: 피드의 마지막 페이지를 적용하는 트랜잭션입니다. 가리키는 대상(Relation의 양 끝, Capture `links`의 `to` 전부)이 모두 캐시에 있는 행만 `pending`으로 되돌립니다. 휴지통의 대상은 있는 것입니다(Hub도 받습니다). purge한 대상은 캐시에 없습니다. 대상이 오지 않는 동안에는 아무것도 보내지 않습니다.
       - 새 mutation_id로 보냅니다. Hub가 앞의 거부를 기억하기 때문입니다. 자리는 Outbox의 원래 자리입니다. Capture와 그것을 가리키는 Relation이 함께 거부됐으면 Capture가 먼저 가고, Relation은 그 Capture가 피드에 온 다음 pass에 갑니다.
       - 보관 시작점(아래)을 비웁니다. 거부도 시작점을 남기므로, 그대로 두면 Hub가 받은 적 없는 commit을 "일부만 남은 Capture"의 규칙이 받은 것으로 읽습니다. 거부 전에 Hub가 받은 commit이면 시작점을 둡니다. 앱은 그런 commit의 거부를 적을 때 결과에 자기 표시(`taken_before`)를 더해 두고 그것으로 압니다.
-      - 그 뒤에 사용자가 지운 것(그 행의 마지막 Mutation이 `delete`)은 다시 보내지 않습니다. iPad에서 버린 Capture를 가리키는 Relation도 같습니다. 다른 op(`recall`, `suggestion.accept`, `layer.*`, patch)도 다시 보내지 않습니다.
-    - **지운 행의 거절된 create** (Android, #236): 그 id의 마지막 Mutation이 `delete`이면 목록에서 지웁니다. 답을 적을 때는 그 `delete`가 답을 받았는지와 상관없고, 피드의 마지막 페이지와 다른 Hub로 옮길 때는 답을 받은 것만입니다. 답을 받지 않은 `delete`는 아직 보내야 하기 때문입니다.
+      - 그 뒤에 사용자가 지운 것(그 행의 마지막 Mutation이 `delete`)은 다시 보내지 않습니다. 다른 op(`recall`, `suggestion.accept`, `layer.*`, patch)도 다시 보내지 않습니다. iPad에서 버린 Capture를 가리키는 Relation은 다시 보낸다고 말하지 않지만, 더 새 백업으로 복원한 Hub처럼 그 Capture가 피드에 있으면 다른 Relation과 똑같이 다시 보냅니다.
+    - **지운 행의 거절된 create** (#236, #17 PR5): 그 id의 마지막 Mutation이 `delete`이면 목록에서 지웁니다. `delete`는 보관 기간이 끝나면 잊지만 거절된 create는 남으므로, 그대로 두면 사용자가 지운 것이 그 뒤에 다시 나갑니다. 지운 뒤 되돌린(`restore`) 것은 그 create가 쓴 내용의 유일한 사본이라 남깁니다. 답을 적을 때는 그 `delete`가 답을 받았는지와 상관없고, 피드의 마지막 페이지와 다른 Hub로 옮길 때는 답을 받은 것만입니다. 답을 받지 않은 `delete`는 아직 보내야 하기 때문입니다.
     - **버리기** (iPad, #16·D37. Android는 거절된 복습 기록만): iPad의 "확인 필요" 화면은 행마다 거부 이유와 보낸 내용을 보이고, 대상에 열린 충돌이나 노트가 있으면 그리로 가는 길과 "버리기"(Outbox 행 삭제)를 둡니다. 같은 내용을 사용자가 다시 보내는 동작은 없습니다. Android는 거절된 `recall`을 "카드 복습"의 목록 위에서 이유별로 보이고 "닫기"로 지웁니다. 같은 복습에서 그 카드에 다시 답하면 새 답이 거절된 행을 대신합니다(D41). 그 밖의 거절된 Mutation을 버리는 화면은 Android에 없습니다.
     - 거부된 `conflict.resolve`를 버리면 함께 넣은 `restore` 행도 같은 트랜잭션에서 지웁니다. 남겨 두면 같은 대상의 다음 해소가 그 restore를 자기 것으로 잘못 읽습니다.
     - 거부된 `capture.commit`은 이 화면이 아니라 "수집" 목록의 그 Capture 행에서 버립니다. 하나뿐인 원본일 수 있어 먼저 묻고(D37), 물은 때와 달라졌으면 아무것도 지우지 않습니다. 같으면 한 트랜잭션에서 Outbox 행, `local_capture`, 다른 Capture가 쓰지 않는 `blob_transfer`를 지우고, 원본 사본은 그 뒤에 지웁니다. 그 Capture를 가리키는 보내지 못한 Relation create는 지우지 않고 rejected 목록에 두며, 더는 대상을 기다리지 않습니다.
@@ -137,7 +137,7 @@ Hub에는 반쯤 도착한 Capture가 없습니다.
   - 이렇게 보낸 뒤 Capture를 온전히 담은 다른 세대로 또 복원하면 Hub가 `rejected{id_reuse}`로 답합니다. 전에 Hub가 받은 `capture.commit`이면 이 답을 `applied`로 읽습니다. Capture의 id는 그 기기만 만들고 새 commit은 앞의 것보다 적게만 담으므로, Hub에는 같은 Capture가 같거나 더 온전하게 있기 때문입니다. 거기서 purge한 파일만 없을 수 있고, 기기는 평소처럼 그 purge를 따릅니다.
     - 이 답만으로는 사본을 저절로 지우지 않습니다. 자동 정리는 그 뒤에 받는 Hub의 행을 봅니다. 사용자가 누르는 "공간 확보"는 `applied`를 받은 뒤처럼 그 행이 오기 전에도 지울 수 있고, 그때는 "노트북에만 있음"이라고 먼저 말합니다. 기기에서 뺀 Attachment도 그 pull로 돌아와, 사본 없는 자료로 목록에 보입니다.
     - 받은 적 없는 commit의 `id_reuse`와 다른 이유의 거부는 그대로 rejected 목록으로 갑니다.
-- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
+- `layer.save`도 `retry{missing_blobs}`를 받으면 `drawing_blob`·`strokes_blob`과 대상 PDF 가운데 달라는 것을 올리고 같은 mutation_id로 다시 보냅니다(D42). 앱은 이 셋을 그 Mutation의 보관이 끝날 때까지 지우지 않습니다. "공간 확보"와 "내려받은 자료 지우기"도 지우지 않습니다. 대상 PDF는 이 기기의 원본에 없으면 Hub에서 받아 둔 사본에서 올립니다. 달라는 것이 이미 없으면 그 save를 rejected 목록으로 옮기고 다음으로 갑니다. 일부만 남은 `capture.commit`과 달리 빼고 보내지 않습니다. 두 Blob이 곧 필기이기 때문입니다. 필기 레이어에서 앱이 지킬 것 전부는 `packages/api-contracts/HARNESS.md`의 "필기 레이어"에 있습니다.
 - rejected 목록의 수는 heartbeat의 `rejected_mutation_count`로 알립니다(§8). 열린 ConflictRecord 수는 Hub가 직접 셉니다.
 
 ### 3.4 동기화 시점
@@ -251,7 +251,7 @@ iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Mana
 장치별로 다음을 보여 줍니다(heartbeat 기반).
 - last_seen_at, last_successful_sync_at
 - pending_upload_count, pending_mutation_count, rejected_mutation_count(클라이언트의 rejected 목록에 있는 Mutation 수, §3.3, D24)
-  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`, 달라는 Blob이 없어 포기한 `layer.save`가 있습니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
+  - rejected 목록에는 기록 없이 `rejected`된 Mutation과, 원본이 없거나 연속 `retry`로 포기한 `capture.commit`, 달라는 Blob이 없거나 연속 `retry`로 포기한 `layer.save`가 있습니다. 이어 쓴 필기가 함께 거절됐으면 사용자에게 보이는 마지막 하나만 셉니다. `conflict_record_ids`가 있는 `rejected`는 보관분이라 세지 않습니다.
   - 열린 ConflictRecord 수는 클라이언트가 보내지 않습니다. Hub가 세어 admin `/api/status`의 `conflicts.open`, 장치 화면, 로컬 UI의 `Conflicts (N)`에 보입니다(D1).
 - last_error, retry_after
 - app_version, platform

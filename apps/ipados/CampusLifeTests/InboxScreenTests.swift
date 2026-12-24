@@ -27,6 +27,7 @@ final class InboxScreenTests {
         let sync = SyncStore(
             db: db, files: BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory)),
             copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
+            deviceID: { nil },
             now: { try! Instant(parsing: "2026-03-02T01:00:00.000Z") }
         )
         try sync.knowHub(hubID: Self.hub, epoch: Self.epoch)

@@ -22,6 +22,7 @@ final class StoreFixture {
     static let hubID = "8a1d6f0e-3c2b-4e5f-9a7b-1c2d3e4f5a6b"
     static let epoch = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"
     static let epoch2 = "1e2d3c4b-5a69-4788-9a0b-c1d2e3f4a5b6"
+    static let deviceID = "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e01"
     static let otherHubID = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
     static let abc = "abc"
     static let abcSHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -74,7 +75,7 @@ final class StoreFixture {
     ) throws -> (StoreDatabase, CaptureOutbox, UserData, SyncStore) {
         let db = try StoreDatabase(path: root.appending(path: "store.db").path, creating: files.keepUnnamed)
         let now = { clock.now }
-        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, now: now))
+        return (db, CaptureOutbox(db: db, files: files, now: now), UserData(db: db), SyncStore(db: db, files: files, copies: copies, deviceID: { deviceID }, now: now))
     }
 
     static let photo = CaptureOutbox.NewFile(role: .photo, cloudPolicy: .localOnly, declaredMime: "image/jpeg")

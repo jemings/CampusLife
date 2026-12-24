@@ -108,15 +108,19 @@ public final class LocalCleanup: @unchecked Sendable {
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
         try gate.betweenPasses {
-            let named = try db.namedBlobs().union(files.keptUnnamed())
-            return delete(try files.stored().subtracting(named))
+            try files.written.locked {
+                let named = try db.namedBlobs(waiting: files.written.targets()).union(files.keptUnnamed())
+                return delete(try files.stored().subtracting(named))
+            }
         }
     }
 
-    /// The copies here whose every Attachment qualifies, by sha256.
+    /// The copies here whose every Attachment qualifies, by sha256. The PDF that a layer.save needs, or that handwriting
+    /// not queued yet is on, is none of them: a restored Hub may ask for it, and refused handwriting is drawn on it (#17).
     private func copies(where qualifies: (KeptAttachment) -> Bool) throws -> [String: [KeptAttachment]] {
-        Dictionary(grouping: try db.keptAttachments(), by: \.sha256).filter { sha256, attachments in
-            files.has(sha256) && attachments.allSatisfy(qualifies)
+        let ink = try db.inkBlobs(waiting: files.written.targets())
+        return Dictionary(grouping: try db.keptAttachments(), by: \.sha256).filter { sha256, attachments in
+            files.has(sha256) && !ink.contains(sha256) && attachments.allSatisfy(qualifies)
         }
     }
 
@@ -125,20 +129,22 @@ public final class LocalCleanup: @unchecked Sendable {
     /// another copy of it does, keeps its Attachment of a copy that went.
     private func drop(_ qualifies: (KeptAttachment) -> Bool) throws -> Dropped {
         try gate.betweenPasses {
-            let forgotten = try db.inTransaction { () throws -> Set<String> in
-                let chosen = try copies(where: qualifies)
-                for sha256 in chosen.keys {
-                    try db.removeBlob(sha256: sha256)
+            try files.written.locked {
+                let forgotten = try db.inTransaction { () throws -> Set<String> in
+                    let chosen = try copies(where: qualifies)
+                    for sha256 in chosen.keys {
+                        try db.removeBlob(sha256: sha256)
+                    }
+                    for captureID in Set(chosen.values.joined().map(\.captureID)) {
+                        let held = try db.attachments(captureID: captureID).map(\.sha256)
+                        guard held.allSatisfy({ chosen[$0] != nil || !files.has($0) }) else { continue }
+                        try db.removeCommits(captureID: captureID)
+                        try db.removeCapture(id: captureID)
+                    }
+                    return Set(chosen.keys)
                 }
-                for captureID in Set(chosen.values.joined().map(\.captureID)) {
-                    let held = try db.attachments(captureID: captureID).map(\.sha256)
-                    guard held.allSatisfy({ chosen[$0] != nil || !files.has($0) }) else { continue }
-                    try db.removeCommits(captureID: captureID)
-                    try db.removeCapture(id: captureID)
-                }
-                return Set(chosen.keys)
+                return delete(forgotten)
             }
-            return delete(forgotten)
         }
     }
 

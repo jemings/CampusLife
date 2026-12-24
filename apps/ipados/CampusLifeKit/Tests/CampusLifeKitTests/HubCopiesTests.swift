@@ -119,6 +119,52 @@ struct HubCopiesTests {
         #expect(!rig.exists(rig.copy(b)))
     }
 
+    // MARK: the PDF written on
+
+    @Test func aPDFWrittenOnCountsNotTowardTheMostBytesUntilNoHandwritingNeedsIt() throws {
+        let (a, b, c) = three()
+        let copies = rig.copies(mostBytes: 1_000)
+        let materials = rig.materials(copies)
+        try open(materials, a)
+        try copies.hold(a)
+        try open(materials, b)
+        #expect(rig.exists(rig.copy(a)) && rig.exists(rig.copy(b)), "only the other counts")
+
+        copies.hold(only: [])
+        try open(materials, c)
+
+        #expect(!rig.exists(rig.copy(a)) && !rig.exists(rig.copy(b)))
+    }
+
+    @Test func aPDFWrittenOnDrivesOutNoOtherCopy() throws {
+        let (a, b, c) = three()
+        let copies = rig.copies(mostBytes: 2_000)
+        let materials = rig.materials(copies)
+        try open(materials, a)
+        try copies.hold(a)
+        try open(materials, b)
+
+        try open(materials, c)
+
+        #expect(rig.exists(rig.copy(b)) && rig.exists(rig.copy(c)), "the two others are within the bound")
+    }
+
+    @Test func withoutRoomAPDFWrittenOnStaysThoughItIsTheOldest() throws {
+        let (a, b, c) = three()
+        let rig = rig
+        let total = HubCopies.roomMargin + 2_000
+        let copies = HubCopies(directory: rig.copiesDir, now: { rig.clock.value }, room: { total - rig.bytesHere() })
+        let materials = rig.materials(copies)
+        try open(materials, a)
+        try copies.hold(a)
+        try open(materials, b)
+
+        try open(materials, c)
+
+        #expect(rig.exists(rig.copy(a)))
+        #expect(!rig.exists(rig.copy(b)))
+    }
+
     @Test func aKeepOutlivesARestart() throws {
         let (a, _, _) = three()
         try rig.copies().keep(a)

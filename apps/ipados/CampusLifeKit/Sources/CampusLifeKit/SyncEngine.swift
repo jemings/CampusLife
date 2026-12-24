@@ -60,6 +60,7 @@ public final class SyncEngine: @unchecked Sendable {
     public func run(allowLarge: Bool, stopping: @escaping () -> Bool = { false }) throws -> SyncOutcome {
         passing.lock()
         defer { passing.unlock() }
+        try store.queueWrittenInk()
         if let stopped = try store.standing()?.stopped {
             if let kept = Self.stops.first(where: { $0.value == stopped })?.key {
                 sender.sweep(keeping: [], for: hub)
@@ -105,6 +106,8 @@ public final class SyncEngine: @unchecked Sendable {
         private var largeWaiting = false
         private var deferred = false
         private var lastError: String?
+        /// The ops of handwriting this Hub does not apply; nil until the pass asked it.
+        private var withheld: Set<String>?
 
         init(engine: SyncEngine, allowLarge: Bool, stopping: @escaping () -> Bool) {
             self.engine = engine
@@ -126,6 +129,7 @@ public final class SyncEngine: @unchecked Sendable {
             engine.sender.sweep(keeping: try store.uploads().filter { $0.state == .uploading }, for: hub)
             for _ in 0..<SyncEngine.epochRounds {
                 do {
+                    try store.askAgainForPDFs()
                     try upload()
                     try push()
                     if try store.uploads().contains(where: { $0.state == .waiting }) {
@@ -275,15 +279,28 @@ public final class SyncEngine: @unchecked Sendable {
             return event == .deferred ? .deferred : .moved
         }
 
+        /// A Hub that does not list an op of handwriting in applied_ops refuses the whole batch it is in, or the op for
+        /// good, so it stays in the Outbox until the Hub is newer (HARNESS "앱이 지킬 것"). The Hub is asked only by a pass
+        /// that has handwriting to send.
+        private func withheldOps() throws -> Set<String> {
+            if let withheld { return withheld }
+            guard try store.hasInkToSend() else { return [] }
+            let applied = Set(try orStop(try hub.hub()).appliedOps ?? [])
+            let missing = Set([layerSave, layerAdopt, layerResolve]).subtracting(applied)
+            withheld = missing
+            return missing
+        }
+
         private func push() throws {
             var most = SyncStore.maxBatch
+            let withheld = try withheldOps()
             while true {
-                let batch = try store.nextBatch(max: most)
+                let batch = try store.nextBatch(max: most, withholding: withheld)
                 guard let first = batch.first else { return }
                 switch try hub.mutations(epoch: try standing().epoch, bodies: batch.map(\.body)) {
                 case .ok(let sent):
                     try store.onResults(sent.results)
-                    if try store.firstPending() == first.mutationID { return }
+                    if try store.firstPending(withholding: withheld) == first.mutationID { return }
                 case .refused(let refused):
                     guard refused.status == 400, let code = refused.code, SyncEngine.batchRefusals.contains(code) else {
                         throw SyncEngine.refusal(refused)

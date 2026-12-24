@@ -52,6 +52,28 @@ struct MutationInitTests {
         ])
     }
 
+    @Test func theOpsOfHandwritingGoOutAsTheContractShapesThem() throws {
+        let revision = LayerRevision(id: "l", targetBlobSHA256: "t", pageNumber: 3, drawingBlob: "d", strokesBlob: "s")
+        let first = try members(.saveLayer(SaveLayer(mutationID: Self.mutation, layer: revision, baseStrokes: nil)))
+        #expect(first == [
+            "op": .string("layer.save"), "mutation_id": .string(Self.mutation), "base_strokes": .null,
+            "layer": .object([
+                "id": .string("l"), "target_blob_sha256": .string("t"), "page_number": .integer(3), "drawing_blob": .string("d"),
+                "strokes_blob": .string("s"),
+            ]),
+        ])
+        #expect(try members(.adoptLayer(AdoptLayer(mutationID: Self.mutation, sourceID: "a", id: "b"))) == [
+            "op": .string("layer.adopt"), "mutation_id": .string(Self.mutation), "source_id": .string("a"), "id": .string("b"),
+        ])
+        let resolve = ResolveLayer(
+            mutationID: Self.mutation, siblingID: "b", siblingStrokes: "2", originalID: "a", originalStrokes: "1", keep: .sibling
+        )
+        #expect(try members(.resolveLayer(resolve)) == [
+            "op": .string("layer.resolve"), "mutation_id": .string(Self.mutation), "sibling_id": .string("b"),
+            "sibling_strokes": .string("2"), "original_id": .string("a"), "original_strokes": .string("1"), "keep": .string("sibling"),
+        ])
+    }
+
     /// Saving a layer without saying what the drawing was made from is not a first save.
     @Test func aSaveWithoutBaseStrokesDoesNotRead() throws {
         let first = try ArtifactBodyTests.fixture("valid/mutation/mutation/layer_save_first.json")

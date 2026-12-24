@@ -127,14 +127,17 @@ let unsentStates: [TransferState] = [.held, .pending]
 /// Mutations the Hub applied or kept in a ConflictRecord: what a restored Hub may have lost (D24).
 let keptAsSentStates: [TransferState] = [.acked, .pulling, .settled]
 
+/// Mutations the Hub answered: none of them is still to be sent.
+let answeredStates: [TransferState] = keptAsSentStates + [.rejected]
+
 /// The rows laid over the cache: not yet answered, or answered and not yet read back by a finished pull.
 let overlaidStates: [TransferState] = [.held, .pending, .acked, .pulling]
 
-private func placeholders(_ count: Int) -> String {
+func placeholders(_ count: Int) -> String {
     Array(repeating: "?", count: count).joined(separator: ", ")
 }
 
-private func columns(_ states: [TransferState]) -> [SQLValue] {
+func columns(_ states: [TransferState]) -> [SQLValue] {
     states.map { .text($0.column) }
 }
 
@@ -299,6 +302,10 @@ extension StoreDatabase {
         )
     }
 
+    func setAnswered(seq: Int64, at ms: Int64) throws {
+        try connection.run("UPDATE mutation_outbox SET answered_at_ms = ? WHERE seq = ?", [.integer(ms), .integer(seq)])
+    }
+
     func end(seq: Int64, to state: TransferState, result: String) throws {
         try connection.run(
             "UPDATE mutation_outbox SET state = ?, result = ? WHERE seq = ?",
@@ -334,27 +341,23 @@ extension StoreDatabase {
         )
     }
 
-    func heldWithEveryBlobStored() throws -> [OutboxRow] {
-        try connection.rows(
-            """
-            SELECT * FROM mutation_outbox WHERE state = 'held' AND NOT EXISTS (
-                SELECT 1 FROM local_attachment a LEFT JOIN blob_transfer b ON b.sha256 = a.sha256
-                WHERE a.capture_id = mutation_outbox.entity_id AND (b.state IS NULL OR b.state <> 'stored')
-            ) ORDER BY seq
-            """
-        ).map(outboxRow)
+    /// The rows the clauses of tail choose, in the order it gives.
+    func outboxRows(_ tail: String, _ arguments: [SQLValue]) throws -> [OutboxRow] {
+        try connection.rows("SELECT * FROM mutation_outbox \(tail)", arguments).map(outboxRow)
     }
 
-    func heldWithLostBlob() throws -> [OutboxRow] {
-        try connection.rows(
-            """
-            SELECT * FROM mutation_outbox WHERE state = 'held' AND EXISTS (
-                SELECT 1 FROM local_attachment a
-                WHERE a.capture_id = mutation_outbox.entity_id
-                    AND NOT EXISTS (SELECT 1 FROM blob_transfer b WHERE b.sha256 = a.sha256)
-            ) ORDER BY seq
-            """
-        ).map(outboxRow)
+    /// Every row of entity, whatever its state.
+    func outboxRows(entity: String) throws -> [OutboxRow] {
+        try outboxRows("WHERE entity = ? ORDER BY seq", [.text(entity)])
+    }
+
+    /// Every row made for entity's row entityID, whatever its state.
+    func outboxRows(entity: String, entityID: String) throws -> [OutboxRow] {
+        try outboxRows("WHERE entity = ? AND entity_id = ? ORDER BY seq", [.text(entity), .text(entityID)])
+    }
+
+    func outboxRows(in states: [TransferState], entity: String) throws -> [OutboxRow] {
+        try outboxRows("WHERE entity = ? AND state IN (\(placeholders(states.count))) ORDER BY seq", [.text(entity)] + columns(states))
     }
 
     func outboxRows(in states: [TransferState]) throws -> [OutboxRow] {
@@ -404,6 +407,22 @@ extension StoreDatabase {
         try connection.run(
             "DELETE FROM mutation_outbox WHERE state IN (\(placeholders(states.count))) AND op <> 'capture.commit'",
             columns(states)
+        )
+    }
+
+    /// Removes each refused create whose row's last Mutation is a delete in one of the states deletes: the delete is
+    /// forgotten in time and the refused create is not, which would then make again what the user deleted (#256). One
+    /// restored since stays, as it holds the only copy. Android's removeRefusedCreatesOfDeleted.
+    func forgetRefusedCreatesDeletedSince(_ deletes: [TransferState] = TransferState.allCases) throws {
+        try connection.run(
+            """
+            DELETE FROM mutation_outbox WHERE op = 'create' AND state = 'rejected' AND 'delete' = (
+                SELECT CASE WHEN since.state IN (\(placeholders(deletes.count))) THEN since.op END FROM mutation_outbox since
+                WHERE since.entity = mutation_outbox.entity AND since.entity_id = mutation_outbox.entity_id
+                ORDER BY since.seq DESC LIMIT 1
+            )
+            """,
+            columns(deletes)
         )
     }
 
@@ -474,6 +493,14 @@ extension StoreDatabase {
 
     func unstoredBlobs() throws -> [BlobRow] {
         try connection.rows("SELECT * FROM blob_transfer WHERE state <> 'stored' ORDER BY rowid").map(blobRow)
+    }
+
+    /// The Blobs with a transfer row that no Capture here holds.
+    func blobsOfNoCapture() throws -> Set<String> {
+        Set(
+            try connection.rows("SELECT sha256 FROM blob_transfer EXCEPT SELECT sha256 FROM local_attachment")
+                .map { try $0.required("sha256") }
+        )
     }
 
     func blobBytes() throws -> Int64 {
@@ -568,22 +595,22 @@ extension StoreDatabase {
         }
     }
 
-    /// Whether any local Capture holds a file of sha256.
-    func attachmentNames(sha256: String) throws -> Bool {
-        try connection.rows(
+    /// Whether a local Capture holds a file of sha256, or handwriting here is made of it or needs it (inkBlobs).
+    func attachmentNames(sha256: String, waiting: Set<String>) throws -> Bool {
+        let held = try connection.rows(
             "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ?) AS named", [.text(sha256)]
         ).first?.integer("named") == 1
+        return try held || inkNames(sha256: sha256, waiting: waiting)
     }
 
-    /// Whether a local Capture other than captureID holds a file of sha256.
+    /// Whether a local Capture other than captureID holds a file of sha256. One whose file the Hub purged does not: the next
+    /// cleanup takes it.
     func attachmentNames(sha256: String, besides captureID: String) throws -> Bool {
-        try connection.rows(
-            "SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = ? AND capture_id <> ?) AS named",
-            [.text(sha256), .text(captureID)]
-        ).first?.integer("named") == 1
+        try keptAttachments(of: sha256).contains { $0.captureID != captureID && $0.standing != .purged }
     }
 
-    func keptAttachments() throws -> [KeptAttachment] {
+    /// Every Attachment made here, or those of sha256.
+    func keptAttachments(of sha256: String? = nil) throws -> [KeptAttachment] {
         try connection.rows(
             """
             SELECT a.sha256 AS sha256, a.capture_id AS capture_id,
@@ -591,8 +618,9 @@ extension StoreDatabase {
                     AND o.entity_id = a.capture_id ORDER BY o.seq DESC LIMIT 1) AS commit_state,
                 EXISTS (SELECT 1 FROM entity_cache e WHERE e.entity = 'capture' AND e.id = a.capture_id) AS capture_cached,
                 (SELECT e.data FROM entity_cache e WHERE e.entity = 'attachment' AND e.id = a.id) AS feed_row
-            FROM local_attachment a
-            """
+            FROM local_attachment a WHERE ?1 IS NULL OR a.sha256 = ?1
+            """,
+            [sha256.map(SQLValue.text) ?? .null]
         ).map { row in
             KeptAttachment(
                 sha256: try row.required("sha256"), captureID: try row.required("capture_id"),
@@ -602,16 +630,22 @@ extension StoreDatabase {
         }
     }
 
-    /// The sha256 of every Blob a row names.
-    func namedBlobs() throws -> Set<String> {
-        Set(
+    /// The sha256 of every Blob a row names, or handwriting that waits (inkBlobs).
+    func namedBlobs(waiting: Set<String>) throws -> Set<String> {
+        let rows = Set(
             try connection.rows("SELECT sha256 FROM local_attachment UNION SELECT sha256 FROM blob_transfer")
                 .map { try $0.required("sha256") }
         )
+        return try rows.union(inkBlobs(waiting: waiting))
     }
 
-    /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256.
+    /// Whether a Capture still open, or whose capture.commit is held or pending, has a Blob of sha256, or a layer.save held
+    /// or pending names it.
     func stillNeed(sha256: String) throws -> Bool {
+        try captureStillNeeds(sha256: sha256) || inkStillNeeds(sha256: sha256)
+    }
+
+    func captureStillNeeds(sha256: String) throws -> Bool {
         try connection.rows(
             """
             SELECT EXISTS (

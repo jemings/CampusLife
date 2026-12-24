@@ -53,8 +53,11 @@ public final class CaptureOutbox: @unchecked Sendable {
         let refusal: RefusalID
         /// It goes again by itself once the Items it is about are back.
         public let waits: Bool
-        /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays.
+        /// The sha256 of each original on this iPad that goes with it: a file another Capture holds stays, unless the Hub
+        /// purged it there.
         public let originals: Set<String>
+        /// Those that handwriting alone holds: each goes as soon as no handwriting on this iPad needs it, and nothing asks then.
+        public let inked: Set<String>
         /// It holds a link or a memo of its own, not as a file. This and what follows is for the words alone.
         let hasText: Bool
         /// A file of it here stays, as another Capture holds it.
@@ -64,7 +67,7 @@ public final class CaptureOutbox: @unchecked Sendable {
 
         /// Whether the user, asked about before, was told what goes now.
         func isAs(_ before: Refused) -> Bool {
-            refusal == before.refusal && waits == before.waits && originals == before.originals
+            refusal == before.refusal && waits == before.waits && originals == before.originals && inked == before.inked
         }
 
         /// What the question says goes. It does not say that the Hub has a copy: the cache is old after a restore.
@@ -73,12 +76,17 @@ public final class CaptureOutbox: @unchecked Sendable {
                 "이 iPad에 있는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다."
             } else if hasText {
                 "적어 둔 링크나 메모가 지워집니다."
+            } else if !inked.isEmpty {
+                "이 기록만 지워집니다."
             } else if isShared {
                 "이 기록만 지워집니다. 파일은 다른 기록이 쓰고 있어 남습니다."
             } else {
                 "이 기록만 지워집니다. 이 iPad에 원본이 없습니다."
             }
             var lines = ["Hub가 받지 않은 기록입니다. \(goes)"]
+            if !inked.isEmpty {
+                lines.append("이 iPad의 필기가 쓰는 원본은 그 필기에 필요한 동안만 남습니다. 그 뒤에는 원본도 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.")
+            }
             if links > 0 { lines.append("이 기록에 이어 둔 연결 \(links)개도 보내지 못합니다.") }
             if waits { lines.append(Rejection.unlessDropped) }
             return lines.joined(separator: "\n")
@@ -209,9 +217,12 @@ public final class CaptureOutbox: @unchecked Sendable {
             try files.place(copies)
             return try record()
         } catch {
-            for sha256 in new {
-                guard (try? db.attachmentNames(sha256: sha256)) == false else { continue }
-                try? files.drop(sha256)
+            files.written.locked {
+                guard let waiting = try? files.written.targets() else { return }
+                for sha256 in new {
+                    guard (try? db.attachmentNames(sha256: sha256, waiting: waiting)) == false else { continue }
+                    try? files.drop(sha256)
+                }
             }
             throw error
         }
@@ -220,7 +231,8 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// The latest limit Captures, newest first.
     public func recent(limit: Int = CaptureOutbox.recentCount) throws -> [Listed] {
         try gate.betweenPasses {
-            try db.recentCaptures(limit: limit).map(listed)
+            let waiting = try files.written.targets()
+            return try db.recentCaptures(limit: limit).map { try listed($0, waiting: waiting) }
         }
     }
 
@@ -229,32 +241,35 @@ public final class CaptureOutbox: @unchecked Sendable {
     /// LocalCleanup, #136), so no row names a file that is gone. They may be the only originals, so that transaction judges
     /// again whether the Capture is still refused as the user was asked: nothing goes when its commit went again, the Hub
     /// took it, or another original would go. The Relations to it stay for the user. A file whose delete fails stays, named
-    /// by nothing, until LocalCleanup.sweepUnnamed deletes it.
+    /// by nothing, until LocalCleanup.sweepUnnamed deletes it. One that a Capture whose file the Hub purged names too goes with
+    /// that one (LocalCleanup.auto).
     public func discardRejected(_ asked: Refused) throws -> Discarded {
         let captureID = asked.captureID
         return try gate.betweenPasses {
-            var unnamed: [String] = []
-            let discarded = try db.inTransaction { () throws -> Discarded in
-                guard try db.capture(id: captureID) != nil else { return .gone }
-                guard try refused(captureID)?.isAs(asked) == true else { return .changed }
-                for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
-                let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
-                let rows = try db.outboxRows(in: TransferState.allCases)
-                for row in rows where row.entity == EntityName.capture.rawValue && row.entityID == captureID {
-                    try db.removeOutbox(seq: row.seq)
+            try files.written.locked {
+                let waiting = try files.written.targets()
+                var unnamed: [String] = []
+                let discarded = try db.inTransaction { () throws -> Discarded in
+                    guard try db.capture(id: captureID) != nil else { return .gone }
+                    guard try refused(captureID, waiting: waiting)?.isAs(asked) == true else { return .changed }
+                    for link in try db.linksToGo(to: captureID) { try db.loseTarget(link) }
+                    let shas = Set(try db.attachments(captureID: captureID).map(\.sha256))
+                    for row in try db.outboxRows(entity: EntityName.capture.rawValue, entityID: captureID) {
+                        try db.removeOutbox(seq: row.seq)
+                    }
+                    try db.removeCapture(id: captureID)
+                    for sha256 in shas.sorted() {
+                        if try db.attachmentNames(sha256: sha256, waiting: waiting) { continue }
+                        try db.removeBlob(sha256: sha256)
+                        unnamed.append(sha256)
+                    }
+                    return .dropped
                 }
-                try db.removeCapture(id: captureID)
-                for sha256 in shas.sorted() {
-                    if try db.attachmentNames(sha256: sha256) { continue }
-                    try db.removeBlob(sha256: sha256)
-                    unnamed.append(sha256)
+                for sha256 in unnamed {
+                    try? files.drop(sha256)
                 }
-                return .dropped
+                return discarded
             }
-            for sha256 in unnamed {
-                try? files.drop(sha256)
-            }
-            return discarded
         }
     }
 
@@ -346,30 +361,33 @@ public final class CaptureOutbox: @unchecked Sendable {
         commit.attachments = attachments
         commit.timeline = timeline
         try db.enqueue(.commitCapture(CommitCapture(mutationID: newID(), capture: commit)), state: .held)
-        try db.settleHeldCommits()
+        try db.settleHeld()
         return true
     }
 
-    private func listed(_ row: CaptureSummary) throws -> Listed {
+    private func listed(_ row: CaptureSummary, waiting: Set<String>) throws -> Listed {
         let draft = try jsonValue(CaptureCommit.self, from: row.draft)
         let first = try row.firstFile.map { try jsonValue(CommitAttachment.self, from: $0) }
         return Listed(
             id: row.id, origin: draft.origin, createdAt: draft.createdAt, transfer: Self.transferOf(row),
-            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files), refused: try refused(row.id)
+            name: first?.originalFilename ?? (first == nil ? draft.url : nil), files: Int(row.files), refused: try refused(row.id, waiting: waiting)
         )
     }
 
-    /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit.
-    private func refused(_ captureID: String) throws -> Refused? {
+    /// Holding the gate: the Capture as the Hub refused it; nil when its last Mutation is no refused capture.commit. waiting:
+    /// the PDFs of the handwriting not queued yet.
+    private func refused(_ captureID: String, waiting: Set<String>) throws -> Refused? {
         guard let commit = try db.lastOutbox(entity: EntityName.capture.rawValue, entityID: captureID),
-              commit.op == captureCommit, let refusal = commit.refusalID, let capture = try db.capture(id: captureID)
+              commit.op == captureCommit, let refusal = try db.refusalID(of: commit), let capture = try db.capture(id: captureID)
         else { return nil }
         let draft = try jsonValue(CaptureCommit.self, from: capture.draft)
         let here = try Set(db.attachments(captureID: captureID).map(\.sha256)).filter(files.has)
         let shared = try here.filter { try db.attachmentNames(sha256: $0, besides: captureID) }
+        let inked = try here.subtracting(shared).filter { try db.inkNames(sha256: $0, waiting: waiting) }
         return Refused(
-            captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit), originals: here.subtracting(shared),
-            hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty, isShared: !shared.isEmpty,
+            captureID: captureID, refusal: refusal, waits: try db.waitsForTargets(commit),
+            originals: here.subtracting(shared).subtracting(inked), inked: inked, hasText: draft.url != nil || !(draft.userNote ?? "").isEmpty,
+            isShared: !shared.isEmpty,
             links: try db.linksToGo(to: captureID).count
         )
     }
