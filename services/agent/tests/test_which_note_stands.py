@@ -23,7 +23,7 @@ from campuslife_hub.extract import framework
 from campuslife_hub.extract.running import Answer
 from campuslife_hub.ingest import INGEST
 from campuslife_hub.job_runner import JobRunner
-from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub.jobs import Failed, JobState, OutcomeCode
 from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR, SEE, TRANSCRIBE
 from campuslife_hub.providers import Capability, Cut, Reply
 from campuslife_hub.providers import settings as provider_settings
@@ -1656,6 +1656,65 @@ async def test_a_reprocess_that_is_cancelled_too_stops_the_reading_again(tmp_pat
         assert await the_button(it) == (303, False)
         await it.hub.settle(retries=9)
         assert len(it.sent) == 1 and not await reads_b(it) and "Not read" in said(await it.shown())
+
+
+async def is_cancelled(it, ingest):
+    assert (await it.client.post(f"/jobs/{ingest.id}/cancel", headers=ORIGIN)).status_code == 303
+
+
+async def fails(it, ingest):
+    def failed(tx):
+        jobs.claim(tx, {INGEST}, now=it.hub.clock())
+        jobs.finish(tx, ingest.id, Failed("a full disk"), now=it.hub.clock())
+
+    await it.hub.core.db.write(failed)
+
+
+async def reprocessed_before_it_is_taken_in(it):
+    """B's Capture is reprocessed as its first ingest has yet to run, which runs; the Reprocess's ingest is next."""
+    [first] = [job for job in await it.hub.jobs(INGEST) if job.state is JobState.PENDING]
+    await b_is_reprocessed(it)
+    assert (await it.hub.runner.run_one()).id == first.id
+    [again] = [job for job in await it.hub.jobs(INGEST) if job.state is JobState.PENDING]
+    return again
+
+
+@pytest.mark.parametrize("then", [None, restarted])
+@pytest.mark.parametrize("ends", [is_cancelled, fails])
+@pytest.mark.parametrize("kind", [a_photo, a_recording])
+async def test_what_nobody_stopped_is_read_though_the_reprocess_that_waits_never_starts(tmp_path, kind, ends, then):
+    async with lecture(tmp_path) as it:
+        await note_there(it, False)
+        await kind(it)
+        await ends(it, await reprocessed_before_it_is_taken_in(it))
+        if then is not None:
+            await then(it)
+        await it.hub.settle(retries=2)
+        assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
+
+
+async def test_what_nobody_stopped_is_read_twice_when_its_reprocess_goes_on(tmp_path):
+    """What the user asked for: whether the Reprocess will read it is not known as the first ingest runs."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, False)
+        await a_photo(it)
+        await reprocessed_before_it_is_taken_in(it)
+        it.see = ["첫 글", "다시 읽은 글"]
+        await it.hub.settle(retries=2)
+        assert it.see == [] and len(it.sent) == 1 and await reads_b(it)
+
+
+async def test_what_was_stopped_waits_for_the_first_reprocess_though_a_second_is_cancelled(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await photo_stopped(it, None)
+        for _ in range(2):
+            await b_is_reprocessed(it)
+        [_, second] = [job for job in await it.hub.jobs(INGEST) if job.state is JobState.PENDING]
+        await is_cancelled(it, second)
+        assert await the_button(it) == (409, True)
+        await it.hub.settle(retries=2)
+        assert len(await it.hub.jobs(SEE)) == 1 and len(it.sent) == 1 and await reads_b(it)
 
 
 @pytest.mark.parametrize("step", [INGEST, "identify", "extract.pdf"])

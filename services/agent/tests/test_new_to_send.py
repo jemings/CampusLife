@@ -490,7 +490,7 @@ async def test_a_note_to_be_tried_again_is_shown_though_nothing_left_in_its_sess
     async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
         session = await hub.session()
         await hub.photos(session, camera_photo())
-        text = await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
         await hub.settle()
         [moved] = await mutations.apply(hub.core.db, [{
             "mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"attachment:{text['attachments'][0]['id']}|about|item:{session}",
@@ -1334,7 +1334,7 @@ async def two_photos_read_again(tmp_path, *, first_reads=NEW[0], asked=False):
     async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
         session = await hub.session()
         photos = await hub.photos(session, camera_photo(), SECOND_PHOTO)
-        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        text = await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
         await note_awaits_approval(hub)
         if asked:
             await decide(hub, client, (await hub.jobs(NOTE))[0])
@@ -1452,15 +1452,100 @@ async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the
             assert sent_since(it) == [["둘째 칠판", *([] if asked else ["첫 화면"]), "A의 글"]]
 
 
+# What a purge plans is the sessions that what it removed was about, and no other (#273).
+
+async def as_it_is_next(hub):
+    while not [job for job in await hub.jobs(SEE) if job.state is JobState.PENDING]:
+        assert await hub.runner.run_one() is not None
+
+
+async def as_its_reading_awaits_approval(hub):
+    await confirm_sends(hub)
+    await hub.settle()
+    await confirm_sends(hub, False)
+
+
+PURGED = [as_it_is_next, as_its_reading_awaits_approval]
+FOURTH_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"4")
+
+
+async def a_photo_is_purged(hub, session, purged):
+    """It is the last thing of the session to be read."""
+    capture = await hub.photos(session, FOURTH_PHOTO)
+    await purged(hub)
+    await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=hub.core.purge_hooks)
+    await hub.settle(retries=1)
+
+
+async def in_the_inbox(hub):
+    """A photo that nothing asked for to be seen."""
+    capture = await hub.unfiled(jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"3"), name="C.jpg", mime="image/jpeg")
+    await hub.settle()
+    return capture["attachments"][0]
+
+
+async def put_in(hub, session, photo):
+    await linked_again(SimpleNamespace(hub=hub, session=session, files={"C": photo}), "C")
+
+
+async def the_last_reading_is_cancelled(it):
+    assert (await it.client.post(f"/jobs/{it.reading.id}/cancel", headers=ORIGIN)).status_code == 303
+    await it.hub.settle(retries=1)
+
+
+@pytest.mark.parametrize("purged", PURGED)
+@pytest.mark.parametrize("trash", [False, True])
+@pytest.mark.parametrize("later", [False, True])
+async def test_a_purge_in_another_session_sends_nothing_of_one_whose_last_reading_was_cancelled(tmp_path, purged, trash, later):
+    """Its note had ended for its text. Nor is a photo read that was put in it since."""
+    async with two_photos_read_again(tmp_path) as it:
+        await the_last_reading_is_cancelled(it)
+        if later:
+            await put_in(it.hub, it.session, await in_the_inbox(it.hub))
+        if trash:
+            await put_in_the_trash(it.hub, it.session)
+        seen = len(it.hub.sent(Capability.SEE))
+        await a_photo_is_purged(it.hub, await it.hub.session(title="4주차", date="2026-03-09"), purged)
+        assert sent_since(it) == [] and len(it.hub.sent(Capability.SEE)) == seen
+
+
+@pytest.mark.parametrize("purged", PURGED)
+async def test_a_purge_in_another_session_has_no_photo_read_of_one_with_nothing_left(tmp_path, purged):
+    """Its one photo read as nothing as its note waited, so that ended and no other came; nobody cancelled anything."""
+    async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo())
+        await note_awaits_approval(hub)
+        await _reprocess(client, capture)
+        await hub.settle()
+        await put_in(hub, session, await in_the_inbox(hub))
+        await a_photo_is_purged(hub, await hub.session(title="4주차", date="2026-03-09"), purged)
+        assert len(hub.sent(Capability.SEE)) == 2 and hub.sent(Capability.GENERATE) == []
+
+
+async def test_a_purge_of_a_photo_two_sessions_hold_brings_the_note_of_each(tmp_path):
+    """Each note waited for that photo alone, whose reading awaits approval."""
+    async with lecture_hub(tmp_path) as hub:
+        sessions = [await hub.session(), await hub.session(title="4주차", date="2026-03-09")]
+        for letter, session in zip("AB", sessions, strict=True):
+            await hub.document(session, f"{letter}의 글".encode(), name=f"{letter}.txt", mime="text/plain")
+        await confirm_sends(hub)
+        for session in sessions:
+            capture = await hub.photos(session, camera_photo())
+        await hub.settle()
+        await confirm_sends(hub, False)
+        assert await hub.jobs(NOTE) == []
+        await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=hub.core.purge_hooks)
+        await hub.settle()
+        assert sorted("A의 글" in each.text for each in hub.sent(Capability.GENERATE)) == [False, True]
+
+
 async def test_a_photo_put_in_later_is_not_read_in_the_trash(tmp_path):
     """The last reading ends there, and the note that would take the place of the one that ended waits for the photo."""
     async with two_photos_read_again(tmp_path) as it:
         it.trouble.append(RuntimeError(DOWN))
         assert (await it.hub.runner.run_one()).state is JobState.RETRY_WAIT
-        later = await it.hub.unfiled(jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"3"), name="C.jpg", mime="image/jpeg")
-        await it.hub.settle()
-        it.files = {"C": later["attachments"][0]}
-        await linked_again(it, "C")
+        await put_in(it.hub, it.session, await in_the_inbox(it.hub))
         await put_in_the_trash(it.hub, it.session)
         await it.hub.settle(retries=1)
         assert (await it.hub.jobs(SEE))[-1].id == it.reading.id and sent_since(it) == []
