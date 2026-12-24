@@ -721,6 +721,9 @@ class _Survey:
     """Those, and the inputs with no job yet, or whose file is still being read (not_read)."""
     busy: bool
     """Whether an input's own job holds the note (holds_note)."""
+    now: Mapping[str, Collection[str]]
+    """The Artifacts of each input that is read, by its Blob, whether they hold text or not. One the note's provider may
+    not take, or whose reading, begun again or not, has yet to end, is not among them."""
 
     @property
     def unwritten(self) -> NoNote | None:
@@ -734,7 +737,7 @@ class _Survey:
         return NoNote.NO_TEXT if self.blank else NoNote.NOTHING_READ
 
 
-_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, (), (), False)
+_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, (), (), False, {})
 """What planning finds of a session not in the Hub or in the trash."""
 
 
@@ -778,6 +781,7 @@ def _survey(
     excluded = unprocessed = 0
     blank: list[Input] = []
     unmade: list[_Unmade] = []
+    now: dict[str, set[str]] = {}
     busy = False
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
@@ -813,7 +817,9 @@ def _survey(
                 unmade.append(_Unmade(each))
                 continue
             pages_read = None if reading is None else text_reading(runner, blobs, subject)
-            holding = [part["id"] for part in (made, pages_read) if part is not None and holds_text(blobs, part)]
+            parts = [part for part in (made, pages_read) if part is not None]
+            now[each.sha256] = {part["id"] for part in parts}
+            holding = [part["id"] for part in parts if holds_text(blobs, part)]
             if holding:
                 files_read += holding
                 files_of.append(each.sha256)
@@ -844,12 +850,13 @@ def _survey(
             unprocessed += 1
             unmade.append(_Unmade(each))
             continue
+        now[each.sha256] = {made["id"]}
         if not holds_text(blobs, made):
             blank.append(each)
             continue
         (files_read if each.is_file else read).append(made["id"])
         (files_of if each.is_file else made_of).append(each.sha256)
-    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, tuple(blank), tuple(unmade), busy)
+    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, tuple(blank), tuple(unmade), busy, now)
 
 
 def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
@@ -974,22 +981,23 @@ def _texts(runner: Tx | Snapshot, blobs: BlobStore, job: Job) -> set[str]:
 def _give_way(tx: Tx, blobs: BlobStore, note: JobSpec, stands: Job) -> None:
     """End the session's other note jobs for stands, the job by which note is there or coming (_standing). Each other
     that would send ends: beside one that will send it is a second, and after one that is written it lacks something
-    that note reads, and would put a note without it in its place. When stands will send, so does each blocked one it
-    leaves nothing to: note reads all it does, or what it read of a file has been read again since (_outdated). One
-    blocked over what note leaves out stays: once that is allowed it is the note to write, under the approval it may
-    have."""
+    that note reads, and would put a note without it in its place. When stands will send, so does each blocked one of
+    which note reads all. One blocked over what note leaves out stays: once that is allowed it is the note to write,
+    under the approval it may have."""
     for job in _notes_of(tx, note.params["session"]):
         if job.id == stands.id:
             continue
-        if _will_send(job) or _will_send(stands) and job.state is JobState.BLOCKED and (
-                _texts(tx, blobs, job).issubset(note.params["inputs"]) or _outdated(tx, job, note)):
+        if _will_send(job) or _will_send(stands) and job.state is JobState.BLOCKED and _texts(tx, blobs, job).issubset(note.params["inputs"]):
             jobs.supersede(tx, job.id)
 
 
-def _outdated(runner: Tx | Snapshot, job: Job, note: JobSpec) -> bool:
-    """Whether the note job reads, of a file note reads, an Artifact that note does not: what was read before the file was
-    read again, so no planning comes to that job any more."""
-    return any(_about(runner, each) in note.inputs for each in set(job.params["inputs"]).difference(note.params["inputs"]))
+def _outdated(runner: Tx | Snapshot, blobs: BlobStore, job: Job, survey: _Survey) -> bool:
+    """Whether the note job reads text that a later reading of its file replaced, with other text or with none, so that
+    planning does not read it now (_Survey.now). It is then never sent, whatever it waited for and whatever runs it:
+    every plan of its session ends it (queue_plan), and one that no plan ends, having failed or being run just then, ends
+    as it is about to be sent (_takes_turn). A reading that made nothing, or has yet to end, replaced nothing, and of a
+    file that left the session, was purged or is not for the note's provider this says nothing."""
+    return any((now := survey.now.get(_about(runner, each))) is not None and each not in now for each in _texts(runner, blobs, job))
 
 
 def _about(runner: Tx | Snapshot, artifact_id: str) -> str | None:
@@ -1000,18 +1008,20 @@ def _about(runner: Tx | Snapshot, artifact_id: str) -> str | None:
 
 def _takes_turn(tx: Tx, context: JobContext, job: Job) -> bool:
     """Whether the note, about to be sent, is still the one that stands, whatever ran it: its turn, an approval or a
-    Retry (#233 decision 16). One that lacks something planning would read now ends here when the note with it is there
-    (_standing) or comes as this one ends (follows); when neither, as the user turned that one away, this one is sent
-    (#245). One whose inputs a later job wrote a note of, or will, ends too: _standing is not asked there, as it would
-    name this job itself, or an older note, over which the user may have run this one again. One that reads more than the
-    session's note may now is sent on to the gateway, which says why not."""
+    Retry (#233 decision 16). One that is _outdated ends here, whether or not there is another to write. One that lacks
+    something planning would read now ends here when the note with it is there (_standing) or comes as this one ends
+    (follows); when neither, as the user turned that one away, this one is sent (#245). One whose inputs a later job
+    wrote a note of, or will, ends too: _standing is not asked there, as it would name this job itself, or an older
+    note, over which the user may have run this one again. One that reads more than the session's note may now is sent on
+    to the gateway, which says why not."""
     session_id, mine = job.params["session"], _texts(tx, context.blobs, job)
-    survey = _survey(tx, context.registry, session_id, takes=_gateway(context).takes_in(tx, Capability.GENERATE), blobs=context.blobs)
-    note = _note_of(tx, session_id, survey, None)
-    if isinstance(note, NoNote):
+    survey = partial(_survey, tx, context.registry, session_id, takes=_gateway(context).takes_in(tx, Capability.GENERATE), blobs=context.blobs)
+    note = _note_of(tx, session_id, survey(), None)
+    if _outdated(tx, context.blobs, job, survey(in_trash=True)):
+        ends = True
+    elif isinstance(note, NoNote):
         return True
-    wanted = set(note.params["inputs"])
-    if wanted <= mine:
+    elif (wanted := set(note.params["inputs"])) <= mine:
         notes = _notes_of(tx, session_id)
         later = notes[[each.id for each in notes].index(job.id) + 1:]
         ends = any((_will_send(each) or each.state is JobState.SUCCEEDED) and _texts(tx, context.blobs, each) == mine for each in later)
@@ -1041,10 +1051,14 @@ def queue_plan(tx: Tx, registry: JobRegistry, session_id: str, *, takes: Collect
     """Plan the session and queue every job its inputs need (enqueue lands on a job its job_key names already), such
     as the page reading of a file that came before the Hub read pages; the note's spec, if one is planned, is returned
     unqueued, and otherwise why there is none, as planning found it before it queued anything. The end hooks, 다시 만들기
-    and the cloud permission all plan through here, so none of them leaves an input's job unplanned."""
+    and the cloud permission all plan through here, so none of them leaves an input's job unplanned, nor a note waiting
+    that is _outdated: it ends before anything asks which note stands or what has been read."""
     survey = _survey(tx, registry, session_id, takes=takes, blobs=blobs)
     for spec in survey.planned:
         registry.enqueue(tx, spec)
+    for job in _notes_of(tx, session_id):
+        if job.state in WRITING and _outdated(tx, blobs, job, survey):
+            jobs.supersede(tx, job.id)
     return _note_of(tx, session_id, survey, regenerate)
 
 
@@ -1199,8 +1213,8 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     started = _keyed(tx, jobs.job_key(note, NOTE_PIPELINE))
     if started is not None:
         return Regenerated(started)
-    if standing is not None and standing.state in WRITING and not _rests(tx, standing):
-        return NotRegenerated(f"its note job is {standing.state}")
+    if standing is not None and (stands := jobs.get(tx, standing.id)).state in WRITING and not _rests(tx, stands):
+        return NotRegenerated(f"its note job is {stands.state}")
     return Regenerated(_settle(tx, blobs, note, sends=True))
 
 

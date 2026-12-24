@@ -27,7 +27,7 @@ from test_which_note_stands import (
 from campuslife_hub import jobs, lectures, mutations
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT
+from campuslife_hub.lectures import EXTRACTION, IMAGE_DESCRIPTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT, SEE
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.keys import KeyStore
@@ -267,19 +267,18 @@ async def test_the_pages_left_unread_are_counted_though_the_others_of_their_read
 
 
 async def test_a_page_of_a_file_read_twice_is_counted_once(tmp_path):
-    """The note reads the first reading, whose third page was refused. In the second, which came as the note waited, the
-    first page is blank and the others were refused."""
+    """The third page of the first reading was refused. In the second, which can come between the turn of the first
+    one's note and its send, the first page is blank and the others were refused: what is written from the first says
+    what the first left unread, and what is written of neither what the second did."""
     async with lecture_hub(tmp_path, answer=reader("첫 쪽", "둘째 쪽", REFUSED, "", REFUSED, REFUSED)) as hub, admin_client(hub) as client:
-        await confirm_sends(hub)
         scan = await hub.document(await hub.session(), pdf_bytes([IMAGE] * 3), name="scan.pdf")
         await hub.settle()
-        await decide(hub, client, *await hub.jobs(OCR))
-        await confirm_sends(hub, False)
+        [first] = await hub.artifacts(OCR_TEXT)
         await _reprocess(client, scan)
         await hub.settle()
-        [note] = await hub.jobs(NOTE)
-        await decide(hub, client, note)
         assert len(await hub.artifacts(OCR_TEXT)) == 2 and await _cut(hub, LECTURE_NOTE) == [1]
+        file = [scan["attachments"][0]["blob_sha256"]]
+        assert await hub.core.db.read(lambda snap: [lectures.left_unread(snap, hub.core.blobs, file, read) for read in ([first], [])]) == [1, 2]
 
 
 async def test_a_page_found_blank_since_is_not_counted(tmp_path):
@@ -476,22 +475,23 @@ async def test_a_note_whose_files_hold_no_text_any_more_is_kept_and_offers_no_ot
     assert f"{REPLACED}, so there is nothing to write a new note from." in words(page)
 
 
-async def test_a_note_to_be_tried_again_is_shown_though_its_files_hold_no_text_any_more(tmp_path):
-    see = ["칠판의 글", ""]
-
+async def test_a_note_to_be_tried_again_is_shown_though_nothing_left_in_its_session_holds_text(tmp_path):
+    """Its file was moved out of the session, which leaves a photo of nothing."""
     def answer(capability, payload):
         if capability is Capability.GENERATE:
             raise RuntimeError(DOWN)
-        return see.pop(0)
+        return ""
 
     async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
         session = await hub.session()
-        capture = await hub.photos(session, camera_photo())
+        await hub.photos(session, camera_photo())
+        text = await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
         await hub.settle()
-        await _reprocess(client, capture)
-        await hub.settle()
+        [moved] = await mutations.apply(hub.core.db, [{
+            "mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"attachment:{text['attachments'][0]['id']}|about|item:{session}",
+        }], hub.core.hub_device)
         page = await client.get(f"/lectures/{session}")
-        assert see == [] and [job.state for job in await hub.jobs(NOTE)] == [JobState.RETRY_WAIT]
+        assert moved["result"] == "applied" and [job.state for job in await hub.jobs(NOTE)] == [JobState.RETRY_WAIT]
     assert "its job is retry_wait" in page.text and NO_TEXT not in page.text
 
 
@@ -699,6 +699,43 @@ async def test_a_reading_that_made_nothing_replaces_nothing(tmp_path, monkeypatc
         await it.decide(note)
         await it.hub.settle()
         assert it.sent == ["A B"]
+
+
+async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in_the_trash(tmp_path):
+    """The session was put there as the photo was being read again. No plan of it ends the note, which waits on."""
+    async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo())
+        while not await hub.jobs(NOTE):
+            assert await hub.runner.run_one() is not None
+        await confirm_sends(hub)
+        await hub.settle()
+        await confirm_sends(hub, False)
+        await _reprocess(client, capture)
+        while len(await hub.jobs(SEE)) == 1:
+            assert await hub.runner.run_one() is not None
+        await put_in_the_trash(hub, session)
+        await hub.settle()
+        assert len(await hub.artifacts(IMAGE_DESCRIPTION)) == 2
+        [note] = await hub.jobs(NOTE)
+        await decide(hub, client, note)
+        assert hub.sent(Capability.GENERATE) == []
+
+
+async def test_a_file_read_again_in_part_replaces_nothing_yet(tmp_path):
+    """Its typed text was read again, and the reading of its scanned page waits for the user."""
+    async with lecture_hub(tmp_path, answer=reader("둘째 쪽")) as hub, admin_client(hub) as client:
+        file = await hub.document(await hub.session(), pdf_bytes(["첫 쪽", IMAGE]), name="mixed.pdf")
+        while not await hub.jobs(NOTE):
+            assert await hub.runner.run_one() is not None
+        await confirm_sends(hub)
+        await hub.settle()
+        await _reprocess(client, file)
+        await hub.settle()
+        assert len(await hub.artifacts(EXTRACTION)) == 2 and [job.state for job in await hub.jobs(OCR)] == [JobState.SUCCEEDED, JobState.BLOCKED]
+        [note] = await hub.jobs(NOTE)
+        await decide(hub, client, note)
+        assert len(hub.sent(Capability.GENERATE)) == 1
 
 
 GONE = "사라진 글"
