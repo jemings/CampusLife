@@ -321,10 +321,12 @@ struct DocumentPane: View {
             unreadable = false
             current = nil
             turnedByBar = nil
+            // The PDF before is another file, and is not to be written on as this one.
+            document = nil
             // Held before it is read, so no cleanup takes it while it is open (#17).
-            if let blob, ink?.target != blob {
+            if ink?.target != blob {
                 ink?.close()
-                ink = works.screen(blob)
+                ink = blob.map { works.screen($0) }
             }
             ink?.turned(to: page)
             if let opened = PDFDocument(url: file) {
