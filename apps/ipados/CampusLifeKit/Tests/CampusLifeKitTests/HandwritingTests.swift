@@ -123,6 +123,45 @@ final class HandwritingTests {
         #expect(try rows().map(\.baseStrokes) == [nil, first.strokes, first.strokes])
     }
 
+    /// Before the Hub answers the page shows what the Hub makes of them, a layer and its sibling, and no stroke is out of sight.
+    @Test(arguments: [false, true]) func twoSavesFromTheSameStrokesShowAsTheHubMakesThem(whileAPassRuns: Bool) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1])])
+        let own = ink
+        if whileAPassRuns { ink = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device }) }
+        _ = try write([1, 2], from: first)
+        _ = try write([1, 3], from: first)
+        let before = try ink.shown(on: page).layers
+        #expect(Set(before.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3])])
+        ink = own
+
+        try store.sync.queueWrittenInk()
+        let sibling = try #require(try rows().last).mutationID
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+
+        #expect(try ink.shown(on: page).layers == before)
+    }
+
+    /// A restored Hub may hold more than the first saves it gets again: those are no layers of their own.
+    @Test(arguments: [1, 2, 3]) func whatARestoredHubHasTakenAlreadyIsNoSibling(holds count: Int) throws {
+        var canvas = try write([1], from: nil)
+        try upload(); try takeAll()
+        for last in 2...3 {
+            canvas = try write(Array(1...last), from: canvas)
+            try upload(); try takeAll()
+        }
+        let id = try #require(canvas).layerID
+        try store.sync.epochChanged(F.epoch2)
+        try pull([layer(id, Array(1...count))])
+        #expect(try store.db.inkRows(in: unsentStates).count == 3)
+
+        let shown = try ink.shown(on: page).layers
+
+        #expect(shown.map(\.id) == [id] && shown.first?.strokes == strokes([1, 2, 3]))
+    }
+
     @Test func aPageDoesNotWaitForAnotherAndNothingElseWaitsForAPage() throws {
         _ = try write([1], from: nil)
         try upload()
@@ -858,12 +897,12 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).refused == [told])
         #expect(try ink.file(told.strokes) != nil && ink.file(told.drawing) != nil)
 
-        let again = try #require(try ink.saveAgain(told.seq))
+        let again = try #require(try ink.saveAgain(told.seq).canvas)
         #expect(again.layerID != first.layerID && again.strokes == first.strokes)
         #expect(try ink.refused().isEmpty)
         let sent = try save(try #require(try store.batch().first))
         #expect(sent.baseStrokes == nil && sent.layer.id == again.layerID)
-        #expect(try ink.saveAgain(told.seq) == nil)
+        #expect(try ink.saveAgain(told.seq) == .gone)
     }
 
     @Test func ofRefusedSavesMadeOneFromAnotherTheLastIsToldOf() throws {
@@ -903,7 +942,7 @@ final class HandwritingTests {
         try refuse(try #require(try store.batch().first), .deleted)
 
         let told = try #require(try ink.refused().first)
-        let again = try #require(try ink.saveAgain(told.seq))
+        let again = try #require(try ink.saveAgain(told.seq).canvas)
 
         let sent = try save(try #require(try store.batch().first))
         #expect(sent.layer.id == again.layerID && sent.layer.id != first.layerID && sent.baseStrokes == nil)
@@ -953,9 +992,9 @@ final class HandwritingTests {
         #expect(entry.ink == (try ink.refused().first) && entry.document == "4주차.pdf")
         #expect(entry.why == entry.ink?.text && entry.ink?.isSavable == true)
 
-        #expect(try rejected.saveAgain(entry))
+        #expect(try rejected.saveAgain(entry) != .gone)
         #expect(try rejected.shown().isEmpty && store.batch().count == 1)
-        #expect(try !rejected.saveAgain(entry), "it is refused no more")
+        #expect(try rejected.saveAgain(entry) == .gone, "it is refused no more")
     }
 
     /// The strokes are gone from this iPad: there is nothing to save again, and it can still be dropped.
@@ -1009,7 +1048,7 @@ final class HandwritingTests {
         if discards {
             #expect(try ink.discard(told) == .changed)
         } else {
-            #expect(try ink.saveAgain(told.seq) == nil)
+            #expect(try ink.saveAgain(told.seq) == .gone)
         }
 
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 2])])
@@ -1360,7 +1399,7 @@ final class HandwritingTests {
 
         #expect(try store.batch() == [item], "what else was refused goes")
         #expect(try ink.refused().map(\.strokes) == [strokes([1])])
-        #expect(try ink.saveAgain(try refusedFirst()) != nil)
+        #expect(try ink.saveAgain(try refusedFirst()) != .gone)
         try upload()
         #expect(try store.batch().count == 2)
     }

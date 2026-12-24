@@ -44,6 +44,8 @@ final class WrittenInk: @unchecked Sendable {
     private var last: Int64 = 0
     /// How many pages show each PDF now; guarded by lock.
     private var showing: [String: Int] = [:]
+    /// How many canvases are open on each page or hold what is not saved yet; guarded by lock.
+    private var writing: [InkPage: Int] = [:]
 
     init(directory: URL) {
         self.directory = directory
@@ -122,6 +124,18 @@ final class WrittenInk: @unchecked Sendable {
 
     func closed(_ target: String) {
         locked { showing[target] = showing[target].flatMap { $0 > 1 ? $0 - 1 : nil } }
+    }
+
+    func began(_ page: InkPage) {
+        locked { writing[page, default: 0] += 1 }
+    }
+
+    func ended(_ page: InkPage) {
+        locked { writing[page] = writing[page].flatMap { $0 > 1 ? $0 - 1 : nil } }
+    }
+
+    func isWritten(on page: InkPage) -> Bool {
+        locked { writing[page] != nil }
     }
 
     /// The file of a drawing or strokes that waits.

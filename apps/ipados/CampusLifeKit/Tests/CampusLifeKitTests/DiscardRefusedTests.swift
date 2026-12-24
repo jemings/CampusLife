@@ -446,7 +446,7 @@ final class DiscardRefusedTests {
             if later.ink == .kept { try store.sync.epochChanged(F.epoch2) }
             try askInVain()
         case .dropped: #expect(try ink.discard(#require(ink.refused().first)) == .dropped)
-        case .savedAgain: #expect(try ink.saveAgain(#require(ink.refused().first).seq) != nil)
+        case .savedAgain: #expect(try ink.saveAgain(#require(ink.refused().first).seq) != .gone)
         case .captured: _ = try capture([F.abc])
         case .restored: try store.sync.epochChanged(F.epoch2)
         case .moved:

@@ -142,6 +142,25 @@ public final class Handwriting: @unchecked Sendable {
         OpenPDF(sha256, files.written, copies)
     }
 
+    /// A page written on, from before its canvas is read until that one is put away and all of it is on the disk. Until then
+    /// the canvas may hold refused strokes, so they are not saved again (saveAgain), and the PDF stays.
+    public final class Writing: Sendable {
+        private let page: InkPage
+        private let written: WrittenInk
+        private let pdf: OpenPDF
+
+        fileprivate init(_ page: InkPage, _ written: WrittenInk, _ pdf: OpenPDF) {
+            (self.page, self.written, self.pdf) = (page, written, pdf)
+            written.began(page)
+        }
+
+        deinit { written.ended(page) }
+    }
+
+    public func write(on page: InkPage) -> Writing {
+        Writing(page, files.written, open(page.target))
+    }
+
     /// "내려받은 자료 지우기": every copy fetched from the Hub goes, the kept ones too, but those of the PDFs written on or
     /// open now. It waits for no pass, but for what is being written or cleaned up: not to be called on the main thread.
     public func clearCopies() {
@@ -160,13 +179,13 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
-    /// What page draws, with what this device wrote as it is here now.
-    public func ink(on page: InkPage) throws -> PageInk {
+    /// What page draws, with what this device wrote as it is here now. open is the canvas open on it (InkDesk.openCanvas).
+    public func ink(on page: InkPage, open: OpenCanvas? = nil) throws -> PageInk {
         try files.written.locked {
             let written = try files.written.entries().map(\.note)
             return try db.snapshot { store in
                 let shown = try store.shownInk(on: page, device: deviceID(), written: written)
-                return try store.pageInk(of: shown, on: page) { file($0) != nil }
+                return try store.pageInk(of: shown, on: page, open: open) { file($0) != nil }
             }
         }
     }
@@ -341,14 +360,23 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
-    /// Queues refused handwriting again as a new layer, so the Hub judges it as if never seen, and returns where the canvas
-    /// goes on. nil when it is refused no more.
+    public enum SavedAgain: Sendable, Hashable {
+        /// Where a canvas on it goes on.
+        case saved(Canvas)
+        /// It is refused no more.
+        case gone
+        /// Its page is written on now (Writing): the open canvas may hold the same strokes, which would then be in two layers.
+        case isWrittenOn
+    }
+
+    /// Queues refused handwriting again as a new layer, so the Hub judges it as if never seen.
     @discardableResult
-    public func saveAgain(_ seq: Int64) throws -> Canvas? {
-        let canvas = try gate.betweenPasses {
+    public func saveAgain(_ seq: Int64) throws -> SavedAgain {
+        let saved = try gate.betweenPasses {
             try queue.take()
-            return try db.inTransaction { () -> Canvas? in
-                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
+            return try files.written.locked { try db.inTransaction { () -> SavedAgain in
+                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return .gone }
+                if files.written.isWritten(on: InkPage(save.layer)) { return .isWrittenOn }
                 let blobs = try InkBlobs(save.layer).payload.map { sha256 in
                     guard files.has(sha256) else { throw StoreError.gone("the file \(sha256) of the handwriting is gone") }
                     return BlobFiles.Kept(sha256: sha256, size: files.size(sha256))
@@ -359,11 +387,11 @@ public final class Handwriting: @unchecked Sendable {
                 layer.id = newID()
                 try db.enqueue(.saveLayer(SaveLayer(mutationID: newID(), layer: layer, baseStrokes: nil)), state: .held)
                 try db.settleHeld()
-                return Canvas(layerID: layer.id, strokes: layer.strokesBlob)
-            }
+                return .saved(Canvas(layerID: layer.id, strokes: layer.strokesBlob))
+            } }
         }
-        if canvas != nil { wrote() }
-        return canvas
+        if case .saved = saved { wrote() }
+        return saved
     }
 
     /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or

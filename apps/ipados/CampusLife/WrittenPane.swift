@@ -58,7 +58,7 @@ struct WrittenPane: View {
     }
 
     @ViewBuilder private var notes: some View {
-        let said = InkWords.of(ink.pages[ink.number] ?? InkPages.Page(), unreadable: ink.unreadable.contains(ink.number))
+        let said = InkWords.of(ink.pages[ink.number] ?? InkPages.Page(), unreadable: ink.unreadable.contains(ink.number), isWritten: ink.canvas != nil)
         if ink.isOpening || ink.notice != nil || !said.isEmpty || !ink.unsaved.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if let unsaved = InkWords.of(ink.unsaved) {
@@ -84,10 +84,12 @@ struct WrittenPane: View {
 /// What the screens say of handwriting.
 enum InkWords {
     /// Of a page, in the order the user can do something about it.
-    static func of(_ page: InkPages.Page, unreadable: Bool) -> [String] {
+    static func of(_ page: InkPages.Page, unreadable: Bool, isWritten: Bool = false) -> [String] {
         var said: [String] = []
         if page.refused > 0 {
-            said.append("Hub가 받지 않은 필기가 이 쪽에 \(page.refused)개 있습니다. 여기에는 보이지 않습니다. \"확인 필요\"에서 다시 저장하거나 버리세요.")
+            // A canvas opened before the Hub refused them has their strokes.
+            let unseen = isWritten ? "" : " 여기에는 보이지 않습니다."
+            said.append("Hub가 받지 않은 필기가 이 쪽에 \(page.refused)개 있습니다.\(unseen) \"확인 필요\"에서 다시 저장하거나 버리세요.")
         }
         if page.conflicts > 0 { said.append("이 쪽에 서로 어긋난 필기가 있습니다. 둘 다 남겨 두고 겹쳐 보입니다.") }
         if let missing = page.missing {
@@ -104,25 +106,35 @@ enum InkWords {
         return said
     }
 
-    /// Of what is only in memory; nil when nothing is.
-    static func of(_ unsaved: [UnsavedInk]) -> String? {
-        guard !unsaved.isEmpty else { return nil }
-        let pages = Set(unsaved.map(\.page.number)).sorted().map { "\($0)쪽" }.joined(separator: ", ")
-        let why = unsaved.contains { $0.trouble == .tooLarge }
-            ? "한 쪽에 담을 수 있는 양을 넘었습니다. 그 쪽의 필기를 조금 지우면 저장합니다."
-            : "iPad에 남은 공간이 모자랄 수 있습니다."
-        return "\(pages)의 필기를 저장하지 못했습니다. \(why) 저장하기 전에 앱이 꺼지면 사라집니다."
+    /// Of what is only in memory, a line for each document and reason; nil when nothing is. name says which document, where
+    /// more than one may be meant.
+    static func of(_ unsaved: [UnsavedInk], name: ((String) -> String?)? = nil) -> String? {
+        let targets = unsaved.map(\.page.target).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let lines = targets.flatMap { target in
+            [true, false].compactMap { isTooLarge -> String? in
+                let pages = unsaved.filter { $0.page.target == target && ($0.trouble == .tooLarge) == isTooLarge }.map(\.page.number)
+                if pages.isEmpty { return nil }
+                let document = name.map { "\($0(target) ?? "이름을 알 수 없는 문서") · " } ?? ""
+                let why = isTooLarge
+                    ? "한 쪽에 담을 수 있는 양을 넘었습니다. 그 쪽의 필기를 조금 지우면 저장합니다."
+                    : "iPad에 남은 공간이 모자랄 수 있습니다."
+                return "\(document)\(Set(pages).sorted().map { "\($0)쪽" }.joined(separator: ", "))의 필기를 저장하지 못했습니다. \(why)"
+            }
+        }
+        return lines.isEmpty ? nil : (lines + ["저장하기 전에 앱이 꺼지면 사라집니다."]).joined(separator: "\n")
     }
 }
 
 /// On the list of the documents: handwriting of a document closed since that is only in memory.
 struct UnsavedInkRow: View {
     @ObservedObject var works: InkWorks
+    /// The name of the document whose PDF has a sha256.
+    let name: (String) -> String?
     @State private var dropping: [UnsavedInk]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(InkWords.of(works.unsaved) ?? "").foregroundStyle(.red)
+            Text(InkWords.of(works.unsaved, name: name) ?? "").foregroundStyle(.red)
             HStack {
                 Button("저장 다시 시도") { works.again() }
                 Button("버리기", role: .destructive) { dropping = works.unsaved }
@@ -134,6 +146,8 @@ struct UnsavedInkRow: View {
             titleVisibility: .visible, presenting: dropping
         ) { asked in
             Button("버리기", role: .destructive) { works.drop(asked) }
+        } message: { asked in
+            Text(InkWords.of(asked, name: name) ?? "")
         }
     }
 }

@@ -25,7 +25,7 @@ struct MaterialsView: View {
                     .foregroundStyle(.secondary)
             }
             if !works.unsaved.isEmpty {
-                UnsavedInkRow(works: works)
+                UnsavedInkRow(works: works, name: { screen.name(of: $0) })
             }
             ForEach(screen.shelf.courses) { course in
                 Section {

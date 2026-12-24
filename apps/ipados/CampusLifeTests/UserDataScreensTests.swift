@@ -259,6 +259,22 @@ final class UserDataScreensTests {
         #expect(screen.entries.first?.ink?.isSavable == false)
     }
 
+    /// The canvas may hold the refused strokes: they would be in two layers.
+    @Test func refusedHandwritingStaysWhileItsPageIsWrittenOnAndSaysSo() throws {
+        let pdf = String(repeating: "a", count: 64)
+        try refusedHandwriting(on: pdf)
+        let screen = rejectedScreen()
+        screen.reload()
+        let entry = try #require(screen.entries.first)
+        let writing = ink.write(on: InkPage(target: pdf, number: 2))
+
+        screen.saveAgain(entry)
+
+        #expect(screen.notDropped?.text == "다시 저장하지 못했습니다. \(RejectedScreen.isWrittenOn)" && screen.notDropped?.hasRow == true)
+        #expect(try screen.entries.count == 1 && sync.nextBatch().isEmpty)
+        withExtendedLifetime(writing) {}
+    }
+
     @Test func handwritingThatDoesNotReadIsCountedOnTheList() throws {
         let folder = files.directory.appending(path: "written/1-damaged", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

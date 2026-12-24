@@ -182,11 +182,14 @@ final class RejectedScreen: ObservableObject {
         notDropped = nil
         work.perform({ try model.saveAgain(entry) }, then: { [weak self] result in
             switch result {
+            case .success(.isWrittenOn): self?.reload { self?.left(entry.seq, why: Self.isWrittenOn, what: "다시 저장하지 못했습니다.") }
             case .success: self?.reload()
             case .failure(let error): self?.reload { self?.left(entry.seq, why: "\(error)", what: "다시 저장하지 못했습니다.") }
             }
         })
     }
+
+    static let isWrittenOn = "이 쪽에 쓰고 있거나 아직 저장하지 못한 필기가 있습니다. 필기를 마치고 저장한 뒤 다시 누르세요."
 
     /// The user leaves the screen: what was said here and seen is not said again on return.
     func seen() { notDropped = nil }

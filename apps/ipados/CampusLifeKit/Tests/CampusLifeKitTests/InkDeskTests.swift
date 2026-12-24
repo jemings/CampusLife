@@ -35,17 +35,37 @@ final class InkDeskTests: @unchecked Sendable {
             return Canvas(layerID: canvas?.layerID ?? "layer of \(page.number)", strokes: ink)
         },
         send: { [unowned self] in sent += 1 }, run: { [unowned self] in work.append($0) },
-        after: { [unowned self] _, work in rests.append(work) }
+        after: { [unowned self] _, work in rests.append(work) }, writing: { [unowned self] page in Writing(self, page) }
     )
+
+    /// Counts the pages written on.
+    final class Writing: @unchecked Sendable {
+        let tests: InkDeskTests, page: InkPage
+        init(_ tests: InkDeskTests, _ page: InkPage) {
+            (self.tests, self.page) = (tests, page)
+            tests.written[page, default: 0] += 1
+        }
+        deinit { tests.written[page, default: 0] -= 1 }
+    }
+    var written: [InkPage: Int] = [:]
+
+    /// A canvas opens on page and goes on from canvas, or from what is not saved yet.
+    @discardableResult
+    private func open(_ page: InkPage, from canvas: Canvas?) -> InkDesk<String>.Turn {
+        switch desk.start(on: page) {
+        case .unsaved(_, let turn): return turn
+        case .read(let reading): return desk.open(reading, from: canvas)!
+        }
+    }
 
     private func runAll() {
         while !work.isEmpty { work.removeFirst()() }
     }
 
     @Test func eachLiftOfThePenIsSavedFromTheOneBefore() {
-        desk.open(page, from: nil)
+        let turn = open(page, from: nil)
         for ink in ["1", "12"] {
-            desk.keep(ink, on: page)
+            desk.keep(ink, by: turn)
             #expect(desk.unsaved(on: page) == ink)
             runAll()
             #expect(desk.unsaved(on: page) == nil)
@@ -56,11 +76,11 @@ final class InkDeskTests: @unchecked Sendable {
 
     /// Many strokes while a save runs are one save after it, made from it.
     @Test func whatIsWrittenWhileASaveRunsIsOneSaveAfterIt() {
-        desk.open(page, from: nil)
-        desk.keep("1", on: page)
+        let turn = open(page, from: nil)
+        desk.keep("1", by: turn)
         meanwhile = { [self] in
-            desk.keep("12", on: page)
-            desk.keep("123", on: page)
+            desk.keep("12", by: turn)
+            desk.keep("123", by: turn)
             #expect(desk.unsaved(on: page) == "123")
         }
         runAll()
@@ -69,17 +89,41 @@ final class InkDeskTests: @unchecked Sendable {
         #expect(desk.unsaved(on: page) == nil)
     }
 
-    @Test func aPageNoCanvasWasOpenedOnTakesNothing() {
-        desk.keep("1", on: page)
+    /// Handwriting.saveAgain asks: from before the canvas is read until it is put away and nothing of it is only in memory.
+    @Test func aPageIsWrittenOnUntilItsCanvasIsPutAwayAndSaved() {
+        if case .read(let reading) = desk.start(on: page) {
+            withExtendedLifetime(reading) { #expect(written[page] == 1) }
+        }
+        #expect(written[page] == 0, "nothing opened")
+
+        let turn = open(page, from: nil)
+        desk.keep("1", by: turn)
+        desk.putAway(turn)
+        #expect(written[page] == 1)
         runAll()
-        #expect(saved.isEmpty)
+        #expect(written[page] == 0)
+
+        desk.keep("12", by: turn)
+        #expect(written[page] == 1, "a late stroke")
+        runAll()
+        #expect(written[page] == 0)
+    }
+
+    @Test func aPageOpenedAgainGoesOnFromWhatItIsOpenedWith() {
+        let first = open(page, from: Canvas(layerID: "a", strokes: "0"))
+        desk.keep("1", by: first)
+        runAll()
+        let second = open(page, from: Canvas(layerID: "b", strokes: "9"))
+        desk.keep("91", by: second)
+        runAll()
+        #expect(saved.map(\.from) == [Canvas(layerID: "a", strokes: "0"), Canvas(layerID: "b", strokes: "9")])
     }
 
     /// The Hub keeps every version it is sent: the pen that lifts for a moment sends none.
     @Test func whatIsWrittenIsSentOnceThePenRests() {
-        desk.open(page, from: nil)
+        let turn = open(page, from: nil)
         for ink in ["1", "12"] {
-            desk.keep(ink, on: page)
+            desk.keep(ink, by: turn)
             runAll()
         }
         #expect(sent == 0 && rests.count == 2)
@@ -92,14 +136,14 @@ final class InkDeskTests: @unchecked Sendable {
     }
 
     @Test func aPageLeftIsSentOnceItIsSavedAndOnceOnly() {
-        desk.open(page, from: nil)
-        desk.keep("1", on: page)
-        desk.leave()
+        let turn = open(page, from: nil)
+        desk.keep("1", by: turn)
+        desk.putAway(turn)
         #expect(sent == 0)
         runAll()
         #expect(sent == 1 && saved.count == 1)
         rests.forEach { $0() }
-        desk.leave()
+        desk.putAway(turn)
         runAll()
         #expect(sent == 1, "nothing was written since")
     }
@@ -110,8 +154,8 @@ final class InkDeskTests: @unchecked Sendable {
         let done = Done()
         desk.settle { done.saves.append(0) }
         #expect(done.saves == [0], "nothing is being saved")
-        desk.open(page, from: nil)
-        desk.keep("1", on: page)
+        let turn = open(page, from: nil)
+        desk.keep("1", by: turn)
         desk.settle { [self] in done.saves.append(saved.count) }
         #expect(done.saves == [0])
         runAll()
@@ -119,28 +163,28 @@ final class InkDeskTests: @unchecked Sendable {
     }
 
     @Test func whatCouldNotBeSavedStaysAndIsSavedWithTheNextLift() {
-        desk.open(page, from: Canvas(layerID: "a", strokes: "0"))
+        let turn = open(page, from: Canvas(layerID: "a", strokes: "0"))
         fails = Broken()
-        desk.keep("1", on: page)
+        desk.keep("1", by: turn)
         runAll()
         #expect(desk.unsaved(on: page) == "1")
         #expect(desk.troubles(of: "t").map(\.page) == [page] && desk.troubles(of: "u").isEmpty)
-        desk.open(page, from: nil)
+        let again = open(page, from: nil)
         #expect(desk.unsaved(on: page) == "1", "the page opened again shows it")
 
         fails = nil
-        desk.keep("12", on: page)
+        desk.keep("12", by: again)
         runAll()
         #expect(saved.map(\.ink) == ["12"] && saved.first?.from == Canvas(layerID: "a", strokes: "0"))
         #expect(desk.troubles(of: "t").isEmpty)
     }
 
     @Test(arguments: [false, true]) func whatCouldNotBeSavedIsTriedAgain(asTheAppIsLeft: Bool) {
-        desk.open(page, from: nil)
-        desk.open(second, from: nil)
+        let turn = open(page, from: nil)
+        let other = open(second, from: nil)
         fails = Strokes.TooLarge(bytes: 1)
-        desk.keep("1", on: page)
-        desk.keep("2", on: second)
+        desk.keep("1", by: turn)
+        desk.keep("2", by: other)
         runAll()
         #expect(desk.troubles(of: "t").map(\.trouble) == [.tooLarge, .tooLarge])
 
@@ -152,11 +196,11 @@ final class InkDeskTests: @unchecked Sendable {
     }
 
     @Test func whatCouldNotBeSavedGoesOnlyAsTheUserLetsGoOfIt() {
-        desk.open(page, from: nil)
-        desk.open(InkPage(target: "u", number: 1), from: nil)
+        let turn = open(page, from: nil)
+        let other = open(InkPage(target: "u", number: 1), from: nil)
         fails = Broken()
-        desk.keep("1", on: page)
-        desk.keep("2", on: InkPage(target: "u", number: 1))
+        desk.keep("1", by: turn)
+        desk.keep("2", by: other)
         runAll()
 
         #expect(desk.troubles().count == 2)
@@ -167,6 +211,55 @@ final class InkDeskTests: @unchecked Sendable {
         runAll()
         #expect(saved.map(\.ink) == ["2"])
         #expect(desk.unsaved(on: page) == nil)
+    }
+
+    /// What was asked about was saved since: it is no trouble any more, and what is written now is not dropped.
+    @Test func whatWasSavedSinceTheQuestionIsNoLongerDropped() {
+        let turn = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: turn)
+        runAll()
+        let asked = desk.troubles()
+        fails = nil
+        desk.keep("12", by: turn)
+        runAll()
+        #expect(desk.troubles().isEmpty)
+
+        desk.keep("123", by: turn)
+        desk.drop(asked)
+
+        #expect(desk.unsaved(on: page) == "123")
+        runAll()
+        #expect(saved.map(\.ink) == ["12", "123"])
+    }
+
+    /// Tried again and not saved again, it is what was asked about still.
+    @Test func whatIsTriedInVainSinceTheQuestionIsDropped() {
+        let turn = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: turn)
+        runAll()
+        let asked = desk.troubles()
+        desk.again()
+        runAll()
+        open(page, from: nil)
+
+        desk.drop(asked)
+
+        #expect(desk.troubles().isEmpty && desk.unsaved(on: page) == nil)
+    }
+
+    @Test func theScreenIsToldOfAFailedSaveAndOfADrop() {
+        final class Told: @unchecked Sendable { var count = 0 }
+        let told = Told()
+        desk.changed = { told.count += 1 }
+        let turn = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: turn)
+        runAll()
+        #expect(told.count == 1)
+        desk.drop(desk.troubles())
+        #expect(told.count == 2)
     }
 
     // MARK: one pen
@@ -207,9 +300,9 @@ final class InkDeskTests: @unchecked Sendable {
 
     /// The strokes the first window hands over as it puts the pen down are what the second starts with.
     @Test func whatAWindowWroteAsItPutThePenDownIsThereForTheNext() {
-        desk.open(page, from: nil)
+        let turn = open(page, from: nil)
         let putDown = { [self] in
-            desk.keep("1", on: page)
+            desk.keep("1", by: turn)
             return true
         }
         #expect(desk.take(UUID(), putDown: putDown))

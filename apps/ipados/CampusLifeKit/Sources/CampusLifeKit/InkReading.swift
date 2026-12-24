@@ -26,9 +26,27 @@ extension StoreDatabase {
             )
             last = revision.id
         }
-        func lay(_ save: SaveLayer) {
-            if save.isCopyAsSeen && layers[save.layer.id] != nil { return }
-            lay(save.layer, conflictOf: layers[save.layer.id]?.conflictOf)
+        let saves = rows.compactMap(\.savedLayer).filter { InkPage($0.layer) == page }
+        /// As the Hub takes it: into the layer it names, or the one of its family that holds what it was made from, and else
+        /// beside that layer, under its mutation_id.
+        func lay(_ save: SaveLayer) throws {
+            var layer = save.layer
+            guard let now = layers[layer.id], now.isOwn, let base = save.baseStrokes, ![base, layer.strokesBlob].contains(now.strokes) else {
+                if !save.isCopyAsSeen || layers[layer.id] == nil { lay(layer, conflictOf: layers[layer.id]?.conflictOf) }
+                return
+            }
+            // the Hub has taken this one, and what was made from it since
+            if let taken = saves.firstIndex(of: save), saves[taken...].contains(where: { $0.layer.strokesBlob == now.strokes }) { return }
+            let isOfIts = try family(of: layer.id, on: page)
+            if layers[save.mutationID] != nil {
+                layer.id = save.mutationID
+            } else if let same = layers.values.filter({ $0.isOwn && $0.strokes == base && isOfIts($0.id) }).map(\.id).min() {
+                layer.id = same
+            } else {
+                layer.id = save.mutationID
+                return lay(layer, conflictOf: now.conflictOf ?? now.id)
+            }
+            lay(layer, conflictOf: layers[layer.id]?.conflictOf)
         }
         func lay(_ adopt: AdoptLayer, _ copy: LayerRevision) {
             let source = layers.removeValue(forKey: adopt.sourceID)
@@ -37,7 +55,7 @@ extension StoreDatabase {
         for row in rows {
             switch try? jsonValue(Mutation.self, from: row.body) {
             case .saveLayer(let save) where InkPage(save.layer) == page:
-                lay(save)
+                try lay(save)
             case .adoptLayer(let adopt):
                 guard let copy = try copiesAsSeen(of: adopt.id).last?.savedLayer?.layer, InkPage(copy) == page else { continue }
                 lay(adopt, copy)
@@ -67,7 +85,7 @@ extension StoreDatabase {
                     save.layer.id = try same.contains(canvas.layerID)
                         ? canvas.layerID : same.min() ?? holder(of: canvas, on: page, device: device)
                 }
-                lay(save)
+                try lay(save)
             }
         }
         let drawn = layers.values.sorted { $0.id < $1.id }

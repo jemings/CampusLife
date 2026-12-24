@@ -20,7 +20,7 @@ final class LateStrokeTests: @unchecked Sendable {
             if let fails { throw fails }
             return try ink.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, sends: false)
         },
-        send: {}, run: { [unowned self] in work.append($0) }, after: { _, _ in }
+        send: {}, run: { [unowned self] in work.append($0) }, after: { _, _ in }, writing: { [ink] in ink.write(on: $0) }
     )
 
     init() throws {
@@ -31,63 +31,144 @@ final class LateStrokeTests: @unchecked Sendable {
 
     // MARK: the canvas of a window
 
-    /// Opens a canvas as the screen does; whileRead runs once what it starts from was read. Gives the strokes it holds.
-    private func open(whileRead: () -> Void = {}) throws -> [Int] {
-        if let unsaved = desk.unsaved(on: page) { return unsaved }
-        guard case .ready(let from, let drawing) = try ink.start(on: page, open: { _ in .unavailable(.offline) }) else {
-            throw StoreError.gone("no start")
+    private struct Canvas {
+        /// The strokes it starts with.
+        let holds: [Int]
+        let turn: InkDesk<[Int]>.Turn
+    }
+
+    /// Opens a canvas as the screen does; whileRead runs once what it starts from was read the first time.
+    private func open(whileRead: () throws -> Void = {}) throws -> Canvas {
+        var isFirst = true
+        while true {
+            switch desk.start(on: page) {
+            case .unsaved(let ids, let turn): return Canvas(holds: ids, turn: turn)
+            case .read(let reading):
+                guard case .ready(let from, let drawing) = try ink.start(on: page, open: { _ in .unavailable(.offline) }) else {
+                    throw StoreError.gone("no start")
+                }
+                if isFirst { try whileRead() }
+                isFirst = false
+                guard let turn = desk.open(reading, from: from) else { continue }
+                let held = drawing.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                return Canvas(holds: held.compactMap(\.wholeNumberValue), turn: turn)
+            }
         }
-        whileRead()
-        desk.open(page, from: from)
-        return drawing.map { String(decoding: $0, as: UTF8.self) }.map { $0.filter(\.isNumber).compactMap(\.wholeNumberValue) } ?? []
+    }
+
+    private func write(_ ids: [Int], on canvas: Canvas) {
+        desk.keep(ids, by: canvas.turn)
+        saveAll()
     }
 
     private func saveAll() {
         while !work.isEmpty { work.removeFirst()() }
     }
 
-    /// The strokes of each layer the page shows.
-    private func shown() throws -> Set<[Int]> {
-        Set(try ink.shown(on: page).layers.map { layer in
+    /// The strokes of each layer the page shows, by its id.
+    private func layers() throws -> [String: [Int]] {
+        Dictionary(uniqueKeysWithValues: try ink.shown(on: page).layers.map { layer in
             let file = try #require(ink.file(layer.strokes))
-            return try WireJSON.decode(Strokes.self, from: Data(contentsOf: file)).strokes.map { Int(($0.points[0].x * 100).rounded()) }
+            return (layer.id, try WireJSON.decode(Strokes.self, from: Data(contentsOf: file)).strokes.map { Int(($0.points[0].x * 100).rounded()) })
         })
     }
 
-    private static func strokes(_ ids: [Int]) -> Strokes {
-        Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: ids.map { n in
-            Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: Double(n) / 100, y: 0.1)])
-        })
+    private func shown() throws -> [[Int]] {
+        try layers().values.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    /// The Hub takes what is sent, one after another.
+    private func takeAll() throws {
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        while case let sent = try store.batch(), !sent.isEmpty {
+            try store.sync.onResults(sent.map { MutationResult(mutationID: $0, result: .applied) })
+        }
     }
 
     // MARK: late strokes
 
-    @Test(arguments: [false, true]) func aStrokeOfACanvasPutAwayStandsBesideWhatTheNextWrites(comesFirst: Bool) throws {
-        _ = try open()
-        desk.keep([1], on: page)
-        saveAll()
-        #expect(try open() == [1])
+    enum Saved: String, CaseIterable { case each, together, sentBetween }
 
-        for ids in comesFirst ? [[1, 2], [1, 3]] : [[1, 3], [1, 2]] {
-            desk.keep(ids, on: page)
-            saveAll()
+    /// Whichever of the two is saved first, saved one by one or both at once, and with the Hub's answer to the first between.
+    @Test(arguments: [false, true], Saved.allCases) func aStrokeOfACanvasPutAwayStandsBesideWhatTheNextWrites(comesFirst: Bool, how: Saved) throws {
+        let one = try open()
+        write([1], on: one)
+        if how == .sentBetween { try takeAll() }
+        desk.putAway(one.turn)
+        let two = try open()
+        #expect(two.holds == [1])
+
+        for (canvas, ids) in comesFirst ? [(one, [1, 2]), (two, [1, 3])] : [(two, [1, 3]), (one, [1, 2])] {
+            desk.keep(ids, by: canvas.turn)
+            if how != .together { saveAll() }
+            if how == .sentBetween { try takeAll() }
         }
-
+        saveAll()
         #expect(try shown() == [[1, 2], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 1, "the user is told")
+
+        write([1, 3, 4], on: two)
+        #expect(try shown() == [[1, 2], [1, 3, 4]], "the open canvas goes on in its own")
     }
 
     /// The next canvas starts with it when it comes before that one is laid over the page.
     @Test func aStrokeThatComesWhileTheNextCanvasIsReadIsInIt() throws {
-        _ = try open()
-        desk.keep([1], on: page)
-        saveAll()
+        let one = try open()
+        write([1], on: one)
+        desk.putAway(one.turn)
 
-        let started = try open(whileRead: { desk.keep([1, 2], on: page) })
-        #expect(started == [1, 2])
+        let two = try open(whileRead: { desk.keep([1, 2], by: one.turn) })
+        #expect(two.holds == [1, 2])
 
-        desk.keep([1, 2, 3], on: page)
-        saveAll()
+        write([1, 2, 3], on: two)
         #expect(try shown() == [[1, 2, 3]])
+    }
+
+    /// The same, saved by the time the reading is over: what was read is older than the disk.
+    @Test func whatWasSavedWhileTheNextCanvasIsReadIsInIt() throws {
+        let one = try open()
+        write([1], on: one)
+        let two = try open(whileRead: { write([1, 2], on: one) })
+        #expect(two.holds == [1, 2])
+    }
+
+    /// What the first canvas could not save is the next one's; what the first still hands over is not.
+    @Test(arguments: [false, true]) func aStrokeAfterWhatWasNotSavedWentToTheNextCanvasIsKept(whileItIsSaved: Bool) throws {
+        struct Broken: Error {}
+        let one = try open()
+        if whileItIsSaved {
+            desk.keep([1], by: one.turn)
+        } else {
+            fails = Broken()
+            write([1], on: one)
+            fails = nil
+        }
+        desk.putAway(one.turn)
+        let two = try open()
+        #expect(two.holds == [1])
+
+        desk.keep([1, 2], by: one.turn)
+        saveAll()
+        write([1, 3], on: two)
+
+        #expect(try shown() == [[1, 2], [1, 3]])
+        #expect(desk.troubles().isEmpty)
+    }
+
+    /// The canvas draws its own layer, and the page draws the one with the late stroke beside it.
+    @Test func thePageDrawsTheLayerOfALateStrokeUnderTheOpenCanvas() throws {
+        let one = try open()
+        write([1], on: one)
+        let two = try open()
+        write([1, 3], on: two)
+        write([1, 2], on: one)
+
+        let layers = try layers()
+        let own = try ink.ink(on: page, open: desk.openCanvas(on: page)).own
+        #expect(own.flatMap { layers[$0] } == [1, 3])
+        desk.putAway(two.turn)
+        #expect(desk.openCanvas(on: page) == nil)
+        #expect(try ink.ink(on: page).own.flatMap { layers[$0] } == [1, 2], "the last written goes on")
     }
 
     // MARK: "버리기" and "다시 저장"
@@ -95,31 +176,69 @@ final class LateStrokeTests: @unchecked Sendable {
     @Test func whatIsWrittenAfterTheQuestionIsNotDropped() throws {
         struct Broken: Error {}
         fails = Broken()
-        _ = try open()
-        desk.keep([1], on: page)
-        saveAll()
+        let canvas = try open()
+        write([1], on: canvas)
         let asked = desk.troubles()
 
-        desk.keep([1, 2], on: page)
-        saveAll()
+        write([1, 2], on: canvas)
         desk.drop(asked)
 
         #expect(desk.unsaved(on: page) == [1, 2])
         #expect(desk.troubles().map(\.page) == [page], "the user is still told")
+        desk.drop(desk.troubles())
+        #expect(desk.unsaved(on: page) == nil && desk.troubles().isEmpty)
     }
 
-    @Test func refusedHandwritingIsNotSavedAgainWhileItsCanvasIsOpen() throws {
-        _ = try open()
-        desk.keep([1], on: page)
-        saveAll()
+    /// From before the canvas is read until all of it is on the disk. Each other page is as before.
+    @Test func refusedHandwritingIsNotSavedAgainWhileItsPageIsWrittenOn() throws {
+        struct Broken: Error {}
+        let other = InkPage(target: page.target, number: 2)
+        let canvas = try open()
+        write([1], on: canvas)
+        _ = try ink.save(Self.strokes([7]), drawing: Data("d7".utf8), on: other, from: nil)
         for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
-        let sent = try #require(try store.batch().first)
-        try store.sync.onResults([MutationResult(mutationID: sent, result: .rejected, reason: .schema)])
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        let refused = Dictionary(uniqueKeysWithValues: try ink.refused().map { ($0.page, $0.seq) })
+        let seq = try #require(refused[page])
 
-        _ = try ink.saveAgain(#require(ink.refused().first).seq)
-        desk.keep([1, 2], on: page)
-        saveAll()
+        #expect(try ink.saveAgain(seq) == .isWrittenOn)
+        #expect(try ink.saveAgain(#require(refused[other])).canvas != nil)
+        #expect(try ink.refused().map(\.seq) == [seq])
 
-        #expect(try shown() == [[1, 2]], "no stroke is drawn twice")
+        fails = Broken()
+        write([1, 2], on: canvas)
+        desk.putAway(canvas.turn)
+        #expect(try ink.saveAgain(seq) == .isWrittenOn, "what is in memory holds the same strokes")
+        desk.drop(desk.troubles())
+        fails = nil
+
+        var again: Handwriting.SavedAgain?
+        _ = try open(whileRead: { again = try ink.saveAgain(seq) })
+        #expect(again == .isWrittenOn, "the canvas is about to open")
+    }
+
+    @Test func refusedHandwritingIsSavedAgainOnceItsCanvasIsPutAway() throws {
+        let canvas = try open()
+        write([1], on: canvas)
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        let seq = try #require(try ink.refused().first).seq
+
+        desk.putAway(canvas.turn)
+
+        #expect(try ink.saveAgain(seq).canvas != nil)
+        #expect(try shown() == [[1]])
+    }
+
+    private static func strokes(_ ids: [Int]) -> Strokes {
+        Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: ids.map { n in
+            Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: Double(n) / 100, y: 0.1)])
+        })
+    }
+}
+
+extension Handwriting.SavedAgain {
+    var canvas: Handwriting.Canvas? {
+        if case .saved(let canvas) = self { canvas } else { nil }
     }
 }

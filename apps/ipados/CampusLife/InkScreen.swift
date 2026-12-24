@@ -16,6 +16,10 @@ final class InkWorks: ObservableObject {
     let files: MaterialFiles
     private let time: any BackgroundTime
     private let screens = NSHashTable<InkScreen>.weakObjects()
+    /// The canvases put away just now, of closed documents too: PencilKit may still finish a stroke on one.
+    private var retired: [PageCanvas] = []
+    /// How long one is kept for that. Chosen, not measured.
+    private static let finishing: TimeInterval = 10
 
     init(
         ink: Handwriting, files: MaterialFiles, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.ink"),
@@ -33,7 +37,8 @@ final class InkWorks: ObservableObject {
             },
             send: { ink.send() },
             run: { saves.async(execute: $0) },
-            after: { rest, work in saves.asyncAfter(deadline: .now() + rest, execute: work) }
+            after: { rest, work in saves.asyncAfter(deadline: .now() + rest, execute: work) },
+            writing: { ink.write(on: $0) }
         )
         desk.changed = { [weak self] in Task { @MainActor in self?.refresh() } }
     }
@@ -61,10 +66,22 @@ final class InkWorks: ObservableObject {
         desk.drop(unsaved)
     }
 
+    /// A canvas that is off its page: what it holds is handed over now, and once more when no stroke can come any more.
+    func retire(_ canvas: PageCanvas) {
+        canvas.handOver()
+        retired.append(canvas)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.finishing))
+            canvas.handOver()
+            self?.retired.removeAll { $0 === canvas }
+        }
+    }
+
     /// The app leaves the front: what was written gets to the disk before the system stops the app, and is sent if a pass
     /// may still run.
     func settle() {
         let time = AskedTime(self.time)
+        (screens.allObjects.compactMap { $0.canvas } + retired).forEach { $0.handOver() }
         desk.settle { Task { @MainActor in time.end() } }
     }
 }
@@ -95,8 +112,8 @@ final class InkScreen: NSObject, ObservableObject {
     private var views: [Int64: PageInkView] = [:]
     private var images: [String: UIImage] = [:]
     private(set) var canvas: PageCanvas?
-    /// The canvas put away last: a stroke PencilKit finishes only now is still handed over.
-    private var retired: PageCanvas?
+    /// Of the canvas, also while it waits for its page.
+    private var turn: InkDesk<DrawnInk>.Turn?
     private lazy var picker = Self.picker()
     /// Which opening of a canvas is the one waited for.
     private var opening = 0
@@ -105,9 +122,9 @@ final class InkScreen: NSObject, ObservableObject {
         self.target = target
         self.works = works
         held = works.ink.open(target)
-        let (ink, files) = (works.ink, works.files)
+        let (ink, files, desk) = (works.ink, works.files, works.desk)
         reading = InkPages(
-            target: target, read: { try ink.ink(on: $0) }, file: { ink.file($0) },
+            target: target, read: { try ink.ink(on: $0, open: desk.openCanvas(on: $0)) }, file: { ink.file($0) },
             open: { try files.open($0, stopped: $1) }, run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
         )
         super.init()
@@ -187,11 +204,11 @@ final class InkScreen: NSObject, ObservableObject {
         opening += 1
         isOpening = false
         waiting = nil
+        let (canvas, turn) = (self.canvas, self.turn)
+        (self.canvas, self.turn) = (nil, nil)
+        if let canvas { works.retire(canvas) }
+        if let turn { works.desk.putAway(turn) }
         guard let canvas else { return }
-        self.canvas = nil
-        retired = canvas
-        canvas.handOver()
-        works.desk.leave()
         picker.setVisible(false, forFirstResponder: canvas.view)
         picker.removeObserver(canvas.view)
         // An undo of a page that is gone would change it unseen.
@@ -211,25 +228,31 @@ final class InkScreen: NSObject, ObservableObject {
             notice = Self.noPlace
             return
         }
-        if let unsaved = works.desk.unsaved(on: page) { return place(unsaved.drawing, on: page) }
+        let begun: InkDesk<DrawnInk>.Reading
+        switch works.desk.start(on: page) {
+        case .unsaved(let unsaved, let turn): return place(unsaved.drawing, on: page, turn)
+        case .read(let reading): begun = reading
+        }
         opening += 1
         isOpening = true
         let (mine, ink, files) = (opening, works.ink, works.files)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let started = Result { try ink.start(on: page) { try files.open($0, large: true) } }
-            Task { @MainActor in self?.started(started, on: page, mine) }
+            Task { @MainActor in self?.started(started, begun, on: page, mine) }
         }
     }
 
-    private func started(_ started: Result<InkStart, any Error>, on page: InkPage, _ mine: Int) {
+    private func started(
+        _ started: Result<InkStart, any Error>, _ begun: InkDesk<DrawnInk>.Reading, on page: InkPage, _ mine: Int
+    ) {
         guard mine == opening, mode == .writing else { return }
         isOpening = false
         switch started {
         case .success(.ready(let from, drawing: let data)):
             do {
                 let drawing = try data.map { try PKDrawing(data: $0) } ?? PKDrawing()
-                works.desk.open(page, from: from)
-                place(drawing, on: page)
+                guard let turn = works.desk.open(begun, from: from) else { return start() }
+                place(drawing, on: page, turn)
             } catch {
                 notice = "이 앱이 이 쪽의 필기를 이어 쓸 수 없습니다. 볼 수만 있습니다."
             }
@@ -243,13 +266,14 @@ final class InkScreen: NSObject, ObservableObject {
     }
 
     /// Puts a canvas with drawing on page, once PDFKit shows the page.
-    private func place(_ drawing: PKDrawing, on page: InkPage) {
+    private func place(_ drawing: PKDrawing, on page: InkPage, _ turn: InkDesk<DrawnInk>.Turn) {
+        self.turn = turn
         guard let view = views[page.number] else {
-            waiting = (drawing, page)
+            waiting = (drawing, page, turn)
             return
         }
         let desk = works.desk
-        let canvas = PageCanvas(page: page, box: view.space.pageBox, drawing: drawing) { desk.keep($0, on: page) }
+        let canvas = PageCanvas(page: page, box: view.space.pageBox, drawing: drawing) { desk.keep($0, by: turn) }
         self.canvas = canvas
         view.write(with: canvas.view)
         picker.addObserver(canvas.view)
@@ -261,7 +285,7 @@ final class InkScreen: NSObject, ObservableObject {
     /// The pages whose box is empty.
     private var unwritable: Set<Int64> = []
     /// The canvas to put on a page PDFKit has not shown yet.
-    private var waiting: (drawing: PKDrawing, page: InkPage)?
+    private var waiting: (drawing: PKDrawing, page: InkPage, turn: InkDesk<DrawnInk>.Turn)?
 
     // MARK: what the pages draw
 
@@ -305,7 +329,7 @@ final class InkScreen: NSObject, ObservableObject {
             view.write(with: canvas.view)
         } else if let waiting, waiting.page == at, mode == .writing {
             self.waiting = nil
-            place(waiting.drawing, on: at)
+            place(waiting.drawing, on: at, waiting.turn)
         }
         return view
     }

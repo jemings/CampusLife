@@ -240,6 +240,14 @@ final class InkAppTests {
         return check()
     }
 
+    /// Hands strokes over as a canvas of page does.
+    private func keep(_ strokes: [PKStroke], on page: InkPage) throws {
+        guard case .read(let reading) = works.desk.start(on: page) else { throw CocoaError(.fileReadUnknown) }
+        let turn = try #require(works.desk.open(reading, from: nil))
+        works.desk.keep(DrawnInk(drawing: PKDrawing(strokes: strokes), box: Self.box), by: turn)
+        works.desk.putAway(turn)
+    }
+
     /// A window with the document open at its first page.
     private func open() throws -> (InkScreen, PDFView, UIWindow) {
         let screen = works.screen(target)
@@ -332,8 +340,7 @@ final class InkAppTests {
 
     /// The time asked of the system as the app leaves the front ends once the page is on the disk.
     @Test func leavingTheFrontWaitsForThePage() async throws {
-        works.desk.open(page(1), from: nil)
-        works.desk.keep(DrawnInk(drawing: PKDrawing(strokes: [Self.stroke(Self.bend)]), box: Self.box), on: page(1))
+        try keep([Self.stroke(Self.bend)], on: page(1))
         works.settle()
         #expect(time.steps == ["begin"])
         #expect(try await eventually { time.steps.count == 2 })
@@ -346,8 +353,7 @@ final class InkAppTests {
         try? FileManager.default.removeItem(at: waiting)
         try Data().write(to: waiting)
         let screen = works.screen(target)
-        works.desk.open(page(1), from: nil)
-        works.desk.keep(DrawnInk(drawing: PKDrawing(strokes: [Self.stroke(Self.bend)]), box: Self.box), on: page(1))
+        try keep([Self.stroke(Self.bend)], on: page(1))
         #expect(try await eventually { screen.unsaved.map(\.page) == [page(1)] && works.unsaved.count == 1 })
         #expect(InkWords.of(screen.unsaved)?.contains("1쪽의 필기를 저장하지 못했습니다") == true)
 
@@ -449,6 +455,22 @@ final class InkAppTests {
         return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first
     }
 
+    /// The list of the documents names each with its pages and its reason: another may be the one that is full.
+    @Test func whatCouldNotBeSavedIsToldOfEachDocument() async throws {
+        let waiting = files.directory.appending(path: "written")
+        try? FileManager.default.removeItem(at: waiting)
+        try Data().write(to: waiting)
+        let other = String(repeating: "f", count: 64)
+        for page in [page(1), page(3), InkPage(target: other, number: 1)] { try keep([Self.stroke(Self.bend)], on: page) }
+        #expect(try await eventually { works.unsaved.count == 3 })
+
+        let said = try #require(InkWords.of(works.unsaved, name: { [target] in $0 == target ? "트리.pdf" : nil }))
+
+        #expect(said.contains("트리.pdf · 1쪽, 3쪽의 필기를 저장하지 못했습니다. iPad에 남은 공간이"), "\(said)")
+        #expect(said.contains("이름을 알 수 없는 문서 · 1쪽의 필기를 저장하지 못했습니다."), "\(said)")
+        try FileManager.default.removeItem(at: waiting)
+    }
+
     final class Turns: ObservableObject {
         @Published var asked = PDFPaneView.Ask(page: 0)
         @Published var current = 0
@@ -500,6 +522,7 @@ final class InkAppTests {
         var page = InkPages.Page(missing: .notDrawn, conflicts: 1, refused: 2)
         let said = InkWords.of(page, unreadable: false)
         #expect(said.count == 3 && said[0].contains("2개") && said[1].contains("어긋난") && said[2].contains("그리지 못했습니다"))
+        #expect(said[0].contains("보이지 않습니다") && !InkWords.of(page, unreadable: false, isWritten: true)[0].contains("보이지 않습니다"))
         page.showsBefore = true
         #expect(InkWords.of(page, unreadable: true).suffix(2).first == "바뀌기 전의 필기를 보입니다.")
     }

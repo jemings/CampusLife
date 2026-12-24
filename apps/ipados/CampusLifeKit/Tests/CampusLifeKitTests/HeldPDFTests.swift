@@ -445,7 +445,7 @@ final class HeldPDFTests {
         try refusedInk(.schema)
         try pull(purge(.copy))
 
-        #expect(try ink.saveAgain(#require(ink.refused().first).seq) != nil)
+        #expect(try ink.saveAgain(#require(ink.refused().first).seq) != .gone)
 
         #expect(try store.batch().count == 1)
     }

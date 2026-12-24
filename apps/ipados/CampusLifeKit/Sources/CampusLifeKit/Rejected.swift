@@ -21,8 +21,9 @@ struct RefusalID: Sendable, Hashable {
 }
 
 /// The rejected list, "확인 필요" on screen (#16 PR8 decision 5): Mutations the Hub refused without a ConflictRecord, or
-/// that this device set aside, latest answer first. The user reads why and drops one; nothing here sends it again, as a
-/// fixed write goes from its own screen under a new mutation_id (MULTI-DEVICE §3.3).
+/// that this device set aside, latest answer first. The user reads why and drops one. Nothing here sends it again, as a
+/// fixed write goes from its own screen under a new mutation_id (MULTI-DEVICE §3.3), but refused handwriting: no screen
+/// writes the same strokes again (#17).
 public final class Rejected: @unchecked Sendable {
     public struct Entry: Sendable, Hashable, Identifiable {
         public let seq: Int64
@@ -94,9 +95,9 @@ public final class Rejected: @unchecked Sendable {
         }
     }
 
-    /// "다시 저장" of refused handwriting; false when it is refused no more.
-    public func saveAgain(_ asked: Entry) throws -> Bool {
-        try ink.saveAgain(asked.seq) != nil
+    /// "다시 저장" of refused handwriting.
+    public func saveAgain(_ asked: Entry) throws -> Handwriting.SavedAgain {
+        try ink.saveAgain(asked.seq)
     }
 
     /// How many pieces of handwriting are here that cannot be read (Handwriting.unreadable).
