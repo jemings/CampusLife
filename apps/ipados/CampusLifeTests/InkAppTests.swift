@@ -2,6 +2,7 @@ import CampusLifeKit
 import Foundation
 import PDFKit
 import PencilKit
+import SwiftUI
 import Testing
 import UIKit
 import Wire
@@ -340,6 +341,50 @@ final class InkAppTests {
 
         #expect(try await eventually { screen.unsaved.isEmpty && works.unsaved.isEmpty })
         #expect(try strokes(on: 1) == 1)
+    }
+
+    final class Turns: ObservableObject {
+        @Published var asked = PDFPaneView.Ask(page: 0)
+        @Published var current = 0
+    }
+
+    struct Pane: View {
+        let ink: InkScreen
+        let document: PDFDocument
+        @ObservedObject var turns: Turns
+
+        var body: some View {
+            WrittenPane(
+                ink: ink, document: document, page: turns.asked, current: turns.current,
+                turn: { turns.asked = PDFPaneView.Ask(page: $0, time: turns.asked.time + 1) }, turned: { turns.current = $0 }
+            )
+        }
+    }
+
+    /// The bar turns the page: the number, the canvas and what was written go with it, and back.
+    @Test func thePageTurnedToByTheBarIsTheOneWrittenOn() async throws {
+        let screen = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        let turns = Turns()
+        let (window, host) = try AgendaAppTests().show(AnyView(Pane(ink: screen, document: document, turns: turns)))
+        defer { window.isHidden = true }
+        func isWriting(on number: Int64) async throws -> Bool {
+            try await eventually {
+                host.view.layoutIfNeeded()
+                return screen.canvas?.page == page(number) && screen.canvas?.view.window != nil
+            }
+        }
+        screen.write()
+        #expect(try await isWriting(on: 1))
+        draw([Self.stroke(Self.bend)], in: try #require(screen.canvas))
+
+        for (time, index) in [1, 2, 0].enumerated() {
+            turns.asked = PDFPaneView.Ask(page: index, time: time + 1)
+            #expect(try await isWriting(on: Int64(index) + 1), "\(index)")
+            #expect(turns.current == index)
+        }
+        #expect(screen.canvas?.view.drawing.strokes.count == 1)
+        screen.close()
     }
 
     // MARK: words

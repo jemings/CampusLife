@@ -21,7 +21,9 @@ struct WrittenPane: View {
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: 12) {
                 if ink.mode == .writing {
-                    Button("이전 쪽", systemImage: "chevron.left") { turn(current - 1) }
+                    Button { turn(current - 1) } label: {
+                        Label("이전 쪽", systemImage: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
                         .disabled(current == 0)
                         .accessibilityIdentifier("ink.previous")
                 }
@@ -29,7 +31,9 @@ struct WrittenPane: View {
                     .font(.caption.monospacedDigit())
                     .accessibilityIdentifier("pdf-page")
                 if ink.mode == .writing {
-                    Button("다음 쪽", systemImage: "chevron.right") { turn(current + 1) }
+                    Button { turn(current + 1) } label: {
+                        Label("다음 쪽", systemImage: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
                         .disabled(current + 1 >= document.pageCount)
                         .accessibilityIdentifier("ink.next")
                 }

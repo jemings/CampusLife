@@ -86,7 +86,9 @@ struct PDFPaneView: UIViewRepresentable {
 
         @objc func changed(_ note: Notification) {
             guard let view = note.object as? PDFView, let document = view.document, let page = view.currentPage else { return }
-            turned(document.index(for: page))
+            let index = document.index(for: page)
+            // PDFKit tells of a page this view asked for while SwiftUI updates it, when a change of its state is lost.
+            Task { @MainActor in self.turned(index) }
         }
     }
 }

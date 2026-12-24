@@ -120,7 +120,10 @@ final class CampusLifeUITests: XCTestCase {
 
         draw(app, from: CGVector(dx: 0.3, dy: 0.2), to: CGVector(dx: 0.7, dy: 0.2))
         button(app, "ink.next").tap()
-        XCTAssertTrue(eventually { self.element(app, "pdf-page").label == "2 / 3쪽" })
+        if !eventually({ self.element(app, "pdf-page").label == "2 / 3쪽" }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the page did not turn: \(element(app, "pdf-page").label)")
+        }
         draw(app, from: CGVector(dx: 0.2, dy: 0.15), to: CGVector(dx: 0.2, dy: 0.35))
         button(app, "ink.stop").tap()
         XCTAssertTrue(write.waitForExistence(timeout: Self.wait), "the page is still written on")
