@@ -118,10 +118,10 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(write.waitForExistence(timeout: Self.wait), "there is no way to write on the page")
         write.tap()
 
-        draw(app, from: CGVector(dx: 0.3, dy: 0.25), to: CGVector(dx: 0.7, dy: 0.25))
+        draw(app, from: CGVector(dx: 0.3, dy: 0.2), to: CGVector(dx: 0.7, dy: 0.2))
         button(app, "ink.next").tap()
         XCTAssertTrue(eventually { self.element(app, "pdf-page").label == "2 / 3쪽" })
-        draw(app, from: CGVector(dx: 0.2, dy: 0.5), to: CGVector(dx: 0.2, dy: 0.7))
+        draw(app, from: CGVector(dx: 0.2, dy: 0.15), to: CGVector(dx: 0.2, dy: 0.35))
         button(app, "ink.stop").tap()
         XCTAssertTrue(write.waitForExistence(timeout: Self.wait), "the page is still written on")
         XCTAssertFalse(element(app, "ink.unsaved").exists)
@@ -130,20 +130,26 @@ final class CampusLifeUITests: XCTestCase {
         let took = element(app, "uitest.took")
         XCTAssertTrue(eventually { took.exists && took.label.contains("p1") && took.label.contains("p2") }, "the Hub took \(took.exists ? took.label : "nothing")")
         let pages = took.label.split(separator: ";").map { $0.split(separator: " ").dropFirst().compactMap { Double($0) } }
-        for (page, expected) in zip(pages, [[1, 0.3, 0.25, 0.7, 0.25], [1, 0.2, 0.5, 0.2, 0.7]]) {
+        for (page, expected) in zip(pages, [[1, 0.3, 0.2, 0.7, 0.2], [1, 0.2, 0.15, 0.2, 0.35]]) {
             XCTAssertEqual(page.count, 5, took.label)
             for (value, wanted) in zip(page, expected) { XCTAssertEqual(value, wanted, accuracy: 0.03, took.label) }
         }
     }
 
-    /// One stroke on the canvas, between two places of it.
+    /// One stroke of a finger between two places of the page on the screen, counted from its top left. PDFKit tells only of
+    /// its own pages, so the canvas is known to be there by its tools, and its place by the page's frame.
     func draw(_ app: XCUIApplication, from: CGVector, to: CGVector) {
-        let canvas = element(app, "ink.canvas")
-        if !canvas.waitForExistence(timeout: Self.wait) {
+        let page = app.textViews.firstMatch.children(matching: .other).firstMatch
+        if !element(app, "Drawing-Palette").waitForExistence(timeout: Self.wait) || !page.waitForExistence(timeout: Self.wait) {
             print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
             XCTFail("no canvas lies over the page")
         }
-        canvas.coordinate(withNormalizedOffset: from).press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: to))
+        let frame = page.frame
+        func place(_ at: CGVector) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.minX + at.dx * frame.width, dy: frame.minY + at.dy * frame.height))
+        }
+        place(from).press(forDuration: 0.1, thenDragTo: place(to))
     }
 
     /// #16 PR8a review #11: a note's evidence opens the cited page, not the first, through AppServices.open; the note

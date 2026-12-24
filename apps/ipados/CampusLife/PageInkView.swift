@@ -167,9 +167,6 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
         view.zoomScale = Self.sharpness
         view.drawing = drawing
         view.delegate = self
-        view.isAccessibilityElement = true
-        view.accessibilityLabel = "필기하는 쪽"
-        view.accessibilityIdentifier = "ink.canvas"
     }
 
     var ink: DrawnInk { DrawnInk(drawing: view.drawing, box: box) }
