@@ -562,6 +562,17 @@ async def test_a_note_planned_while_no_provider_was_set_goes_to_the_one_set_sinc
     assert "is missing" not in words(page) and "fake was not set up for generate when it was tried: retry it on the Providers page." in words(page)
 
 
+async def test_a_key_stored_for_a_provider_this_hub_has_no_adapter_for_sets_nothing_up(tmp_path):
+    async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("ghost", "ghost-llm")))
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        KeyStore(hub.core.layout.provider_keys).store("ghost", KEY)
+        page = await client.get(f"/lectures/{session}")
+    assert "ghost cannot be sent to for generate: its adapter or key is missing" in words(page) and "when it was tried" not in words(page)
+
+
 async def test_a_note_with_nothing_left_for_the_provider_set_since_is_offered_no_other(tmp_path):
     async with lecture_hub(tmp_path, key=False, others=[FakeProvider(name="other")]) as hub, admin_client(hub) as client:
         session = await hub.session()
@@ -647,10 +658,12 @@ async def test_a_note_of_text_a_later_reading_replaced_with_none_is_never_sent(t
         it.see = ["", ""]
         await reprocessed(it)
         await it.hub.settle()
+        ended = (await it.notes())[0].state
         waiting, asked = await it.awaiting(), (await it.client.get("/approvals")).text
         await everything_is_let_go(it)
         page = await it.client.get(it.page)
         assert it.see == [] and waiting == [] and "/skip" not in asked
+        assert ended is (JobState.FAILED if state in (failed_unsent, failed) else JobState.CANCELLED)
         assert (it.sent, await it.current()) == ((["B"], "B") if beside is text_beside else ([], ""))
         assert (NO_TEXT in page.text) == (beside is nothing_beside) == (f"{it.page}/regenerate" not in page.text)
 
@@ -818,6 +831,7 @@ async def test_of_two_notes_that_wait_for_a_key_only_the_one_of_what_is_read_now
         await hub.settle()
         await _reprocess(client, capture)
         await hub.settle()
+        assert (await hub.jobs(NOTE))[0].state is JobState.CANCELLED
         await sends(hub, client, session)
         for job in await hub.jobs(NOTE):
             if job.state in (JobState.BLOCKED, JobState.FAILED):
