@@ -401,4 +401,21 @@ final class InkDeskTests: @unchecked Sendable {
         runAll()
         #expect(saved.map(\.ink) == ["1"])
     }
+
+    /// The user is told of what could not be saved until a save of it is done, not only until the next lift.
+    @Test func whatCouldNotBeSavedIsToldOfWhileTheNextLiftWaits() {
+        let turn = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: turn)
+        runAll()
+        #expect(desk.troubles().count == 1)
+        desk.keep("12", by: turn)
+        #expect(desk.troubles().count == 1, "nothing of it is saved yet")
+        runAll()
+        #expect(desk.troubles().count == 1)
+        fails = nil
+        desk.again()
+        runAll()
+        #expect(desk.troubles().isEmpty && saved.map(\.ink) == ["12"])
+    }
 }

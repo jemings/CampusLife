@@ -309,6 +309,31 @@ final class LateStrokeTests: @unchecked Sendable {
         withExtendedLifetime(one) { #expect(store.files.written.isWritten(on: page)) }
     }
 
+    /// The user undoes a stroke that was sent already, before the page is pulled.
+    @Test func aLateStrokeStaysInSightAsTheOpenCanvasGoesBackToWhatWasSent() throws {
+        let late = try open()
+        write([1], on: late)
+        try takeAll()
+        desk.putAway(late.turn)
+        let now = try open()
+        write([1, 3], on: now)
+        try takeAll()
+        write([1, 2], on: late)
+        write([1, 3, 4], on: now)
+        try takeAll()
+        #expect(try shown() == [[1, 2], [1, 3, 4]])
+        write([1, 3], on: now)
+        #expect(try shown() == [[1, 2], [1, 3]], "held")
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        _ = try store.batch()
+        #expect(try shown() == [[1, 2], [1, 3]], "sent")
+        try takeAll()
+        #expect(try shown() == [[1, 2], [1, 3]], "taken, and not pulled yet")
+        desk.putAway(now.turn)
+        write([1, 3, 5], on: try open())
+        #expect(try shown() == [[1, 2], [1, 3, 5]], "written on")
+    }
+
     /// The canvas draws its own layer, and the page draws the one with the late stroke beside it.
     @Test func thePageDrawsTheLayerOfALateStrokeUnderTheOpenCanvas() throws {
         let one = try open()

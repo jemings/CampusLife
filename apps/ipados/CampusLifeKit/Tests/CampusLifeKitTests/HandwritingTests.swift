@@ -1740,4 +1740,45 @@ final class HandwritingTests {
         digest.update(content)
         return digest.hex()
     }
+
+    /// As aLateStrokeStaysInSightAsTheOpenCanvasGoesBackToWhatWasSent, with a pull after the open canvas wrote first.
+    @Test func aLateStrokeStaysInSightThoughTheOpenCanvasGoesBackToWhatTheFeedTold() throws {
+        let one = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(one.layerID, [1])])
+        let two = try #require(try write([1, 3], from: one))
+        try upload(); try takeAll()
+        try pull([layer(one.layerID, [1, 3])])
+        #expect(try store.db.inkRows(in: overlaidStates).isEmpty)
+        _ = try write([1, 2], from: one)
+        try upload(); try takeAll()
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3])], "before")
+        let three = try #require(try write([1, 3, 4], from: two))
+        try upload(); try takeAll()
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3, 4])], "a stroke more")
+        _ = try write([1, 3], from: three)
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3])], "held")
+        try upload(); try takeAll()
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == [strokes([1, 2]), strokes([1, 3])], "taken, and not pulled yet")
+    }
+
+    /// It goes to a restored Hub before what the user writes on in it.
+    @Test(arguments: [false, true]) func theCopyAsSeenStaysThoughTheUserWritesOnBeforeItWent(wasTaken: Bool) throws {
+        let (canvas, adopt) = try adopted([5])
+        if wasTaken { try take(adopt) }
+        try store.sync.epochChanged(StoreFixture.epoch2)
+        _ = try write([5, 6], from: canvas)
+        #expect(try store.db.inkRows().contains { $0.savedLayer?.isCopyAsSeen == true })
+    }
+
+    /// The strokes a save was made from are in another Device's layer alone.
+    @Test func whatIsTakenBackToAnotherDevicesStrokesIsStillSaved() throws {
+        let (root, other) = ("10000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002")
+        try pull([layer(root, [1, 3]), layer(other, [1], by: Self.other)])
+        let from = Handwriting.Canvas(layerID: root, strokes: strokes([1]))
+        let next = try write([1, 2], from: from)
+        _ = try write([1], from: next)
+        let shown = try ink.shown(on: page).layers
+        #expect(shown.filter(\.isOwn).map(\.strokes).contains(strokes([1])), "\(shown.map { ($0.isOwn, $0.conflictOf ?? "-") })")
+    }
 }

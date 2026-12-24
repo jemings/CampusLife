@@ -223,8 +223,9 @@ final class HeldPDFTests {
         #expect(isHere)
     }
 
-    /// Nothing was written on it: once it is closed it counts toward the most bytes as any other copy, before any pull.
-    @Test func aPDFClosedWithoutHandwritingGoesToMakeRoom() throws {
+    /// Nothing was written on it: once it is closed it counts toward the most bytes as any other copy, whether or not a pull
+    /// ran while it was open. A pull takes away the mark that an opening must not leave.
+    @Test(arguments: [false, true]) func aPDFClosedWithoutHandwritingGoesToMakeRoomWithOrWithoutAPull(pulls: Bool) throws {
         let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1)
         let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
         try fetch(F.abc, into: tight)
@@ -232,8 +233,7 @@ final class HeldPDFTests {
 
         try fetch("one", into: tight)
         #expect(tight.holds(F.abcSHA), "open")
-        // as a pull does while the page is open
-        try HeldPDFs(db: store.db, files: store.files, copies: tight).hold { _ in }
+        if pulls { try HeldPDFs(db: store.db, files: store.files, copies: tight).hold { _ in } }
         withExtendedLifetime(window) {}
         window = nil
         try fetch("another", into: tight)
