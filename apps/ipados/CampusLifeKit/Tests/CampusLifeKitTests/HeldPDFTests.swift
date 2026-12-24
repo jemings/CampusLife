@@ -178,9 +178,32 @@ final class HeldPDFTests {
 
         windows = []
         try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
-        try pull([])
+        // The clear asks what holds the PDF by itself; what the others run on is a pull.
+        if how != .cleared { try pull([]) }
         try delete()
         #expect(!isHere)
+    }
+
+    /// Nothing was written on it: once it is closed it counts toward the most bytes as any other copy, before any pull.
+    @Test func aPDFClosedWithoutHandwritingGoesToMakeRoom() throws {
+        let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1)
+        func fetch(_ text: String) throws {
+            _ = try tight.fetching(HandwritingTests.sha(text)) { fetch in
+                try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(text.utf8)) }
+                return try fetch.promote()
+            }
+        }
+        let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
+        try fetch(F.abc)
+        var window: Handwriting.OpenPDF? = ink.open(F.abcSHA)
+
+        try fetch("one")
+        #expect(tight.holds(F.abcSHA), "open")
+        withExtendedLifetime(window) {}
+        window = nil
+        try fetch("another")
+
+        #expect(!tight.holds(F.abcSHA))
     }
 
     /// The question before a refused Capture goes tells of what handwriting holds, not of what is only open.
