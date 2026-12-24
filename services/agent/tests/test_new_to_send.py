@@ -490,7 +490,7 @@ async def test_a_note_to_be_tried_again_is_shown_though_nothing_left_in_its_sess
     async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
         session = await hub.session()
         await hub.photos(session, camera_photo())
-        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        text = await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
         await hub.settle()
         [moved] = await mutations.apply(hub.core.db, [{
             "mutation_id": new_id(), "op": "delete", "entity": "relation", "id": f"attachment:{text['attachments'][0]['id']}|about|item:{session}",
@@ -1178,6 +1178,15 @@ async def test_a_note_asked_for_again_is_written_though_an_earlier_one_read_just
         assert it.see == [] and it.sent == ["A"]
 
 
+async def test_what_was_asked_for_a_second_time_is_carried_on_too(tmp_path):
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await written_again(it)
+        await written_and_pressed(it, for_approval)
+        await a_is_read_again(it, "", "")
+        assert it.sent == ["B"]
+
+
 async def test_a_note_asked_for_again_goes_once_what_is_left_may_go_to_its_provider(tmp_path):
     """B was tightened as the note waited, and A then read as nothing; the note there read B, and yet another is owed."""
     async with lecture(tmp_path) as it:
@@ -1346,7 +1355,7 @@ async def two_photos_read_again(tmp_path, *, first_reads=NEW[0], asked=False):
         await read_until(hub, photos, IMAGE_DESCRIPTION, 2)
         [reading] = [job for job in await hub.jobs(SEE) if job.state is JobState.PENDING]
         assert (await hub.jobs(NOTE))[-1].state is JobState.CANCELLED
-        yield SimpleNamespace(hub=hub, client=client, session=session, second=photos["attachments"][1], reading=reading, trouble=trouble,
+        yield SimpleNamespace(hub=hub, client=client, session=session, text=text, second=photos["attachments"][1], reading=reading, trouble=trouble,
                               before=len(hub.sent(Capability.GENERATE)))
 
 
@@ -1538,6 +1547,28 @@ async def test_a_purge_of_a_photo_two_sessions_hold_brings_the_note_of_each(tmp_
         await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=hub.core.purge_hooks)
         await hub.settle()
         assert sorted("A의 글" in each.text for each in hub.sent(Capability.GENERATE)) == [False, True]
+
+
+async def test_a_purge_plans_nothing_of_a_session_whose_ended_note_was_replaced(tmp_path):
+    """No note of it is missing: a photo put in it, which nothing asked for to be read, is not read as another is purged."""
+    async with two_photos_read_again(tmp_path) as it:
+        await it.hub.settle()
+        later, seen = await in_the_inbox(it.hub), len(it.hub.sent(Capability.SEE))
+        capture = await it.hub.photos(it.session, FOURTH_PHOTO)
+        await as_it_is_next(it.hub)
+        await put_in(it.hub, it.session, later)
+        await purge.purge_blob(it.hub.core.db, it.hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=it.hub.core.purge_hooks)
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == [[*NEW, "A의 글"]] and len(it.hub.sent(Capability.SEE)) == seen
+
+
+async def test_a_note_asked_for_again_goes_once_as_another_file_is_reprocessed(tmp_path):
+    """As what is read again ends, and not as the Reprocess is taken in."""
+    async with two_photos_read_again(tmp_path, first_reads="", asked=True) as it:
+        await the_last_reading_is_cancelled(it)
+        await _reprocess(it.client, it.text)
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == [["둘째 칠판", "A의 글"]]
 
 
 async def test_a_photo_put_in_later_is_not_read_in_the_trash(tmp_path):
