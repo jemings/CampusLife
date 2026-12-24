@@ -23,11 +23,12 @@ import kotlinx.coroutines.launch
 /**
  * The cards of the note open on "강의", [read] (#236 decisions 5–7): how each question's stands, as [data] has it, the
  * making of one or of all that are left, and "되돌리기" right after, as after a check of a to-do. One write goes at a time,
- * in [scope].
+ * in [scope]. [isOpen] says of a note whether it is what is open now, which [shown] follows from other threads.
  */
 class CardMaking(
     private val data: CardMaker,
     read: Flow<CardMaker.Note?>,
+    private val isOpen: (CardMaker.Note) -> Boolean,
     private val clock: Clock,
     private val scope: CoroutineScope,
 ) {
@@ -72,9 +73,12 @@ class CardMaking(
         .flatMapLatest { note -> if (note == null) flowOf(null) else data.observe(note).map { Shown(note, it) } }
         .stateIn<Shown?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    /** Makes the card of the block [only], or with none of every question left. */
+    /**
+     * Makes the card of the block [only], or with none of every question left. Nothing is made of a note [shown] still has
+     * though its lecture was left or another version asked for: its page goes with the next frame.
+     */
     fun make(only: String? = null) {
-        val note = shown.value?.note ?: return
+        val note = shown.value?.note?.takeIf(isOpen) ?: return
         val begun = claim() ?: return
         scope.launch {
             var made = emptyList<CardMaker.Made>()

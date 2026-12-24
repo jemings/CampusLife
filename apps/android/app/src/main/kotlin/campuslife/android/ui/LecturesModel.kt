@@ -151,7 +151,7 @@ class LecturesModel(
     val note: StateFlow<Reading?> get() = reader.reading
 
     /** The cards of the note read. */
-    val making: CardMaking = CardMaking(cards, notes(), clock, scope)
+    val making: CardMaking = CardMaking(cards, notes(), ::isOpen, clock, scope)
 
     /** The material open and what plays: [OpenLecture.material] is where it is kept, and [evidence] alone changes that. */
     internal val evidence: EvidenceModel = EvidenceModel(
@@ -210,6 +210,10 @@ class LecturesModel(
         val body = (read?.step as? Text.Shown)?.body
         if (open == null || body == null) null else Triple(read.version.id, open.session, body)
     }.distinctUntilChanged().map { note -> note?.let { (id, session, body) -> CardMaker.Note(id, session, body.blocks.map { it.json }) } }
+
+    /** Whether [note] is of the lecture open now, and of no other version than the one read there, if one is yet. */
+    private fun isOpen(note: CardMaker.Note): Boolean =
+        now.value?.let { it.session == note.session && (it.note == null || it.note.id == note.id) } ?: false
 
     /** What is open, for the process after this one ([restore]). */
     fun saved(): Bundle? = synchronized(lock) {
