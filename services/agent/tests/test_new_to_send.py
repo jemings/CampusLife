@@ -1150,6 +1150,23 @@ async def test_the_note_of_what_is_left_goes_once_unless_the_user_turns_it_away(
         assert it.sent == sent
 
 
+async def test_a_note_asked_for_again_is_written_though_an_earlier_one_read_just_what_is_left(tmp_path):
+    """The note of A was written before the photo came, and is a job of its own."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        it.see = ["칠판의 글", ""]
+        photo = await it.hub.photos(it.session, camera_photo())
+        it.files["B"] = photo["attachments"][0]
+        await it.hub.settle()
+        await for_approval(it)
+        await _reads_may_go(it)
+        it.sent.clear()
+        await _reprocess(it.client, photo)
+        await it.hub.settle()
+        await comes_to_nothing_more(it)
+        assert it.see == [] and it.sent == ["A"]
+
+
 async def test_a_note_asked_for_again_goes_once_what_is_left_may_go_to_its_provider(tmp_path):
     """B was tightened as the note waited, and A then read as nothing; the note there read B, and yet another is owed."""
     async with lecture(tmp_path) as it:
