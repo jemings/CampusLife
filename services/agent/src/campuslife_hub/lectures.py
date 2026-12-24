@@ -822,26 +822,34 @@ def _last_read(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, job_type: s
     return ({OCR_TEXT: pages["id"]} if pages is not None else {}) | ({EXTRACTION: made["id"]} if ended else {})
 
 
-def _is_asked_again(runner: Tx | Snapshot, captures: Collection[str]) -> bool:
-    """Whether a Reprocess of one of the Captures has yet to have what they hold read."""
-    ingests = [_latest(runner, INGEST, f"capture:{each}") for each in captures]
-    return any(job is not None and job.state in jobs.UNFINISHED and REPROCESS in job.params for job in ingests)
+def _yet_to_reprocess(job: Job) -> bool:
+    """Whether it is the ingest of a Reprocess that has yet to have anything read: it may still be cancelled, or fail."""
+    return job.state in jobs.UNFINISHED and REPROCESS in job.params
+
+
+def _ingests(runner: Tx | Snapshot, captures: Collection[str]) -> list[Job]:
+    return [job for each in captures for job in jobs.of_subject(runner, f"capture:{each}") if job.job_type == INGEST]
 
 
 def _is_stopped(runner: Tx | Snapshot, registry: JobRegistry, each: Input, captures: Collection[str]) -> bool:
     """Whether the user cancelled what was to bring the input to the job that sees or hears it, or reads its scanned
     pages, every time it was to be read: every ingest of its Captures (captures, those of the session that hold its
-    Blob), or a job of every reading by the file pipeline, a Reprocess's being one of its own, whether its result was
-    recorded or not. It is over then, as it is when that job is the one cancelled, and only a Reprocess of its Capture
-    reads it (#263 decision 6)."""
+    Blob) but for one _yet_to_reprocess, or a job of every reading by the file pipeline, a Reprocess's being one of its
+    own, whether its result was recorded or not. Only a Reprocess of its Capture reads it then (#263 decision 6)."""
     found = dict(registry.statuses)[FILES_PLANNER](runner, each.attachment["id"]) if each.is_file else None
     types = {job.job_type for job in found.jobs} if found is not None else set()
     reads = [job for job in jobs.of_subject(runner, f"blob:{each.sha256}") if job.job_type in types and not jobs.is_released(job)]
-    if _is_asked_again(runner, captures) or any(job.state in jobs.UNFINISHED for job in reads):
+    if any(job.state in jobs.UNFINISHED for job in reads):
         return False
-    ingests = [job for capture_id in captures for job in jobs.of_subject(runner, f"capture:{capture_id}") if job.job_type == INGEST]
+    ingests = [job for job in _ingests(runner, captures) if not _yet_to_reprocess(job)]
     readings, stopped = ({job.params.get(REPROCESS) for job in some} for some in (reads, filter(jobs.was_cancelled, reads)))
     return bool(ingests) and all(map(jobs.was_cancelled, ingests)) or bool(readings) and readings == stopped
+
+
+def _is_over(runner: Tx | Snapshot, registry: JobRegistry, each: Input, captures: Collection[str]) -> bool:
+    """Whether the input _is_stopped and nothing is to read it, not a Reprocess of its Captures either (_yet_to_reprocess):
+    the note does not wait for it, as for one whose job that sees or hears it was cancelled."""
+    return _is_stopped(runner, registry, each, captures) and not any(map(_yet_to_reprocess, _ingests(runner, captures)))
 
 
 def _survey(
@@ -874,7 +882,7 @@ def _survey(
         taken = policy.effective_policy(runner, [subject]) in takes
         if taken:
             now[each.sha256] = _last_read(runner, blobs, each.sha256, job_type)
-        if each.is_file and not _read(runner, registry, each.attachment) and not _is_stopped(runner, registry, each, holders[each.sha256]):
+        if each.is_file and not _read(runner, registry, each.attachment) and not _is_over(runner, registry, each, holders[each.sha256]):
             settled = False
             unmade.append(_Unmade(each, holds=True))
             continue
@@ -885,8 +893,8 @@ def _survey(
                 job = _latest(runner, OCR, subject) if nonce is None else None
                 if job is None:
                     job = _keyed(runner, jobs.job_key(reading, registry.pipeline(OCR)))
-                    if job is None and not _is_stopped(runner, registry, each, holders[each.sha256]):
-                        queues = nonce is not None or not _is_asked_again(runner, holders[each.sha256])
+                    if job is None and not _is_over(runner, registry, each, holders[each.sha256]):
+                        queues = nonce is not None or not _is_stopped(runner, registry, each, holders[each.sha256])
                         if queues:
                             planned.append(reading)
                         settled = False
@@ -920,8 +928,8 @@ def _survey(
             params = {"route": _route(routes, CAPABILITY[job_type]), **({REPROCESS: nonce} if nonce is not None else {})}
             spec = JobSpec(job_type, subject, (each.sha256,), params)
             job = _keyed(runner, jobs.job_key(spec, registry.pipeline(job_type)))
-            if job is None and not _is_stopped(runner, registry, each, holders[each.sha256]):
-                queues = nonce is not None or not _is_asked_again(runner, holders[each.sha256])
+            if job is None and not _is_over(runner, registry, each, holders[each.sha256]):
+                queues = nonce is not None or not _is_stopped(runner, registry, each, holders[each.sha256])
                 if queues:
                     planned.append(spec)
                 settled = False
