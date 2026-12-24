@@ -298,7 +298,7 @@ def _emptied(admin: Admin, snap: Snapshot, session_id: str, *, nothing_else: boo
 def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *, button: bool = False) -> str:
     """The inputs nothing was read of and nothing reads (lectures.not_read), why, and what reads them, but for those Held
     back below speaks of; empty when there are none. Those the next plan of the session has read (NotRead.planned) are
-    said apart, with what brings that about: 다시 만들기 where the page has it (button). Escaped."""
+    said apart, with an example of what plans it: 다시 만들기 where the page has it (button). Escaped."""
     gateway = admin.gateway
     if gateway is None:
         return ""
@@ -323,9 +323,9 @@ def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *,
         if any(each.holds for each in others):
             said[-1] += " No new note is written until then."
     if planned := [each for each in left if each.planned]:
-        by = "다시 만들기 is pressed" if button else 'its Capture is reprocessed on the <a href="/">Captures page</a>'
-        said.append(f"{named(planned)} {_plural(len(planned), 'Its provider reads it', 'Their providers read them')}, which costs, once {by}, "
-                    "another file is sent to this session or another reading of the session ends, as far as "
+        by = "다시 만들기 is pressed" if button else f"{_plural(len(planned), 'its Capture is', 'their Captures are')} reprocessed on the <a href=\"/\">Captures page</a>"
+        said.append(f"{named(planned)} {_plural(len(planned), 'Its provider reads it', 'Their providers read them')}, which costs, once anything is "
+                    f"planned for this session next (for example, when {by} or another file is sent to it), as far as "
                     f"{_plural(len(planned), 'its', 'their')} cloud_policy and the Providers page allow.")
     return "".join(f'<p class="warning">{each}</p>' for each in said)
 
