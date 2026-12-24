@@ -1191,6 +1191,36 @@ async def test_a_note_that_answered_what_was_asked_for_is_not_asked_for_again(tm
         assert it.see == [] and it.sent == []
 
 
+async def test_a_note_asked_for_again_that_still_waits_is_not_owed(tmp_path):
+    """B was tightened as it waited. What is left holds no other text than it and the note there read."""
+    async with lecture(tmp_path) as it:
+        await written_and_pressed(it, for_approval)
+        await tightened(it)
+        notes = len(await it.notes())
+        await a_broken_pdf(it)
+        await it.hub.settle()
+        assert len(await it.notes()) == notes and len(await it.awaiting()) == 1
+
+
+async def test_a_note_asked_for_again_is_not_owed_once_the_one_before_was_written_instead(tmp_path):
+    """The one before had failed, and the user tried it again while the one asked for waited for its provider."""
+    async with lecture(tmp_path) as it:
+        it.writes = NOT_JSON
+        await it.hub.settle()
+        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("gone", "gone-llm")))
+        await written_again(it)
+        await it.hub.settle()
+        [before, asked_for] = await it.notes()
+        assert before.state is JobState.FAILED and jobs.waits(asked_for, {OutcomeCode.NOT_SET_UP})
+        it.writes = NOTE_JSON
+        it.sent.clear()
+        await it.client.post(f"/jobs/{before.id}/retry", headers=ORIGIN)
+        await it.hub.settle()
+        await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
+        await comes_to_nothing_more(it)
+        assert it.sent == ["A"]
+
+
 # The last of what is read again ends in another way than by being read: the note comes once all the same.
 
 SECOND_PHOTO = jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2")
