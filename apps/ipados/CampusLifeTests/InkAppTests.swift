@@ -467,7 +467,9 @@ final class InkAppTests {
         for page in [page(1), page(3), InkPage(target: other, number: 1)] { try keep([Self.stroke(Self.bend)], on: page) }
         #expect(try await eventually { works.unsaved.count == 3 })
 
-        let said = try #require(InkWords.of(works.unsaved, name: { [target] in $0 == target ? "트리.pdf" : nil }))
+        let names: [String: String] = [target: "트리.pdf"]
+        let words: String? = InkWords.of(works.unsaved, name: { names[$0] })
+        let said: String = try #require(words)
 
         #expect(said.contains("트리.pdf · 1쪽, 3쪽의 필기를 저장하지 못했습니다. iPad에 남은 공간이"), "\(said)")
         #expect(said.contains("이름을 알 수 없는 문서 · 1쪽의 필기를 저장하지 못했습니다."), "\(said)")
@@ -525,7 +527,9 @@ final class InkAppTests {
         var page = InkPages.Page(missing: .notDrawn, conflicts: 1, refused: 2)
         let said = InkWords.of(page, unreadable: false)
         #expect(said.count == 3 && said[0].contains("2개") && said[1].contains("어긋난") && said[2].contains("그리지 못했습니다"))
-        #expect(said[0].contains("보이지 않습니다") && !InkWords.of(page, unreadable: false, isWritten: true)[0].contains("보이지 않습니다"))
+        let whileWritten: [String] = InkWords.of(page, unreadable: false, isWritten: true)
+        #expect(said[0].contains("보이지 않습니다"))
+        #expect(!whileWritten[0].contains("보이지 않습니다"))
         page.showsBefore = true
         #expect(InkWords.of(page, unreadable: true).suffix(2).first == "바뀌기 전의 필기를 보입니다.")
     }
