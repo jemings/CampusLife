@@ -1515,6 +1515,12 @@ async def text_stopped_before_it_was_identified(it, monkeypatch):
     await all_cancelled(it)
 
 
+async def photo_whose_ingest_failed(it, monkeypatch):
+    """Nothing had its provider see it, and the user stopped nothing."""
+    await a_photo(it)
+    await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET state = 'failed', next_attempt_at = NULL WHERE job_type = ? AND state = 'pending'", (INGEST,)))
+
+
 async def text_an_older_hub_took_in(it, monkeypatch):
     """Its ingest ended on a Hub that read no files yet, so no job of its reading is there."""
     await a_text(it)
@@ -1535,7 +1541,7 @@ async def photo_stopped_as_it_was_seen(it, monkeypatch):
     await all_cancelled(it)
 
 
-READ_NEXT = [photo_put_in_later]
+READ_NEXT = [photo_put_in_later, photo_whose_ingest_failed]
 HOLDS_THE_NOTE = [text_an_older_hub_took_in]
 LEFT_OUT = [text_stopped_before_it_was_identified, text_stopped_as_it_was_read, recording_stopped, photo_stopped, photo_stopped_as_it_was_seen,
             scan_stopped_as_it_was_identified, scan_stopped_as_recorded, image_stopped_as_recorded]
