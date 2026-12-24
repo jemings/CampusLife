@@ -823,7 +823,7 @@ def _last_read(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, job_type: s
 
 
 def _is_asked_again(runner: Tx | Snapshot, captures: Collection[str]) -> bool:
-    """Whether a Reprocess of one of the Captures, which reads what they hold, has yet to run."""
+    """Whether a Reprocess of one of the Captures has yet to have what they hold read."""
     ingests = [_latest(runner, INGEST, f"capture:{each}") for each in captures]
     return any(job is not None and job.state in jobs.UNFINISHED and REPROCESS in job.params for job in ingests)
 
