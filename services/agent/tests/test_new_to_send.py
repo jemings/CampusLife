@@ -701,11 +701,19 @@ async def test_a_reading_that_made_nothing_replaces_nothing(tmp_path, monkeypatc
         assert it.sent == ["A B"]
 
 
-async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in_the_trash(tmp_path):
-    """The session was put there as the photo was being read again. No plan of it ends the note, which waits on."""
+async def out_of_the_trash(hub, session):
+    [back] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "restore", "entity": "item", "id": session}], hub.core.hub_device)
+    assert back["result"] == "applied"
+
+
+@pytest.mark.parametrize("restored", [False, True])
+async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in_the_trash(tmp_path, restored):
+    """The session was put there as the photo was being read again, so no plan of it ended the note, which waits on.
+    Allowed there it sends nothing, and 다시 만들기, once the session is back, writes of what is read now."""
     async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
         session = await hub.session()
         capture = await hub.photos(session, camera_photo())
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
         while not await hub.jobs(NOTE):
             assert await hub.runner.run_one() is not None
         await confirm_sends(hub)
@@ -718,8 +726,15 @@ async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in
         await hub.settle()
         assert len(await hub.artifacts(IMAGE_DESCRIPTION)) == 2
         [note] = await hub.jobs(NOTE)
-        await decide(hub, client, note)
-        assert hub.sent(Capability.GENERATE) == []
+        if restored:
+            await out_of_the_trash(hub, session)
+            pressed = await client.post(f"/lectures/{session}/regenerate", headers=ORIGIN, data={"nonce": new_id()})
+            assert pressed.status_code == 303
+            await hub.settle()
+        else:
+            await decide(hub, client, note)
+        assert (await hub.jobs(NOTE))[0].state is JobState.CANCELLED
+        assert ["칠판의 글" in each.text for each in hub.sent(Capability.GENERATE)] == [False] * restored
 
 
 async def test_a_file_read_again_in_part_replaces_nothing_yet(tmp_path):
