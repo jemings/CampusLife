@@ -18,6 +18,8 @@ final class InkAppTests {
     let files: BlobFiles
     let ink: Handwriting
     let works: InkWorks
+    let sync: SyncStore
+    let rejected: RejectedScreen
     let time = AgendaAppTests.CheckTime()
     let pdf: Data
     let target: String
@@ -29,13 +31,20 @@ final class InkAppTests {
         self.files = files
         let copies = HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 })
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
-        ink = Handwriting(db: db, files: files, copies: copies, deviceID: { "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e01" })
+        ink = Handwriting(db: db, files: files, copies: copies, deviceID: { Self.device })
+        sync = SyncStore(db: db, files: files, copies: copies, deviceID: { Self.device }, now: { Instant.current() })
+        try sync.knowHub(hubID: UITestHub.hubID, epoch: UITestHub.epoch)
+        rejected = RejectedScreen(
+            rejected: Rejected(db: db, ink: ink), work: StoreWork(gate: Ungated(), run: { $0() }), announcer: Announcer(post: { _ in })
+        )
         works = InkWorks(
-            ink: ink, files: MaterialFiles(originals: files, copies: copies, hub: { nil }, metered: { false }), time: time
+            ink: ink, files: MaterialFiles(originals: files, copies: copies, hub: { nil }, metered: { false }), rejected: rejected, time: time
         )
         pdf = UITestHub.pages(3)
         target = try files.put(InputStream(data: pdf)).sha256
     }
+
+    nonisolated static let device = "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e01"
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
@@ -532,7 +541,173 @@ final class InkAppTests {
         screen.close()
     }
 
+    // MARK: "이 쪽의 필기"
+
+    /// A layer of page 1 with one stroke at the height y, as the feed tells of it. Its overlay is told of when isDrawn, and
+    /// its files are here when isHere.
+    private func layer(
+        _ id: String, at y: CGFloat, by device: String = "another", beside: String? = nil, isDrawn: Bool = true, isHere: Bool = true
+    ) throws -> [Change] {
+        let drawing = PKDrawing(strokes: [Self.stroke([CGPoint(x: 60, y: y), CGPoint(x: 300, y: y)])])
+        let contents = [drawing.dataRepresentation(), try WireJSON.encode(PencilInk.strokes(of: drawing, on: Self.box)), try Data(contentsOf: markedPage())]
+        let names = try contents.map { data in
+            if isHere { return try files.put(InputStream(data: data)).sha256 }
+            var digest = SHA256()
+            digest.update(data)
+            return digest.hex()
+        }
+        var data: [String: JSONValue] = [
+            "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(target), "page_number": .integer(1),
+            "author_device_id": .string(device), "drawing_blob": .string(names[0]), "strokes_blob": .string(names[1]), "has_ink": .bool(true),
+        ]
+        data["conflict_of"] = beside.map { .string($0) }
+        let layer = Change(entity: .annotationLayer, id: id, rev: 1, deleted: false, data: data)
+        guard isDrawn else { return [layer] }
+        return [layer, Change(entity: .artifact, id: "overlay-\(id)", rev: 1, deleted: false, data: [
+            "id": .string("overlay-\(id)"), "artifact_type": .string("overlay"), "subject_ref": .string("blob:\(names[1])"),
+            "job_key": .string("overlay:\(id)"), "pipeline_version": .string("1"), "input_hashes": .array([]),
+            "content_blob": .string(names[2]), "created_at": .string("2026-03-02T01:00:00.000Z"),
+        ])]
+    }
+
+    private func pull(_ changes: [Change]) throws {
+        try sync.beginPull()
+        let page = ChangesPage(hubID: UITestHub.hubID, epoch: UITestHub.epoch, changes: changes, nextSince: 1, hasMore: false)
+        try sync.applyPage(try ReceivedPage(try WireJSON.encode(page)))
+    }
+
+    /// "이 쪽의 필기" of page 1 in a window.
+    private func openMatters(adopted: @escaping () -> Void = {}) async throws -> (MattersScreen, UIWindow) {
+        let screen = MattersScreen(page: page(1), box: Self.box, paper: nil, works: works, adopted: adopted)
+        let (window, host) = try AgendaAppTests().show(AnyView(MattersSheet(screen: screen, close: {})))
+        #expect(try await eventually { host.view.layoutIfNeeded(); return screen.matters != nil })
+        return (screen, window)
+    }
+
+    @Test func oneOfTwoIsKeptOnceBothWereOnTheScreen() async throws {
+        try pull(layer("a", at: 100) + layer("b", at: 300, by: Self.device, beside: "a"))
+        let (screen, window) = try await openMatters()
+        defer { window.isHidden = true }
+        let conflict = try #require(screen.matters?.conflict)
+        #expect(try await eventually { screen.hasSeenBoth(conflict) })
+
+        screen.choose(.sibling, of: conflict)
+
+        #expect(try await eventually { screen.matters?.conflict == nil })
+        #expect(try ink.shown(on: page(1)).layers.map(\.id) == ["b"] && screen.said == nil)
+    }
+
+    /// Both can always be kept, so that the conflict never stays for want of a picture.
+    @Test func ofTwoThatAreNotBothDrawnNoneGoes() async throws {
+        try pull(layer("a", at: 100, isDrawn: false) + layer("b", at: 300, by: Self.device, beside: "a"))
+        let (screen, window) = try await openMatters()
+        defer { window.isHidden = true }
+        let conflict = try #require(screen.matters?.conflict)
+        #expect(try await eventually { screen.seen.contains(conflict.sibling.layer.strokes) })
+        guard case .missing? = screen.pictures[conflict.original.layer.strokes] else {
+            Issue.record("nothing says why it is not drawn")
+            return
+        }
+        #expect(!screen.hasSeenBoth(conflict))
+
+        screen.choose(.sibling, of: conflict)
+        #expect(try await eventually { screen.said == MattersScreen.unseen })
+        #expect(try ink.shown(on: page(1)).layers.count == 2)
+
+        screen.choose(.both, of: conflict)
+        #expect(try await eventually { screen.matters?.conflict == nil })
+        #expect(try ink.shown(on: page(1)).layers.count == 2 && screen.said == nil)
+    }
+
+    /// Another window chose, or a pass brought other handwriting, since the sheet was drawn.
+    @Test func aChoiceBetweenWhatChangedSinceIsAskedAgain() async throws {
+        try pull(layer("a", at: 100) + layer("b", at: 300, by: Self.device, beside: "a"))
+        let (screen, window) = try await openMatters()
+        defer { window.isHidden = true }
+        let conflict = try #require(screen.matters?.conflict)
+        #expect(try await eventually { screen.hasSeenBoth(conflict) })
+        try pull(layer("a", at: 500))
+
+        screen.choose(.sibling, of: conflict)
+
+        #expect(try await eventually { screen.said == MattersScreen.changed })
+        #expect(try await eventually { screen.matters?.conflict?.original.layer.strokes != conflict.original.layer.strokes })
+        #expect(try ink.shown(on: page(1)).layers.count == 2)
+    }
+
+    @Test func theHandwritingOfAnotherDeviceIsThisOnesOnceItsFilesAreHere() async throws {
+        try pull(layer("a", at: 100))
+        var adopted = 0
+        let (screen, window) = try await openMatters { adopted += 1 }
+        defer { window.isHidden = true }
+
+        screen.goOn(in: try #require(screen.matters?.others.first))
+
+        #expect(try await eventually { adopted == 1 })
+        let shown = try ink.shown(on: page(1))
+        #expect(shown.layers.count == 1 && shown.layers.first?.isOwn == true && shown.canvas?.strokes == shown.layers.first?.strokes)
+        #expect(try await eventually { screen.matters?.others.isEmpty == true })
+    }
+
+    @Test func handwritingWhoseFilesDoNotComeIsNotGoneOnIn() async throws {
+        try pull(layer("a", at: 100, isHere: false))
+        let (screen, window) = try await openMatters { Issue.record("adopted") }
+        defer { window.isHidden = true }
+
+        screen.goOn(in: try #require(screen.matters?.others.first))
+
+        #expect(try await eventually { screen.said?.contains("받지 못해 시작하지 않았습니다") == true })
+        #expect(try ink.shown(on: page(1)).layers.map(\.id) == ["a"])
+    }
+
+    @Test func aPageWrittenOnIsNeitherChosenOnNorGoneOnIn() async throws {
+        try pull(layer("a", at: 100) + layer("b", at: 300, beside: "a"))
+        let (screen, window) = try await openMatters { Issue.record("adopted") }
+        defer { window.isHidden = true }
+        let writing = ink.write(on: page(1))
+
+        screen.goOn(in: try #require(screen.matters?.others.first))
+        #expect(try await eventually { screen.said == RejectedScreen.isWrittenOn })
+        screen.choose(.both, of: try #require(screen.matters?.conflict))
+        #expect(try await eventually { !screen.isWaiting && screen.said == RejectedScreen.isWrittenOn })
+
+        #expect(try ink.shown(on: page(1)).conflicts.count == 1)
+        withExtendedLifetime(writing) {}
+    }
+
+    /// The same row, words and answers as "확인 필요".
+    @Test func refusedHandwritingIsSavedAgainFromItsPage() async throws {
+        let drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
+        _ = try ink.save(PencilInk.strokes(of: drawing, on: Self.box), drawing: drawing.dataRepresentation(), on: page(1), from: nil)
+        for blob in try sync.uploads() {
+            try sync.onUpload(sha256: blob.sha256, event: .sessionOpened)
+            try sync.onUpload(sha256: blob.sha256, event: .hubHasBlob)
+        }
+        try sync.onResults(sync.nextBatch().map { MutationResult(mutationID: $0.mutationID, result: .rejected, reason: .schema) })
+        let (screen, window) = try await openMatters()
+        defer { window.isHidden = true }
+        let entry = try #require(screen.refused(rejected.entries).first)
+        #expect(screen.refused(rejected.entries).count == 1)
+        let strokes = try #require(entry.ink?.strokes)
+        #expect(try await eventually { if case .drawn? = screen.pictures[strokes] { true } else { false } })
+
+        rejected.saveAgain(entry)
+
+        #expect(try await eventually { screen.refused(rejected.entries).isEmpty && screen.matters?.refused.isEmpty == true })
+        #expect(try ink.shown(on: page(1)).layers.map(\.strokes) == [strokes])
+    }
+
     // MARK: words
+
+    @Test func whoAndWhenAreToldAsFarAsTheyAreKnown() throws {
+        try pull(layer("a", at: 100) + layer("b", at: 300, by: Self.device, beside: "a", isDrawn: false))
+        let conflict = try #require(try ink.matters(on: page(1)).conflict)
+
+        #expect(MattersWords.who(conflict.original) == "다른 기기" && MattersWords.who(conflict.sibling) == "이 iPad")
+        #expect(MattersWords.when(conflict.original)?.hasPrefix("Hub가 그린 때: ") == true)
+        #expect(MattersWords.when(conflict.sibling) == nil)
+        #expect(MattersWords.lost(conflict.sibling) == "다른 필기(이 iPad)는 모든 기기에서 사라지고, 앱에서 되돌릴 수 없습니다.")
+    }
 
     @Test func aPageSaysWhatIsNotDrawnWithoutSayingThatThereIsNone() {
         #expect(InkWords.of(InkPages.Page(), unreadable: false).isEmpty)

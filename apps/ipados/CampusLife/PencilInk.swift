@@ -80,6 +80,10 @@ enum PencilInk {
         return image
     }
 
+    static func image(ofDrawing file: URL, on box: PageBox) throws -> UIImage? {
+        image(of: try PKDrawing(data: Data(contentsOf: file)), on: box)
+    }
+
     /// What the Hub drew of a layer, stretched to the four sides of the page as displayed and turned no way (HARNESS
     /// "overlay"); nil when file is no PDF.
     static func image(ofOverlay file: URL, on box: PageBox) -> UIImage? {

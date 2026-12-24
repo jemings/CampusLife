@@ -63,7 +63,6 @@ final class AppServices {
         materials = MaterialsScreen(
             link: link, files: parts.materials, exports: parts.exports, clearCopies: { [ink = parts.ink] in ink.clearCopies() }
         )
-        ink = InkWorks(ink: parts.ink, files: parts.materials)
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,
             fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
@@ -77,6 +76,7 @@ final class AppServices {
         self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
         rejected = RejectedScreen(rejected: parts.rejected, work: work, announcer: announcer)
+        ink = InkWorks(ink: parts.ink, files: parts.materials, rejected: rejected)
         capture = CaptureScreen(
             parts: parts, inbox: opened, picks: picks, firstDay: firstDay, announcer: announcer,
             run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
