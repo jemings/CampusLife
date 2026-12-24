@@ -217,6 +217,33 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(again == .isWrittenOn, "the canvas is about to open")
     }
 
+    /// A canvas that is about to be read as the user taps "다시 저장" waits for it, and so starts from what it left.
+    @Test func noCanvasStartsWhileRefusedHandwritingIsSavedAgain() throws {
+        final class Meanwhile: @unchecked Sendable {
+            let began = DispatchSemaphore(value: 0)
+            var waited: DispatchTimeoutResult?
+        }
+        let canvas = try open()
+        write([1], on: canvas)
+        desk.putAway(canvas.turn)
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        let seq = try #require(try ink.refused().first).seq
+        let (ink, page, meanwhile) = (ink, page, Meanwhile())
+        store.db.connection.ended = {
+            if meanwhile.waited != nil { return }
+            Thread.detachNewThread {
+                withExtendedLifetime(ink.write(on: page)) { _ = meanwhile.began.signal() }
+            }
+            meanwhile.waited = meanwhile.began.wait(timeout: .now() + 0.3)
+        }
+        #expect(try ink.saveAgain(seq).canvas != nil)
+        store.db.connection.ended = nil
+
+        #expect(meanwhile.waited == .timedOut)
+        #expect(meanwhile.began.wait(timeout: .now() + 10) == .success)
+    }
+
     @Test func refusedHandwritingIsSavedAgainOnceItsCanvasIsPutAway() throws {
         let canvas = try open()
         write([1], on: canvas)
