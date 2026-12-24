@@ -1,0 +1,548 @@
+import CampusLifeKit
+import Foundation
+import PDFKit
+import PencilKit
+import SwiftUI
+import Testing
+import UIKit
+import Wire
+
+@testable import CampusLife
+
+/// What only the app shows of handwriting (#17 PR6): PencilKit's strokes as strokes.v1, where PDFKit shows a page, and the
+/// canvas that goes from page to page and window to window. The rules are the kit's, tested there.
+@MainActor
+@Suite(.serialized)
+final class InkAppTests {
+    let root: URL
+    let files: BlobFiles
+    let ink: Handwriting
+    let works: InkWorks
+    let time = AgendaAppTests.CheckTime()
+    let pdf: Data
+    let target: String
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "ink-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))
+        self.files = files
+        let copies = HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 })
+        let db = try StoreDatabase(path: root.appending(path: "store.db").path)
+        ink = Handwriting(db: db, files: files, copies: copies, deviceID: { "5b0d6d0e-2f4c-4a6e-9c5a-0a1b2c3d4e01" })
+        works = InkWorks(
+            ink: ink, files: MaterialFiles(originals: files, copies: copies, hub: { nil }, metered: { false }), time: time
+        )
+        pdf = UITestHub.pages(3)
+        target = try files.put(InputStream(data: pdf)).sha256
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    // MARK: strokes
+
+    static func stroke(
+        _ places: [CGPoint], ink: PKInk = PKInk(.pen, color: .black), width: CGFloat = 4, transform: CGAffineTransform = .identity,
+        mask: UIBezierPath? = nil
+    ) -> PKStroke {
+        let points = places.enumerated().map { index, place in
+            PKStrokePoint(
+                location: place, timeOffset: Double(index) / 60, size: CGSize(width: width, height: width), opacity: 1, force: 1,
+                azimuth: 0, altitude: .pi / 2
+            )
+        }
+        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 0)), transform: transform, mask: mask)
+    }
+
+    static let box = PageBox(w: 600, h: 800, rotation: 0)
+    static let bend = [CGPoint(x: 60, y: 80), CGPoint(x: 120, y: 80), CGPoint(x: 240, y: 400), CGPoint(x: 300, y: 80), CGPoint(x: 360, y: 80)]
+
+    /// A control point is not on the curve; every point written is.
+    @Test func thePointsWrittenLieOnTheCurveAndCloseTogether() throws {
+        let stroke = Self.stroke(Self.bend)
+        let written = try #require(PencilInk.strokes(of: PKDrawing(strokes: [stroke]), on: Self.box).strokes.first)
+        let places = written.points.map { CGPoint(x: $0.x * 600, y: $0.y * 800) }
+
+        let lowest = try #require(places.map(\.y).max())
+        #expect(lowest < 380, "the control point at 400 pulls the curve and is not on it")
+        let curve = stride(from: 0, through: CGFloat(stroke.path.count - 1), by: 0.005).map { stroke.path.interpolatedLocation(at: $0) }
+        for place in places {
+            let off = curve.map { hypot($0.x - place.x, $0.y - place.y) }.min() ?? .infinity
+            #expect(off < 1, "\(place) is \(off) off the curve")
+        }
+        for (one, next) in zip(places, places.dropFirst()) { #expect(hypot(one.x - next.x, one.y - next.y) < 4) }
+        let end = stroke.path.interpolatedLocation(at: CGFloat(stroke.path.count - 1))
+        #expect(places.last.map { hypot($0.x - end.x, $0.y - end.y) < 0.01 } == true, "the end is drawn")
+    }
+
+    @Test func aStrokeIsWrittenWithItsColorInkWidthAndTransform() throws {
+        let marker = PKInk(.marker, color: UIColor(red: 1, green: 0.8, blue: 0, alpha: 0.5))
+        let moved = CGAffineTransform(translationX: 60, y: 0).scaledBy(x: 2, y: 2)
+        let written = PencilInk.strokes(
+            of: PKDrawing(strokes: [Self.stroke([CGPoint(x: 30, y: 40)], ink: marker, transform: moved)]), on: Self.box
+        )
+
+        let stroke = try #require(written.strokes.first)
+        #expect(stroke.ink == .marker && stroke.color == "#ffcc0080" && abs(stroke.width - 8) < 0.01)
+        #expect(stroke.points.allSatisfy { abs($0.x - 0.2) < 0.001 && abs($0.y - 0.1) < 0.001 } && !stroke.points.isEmpty)
+        #expect(written.pageBox == Self.box)
+    }
+
+    /// What a mask left of a stroke is written, and not what it hides.
+    @Test func aStrokeCutByAMaskIsWrittenAsWhatIsLeft() {
+        let line = (0...20).map { CGPoint(x: 100 + CGFloat($0) * 10, y: 200) }
+        let mask = UIBezierPath(rect: CGRect(x: 0, y: 0, width: 150, height: 800))
+        mask.append(UIBezierPath(rect: CGRect(x: 250, y: 0, width: 350, height: 800)))
+        let written = PencilInk.strokes(of: PKDrawing(strokes: [Self.stroke(line, mask: mask)]), on: Self.box)
+
+        #expect(written.strokes.count == 2)
+        #expect(written.strokes.flatMap(\.points).allSatisfy { !(160...240).contains($0.x * 600) })
+    }
+
+    /// How PencilKit shows its marker, against what is written of it for the Hub to draw.
+    @Test func theMarkerIsWrittenAsTranslucentAsPencilKitShowsIt() throws {
+        let picker = InkScreen.picker()
+        let item = try #require(picker.toolItems.compactMap { $0 as? PKToolPickerInkingItem }.first { $0.inkingTool.inkType == .marker })
+        let line = (0...20).map { CGPoint(x: 100 + CGFloat($0) * 10, y: 200) }
+        let drawing = PKDrawing(strokes: [Self.stroke(line, ink: item.inkingTool.ink, width: 20)])
+
+        let shown = try Self.pixel(PencilInk.image(of: drawing, on: Self.box), at: PageSpace.Point(x: 200 / 600, y: 200 / 800))
+        let written = try #require(PencilInk.strokes(of: drawing, on: Self.box).strokes.first)
+        let alpha = Double(Int(written.color.suffix(2), radix: 16) ?? 0) / 255 * (written.points[written.points.count / 2].opacity ?? 1)
+
+        #expect(abs(alpha - shown[3]) < 0.1, "shown \(shown), written \(written.color) \(alpha)")
+    }
+
+    // MARK: pictures
+
+    /// Red, green, blue and alpha from 0 to 1 at a place of image, from 0 to 1 from the top left.
+    static func pixel(_ image: UIImage, at place: PageSpace.Point) throws -> [Double] {
+        let picture = try #require(image.cgImage)
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try #require(CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            let (width, height) = (CGFloat(picture.width), CGFloat(picture.height))
+            context.draw(picture, in: CGRect(x: -place.x * width, y: -(1 - place.y) * height, width: width, height: height))
+        }
+        return bytes.map { Double($0) / 255 }
+    }
+
+    /// A page of 200 by 100 pt with a red mark in its top left quarter.
+    private func markedPage(_ size: CGSize = CGSize(width: 200, height: 100)) throws -> URL {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in
+            context.beginPage()
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width / 2, height: size.height / 2))
+        }
+        let file = root.appending(path: "\(UUID().uuidString).pdf")
+        try data.write(to: file)
+        return file
+    }
+
+    @Test func theHubsOverlayIsStretchedToThePageUprightAndClear() throws {
+        let image = try #require(PencilInk.image(ofOverlay: markedPage(), on: Self.box))
+
+        #expect(image.size == CGSize(width: 600, height: 800))
+        let inside = try Self.pixel(image, at: PageSpace.Point(x: 0.25, y: 0.25))
+        #expect(inside[0] > 0.9 && inside[3] > 0.9)
+        for place in [PageSpace.Point(x: 0.75, y: 0.25), PageSpace.Point(x: 0.25, y: 0.75)] {
+            #expect(try Self.pixel(image, at: place)[3] < 0.1, "the page shows through")
+        }
+        #expect(try PencilInk.image(ofOverlay: files.file(files.put(InputStream(data: Data("no pdf".utf8))).sha256), on: Self.box) == nil)
+    }
+
+    // MARK: where a page is
+
+    /// The page in the four turns, with a CropBox inside its MediaBox.
+    private func turned(_ rotation: Int, overlay: Provider? = nil) throws -> (PDFView, PDFPage) {
+        let document = try #require(PDFDocument(url: markedPage(CGSize(width: 400, height: 600))))
+        let page = try #require(document.page(at: 0))
+        page.setBounds(CGRect(x: 50, y: 100, width: 300, height: 400), for: .cropBox)
+        page.rotation = rotation
+        return (PDFPane.view(document: document, page: 0, overlay: overlay), page)
+    }
+
+    /// PageSpace, which the Hub's PDFium was checked against, says where PDFKit draws: the corner of the mark, at the point
+    /// (200, 300) of the page, is where red ends in PDFKit's own picture.
+    @Test(arguments: [0, 90, 180, 270]) func pdfKitShowsAPageAsThePageSpaceSays(rotation: Int) throws {
+        let (_, page) = try turned(rotation)
+        let space = try #require(PageInkView.space(of: page))
+        let size = CGSize(width: space.pageBox.w, height: space.pageBox.h)
+        #expect(size == (rotation % 180 == 0 ? CGSize(width: 300, height: 400) : CGSize(width: 400, height: 300)))
+        let picture = page.thumbnail(of: size, for: .cropBox)
+
+        for (x, y, isRed) in [(180.0, 320.0, true), (220, 320, false), (180, 280, false), (60, 490, true), (340, 490, false)] {
+            let pixel = try Self.pixel(picture, at: space.displayed(PageSpace.Point(x: x, y: y)))
+            #expect((pixel[1] < 0.5) == isRed, "\(x), \(y) at \(space.displayed(PageSpace.Point(x: x, y: y))) is \(pixel)")
+        }
+    }
+
+    /// The canvas and the pictures lie where PDFKit shows the page, whatever its turn.
+    @Test(arguments: [0, 90, 180, 270]) func handwritingLiesWherePDFKitShowsThePage(rotation: Int) async throws {
+        let provider = Provider()
+        let (view, page) = try turned(rotation, overlay: provider)
+        let (window, _) = try show(view)
+        defer { window.isHidden = true }
+        #expect(try await eventually {
+            view.layoutIfNeeded()
+            return provider.shown?.window != nil
+        }, "PDFKit asked for no overlay")
+        let overlay = try #require(provider.shown)
+        overlay.setNeedsLayout()
+        overlay.layoutIfNeeded()
+
+        let space = overlay.space
+        for place in [PageSpace.Point(x: 0, y: 0), PageSpace.Point(x: 0.3, y: 0.7), PageSpace.Point(x: 1, y: 1)] {
+            let user = space.userSpace(place)
+            let expected = view.convert(CGPoint(x: user.x, y: user.y), from: page)
+            let drawn = overlay.content.convert(CGPoint(x: place.x * space.pageBox.w, y: place.y * space.pageBox.h), to: view)
+            #expect(hypot(expected.x - drawn.x, expected.y - drawn.y) < 1, "\(place): \(drawn), not \(expected)")
+        }
+    }
+
+    @MainActor final class Provider: NSObject, @preconcurrency PDFPageOverlayViewProvider {
+        var shown: PageInkView?
+
+        func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
+            shown = PageInkView(page: page, number: 1, in: view)
+            return shown
+        }
+    }
+
+    // MARK: the canvas
+
+    /// Decision 8.
+    @Test func theEraserOfTheToolsTakesWholeStrokes() {
+        let erasers = InkScreen.picker().toolItems.compactMap { $0 as? PKToolPickerEraserItem }
+        #expect(erasers.map { $0.eraserTool.eraserType } == [.vector])
+    }
+
+    private func show(_ view: UIView) throws -> (UIWindow, UIViewController) {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        view.frame = host.view.bounds
+        host.view.addSubview(view)
+        return (window, host)
+    }
+
+    private func eventually(_ check: () -> Bool) async throws -> Bool {
+        for _ in 0..<200 {
+            if check() { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return check()
+    }
+
+    /// Hands strokes over as a canvas of page does.
+    private func keep(_ strokes: [PKStroke], on page: InkPage) throws {
+        guard case .read(let reading) = works.desk.start(on: page) else { throw CocoaError(.fileReadUnknown) }
+        let turn = try #require(works.desk.open(reading, from: nil))
+        works.desk.keep(DrawnInk(drawing: PKDrawing(strokes: strokes), box: Self.box), by: turn)
+        works.desk.putAway(turn)
+    }
+
+    /// A window with the document open at its first page.
+    private func open() throws -> (InkScreen, PDFView, UIWindow) {
+        let screen = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        let view = PDFPane.view(document: document, page: 0, overlay: screen)
+        return (screen, view, try show(view).0)
+    }
+
+    /// As PencilKit leaves the canvas once the pen is lifted.
+    private func draw(_ strokes: [PKStroke], in canvas: PageCanvas) {
+        canvas.view.drawing = PKDrawing(strokes: strokes)
+        canvas.canvasViewDrawingDidChange(canvas.view)
+    }
+
+    private func page(_ number: Int64) -> InkPage { InkPage(target: target, number: number) }
+
+    private func strokes(on number: Int64) throws -> Int? {
+        let shown = try ink.shown(on: page(number))
+        guard let layer = shown.layers.first, let file = ink.file(layer.strokes) else { return nil }
+        return try WireJSON.decode(Strokes.self, from: Data(contentsOf: file)).strokes.count
+    }
+
+    /// Each change of the canvas is on the disk by itself, a page turned is left with what it held, and the page opened
+    /// again goes on from it. The PDF stays as it was.
+    @Test func whatTheCanvasHoldsIsKeptAtEachChangeAndThePageGoesOnFromIt() async throws {
+        let (screen, view, window) = try open()
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas != nil })
+        let first = try #require(screen.canvas)
+        #expect(first.page == page(1))
+
+        draw([Self.stroke(Self.bend)], in: first)
+        #expect(try await eventually { (try? strokes(on: 1)) == 1 })
+        draw([Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])], in: first)
+        screen.turned(to: 1)
+        PDFPane.go(view, to: 1)
+        #expect(try await eventually { (try? strokes(on: 1)) == 2 })
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas?.page == page(2) })
+        #expect(screen.canvas?.view.drawing.strokes.isEmpty == true)
+
+        screen.stop()
+        #expect(screen.canvas == nil && screen.mode == .reading)
+        #expect(try strokes(on: 2) == nil, "nothing was written there")
+        screen.turned(to: 0)
+        PDFPane.go(view, to: 0)
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas != nil })
+        #expect(screen.canvas?.view.drawing.strokes.count == 2)
+        screen.close()
+        #expect(try Data(contentsOf: files.file(target)) == pdf)
+    }
+
+    /// A place of the drawing lies at the same place of the page: what is drawn there is written there.
+    @Test func theCanvasCountsFromTheCornerOfThePage() async throws {
+        let (screen, view, window) = try open()
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas?.view.window != nil })
+        let canvas = try #require(screen.canvas).view
+        let content = try #require(canvas.superview)
+        for place in [CGPoint.zero, CGPoint(x: 180, y: 160), CGPoint(x: 612, y: 792)] {
+            let shown = canvas.convert(CGPoint(x: place.x * canvas.zoomScale, y: place.y * canvas.zoomScale), to: content)
+            #expect(hypot(shown.x - place.x, shown.y - place.y) < 0.5, "\(place) is shown at \(shown)")
+        }
+        screen.close()
+    }
+
+    /// Decision 10: the window the pen goes to has the one canvas, with what the other wrote last.
+    @Test func thePenGoesFromOneWindowToTheOther() async throws {
+        let (one, view, window) = try open()
+        let (two, other, second) = try open()
+        defer { [window, second].forEach { $0.isHidden = true } }
+        one.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return one.canvas != nil })
+        let canvas = try #require(one.canvas)
+        canvas.canvasViewDidBeginUsingTool(canvas.view)
+        two.write()
+        #expect(two.mode == .reading && two.notice?.contains("다른 창") == true && one.canvas != nil, "a stroke is being drawn")
+
+        canvas.canvasViewDidEndUsingTool(canvas.view)
+        draw([Self.stroke(Self.bend)], in: canvas)
+        two.write()
+
+        #expect(one.canvas == nil && one.mode == .reading && one.notice?.contains("볼 수만") == true)
+        #expect(try await eventually { other.layoutIfNeeded(); return two.canvas != nil })
+        #expect(two.canvas?.view.drawing.strokes.count == 1)
+        #expect(try await eventually { one.pages[1]?.layers.count == 1 }, "the first window shows what is written")
+    }
+
+    /// The time asked of the system as the app leaves the front ends once the page is on the disk.
+    @Test func leavingTheFrontWaitsForThePage() async throws {
+        try keep([Self.stroke(Self.bend)], on: page(1))
+        works.settle()
+        #expect(time.steps == ["begin"])
+        #expect(try await eventually { time.steps.count == 2 })
+        #expect(try strokes(on: 1) == 1)
+    }
+
+    /// A save that fails is said, and what it held stays: here the folder it is written to is no folder.
+    @Test func whatCouldNotBeSavedIsSaidAndSavedAgain() async throws {
+        let waiting = files.directory.appending(path: "written")
+        try? FileManager.default.removeItem(at: waiting)
+        try Data().write(to: waiting)
+        let screen = works.screen(target)
+        try keep([Self.stroke(Self.bend)], on: page(1))
+        #expect(try await eventually { screen.unsaved.map(\.page) == [page(1)] && works.unsaved.count == 1 })
+        #expect(InkWords.of(screen.unsaved)?.contains("1쪽의 필기를 저장하지 못했습니다") == true)
+
+        try FileManager.default.removeItem(at: waiting)
+        screen.again()
+
+        #expect(try await eventually { screen.unsaved.isEmpty && works.unsaved.isEmpty })
+        #expect(try strokes(on: 1) == 1)
+    }
+
+    /// The strokes of each layer of page that is shown, as how many each holds.
+    private func layers(on number: Int64) throws -> [Int] {
+        try ink.shown(on: page(number)).layers.map { layer in
+            let file = try #require(ink.file(layer.strokes))
+            return try WireJSON.decode(Strokes.self, from: Data(contentsOf: file)).strokes.count
+        }.sorted()
+    }
+
+    /// PencilKit may finish a stroke once the canvas is off the screen. The document is closed by then, and it is kept.
+    @Test func aStrokeFinishedAfterTheDocumentIsClosedIsKept() async throws {
+        var screen: InkScreen? = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        var view: PDFView? = PDFPane.view(document: document, page: 0, overlay: screen)
+        let window = try show(#require(view)).0
+        defer { window.isHidden = true }
+        screen?.write()
+        #expect(try await eventually { view?.layoutIfNeeded(); return screen?.canvas != nil })
+        try draw([Self.stroke(Self.bend)], in: #require(screen?.canvas))
+        let canvas = try #require(screen?.canvas?.view)
+
+        screen?.close()
+        view?.removeFromSuperview()
+        weak var closed = screen
+        (screen, view) = (nil, nil)
+        // Not before the document's own objects are gone: until then its screen keeps the canvas alive.
+        #expect(try await eventually { closed == nil })
+        canvas.drawing = PKDrawing(strokes: [Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])])
+        canvas.delegate?.canvasViewDrawingDidChange?(canvas)
+
+        #expect(try await eventually { (try? layers(on: 1)) == [2] })
+    }
+
+    /// The other window has the pen and does not know the stroke: neither takes the place of the other.
+    @Test func aStrokeFinishedAfterAnotherWindowTookThePenStandsBesideWhatThatOneWrites() async throws {
+        let (one, view, window) = try open()
+        let (two, other, second) = try open()
+        defer { [window, second].forEach { $0.isHidden = true } }
+        one.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return one.canvas != nil })
+        let first = try #require(one.canvas)
+        draw([Self.stroke(Self.bend)], in: first)
+        two.write()
+        #expect(try await eventually { other.layoutIfNeeded(); return two.canvas != nil })
+
+        draw([Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])], in: first)
+        let drawn = [Self.stroke(Self.bend), Self.stroke([CGPoint(x: 99, y: 99)]), Self.stroke([CGPoint(x: 199, y: 99)])]
+        draw(drawn, in: try #require(two.canvas))
+
+        #expect(try await eventually { (try? layers(on: 1)) == [2, 3] })
+    }
+
+    /// What the canvas holds and has not told of goes to the disk too as the app leaves the front.
+    @Test func leavingTheFrontSavesWhatTheOpenCanvasHolds() async throws {
+        let (screen, view, window) = try open()
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas != nil })
+        let canvas = try #require(screen.canvas)
+        canvas.view.delegate = nil
+        canvas.view.drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
+        canvas.view.delegate = canvas
+
+        works.settle()
+
+        #expect(try await eventually { time.steps.count == 2 })
+        #expect(try layers(on: 1) == [1])
+        screen.close()
+    }
+
+    /// The document of the window changes to a file that is no PDF: neither the one before nor its canvas stays, as what is
+    /// written would be of another file than the one shown.
+    @Test func aDocumentThatDoesNotReadLeavesNoOtherToWriteOn() async throws {
+        let app = try AgendaAppTests()
+        let broken = try files.put(InputStream(data: Data("no pdf".utf8))).sha256
+        func pane(_ blob: String) -> AnyView {
+            AnyView(DocumentPane(
+                screen: app.services.materials, works: works, blob: blob, file: files.file(blob), attempt: 0, page: 0, slides: nil,
+                turned: { _ in }
+            ))
+        }
+        let (window, host) = try app.show(pane(target))
+        defer { window.isHidden = true }
+        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) != nil })
+
+        host.rootView = pane(broken)
+
+        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) == nil }, "the PDF before is still shown")
+    }
+
+    private static func pdf(in view: UIView) -> PDFView? {
+        if let pdf = view as? PDFView { return pdf }
+        return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first
+    }
+
+    /// The list of the documents names each with its pages and its reason: another may be the one that is full.
+    @Test func whatCouldNotBeSavedIsToldOfEachDocument() async throws {
+        let waiting = files.directory.appending(path: "written")
+        try? FileManager.default.removeItem(at: waiting)
+        try Data().write(to: waiting)
+        let other = String(repeating: "f", count: 64)
+        for page in [page(1), page(3), InkPage(target: other, number: 1)] { try keep([Self.stroke(Self.bend)], on: page) }
+        #expect(try await eventually { works.unsaved.count == 3 })
+
+        let names: [String: String] = [target: "트리.pdf"]
+        let words: String? = InkWords.of(works.unsaved, name: { names[$0] })
+        let said: String = try #require(words)
+
+        #expect(said.contains("트리.pdf · 1쪽, 3쪽의 필기를 저장하지 못했습니다. iPad에 남은 공간이"), "\(said)")
+        #expect(said.contains("이름을 알 수 없는 문서 · 1쪽의 필기를 저장하지 못했습니다."), "\(said)")
+
+        // Late strokes: the page was opened on another canvas since.
+        for number: Int64 in [1, 3] {
+            guard case .unsaved(let held, let first) = works.desk.start(on: page(number)) else { throw CocoaError(.fileReadUnknown) }
+            guard case .unsaved(_, let second) = works.desk.start(on: page(number)) else { throw CocoaError(.fileReadUnknown) }
+            works.desk.keep(held, by: first)
+            withExtendedLifetime(second) {}
+        }
+        #expect(try await eventually { works.unsaved.filter { !$0.isOnThePage }.count == 2 })
+        let late: String = InkWords.of(works.unsaved.filter { !$0.isOnThePage }) ?? ""
+        #expect(late.contains("1쪽, 3쪽을 떠난 뒤에 끝난 필기를 저장하지 못했습니다."), "\(late)")
+        #expect(late.contains("저장 다시 시도") && !late.contains("지우면"), "\(late)")
+        try FileManager.default.removeItem(at: waiting)
+    }
+
+    final class Turns: ObservableObject {
+        @Published var asked = PDFPaneView.Ask(page: 0)
+        @Published var current = 0
+    }
+
+    struct Pane: View {
+        let ink: InkScreen
+        let document: PDFDocument
+        @ObservedObject var turns: Turns
+
+        var body: some View {
+            WrittenPane(
+                ink: ink, document: document, page: turns.asked, current: turns.current,
+                turn: { turns.asked = PDFPaneView.Ask(page: $0, time: turns.asked.time + 1) }, turned: { turns.current = $0 }
+            )
+        }
+    }
+
+    /// The bar turns the page: the number, the canvas and what was written go with it, and back.
+    @Test func thePageTurnedToByTheBarIsTheOneWrittenOn() async throws {
+        let screen = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        let turns = Turns()
+        let (window, host) = try AgendaAppTests().show(AnyView(Pane(ink: screen, document: document, turns: turns)))
+        defer { window.isHidden = true }
+        func isWriting(on number: Int64) async throws -> Bool {
+            try await eventually {
+                host.view.layoutIfNeeded()
+                return screen.canvas?.page == page(number) && screen.canvas?.view.window != nil
+            }
+        }
+        screen.write()
+        #expect(try await isWriting(on: 1))
+        draw([Self.stroke(Self.bend)], in: try #require(screen.canvas))
+
+        for (time, index) in [1, 2, 0].enumerated() {
+            turns.asked = PDFPaneView.Ask(page: index, time: time + 1)
+            #expect(try await isWriting(on: Int64(index) + 1), "\(index)")
+            #expect(turns.current == index)
+        }
+        #expect(screen.canvas?.view.drawing.strokes.count == 1)
+        screen.close()
+    }
+
+    // MARK: words
+
+    @Test func aPageSaysWhatIsNotDrawnWithoutSayingThatThereIsNone() {
+        #expect(InkWords.of(InkPages.Page(), unreadable: false).isEmpty)
+        var page = InkPages.Page(missing: .notDrawn, conflicts: 1, refused: 2)
+        let said = InkWords.of(page, unreadable: false)
+        #expect(said.count == 3 && said[0].contains("2개") && said[1].contains("어긋난") && said[2].contains("그리지 못했습니다"))
+        let whileWritten: [String] = InkWords.of(page, unreadable: false, isWritten: true)
+        #expect(said[0].contains("보이지 않습니다"))
+        #expect(!whileWritten[0].contains("보이지 않습니다"))
+        page.showsBefore = true
+        #expect(InkWords.of(page, unreadable: true).suffix(2).first == "바뀌기 전의 필기를 보입니다.")
+    }
+}

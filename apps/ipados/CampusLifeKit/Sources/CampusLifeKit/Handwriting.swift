@@ -24,7 +24,10 @@ public final class Handwriting: @unchecked Sendable {
         public let conflictOf: String?
     }
 
-    /// Where the editing canvas goes on: a layer, and the strokes the drawing in the canvas was made from.
+    /// Where the editing canvas goes on: a layer, and the strokes the drawing in the canvas was made from. The layer is one
+    /// the Hub has, or gets with the first save of the page. For a sibling the Hub has not made yet it is the one it will
+    /// stand beside, and the strokes tell the Hub which of the family is meant: the save that makes the sibling may still be
+    /// replaced or taken back, and its id would go with it.
     public struct Canvas: Sendable, Hashable {
         public let layerID: String
         public let strokes: String
@@ -42,8 +45,24 @@ public final class Handwriting: @unchecked Sendable {
         public let answeredAtMs: Int64?
         /// Whether a file the Hub needs for it is gone from this device: its drawing, its strokes, or the PDF.
         public let lacksFiles: Bool
+        /// Whether its drawing and strokes are here: without them it can only be dropped.
+        public let isSavable: Bool
+        /// The PDF is here for its sake alone and goes with it.
+        public let takesPDF: Bool
 
         public var id: Int64 { seq }
+
+        /// What the question before "버리기" says goes.
+        public var warning: String {
+            var lines = ["이 iPad에만 있는 필기입니다. 버리면 되찾을 수 없습니다."]
+            if let behind = refusalID?.behind.count, behind > 0 {
+                lines.append("이어 쓰기 전에 저장했다가 함께 거절된 필기 \(behind)개도 지워집니다.")
+            }
+            if takesPDF {
+                lines.append("이 필기만 쓰는 PDF도 이 iPad에서 지워지고, 다른 곳에 사본이 없으면 되찾을 수 없습니다.")
+            }
+            return lines.joined(separator: "\n")
+        }
 
         /// Why, in the user's words.
         public var text: String {
@@ -65,6 +84,8 @@ public final class Handwriting: @unchecked Sendable {
         public let layers: [Layer]
         /// Where this device goes on; nil when it has written nothing here.
         public let canvas: Canvas?
+        /// The layer that is in.
+        let own: String?
         /// The refused handwriting of the page, the latest first. It is in no layer.
         public let refused: [Refused]
 
@@ -103,6 +124,55 @@ public final class Handwriting: @unchecked Sendable {
 
     // MARK: what a page shows
 
+    /// A PDF as long as a page shows it: until every one of these is gone, no cleanup takes the PDF.
+    public final class OpenPDF: Sendable {
+        private let target: String
+        private let written: WrittenInk
+        private let copies: HubCopies
+
+        fileprivate init(_ target: String, _ written: WrittenInk, _ copies: HubCopies) {
+            (self.target, self.written, self.copies) = (target, written, copies)
+            written.opened(target)
+            copies.opened(target)
+        }
+
+        deinit {
+            copies.closed(target)
+            written.closed(target)
+        }
+    }
+
+    /// Holds the PDF sha256 for a page that is about to show it. A file that is gone already is to be fetched again.
+    public func open(_ sha256: String) -> OpenPDF {
+        OpenPDF(sha256, files.written, copies)
+    }
+
+    /// A page written on, from before its canvas is read until that one can hand nothing over any more and all of it is on
+    /// the disk (InkDesk.Turn). Until then the canvas may hold refused strokes, so they are not saved again (saveAgain), and
+    /// the PDF stays.
+    public final class Writing: Sendable {
+        private let page: InkPage
+        private let written: WrittenInk
+        private let pdf: OpenPDF
+
+        fileprivate init(_ page: InkPage, _ written: WrittenInk, _ pdf: OpenPDF) {
+            (self.page, self.written, self.pdf) = (page, written, pdf)
+            written.began(page)
+        }
+
+        deinit { written.ended(page) }
+    }
+
+    public func write(on page: InkPage) -> Writing {
+        Writing(page, files.written, open(page.target))
+    }
+
+    /// "내려받은 자료 지우기": every copy fetched from the Hub goes, the kept ones too, but those of the PDFs written on or
+    /// open now. It waits for no pass, but for what is being written or cleaned up: not to be called on the main thread.
+    public func clearCopies() {
+        HeldPDFs(db: db, files: files, copies: copies).clear()
+    }
+
     public func shown(on page: InkPage) throws -> Shown {
         try files.written.locked { try shown(on: page, written: files.written.entries().map(\.note)) }
     }
@@ -111,8 +181,50 @@ public final class Handwriting: @unchecked Sendable {
         let device = deviceID()
         return try db.snapshot { store in
             let shown = try store.shownInk(on: page, device: device, written: written)
-            return Shown(layers: shown.layers, canvas: shown.canvas, refused: shown.refused.map(withFiles))
+            return Shown(layers: shown.layers, canvas: shown.canvas, own: shown.own, refused: try shown.refused.map { try withFiles($0, store, written) })
         }
+    }
+
+    /// What page draws, with what this device wrote as it is here now. open is the canvas open on it (InkDesk.openCanvas).
+    public func ink(on page: InkPage, open: OpenCanvas? = nil) throws -> PageInk {
+        try files.written.locked {
+            let written = try files.written.entries().map(\.note)
+            return try db.snapshot { store in
+                let shown = try store.shownInk(on: page, device: deviceID(), written: written)
+                return try store.pageInk(of: shown, on: page, open: open) { file($0) != nil }
+            }
+        }
+    }
+
+    /// What a canvas on page starts from. The files of this device's own layer that are gone from here, as once their save
+    /// was kept its time, are fetched with open, which is MaterialFiles.open. Waits for what it fetches.
+    public func start(on page: InkPage, open: (_ sha256: String) throws -> MaterialFiles.Opened) throws -> InkStart {
+        let shown = try shown(on: page)
+        guard let canvas = shown.canvas, let layer = shown.layers.first(where: { $0.id == shown.own }) else {
+            return .ready(nil, drawing: nil)
+        }
+        if let strokes = data(layer.strokes), let drawing = data(layer.drawing) {
+            return Strokes.isWhollyKnown(strokes) ? .ready(canvas, drawing: drawing) : .newer
+        }
+        var fetched: [URL] = []
+        for sha256 in [layer.drawing, layer.strokes] {
+            switch try open(sha256) {
+            case .ready(let file): fetched.append(file)
+            case .unavailable(let reason): return .unavailable(reason)
+            case .large, .progress: return .unavailable(.offline)
+            }
+        }
+        do {
+            let drawing = try Data(contentsOf: fetched[0])
+            return .ready(try goOn(in: layer, drawing: fetched[0], strokes: fetched[1]), drawing: drawing)
+        } catch is NewerThanThisApp {
+            return .newer
+        }
+    }
+
+    /// The bytes of a layer's file, whose place may change as it is queued.
+    private func data(_ sha256: String) -> Data? {
+        files.written.locked { file(sha256).flatMap { try? Data(contentsOf: $0) } }
     }
 
     /// The file of a layer's drawing or strokes; nil when it has to be fetched first. It is to be read at once: the file of
@@ -127,9 +239,10 @@ public final class Handwriting: @unchecked Sendable {
 
     /// Keeps what the canvas holds and queues it. canvas is where it went on, as shown gave it or the save before; nil for
     /// the first handwriting of this device on the page. Returns where it goes on now; nil when nothing was written yet.
-    /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after.
+    /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after. sends: false
+    /// leaves asking for a pass to send(), as while the user still writes.
     @discardableResult
-    public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?) throws -> Canvas? {
+    public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?, sends: Bool = true) throws -> Canvas? {
         let copy = try files.copyIn(InputStream(data: try strokes.written()))
         defer { files.discard(copy) }
         if canvas == nil && !strokes.strokes.contains(where: { !$0.points.isEmpty }) { return nil }
@@ -142,7 +255,12 @@ public final class Handwriting: @unchecked Sendable {
         )
         let save = SaveLayer(mutationID: newID(), layer: layer, baseStrokes: canvas?.strokes)
         try files.written.locked { try keep(note(save, [copy, drawn]), [copy, drawn]) }
-        return queued(save, as: save.mutationID)
+        return queued(save, as: save.mutationID, sends: sends)
+    }
+
+    /// Has what was saved without sending sent.
+    public func send() {
+        wrote()
     }
 
     /// Goes on in another Device's layer: the Hub copies it to a new one of this Device's, and the original is drawn no
@@ -186,10 +304,10 @@ public final class Handwriting: @unchecked Sendable {
 
     /// Queues what is written when nothing holds the store now, and has it sent. A failure to queue it leaves it where it is
     /// for the next hold. Returns where the canvas goes on; id is the mutation_id of the note.
-    private func queued(_ save: SaveLayer, as id: String) -> Canvas {
+    private func queued(_ save: SaveLayer, as id: String, sends: Bool = true) -> Canvas {
         let written = Canvas(layerID: save.layer.id, strokes: save.layer.strokesBlob)
         let canvases = try? gate.ifBetweenPasses { try queue.take() }
-        wrote()
+        if sends { wrote() }
         return canvases?[id] ?? written
     }
 
@@ -244,18 +362,27 @@ public final class Handwriting: @unchecked Sendable {
     public func refused() throws -> [Refused] {
         try files.written.locked {
             let written = try files.written.entries().map(\.note)
-            return try db.snapshot { try $0.refusedInk(written: written) }.map(withFiles)
+            return try db.snapshot { store in try store.refusedInk(written: written).map { try withFiles($0, store, written) } }
         }
     }
 
-    /// Queues refused handwriting again as a new layer, so the Hub judges it as if never seen, and returns where the canvas
-    /// goes on. nil when it is refused no more.
+    public enum SavedAgain: Sendable, Hashable {
+        /// Where a canvas on it goes on.
+        case saved(Canvas)
+        /// It is refused no more.
+        case gone
+        /// Its page is written on now (Writing): the open canvas may hold the same strokes, which would then be in two layers.
+        case isWrittenOn
+    }
+
+    /// Queues refused handwriting again as a new layer, so the Hub judges it as if never seen.
     @discardableResult
-    public func saveAgain(_ seq: Int64) throws -> Canvas? {
-        let canvas = try gate.betweenPasses {
+    public func saveAgain(_ seq: Int64) throws -> SavedAgain {
+        let saved = try gate.betweenPasses {
             try queue.take()
-            return try db.inTransaction { () -> Canvas? in
-                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return nil }
+            return try files.written.locked { try db.inTransaction { () -> SavedAgain in
+                guard let row = try db.refusedInkRows().first(where: { $0.seq == seq }), let save = row.savedLayer else { return .gone }
+                if files.written.isWritten(on: InkPage(save.layer)) { return .isWrittenOn }
                 let blobs = try InkBlobs(save.layer).payload.map { sha256 in
                     guard files.has(sha256) else { throw StoreError.gone("the file \(sha256) of the handwriting is gone") }
                     return BlobFiles.Kept(sha256: sha256, size: files.size(sha256))
@@ -266,22 +393,29 @@ public final class Handwriting: @unchecked Sendable {
                 layer.id = newID()
                 try db.enqueue(.saveLayer(SaveLayer(mutationID: newID(), layer: layer, baseStrokes: nil)), state: .held)
                 try db.settleHeld()
-                return Canvas(layerID: layer.id, strokes: layer.strokesBlob)
-            }
+                return .saved(Canvas(layerID: layer.id, strokes: layer.strokesBlob))
+            } }
         }
-        if canvas != nil { wrote() }
-        return canvas
+        if case .saved = saved { wrote() }
+        return saved
+    }
+
+    /// How many pieces of handwriting wait here that cannot be read whole, as on a damaged disk. They cannot be shown, sent or
+    /// dropped, and nothing deletes them: the user is told that they are there.
+    public func unreadable() throws -> Int {
+        try files.written.unreadable()
     }
 
     /// Drops the refused handwriting asked about for good, with what it was made from and its files. Nothing goes when it is
-    /// not refused any more, or not with what was refused then.
+    /// not refused any more, or not with what was refused then, or when the PDF would go too and the user was not told.
     public func discard(_ asked: Refused) throws -> Discarded {
         try gate.betweenPasses {
             try queue.take()
             var named: Set<String> = []
             let discarded = try db.inTransaction { () -> Discarded in
                 guard let row = try db.outbox(seq: asked.seq) else { return .gone }
-                guard try db.refusalID(of: row) == asked.refusalID, try db.refusedInkRows().contains(where: { $0.seq == row.seq })
+                guard let now = try db.refusedInk(written: []).first(where: { $0.seq == row.seq }), now.refusalID == asked.refusalID,
+                      try asked.takesPDF || !withFiles(now, db, []).takesPDF
                 else { return .changed }
                 named = try removeRefused(row)
                 return .dropped
@@ -310,13 +444,27 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
-    private func withFiles(_ refused: Refused) -> Refused {
+    private func withFiles(_ refused: Refused, _ store: StoreDatabase, _ written: [WrittenInk.Note]) throws -> Refused {
         let originals = Originals(files: files, copies: copies)
+        let isSavable = [refused.drawing, refused.strokes].allSatisfy(files.has)
         return Refused(
             seq: refused.seq, refusalID: refused.refusalID, page: refused.page, drawing: refused.drawing,
             strokes: refused.strokes, refusal: refused.refusal, answeredAtMs: refused.answeredAtMs,
-            lacksFiles: ![refused.drawing, refused.strokes, refused.page.target].allSatisfy(originals.has)
+            lacksFiles: !isSavable || !originals.has(refused.page.target), isSavable: isSavable,
+            takesPDF: try takesPDF(refused, store, written)
         )
+    }
+
+    /// Whether the PDF is here and is let go with refused: no other handwriting needs it, and neither a Capture made here
+    /// holds the original nor a row of the feed the copy.
+    private func takesPDF(_ refused: Refused, _ store: StoreDatabase, _ written: [WrittenInk.Note]) throws -> Bool {
+        let target = refused.page.target
+        guard let row = try store.outbox(seq: refused.seq), !written.contains(where: { $0.page.target == target }),
+              try store.isHeld(target, byRefused: [row] + store.refusedInk(behind: row))
+        else { return false }
+        let original = try files.has(target) && (try? files.keptUnnamed().contains(target)) == false
+            && store.keptAttachments(of: target).allSatisfy { $0.standing == .purged }
+        return try original || copies.holds(target) && !store.feedNames(target)
     }
 
     /// Removes the refused save with those it was made from, and returns the Blobs of them all.

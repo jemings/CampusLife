@@ -9,6 +9,7 @@ import Wire
 /// the course, the document and the page open (decision 15).
 struct MaterialsView: View {
     @ObservedObject var screen: MaterialsScreen
+    @ObservedObject var works: InkWorks
     let toPairing: () -> Void
     @SceneStorage("materials.course") private var course: String?
     @SceneStorage("materials.document") private var document: String?
@@ -22,6 +23,9 @@ struct MaterialsView: View {
             if screen.shelf.courses.isEmpty && screen.shelf.unfiled.isEmpty {
                 Text("Hub에서 온 자료가 아직 없습니다.")
                     .foregroundStyle(.secondary)
+            }
+            if !works.unsaved.isEmpty {
+                UnsavedInkRow(works: works, name: { screen.name(of: $0) })
             }
             ForEach(screen.shelf.courses) { course in
                 Section {
@@ -45,7 +49,7 @@ struct MaterialsView: View {
             Button("내려받은 자료 지우기", role: .destructive) { clearing = true }
         }
         .confirmationDialog(
-            "내려받은 자료를 이 iPad에서 지웁니다. 보관한 자료도 지웁니다. Hub에는 그대로 있습니다.",
+            "내려받은 자료를 이 iPad에서 지웁니다. 보관한 자료도 지웁니다. 필기한 PDF와 열어 둔 PDF는 남깁니다. Hub에는 그대로 있습니다.",
             isPresented: $clearing, titleVisibility: .visible
         ) {
             Button("지우기", role: .destructive) { screen.clear() }
@@ -62,7 +66,7 @@ struct MaterialsView: View {
         .fullScreenCover(isPresented: viewing) {
             if let session = screen.session {
                 MaterialViewer(
-                    screen: screen, session: session,
+                    screen: screen, works: works, session: session,
                     close: close,
                     toPairing: {
                         close()
@@ -172,6 +176,7 @@ struct MaterialsView: View {
 /// One open: its progress, the file, why it did not open, the large-file question, or where to save it.
 struct MaterialViewer: View {
     @ObservedObject var screen: MaterialsScreen
+    let works: InkWorks
     let session: MaterialsModel.Session
     let close: () -> Void
     let toPairing: () -> Void
@@ -221,7 +226,10 @@ struct MaterialViewer: View {
             } else if case .picture? = screen.place {
                 PicturePane(file: file)
             } else {
-                DocumentPane(screen: screen, file: file, attempt: attempt, page: session.page, slides: screen.slides, turned: turned)
+                DocumentPane(
+                    screen: screen, works: works, blob: session.subject.viewedBlob, file: file, attempt: attempt, page: session.page,
+                    slides: screen.slides, turned: turned
+                )
             }
         case .unavailable(let reason):
             ContentUnavailableView {
@@ -275,6 +283,9 @@ struct MaterialViewer: View {
 /// again after it went is read again though its path is the same.
 struct DocumentPane: View {
     @ObservedObject var screen: MaterialsScreen
+    let works: InkWorks
+    /// The sha256 of the PDF, which its handwriting is on.
+    let blob: String?
     let file: URL
     let attempt: Int
     let page: Int
@@ -282,25 +293,24 @@ struct DocumentPane: View {
     let turned: (Int) -> Void
     @State private var document: PDFDocument?
     @State private var unreadable = false
+    @State private var ink: InkScreen?
+    /// The page the bar turned to, in place of the one asked for.
+    @State private var turnedByBar: PDFPaneView.Ask?
     /// The page the reader is on, once it turned; until then the one asked for.
     @State private var current: Int?
 
     var body: some View {
         Group {
-            if let document {
-                PDFPaneView(document: document, page: page, turned: { turnedTo in
-                    current = turnedTo
-                    turned(turnedTo)
-                })
-                .overlay(alignment: .bottomTrailing) {
-                    Text("\(min(current ?? page, document.pageCount - 1) + 1) / \(document.pageCount)쪽")
-                        .font(.caption.monospacedDigit())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding()
-                        .accessibilityIdentifier("pdf-page")
-                }
+            if let document, let ink {
+                WrittenPane(
+                    ink: ink, document: document, page: turnedByBar ?? PDFPaneView.Ask(page: page),
+                    current: min(current ?? page, document.pageCount - 1),
+                    turn: { turnedByBar = PDFPaneView.Ask(page: $0, time: (turnedByBar?.time ?? 0) + 1) },
+                    turned: { turnedTo in
+                        current = turnedTo
+                        turned(turnedTo)
+                    }
+                )
             } else if unreadable {
                 ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
             } else {
@@ -310,6 +320,15 @@ struct DocumentPane: View {
         .task(id: Shown(file: file, attempt: attempt)) {
             unreadable = false
             current = nil
+            turnedByBar = nil
+            // The PDF before is another file, and is not to be written on as this one.
+            document = nil
+            // Held before it is read, so no cleanup takes it while it is open (#17).
+            if ink?.target != blob {
+                ink?.close()
+                ink = blob.map { works.screen($0) }
+            }
+            ink?.turned(to: page)
             if let opened = PDFDocument(url: file) {
                 document = opened
                 screen.placeSlide(pages: opened.pageCount)
@@ -318,6 +337,11 @@ struct DocumentPane: View {
             } else {
                 unreadable = true
             }
+        }
+        .onChange(of: page) { turnedByBar = nil }
+        .onDisappear {
+            ink?.close()
+            ink = nil
         }
         .onChange(of: slides) {
             if let document {

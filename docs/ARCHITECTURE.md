@@ -199,7 +199,7 @@ LMS/메일의 비공식 자동 로그인이나 무단 크롤링을 전제하지 
 | Client | 주요 책임 | 로컬 저장 |
 |---|---|---|
 | Android / Fold8 | 시간표, 녹음, 사진, Share Intent, offline Outbox | Room + app-private files |
-| iPadOS / iPad Pro | 자료 열람, AI 노트·전사 열람, Inbox 검토, 충돌 해소, Note 편집, 파일 수집. PDF 주석과 Apple Pencil 필기는 #17 | SQLite(자체 래퍼, `ddl/client.sql`) + app-private files(D37) |
+| iPadOS / iPad Pro | 자료 열람, AI 노트·전사 열람, Inbox 검토, 충돌 해소, Note 편집, 파일 수집, PDF 위의 Apple Pencil 필기(#17) | SQLite(자체 래퍼, `ddl/client.sql`) + app-private files(D37) |
 | Windows | Hub: API, Blob, SQLite, AI jobs, 검색, 로컬 UI | NTFS + SQLite |
 
 클라이언트별 UI와 플랫폼 API는 네이티브로 구현하되 Domain ID, API contract, sync semantics, Locator schema는 `packages/api-contracts` 하나를 공유합니다. 원천은 JSON Schema이고, 세 언어 구현은 golden fixture로 검증합니다. 코드 생성은 선택입니다(D17).

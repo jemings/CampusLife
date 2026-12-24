@@ -103,22 +103,33 @@ public final class LocalCleanup: @unchecked Sendable {
         }
     }
 
+    /// How many files sweepUnnamed deletes while nothing can be written.
+    static let sweptAtOnce = 100
+
     /// Deletes the copies no row names, as a process that died, or a delete that failed, leaves them; those a lost
-    /// database named stay (BlobFiles.keepUnnamed).
+    /// database named stay (BlobFiles.keepUnnamed). No row changes while the store is held, so of what was found unnamed
+    /// only the handwriting written since is asked for again, before each part goes.
     @discardableResult
     public func sweepUnnamed() throws -> Dropped {
         try gate.betweenPasses {
-            try files.written.locked {
-                let named = try db.namedBlobs(waiting: files.written.targets()).union(files.keptUnnamed())
-                return delete(try files.stored().subtracting(named))
+            let named = try db.namedBlobs(waiting: files.written.held()).union(files.keptUnnamed())
+            let unnamed = try files.stored().subtracting(named).sorted()
+            var deleted: Set<String> = []
+            var left: [BlobFileFailure] = []
+            for start in stride(from: 0, to: unnamed.count, by: Self.sweptAtOnce) {
+                let part = Set(unnamed[start..<min(start + Self.sweptAtOnce, unnamed.count)])
+                let dropped = try files.written.locked { delete(part.subtracting(try files.written.held())) }
+                deleted.formUnion(dropped.deleted)
+                left += dropped.left
             }
+            return Dropped(deleted: deleted, left: left)
         }
     }
 
     /// The copies here whose every Attachment qualifies, by sha256. The PDF that a layer.save needs, or that handwriting
     /// not queued yet is on, is none of them: a restored Hub may ask for it, and refused handwriting is drawn on it (#17).
     private func copies(where qualifies: (KeptAttachment) -> Bool) throws -> [String: [KeptAttachment]] {
-        let ink = try db.inkBlobs(waiting: files.written.targets())
+        let ink = try db.inkBlobs(waiting: files.written.held())
         return Dictionary(grouping: try db.keptAttachments(), by: \.sha256).filter { sha256, attachments in
             files.has(sha256) && !ink.contains(sha256) && attachments.allSatisfy(qualifies)
         }

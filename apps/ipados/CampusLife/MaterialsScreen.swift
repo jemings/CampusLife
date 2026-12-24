@@ -33,7 +33,7 @@ final class NetworkCost: @unchecked Sendable {
 
 /// "Hub의 자료" as the screens observe it: the shelf read from the cache, the open the user started, what is kept
 /// offline, and the text of the file open. ShelfModel reads off the main thread and holds its own lock only for the
-/// state in memory, so the state never waits for a reload; a keep or a clear waits at most for
+/// state in memory, so the state never waits for a reload; a keep waits at most for
 /// one listing of the copies folder a reload is making. A clear runs at once even while a kept file is fetched.
 @MainActor
 final class MaterialsScreen: ObservableObject {
@@ -62,10 +62,10 @@ final class MaterialsScreen: ObservableObject {
     private let desk: ShelfModel
     private var clearsSeen = 0
 
-    init(link: DeviceLink, files: MaterialFiles, exports: URL) {
+    init(link: DeviceLink, files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void) {
         let run: (@escaping @Sendable () -> Void) -> Void = { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
         model = MaterialsModel(open: { try files.open($0, large: $1, stopped: $2, progress: $3) }, run: run)
-        desk = ShelfModel(rows: { try link.cached(MaterialShelf.entities) }, files: files, exports: exports, run: run)
+        desk = ShelfModel(rows: { try link.shelfRows() }, files: files, exports: exports, clearCopies: clearCopies, run: run)
         model.changed = { [weak self] session in
             guard let self else { return }
             Task { @MainActor in self.session = session }
@@ -185,9 +185,15 @@ final class MaterialsScreen: ObservableObject {
         try? desk.keep(entry, on)
     }
 
-    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too, at once.
+    /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too. Off the main thread, as it waits for what is
+    /// being saved or cleaned up now; cleared tells when it is done.
     func clear() {
-        desk.clear()
+        DispatchQueue.global(qos: .userInitiated).async { [desk] in desk.clear() }
+    }
+
+    /// The name of the document that opens as the PDF blob.
+    func name(of blob: String) -> String? {
+        (shelf.courses.flatMap(\.entries) + shelf.unfiled).first { $0.viewedBlob == blob }?.attachment.originalFilename
     }
 
     func clearedSeen() {

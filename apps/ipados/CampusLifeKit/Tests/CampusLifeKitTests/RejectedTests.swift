@@ -14,7 +14,7 @@ final class RejectedTests {
         let store = try StoreFixture(clock: "2026-03-02T01:00:00.000Z")
         try store.sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
         self.store = store
-        rejected = Rejected(db: store.db, files: store.files)
+        rejected = Rejected(db: store.db, ink: store.ink)
     }
 
     @Test func theListShowsEachRefusedWriteLatestAnswerFirstWithWhy() throws {

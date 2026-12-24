@@ -97,11 +97,6 @@ public final class MaterialFiles: @unchecked Sendable {
         return try locked(sha256) { try opened(sha256, large: large, stopped: stopped, progress: progress) }
     }
 
-    /// The user's "내려받은 자료 지우기": the originals kept here stay; the kept copies go too.
-    public func clear() {
-        copies.clear()
-    }
-
     private func locked<T>(_ sha256: String, _ body: () throws -> T) rethrows -> T {
         locksLock.lock()
         let blobLock = locks[sha256] ?? BlobLock()

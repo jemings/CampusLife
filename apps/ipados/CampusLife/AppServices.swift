@@ -18,6 +18,8 @@ final class AppServices {
     let status: SyncStatus
     let schedule: ForegroundSchedule
     let materials: MaterialsScreen
+    /// The handwriting on the documents of "Hub의 자료" (#17).
+    let ink: InkWorks
     let inbox: InboxScreen
     let notes: NotesScreen
     let lectures: LecturesScreen
@@ -58,7 +60,10 @@ final class AppServices {
         pairing = PairingScreen(model: parts.pairing)
         self.status = status
         schedule = parts.schedule
-        materials = MaterialsScreen(link: link, files: parts.materials, exports: parts.exports)
+        materials = MaterialsScreen(
+            link: link, files: parts.materials, exports: parts.exports, clearCopies: { [ink = parts.ink] in ink.clearCopies() }
+        )
+        ink = InkWorks(ink: parts.ink, files: parts.materials)
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,
             fetch: StoreWork(gate: Ungated(), run: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) })
@@ -161,6 +166,7 @@ final class AppServices {
     /// Reads every screen from the store again, as after a pass.
     func reload() {
         materials.reload()
+        ink.reload()
         lectures.reload()
         agenda.reload()
         inbox.reload()
@@ -177,7 +183,7 @@ final class AppServices {
         let link = link
         let materials = materials
         work.perform({ () -> Cited in
-            let rows = try link.cached(MaterialShelf.entities)
+            let rows = try link.shelfRows()
             let jump = Jump.of(locator, recording: { MaterialShelf.recording($0, in: rows) })
             let named = jump.map { MaterialShelf.named($0.blob, in: rows) }
             return Cited(jump: jump, name: named?.name, mediaType: named?.mediaType)
@@ -273,6 +279,8 @@ struct Parts {
     /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
     let captures: CaptureOutbox
     let shares: Shares
+    /// The write seam for handwriting (#17).
+    let ink: Handwriting
     /// Drops the originals the Hub holds (D14, #168): by itself after each pass, and as the user frees up space.
     let cleanup: LocalCleanup
     let storageSettings: StorageSettings
@@ -354,7 +362,10 @@ struct Parts {
         review = Review(db: db, wrote: wrote)
         let fetched = materials
         excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
-        rejected = Rejected(db: db, files: files)
+        ink = Handwriting(
+            db: db, files: files, copies: copies, gate: paired, deviceID: { vault.read()?.deviceID }, wrote: { paired.wrote() }
+        )
+        rejected = Rejected(db: db, ink: ink)
         pairing = PairingModel(
             link: link,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },

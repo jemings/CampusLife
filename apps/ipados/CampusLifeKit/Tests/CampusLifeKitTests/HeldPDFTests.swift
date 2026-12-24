@@ -66,8 +66,10 @@ final class HeldPDFTests {
         #expect(try store.sync.uploads().map(\.sha256) == [F.abcSHA], "the Hub asks for it and gets it")
     }
 
+    enum Cleanup: String, CaseIterable { case auto, free, sweep }
+
     /// Between the question of a cleanup and the deletion nothing is written, so no file goes that was just written on.
-    @Test func nothingIsWrittenWhileACleanupDeletes() throws {
+    @Test(arguments: Cleanup.allCases) func nothingIsWrittenWhileACleanupDeletes(how: Cleanup) throws {
         final class Meanwhile: @unchecked Sendable {
             var write: () -> Void = {}
             let written = DispatchSemaphore(value: 0)
@@ -85,20 +87,200 @@ final class HeldPDFTests {
         let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
         let (page, drawn) = (page, strokes(1))
         meanwhile.write = { _ = try? ink.save(drawn, drawing: Data("d".utf8), on: page, from: nil) }
-        _ = try files.put(InputStream(data: Data(F.abc.utf8)))
-
-        try LocalCleanup(db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }).sweepUnnamed()
+        let cleanup = LocalCleanup(db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+        switch how {
+        case .auto:
+            try hold(.originalOfACapture)
+            try pull(purge(.originalOfACapture))
+            try cleanup.auto()
+        case .free:
+            try hold(.originalOfACapture)
+            try cleanup.free(cleanup.plan())
+        case .sweep:
+            _ = try files.put(InputStream(data: Data(F.abc.utf8)))
+            try cleanup.sweepUnnamed()
+        }
 
         #expect(meanwhile.waited == .timedOut)
         #expect(meanwhile.written.wait(timeout: .now() + 10) == .success)
     }
 
+    /// The sweep lets handwriting in between the parts it deletes, and asks again before each: a file found unnamed stays
+    /// once it is written on.
+    @Test func aFileWrittenOnWhileTheSweepRunsStays() throws {
+        final class Meanwhile: @unchecked Sendable { var write: (() -> Void)? }
+        let meanwhile = Meanwhile()
+        let files = BlobFiles(directory: store.files.directory) { file in
+            meanwhile.write?()
+            meanwhile.write = nil
+            try FileManager.default.removeItem(at: file)
+        }
+        let unnamed = try (0...LocalCleanup.sweptAtOnce).map { try files.put(InputStream(data: Data("\($0)".utf8))).sha256 }.sorted()
+        let last = try #require(unnamed.last)
+        let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
+        let drawn = strokes(1)
+        meanwhile.write = { _ = try? ink.save(drawn, drawing: Data("d".utf8), on: InkPage(target: last, number: 1), from: nil) }
+
+        let dropped = try LocalCleanup(
+            db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }
+        ).sweepUnnamed()
+
+        #expect(dropped.deleted == Set(unnamed.dropLast()))
+        #expect(files.has(last))
+    }
+
+    /// So does the PDF of a page opened meanwhile.
+    @Test func aPDFOpenedWhileTheSweepRunsStays() throws {
+        final class Meanwhile: @unchecked Sendable {
+            var open: (() -> Void)?
+            var window: Handwriting.OpenPDF?
+        }
+        let meanwhile = Meanwhile()
+        let files = BlobFiles(directory: store.files.directory) { file in
+            meanwhile.open?()
+            meanwhile.open = nil
+            try FileManager.default.removeItem(at: file)
+        }
+        let unnamed = try (0...LocalCleanup.sweptAtOnce).map { try files.put(InputStream(data: Data("\($0)".utf8))).sha256 }.sorted()
+        let last = try #require(unnamed.last)
+        let ink = Handwriting(db: store.db, files: files, copies: store.copies, gate: PassRuns(), deviceID: { F.deviceID })
+        meanwhile.open = { meanwhile.window = ink.open(last) }
+
+        _ = try LocalCleanup(
+            db: store.db, files: files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 }
+        ).sweepUnnamed()
+
+        #expect(files.has(last))
+    }
+
+    /// The Hub forgot the upload of the PDF, as after a purge, while only what waits in its folder is on it: the Hub is asked
+    /// for it before the bytes go again.
+    @Test func thePDFOfWhatWaitsIsNotSentAgainUnasked() throws {
+        let id = try refusedCapture()
+        _ = try inkInAPass.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        #expect(try store.captures.discardRejected(asked(id)) == .dropped)
+        try store.db.moveBlob(sha256: F.abcSHA, to: .uploading)
+
+        try store.sync.onUpload(sha256: F.abcSHA, event: .sessionLost)
+
+        #expect(isHere)
+        #expect(try store.sync.uploads().isEmpty)
+    }
+
+    // MARK: open on a page
+
+    enum Deletion: String, CaseIterable { case purged, dropped, freed, prunedAsUnnamed, cleared, movedAway }
+
+    /// The user may write on the page any moment, though no handwriting is on it now: its PDF goes only once it is closed.
+    @Test(arguments: Deletion.allCases) func thePDFOfAnOpenPageStaysUntilItIsClosed(how: Deletion) throws {
+        let id: String? = how == .dropped ? try refusedCapture() : nil
+        if how != .dropped { try hold([.purged, .freed].contains(how) ? .originalOfACapture : .copy) }
+        var windows = [ink.open(F.abcSHA), ink.open(F.abcSHA)]
+
+        func delete() throws {
+            switch how {
+            case .purged: try pull(purge(.originalOfACapture))
+            case .dropped: if let id, try store.db.capture(id: id) != nil { #expect(try store.captures.discardRejected(asked(id)) == .dropped) }
+            case .freed: try cleanup.free(cleanup.plan())
+            case .prunedAsUnnamed: try pull(purge(.copy))
+            case .cleared: ink.clearCopies()
+            case .movedAway: try store.sync.changeHub()
+            }
+            try cleanUp()
+        }
+        try delete()
+        #expect(isHere)
+        windows.removeLast()
+        try delete()
+        #expect(isHere, "another window has it open")
+
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        try upload()
+        try store.retry(last().mutationID, missing: [F.abcSHA])
+        #expect(try store.sync.uploads().map(\.sha256) == [F.abcSHA], "the Hub asks for it and gets it")
+        for row in try store.db.inkRows() { try store.db.removeOutbox(seq: row.seq) }
+
+        windows = []
+        try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
+        // The clear asks what holds the PDF by itself; what the others run on is a pull.
+        if how != .cleared { try pull([]) }
+        try delete()
+        #expect(!isHere)
+    }
+
+    /// The user's clear while a pass holds the store: what the last commit says decides, and what is only written holds too.
+    @Test func theClearOfTheUserAsksWhatHoldsThePDFThen() throws {
+        try fetch()
+        try refusedInk(.schema)
+        try ink.discard(#require(ink.refused().first))
+        #expect(isHere, "held until something asks again")
+        inkInAPass.clearCopies()
+        #expect(!isHere)
+
+        try fetch()
+        _ = try inkInAPass.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        inkInAPass.clearCopies()
+        #expect(isHere)
+    }
+
+    /// Nothing was written on it: once it is closed it counts toward the most bytes as any other copy, whether or not a pull
+    /// ran while it was open. A pull takes away the mark that an opening must not leave.
+    @Test(arguments: [false, true]) func aPDFClosedWithoutHandwritingGoesToMakeRoomWithOrWithoutAPull(pulls: Bool) throws {
+        let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1)
+        let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
+        try fetch(F.abc, into: tight)
+        var window: Handwriting.OpenPDF? = ink.open(F.abcSHA)
+
+        try fetch("one", into: tight)
+        #expect(tight.holds(F.abcSHA), "open")
+        if pulls { try HeldPDFs(db: store.db, files: store.files, copies: tight).hold { _ in } }
+        withExtendedLifetime(window) {}
+        window = nil
+        try fetch("another", into: tight)
+
+        #expect(!tight.holds(F.abcSHA))
+    }
+
+    /// The limit is of the copies that may go.
+    @Test func anOpenPDFTakesNoRoomFromTheOthers() throws {
+        let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 4)
+        let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
+        try fetch(F.abc, into: tight)
+        let window = ink.open(F.abcSHA)
+
+        try fetch("one", into: tight)
+        try fetch("x", into: tight)
+
+        withExtendedLifetime(window) { #expect(tight.holds(HandwritingTests.sha("one"))) }
+    }
+
+    /// What could not be saved is only in memory, and no window shows its page any more.
+    @Test func thePDFStaysAsLongAsItsPageIsWrittenOn() throws {
+        try fetch()
+        var writing: Handwriting.Writing? = ink.write(on: page)
+        ink.clearCopies()
+        withExtendedLifetime(writing) { #expect(isHere) }
+        writing = nil
+        ink.clearCopies()
+        #expect(!isHere)
+    }
+
+    /// The question before a refused Capture goes tells of what handwriting holds, not of what is only open.
+    @Test func anOpenPageIsNoHandwritingInTheQuestion() throws {
+        let id = try refusedCapture()
+        let before = try asked(id)
+        let window = ink.open(F.abcSHA)
+
+        #expect(try asked(id) == before)
+        withExtendedLifetime(window) {}
+    }
+
     // MARK: purged after its handwriting was refused
 
     enum Bytes: String, CaseIterable { case copy, original, originalOfACapture }
-    enum Refusal: String, CaseIterable { case schema, askedInVain, unanswered }
+    enum Refusal: String, CaseIterable { case schema, askedInVain, unanswered, purged }
 
-    @Test(arguments: Bytes.allCases, Refusal.allCases)
+    @Test(arguments: Bytes.allCases, [Refusal.schema, .askedInVain, .unanswered])
     func aPDFPurgedAfterItsHandwritingWasRefusedGoes(bytes: Bytes, refusal: Refusal) throws {
         try hold(bytes)
         try refusedInk(refusal)
@@ -208,6 +390,22 @@ final class HeldPDFTests {
         #expect(try ink.refused().count == (madeFromIt ? 1 : 2))
     }
 
+    /// The first of two pages leaves the row that named the PDF in the cache, though a later one takes it away. The pull is
+    /// cut off there, and the Hub restored to a backup made after the purge, so its tombstone does not tell of what it was.
+    @Test(arguments: [false, true]) func whatTheHubSaidOfAPurgeOutlivesARowNotTakenAwayYet(isCutOff: Bool) throws {
+        try hold(.copy)
+        try refusedInk(.schema)
+        _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: InkPage(target: page.target, number: 2), from: nil)
+        try refuse(.linkTargetMissing)
+        if isCutOff { try pull([row(.capture, "another")], hasMore: true) }
+
+        try store.sync.epochChanged(F.epoch2)
+        try pull([gone(.attachment, Self.onTheHub)])
+        try cleanUp()
+
+        #expect(!isHere)
+    }
+
     /// The Attachment of a Capture made here is known by its id though the cache was emptied.
     @Test func thePurgeOfACaptureOfThisDeviceIsKnownWithoutTheCache() throws {
         try hold(.originalOfACapture)
@@ -243,13 +441,31 @@ final class HeldPDFTests {
         #expect(isHere, "only absent")
     }
 
+    /// The answer came late: the user had taken the PDF in again by then, so it tells of no purge once a restore takes the
+    /// PDF away.
+    @Test func whatTheHubSaidOfAPurgeTellsNothingOnceThePDFIsBack() throws {
+        try hold(.copy)
+        try refusedInk(.schema)
+        _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: InkPage(target: page.target, number: 2), from: nil)
+        try refuse(.deleted)
+        try pull([gone(.attachment, Self.onTheHub), attachment("again", of: "another")])
+        try cleanUp()
+        #expect(isHere)
+
+        try store.sync.epochChanged(F.epoch2)
+        try pull([])
+        try cleanUp()
+
+        #expect(isHere, "only absent")
+    }
+
     /// Saved again, the Hub judges it: it asks for a PDF it never had, and refuses one it purged.
     @Test func whatWasRefusedCanBeSavedAgainThoughItsPDFIsPurged() throws {
         try hold(.copy)
         try refusedInk(.schema)
         try pull(purge(.copy))
 
-        #expect(try ink.saveAgain(#require(ink.refused().first).seq) != nil)
+        #expect(try ink.saveAgain(#require(ink.refused().first).seq) != .gone)
 
         #expect(try store.batch().count == 1)
     }
@@ -270,6 +486,119 @@ final class HeldPDFTests {
         try pull([attachment("again", of: "another")])
         try pull([gone(.attachment, "again")])
         #expect(try ink.refused().count == 1)
+    }
+
+    // MARK: what the question before "버리기" says
+
+    enum Holder: String, CaseIterable { case none, capture, feed, anotherPage, writtenInAPass, nobodyAsPurged }
+
+    /// The PDF goes with the refused handwriting when that alone keeps it here, and the question says so.
+    @Test(arguments: Holder.allCases) func theQuestionSaysWhetherThePDFGoesToo(holder: Holder) throws {
+        switch holder {
+        case .capture: try hold(.originalOfACapture)
+        case .feed: try hold(.copy)
+        default: try hold(.original)
+        }
+        try refusedInk(holder == .nobodyAsPurged ? .purged : .schema)
+        let second = InkPage(target: page.target, number: 2)
+        if holder == .anotherPage { _ = try ink.save(strokes(5), drawing: Data("f".utf8), on: second, from: nil) }
+        if holder == .writtenInAPass { _ = try inkInAPass.save(strokes(5), drawing: Data("f".utf8), on: second, from: nil) }
+
+        let told = try #require(try ink.refused().first)
+        #expect(told.takesPDF == (holder == .none))
+        #expect(told.warning.contains("PDF도 이 iPad에서 지워지고") == (holder == .none))
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+        try cleanUp()
+
+        #expect(isHere == ![.none, .nobodyAsPurged].contains(holder))
+    }
+
+    /// Two saves refused, the second made from the first, hold the PDF together, and go together with it.
+    @Test func theQuestionSaysThatThePDFGoesWithTheHiddenSaveToo() throws {
+        try hold(.original)
+        try refusedInk(.schema)
+        let first = try #require(try ink.shown(on: page).refused.first)
+        let canvas = Handwriting.Canvas(layerID: try #require(try last().savedLayer).layer.id, strokes: first.strokes)
+        _ = try ink.save(strokes(1, 2), drawing: Data("e".utf8), on: page, from: canvas)
+        try refuse(.schema)
+
+        let told = try #require(try ink.refused().first)
+        #expect(try ink.refused().count == 1 && told.refusalID?.behind.count == 1)
+        #expect(told.takesPDF)
+
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+        try cleanUp()
+        #expect(!isHere)
+    }
+
+    /// The Capture of the original was purged, so the handwriting alone holds it.
+    @Test func theQuestionSaysThatTheOriginalOfAPurgedCaptureGoes() throws {
+        try hold(.originalOfACapture)
+        try refusedInk(.schema)
+        try pull([gone(.attachment, attachmentHere)])
+        try cleanUp()
+        #expect(isHere)
+
+        let told = try #require(try ink.refused().first)
+        #expect(told.takesPDF)
+
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+        try cleanUp()
+        #expect(!isHere)
+    }
+
+    /// A file that a lost database named stays for good, so the question does not say that it goes.
+    @Test func theQuestionSaysNothingOfAPDFThatALostDatabaseNamed() throws {
+        try hold(.original)
+        try refusedInk(.schema)
+        try store.files.keepUnnamed()
+
+        let told = try #require(try ink.refused().first)
+        #expect(!told.takesPDF)
+
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+        try cleanUp()
+        #expect(isHere)
+    }
+
+    /// No canvas opens empty over handwriting that is not here, also when it is too large to come unasked.
+    @Test func noCanvasOpensOverHandwritingThatIsTooLargeToCome() throws {
+        _ = try ink.save(strokes(1), drawing: Data("d".utf8), on: page, from: nil)
+        try pull([takenLayer()])
+        try store.files.drop(#require(ink.shown(on: page).layers.first).drawing)
+
+        #expect(try ink.start(on: page) { _ in .large(bytes: 60_000_000) } == .unavailable(.offline))
+    }
+
+    /// A copy fetched from the Hub that no row of the feed names is the last this iPad knows of.
+    @Test func theQuestionSaysThatACopyTheHubNamesNoMoreGoesToo() throws {
+        try fetch()
+        try refusedInk(.schema)
+        let told = try #require(try ink.refused().first)
+        #expect(told.takesPDF)
+
+        #expect(try ink.discard(told) == .dropped)
+        try pull([])
+
+        #expect(!isHere)
+    }
+
+    /// The Capture that held the PDF was dropped after the question was asked: the user was not told that it goes.
+    @Test func handwritingStaysWhenItsPDFCameToGoWithItSinceTheQuestion() throws {
+        let id = try refusedCapture()
+        try refusedInk(.schema)
+        let told = try #require(try ink.refused().first)
+        #expect(!told.takesPDF)
+        #expect(try store.captures.discardRejected(asked(id)) == .dropped)
+
+        #expect(try ink.discard(told) == .changed)
+
+        #expect(isHere)
+        #expect(try ink.discard(#require(ink.refused().first)) == .dropped)
     }
 
     // MARK: helpers
@@ -301,9 +630,9 @@ final class HeldPDFTests {
         [gone(.attachment, Self.onTheHub)] + (bytes == .originalOfACapture ? [gone(.attachment, attachmentHere)] : [])
     }
 
-    private func fetch() throws {
-        _ = try store.copies.fetching(F.abcSHA) { fetch in
-            try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(F.abc.utf8)) }
+    private func fetch(_ text: String = F.abc, into copies: HubCopies? = nil) throws {
+        _ = try (copies ?? store.copies).fetching(HandwritingTests.sha(text)) { fetch in
+            try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(text.utf8)) }
             return try fetch.promote()
         }
     }
@@ -317,6 +646,7 @@ final class HeldPDFTests {
         try upload()
         switch refusal {
         case .schema: try refuse(.schema)
+        case .purged: try refuse(.deleted)
         case .askedInVain:
             for _ in 0..<SyncStore.commitRetries {
                 try store.retry(last().mutationID, missing: [F.abcSHA])
@@ -381,8 +711,11 @@ final class HeldPDFTests {
         try store.sync.applyPage(ChangesPage(hubID: F.hubID, epoch: F.epoch, changes: changes, nextSince: seq, hasMore: hasMore))
     }
 
+    private var cleanup: LocalCleanup {
+        LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
+    }
+
     private func cleanUp() throws {
-        let cleanup = LocalCleanup(db: store.db, files: store.files, gate: Ungated(), now: { [clock = store.clock] in clock.now }, retentionDays: { 7 })
         try cleanup.auto()
         try cleanup.sweepUnnamed()
     }

@@ -5,8 +5,6 @@ import Wire
 /// 11): its AI note (the current lecture_note, by Wire currentArtifact), the notes before it, the user's notes forked
 /// from them, the files and the recordings about it, and how the Hub's note jobs stand.
 public enum Lectures {
-    public static let entities = MaterialShelf.entities
-
     public struct Session: Sendable, Hashable, Identifiable {
         public let id: String
         public let title: String

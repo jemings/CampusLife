@@ -229,6 +229,63 @@ final class UserDataScreensTests {
         #expect(screen.entries.isEmpty)
     }
 
+    // MARK: refused handwriting (#17)
+
+    @Test func refusedHandwritingIsNamedByItsPageAndAskedAboutAsWhatIsLost() throws {
+        try refusedHandwriting(on: String(repeating: "a", count: 64))
+        let screen = rejectedScreen()
+        screen.reload()
+
+        let entry = try #require(screen.entries.first)
+        #expect(RejectedView.what(entry) == "필기 · 2쪽")
+        #expect(RejectedView.question(entry).contains("버리면 되찾을 수 없습니다"))
+        #expect(!RejectedView.question(entry).contains("layer.save"))
+
+        screen.saveAgain(entry)
+        #expect(screen.entries.isEmpty && screen.notDropped == nil)
+        #expect(try sync.nextBatch().count == 1)
+    }
+
+    @Test func refusedHandwritingThatCannotBeSavedAgainSaysSoInItsRow() throws {
+        try refusedHandwriting(on: String(repeating: "a", count: 64))
+        let screen = rejectedScreen()
+        screen.reload()
+        let entry = try #require(screen.entries.first)
+        try FileManager.default.removeItem(at: files.file(try #require(entry.ink).strokes))
+
+        screen.saveAgain(entry)
+
+        #expect(screen.notDropped?.text.hasPrefix("다시 저장하지 못했습니다. ") == true)
+        #expect(screen.entries.first?.ink?.isSavable == false)
+    }
+
+    /// The canvas may hold the refused strokes: they would be in two layers.
+    @Test func refusedHandwritingStaysWhileItsPageIsWrittenOnAndSaysSo() throws {
+        let pdf = String(repeating: "a", count: 64)
+        try refusedHandwriting(on: pdf)
+        let screen = rejectedScreen()
+        screen.reload()
+        let entry = try #require(screen.entries.first)
+        let writing = ink.write(on: InkPage(target: pdf, number: 2))
+
+        screen.saveAgain(entry)
+
+        #expect(screen.notDropped?.text == "다시 저장하지 못했습니다. \(RejectedScreen.isWrittenOn)" && screen.notDropped?.hasRow == true)
+        #expect(try screen.entries.count == 1 && sync.nextBatch().isEmpty)
+        withExtendedLifetime(writing) {}
+    }
+
+    @Test func handwritingThatDoesNotReadIsCountedOnTheList() throws {
+        let folder = files.directory.appending(path: "written/1-damaged", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let screen = rejectedScreen()
+
+        screen.reload()
+
+        #expect(screen.unreadableInk == 1 && screen.entries.isEmpty)
+        #expect(RejectedView.unreadable(1).contains("1개"))
+    }
+
     @Test func aListReadAgainNoLongerSaysThatItCouldNotBeRead() throws {
         let (screen, asked, _) = try refusedLink()
         let store = try SQLiteConnection(path: root.appending(path: "store.db").path)
@@ -285,8 +342,27 @@ final class UserDataScreensTests {
         return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
     }
 
+    var ink: Handwriting {
+        let copies = HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 })
+        return Handwriting(db: db, files: files, copies: copies, deviceID: { nil })
+    }
+
+    /// Handwriting on page 2 of the PDF pdf that the Hub refused.
+    func refusedHandwriting(on pdf: String) throws {
+        let strokes = Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: [
+            Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: 0.5, y: 0.5)]),
+        ])
+        _ = try ink.save(strokes, drawing: Data("drawing".utf8), on: InkPage(target: pdf, number: 2), from: nil)
+        for blob in try sync.uploads() {
+            try sync.onUpload(sha256: blob.sha256, event: .sessionOpened)
+            try sync.onUpload(sha256: blob.sha256, event: .hubHasBlob)
+        }
+        let sent = try sync.nextBatch()
+        try sync.onResults(sent.map { MutationResult(mutationID: $0.mutationID, result: .rejected, reason: .schema) })
+    }
+
     func rejectedScreen() -> RejectedScreen {
-        RejectedScreen(rejected: Rejected(db: db, files: files), work: work, announcer: Announcer(post: { [told] in told.tell($0) }))
+        RejectedScreen(rejected: Rejected(db: db, ink: ink), work: work, announcer: Announcer(post: { [told] in told.tell($0) }))
     }
 
     /// The link from an Item to the record it was made of, refused as the Hub does not have the Item, which is returned.

@@ -60,7 +60,10 @@ CREATE TABLE entity_cache (
 -- gives its row to a new capture.commit of those left, with a mutation_id of its own (#218).
 -- result is the mutation/result that ended the sending; the device adds "taken_before": true to the
 -- refusal of a capture.commit that a Hub took before it, and the iPad "target_dropped": true to that
--- of a Relation whose Capture the user dropped, which does not wait for it. answered_at_ms is where the
+-- of a Relation whose Capture the user dropped, which does not wait for it. To that of a layer.save
+-- whose PDF was purged after it was refused the iPad adds "target_purged": true, and false once the PDF
+-- is in the feed again; without it neither was seen. Either may be all that result holds. A PDF purged
+-- so does not stay for the sake of the handwriting (#17). answered_at_ms is where the
 -- retention of a Mutation kept as sent starts (D24 decision 5, MULTI-DEVICE §3.3): an answer the
 -- Hub decided (applied, conflict, rejected) sets it to its time, after a 409 too; a duplicate sets
 -- it only when it is empty, so a resend the restored Hub still had moves nothing; a retry leaves

@@ -452,7 +452,7 @@ struct HubCopiesTests {
         try open(materials, b)
         try Data("반".utf8).write(to: rig.part(c))
 
-        materials.clear()
+        materials.copies.clear()
 
         #expect(rig.names().isEmpty)
         #expect(!copies.isKept(a))

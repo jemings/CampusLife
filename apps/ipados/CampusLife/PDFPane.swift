@@ -27,8 +27,17 @@ enum PDFPane {
 
 /// The pane in a SwiftUI screen: page is where it was asked to be; turned hears each page the reader moves to.
 struct PDFPaneView: UIViewRepresentable {
+    /// A page asked for; time tells one asked for again, as after the reader turned away, from the one before.
+    struct Ask: Equatable {
+        let page: Int
+        var time = 0
+    }
+
     let document: PDFDocument
-    let page: Int
+    let page: Ask
+    var ink: (any PDFPageOverlayViewProvider)? = nil
+    /// Whether the page is written on: it is alone on the screen then, and the touches are its canvas's.
+    var writes = false
     let turned: (Int) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -36,7 +45,7 @@ struct PDFPaneView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFPane.view(document: document, page: page, overlay: nil)
+        let view = PDFPane.view(document: document, page: page.page, overlay: ink)
         context.coordinator.asked = page
         context.coordinator.watch(view)
         return view
@@ -45,19 +54,27 @@ struct PDFPaneView: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.turned = turned
         if view.document !== document {
+            view.pageOverlayViewProvider = ink
             view.document = document
             context.coordinator.asked = nil
         }
         if context.coordinator.asked != page {
             context.coordinator.asked = page
-            PDFPane.go(view, to: page)
+            PDFPane.go(view, to: page.page)
+        }
+        if view.isInMarkupMode != writes {
+            let current = view.currentPage
+            view.isInMarkupMode = writes
+            view.displayMode = writes ? .singlePage : .singlePageContinuous
+            view.layoutDocumentView()
+            if let current { view.go(to: current) }
         }
     }
 
     @MainActor final class Coordinator: NSObject {
         var turned: (Int) -> Void
         /// The page last asked for, so a page the reader turned to is not taken back.
-        var asked: Int?
+        var asked: Ask?
 
         init(turned: @escaping (Int) -> Void) {
             self.turned = turned
@@ -69,7 +86,9 @@ struct PDFPaneView: UIViewRepresentable {
 
         @objc func changed(_ note: Notification) {
             guard let view = note.object as? PDFView, let document = view.document, let page = view.currentPage else { return }
-            turned(document.index(for: page))
+            let index = document.index(for: page)
+            // PDFKit tells of a page this view asked for while SwiftUI updates it, when a change of its state is lost.
+            Task { @MainActor in self.turned(index) }
         }
     }
 }

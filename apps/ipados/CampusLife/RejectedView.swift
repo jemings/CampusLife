@@ -3,7 +3,8 @@ import SwiftUI
 import Wire
 
 /// "확인 필요": what the Hub did not take, latest answer first, with why; each can be read, dropped, or followed to the
-/// note or the conflict it was about. Nothing here sends it again (#16 PR8 decision 5); what waits for its target says so.
+/// note or the conflict it was about. Nothing here sends it again (#16 PR8 decision 5) but refused handwriting, which no
+/// other screen can write anew (#17); what waits for its target says so.
 struct RejectedView: View {
     @ObservedObject var screen: RejectedScreen
     let notes: Set<String>
@@ -39,7 +40,11 @@ struct RejectedView: View {
             if let failure = screen.failure {
                 Text(failure).font(.caption).foregroundStyle(.red)
             }
-            if screen.entries.isEmpty {
+            if screen.unreadableInk > 0 {
+                Text(Self.unreadable(screen.unreadableInk)).font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("rejected.unreadable-ink")
+            }
+            if screen.entries.isEmpty && screen.unreadableInk == 0 {
                 Text("확인할 것이 없습니다.")
                     .foregroundStyle(.secondary)
             }
@@ -62,6 +67,11 @@ struct RejectedView: View {
                     if entry.discardable {
                         Button("버리기", role: .destructive) { discarding = entry }
                             .accessibilityIdentifier("rejected.discard")
+                    }
+                    if entry.ink?.isSavable == true {
+                        Button("다시 저장") { screen.saveAgain(entry) }
+                            .tint(.blue)
+                            .accessibilityIdentifier("rejected.save-again")
                     }
                 }
             }
@@ -100,6 +110,13 @@ struct RejectedView: View {
                         case nil:
                             EmptyView()
                         }
+                        if entry.ink?.isSavable == true {
+                            Button("다시 저장") {
+                                viewing = nil
+                                screen.saveAgain(entry)
+                            }
+                            .accessibilityIdentifier("rejected.save-again")
+                        }
                         if entry.discardable {
                             Button("버리기", role: .destructive) {
                                 next = entry
@@ -112,7 +129,7 @@ struct RejectedView: View {
             }
         }
         .confirmationDialog(
-            "이 변경을 버릴까요? Hub에 다시 보내지 않습니다.", isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
+            discarding?.ink == nil ? "이 변경을 버릴까요? Hub에 다시 보내지 않습니다." : "이 필기를 버릴까요?", isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
         } message: { entry in
@@ -129,11 +146,17 @@ struct RejectedView: View {
     /// What the question says besides that it goes: which one, as its row names it, and that it would go again.
     static func question(_ entry: Rejected.Entry) -> String {
         let name = [what(entry), entry.answeredAtMs.map { when(answeredAtMs: $0) }].compactMap { $0 }.joined(separator: " · ")
+        if let ink = entry.ink { return "\(name)\n\(ink.warning)" }
         return entry.waits ? "\(name)\n\(Rejection.unlessDropped)" : name
     }
 
+    static func unreadable(_ count: Int) -> String {
+        "이 iPad에 읽을 수 없는 필기가 \(count)개 있습니다. 저장된 파일이 손상되었을 수 있습니다. 보이거나 보낼 수 없고, 앱이 지우지 않습니다."
+    }
+
     static func what(_ entry: Rejected.Entry) -> String {
-        switch (entry.op, entry.entity) {
+        if let ink = entry.ink { return ["필기", entry.document, "\(ink.page.number)쪽"].compactMap { $0 }.joined(separator: " · ") }
+        return switch (entry.op, entry.entity) {
         case ("create", "item"): "항목 만들기"
         case ("create", "relation"): "연결 만들기"
         case ("create", "tag"): "태그 만들기"
@@ -144,6 +167,9 @@ struct RejectedView: View {
         case ("suggestion.accept", _): "제안 수락"
         case ("suggestion.dismiss", _): "제안 넘기기"
         case ("capture.commit", _): "수집 올리기"
+        case ("layer.save", _): "필기 저장"
+        case ("layer.adopt", _): "필기 이어 쓰기"
+        case ("layer.resolve", _): "필기 고르기"
         default: entry.op
         }
     }

@@ -146,7 +146,7 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
-        try holdPDFs { _ in copies.clear() }
+        HeldPDFs(db: db, files: files, copies: copies).clear()
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.
@@ -187,6 +187,25 @@ public final class SyncStore {
     /// The cached rows of entities, one read.
     public func cached(_ entities: [String]) throws -> [CachedRow] {
         try db.inTransaction { try entities.flatMap { try db.cachedRows(entity: $0) } }
+    }
+
+    /// The rows the shelf is read from: the cached ones, and what is written here that the Hub has not told of, as a layer
+    /// with ink. So the rendition it was written on stays the one that opens, and it does not go from the screen as a newer
+    /// one comes, refused handwriting neither.
+    public func shelfRows() throws -> [CachedRow] {
+        let written = try files.written.entries().map(\.note.save)
+        return try db.inTransaction {
+            let queued = try db.inkRows(in: overlaidStates + [.rejected]).compactMap(\.savedLayer)
+            let rows = try MaterialShelf.entities.flatMap { try db.cachedRows(entity: $0) }
+            return try rows + (queued + written).map { save in
+                let layer: [String: JSONValue] = [
+                    "id": .string(save.layer.id), "target_blob_sha256": .string(save.layer.targetBlobSHA256),
+                    "page_number": .integer(save.layer.pageNumber), "author_device_id": .string(deviceID() ?? ""), "rev": .integer(0),
+                    "drawing_blob": .string(save.layer.drawingBlob), "strokes_blob": .string(save.layer.strokesBlob), "has_ink": .bool(true),
+                ]
+                return CachedRow(entity: EntityName.annotationLayer.rawValue, id: save.layer.id, rev: 0, data: try jsonText(layer))
+            }
+        }
     }
 
     public func backlog() throws -> Backlog {
@@ -292,7 +311,7 @@ public final class SyncStore {
         let page = received.page
         var named: Set<String>?
         // read before the transaction, as who writes may wait for it. What is written after loses no more than a transfer row
-        let waiting = try files.written.targets()
+        let held = try files.written.held()
         try db.inTransaction {
             guard try db.setCursor(page.nextSince) == 1 else {
                 throw StoreError.notNow("a changes page arrived before the Hub is known")
@@ -315,22 +334,12 @@ public final class SyncStore {
                 try sendAgainWhatFoundItsTargets()
                 // not told which Device this is, as when the Keychain cannot be read, it leaves them to the next pull
                 if let device = deviceID() { try db.forgetPurgedInk(device: device) }
-                try db.forgetUnnamedBlobs(waiting: waiting)
+                try db.forgetUnnamedBlobs(waiting: held)
                 if !copies.isEmpty { named = try opened() }
             }
         }
         if let named {
-            try holdPDFs { copies.prune(named: named.union($0)) }
-        }
-    }
-
-    /// Holds the copies of the PDFs that handwriting here needs, and of no other, then runs body on all of them. Nothing is
-    /// written meanwhile, so none that is just written on is let go.
-    private func holdPDFs(_ body: (Set<String>) -> Void) throws {
-        try files.written.locked {
-            let held = try db.inkTargets(waiting: files.written.targets())
-            copies.hold(only: held)
-            body(held)
+            try HeldPDFs(db: db, files: files, copies: copies).hold { copies.prune(named: named.union($0)) }
         }
     }
 

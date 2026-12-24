@@ -206,7 +206,7 @@ struct MaterialFilesTests {
         rig.hub.onceStreamed({ $0.method == "GET" }) { _ in
             (head, Paced(body, each: 64) { read in
                 lastRead.value = read
-                if read == 2 { materials.clear() }
+                if read == 2 { materials.copies.clear() }
             })
         }
 
@@ -223,7 +223,7 @@ struct MaterialFilesTests {
         let head = rig.head(length: slides.count)
         let body = slides
         rig.hub.onceStreamed({ $0.method == "GET" }) { _ in
-            materials.clear()
+            materials.copies.clear()
             return (head, DataReader(body))
         }
 
@@ -235,7 +235,7 @@ struct MaterialFilesTests {
     @Test func anOpenAfterAClearFetchesTheBlobAnew() throws {
         let materials = rig.materials()
         _ = try rig.opened(materials)
-        materials.clear()
+        materials.copies.clear()
 
         #expect(try rig.opened(materials).last == .ready(rig.copy()))
         #expect(rig.downloads().count == 2)
@@ -414,7 +414,7 @@ struct MaterialFilesTests {
         let head = rig.head(length: slides.count)
         let body = slides
         rig.hub.onceStreamed({ $0.method == "GET" }) { _ in
-            materials.clear()
+            materials.copies.clear()
             return (head, DataReader(body))
         }
 

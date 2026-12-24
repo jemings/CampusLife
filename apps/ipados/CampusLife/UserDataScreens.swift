@@ -129,6 +129,8 @@ final class RejectedScreen: ObservableObject {
     }
 
     @Published private(set) var entries: [Rejected.Entry] = []
+    /// How many pieces of handwriting are here that cannot be read.
+    @Published private(set) var unreadableInk = 0
     /// Why the list could not be read last.
     @Published private(set) var failure: String?
     /// Until the row changes, another is dropped, or the screen is left.
@@ -145,10 +147,11 @@ final class RejectedScreen: ObservableObject {
 
     func reload(then: (@MainActor () -> Void)? = nil) {
         let model = model
-        work.perform({ try model.shown() }, then: { [weak self] result in
+        work.perform({ (try model.shown(), try model.unreadableInk()) }, then: { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let entries):
+            case .success((let entries, let unreadableInk)):
+                self.unreadableInk = unreadableInk
                 if let seq = notDropped?.seq, entries.first(where: { $0.seq == seq }) != self.entries.first(where: { $0.seq == seq }) {
                     notDropped = nil
                 }
@@ -173,13 +176,28 @@ final class RejectedScreen: ObservableObject {
         })
     }
 
+    /// "다시 저장" of refused handwriting. Its row goes from the list as it is on its way again.
+    func saveAgain(_ entry: Rejected.Entry) {
+        let model = model
+        notDropped = nil
+        work.perform({ try model.saveAgain(entry) }, then: { [weak self] result in
+            switch result {
+            case .success(.isWrittenOn): self?.reload { self?.left(entry.seq, why: Self.isWrittenOn, what: "다시 저장하지 못했습니다.") }
+            case .success: self?.reload()
+            case .failure(let error): self?.reload { self?.left(entry.seq, why: "\(error)", what: "다시 저장하지 못했습니다.") }
+            }
+        })
+    }
+
+    static let isWrittenOn = "이 쪽의 필기가 아직 끝나지 않았거나 저장되지 않았습니다. 필기를 마치고 10초쯤 뒤에 다시 누르세요. 저장하지 못한 필기가 있으면 먼저 저장하거나 버리세요."
+
     /// The user leaves the screen: what was said here and seen is not said again on return.
     func seen() { notDropped = nil }
 
-    private func left(_ seq: Int64, why: String? = nil) {
+    private func left(_ seq: Int64, why: String? = nil, what: String = "버리지 못했습니다.") {
         let hasRow = entries.contains { $0.seq == seq }
         let changed = hasRow ? "그 사이 이 변경이 달라져 버리지 않았습니다." : "그 사이 Hub로 다시 보낸 변경이라 버리지 않았습니다."
-        let text = why.map { "버리지 못했습니다. \($0)" } ?? changed
+        let text = why.map { "\(what) \($0)" } ?? changed
         notDropped = NotDropped(seq: seq, text: text, hasRow: hasRow)
         announcer.tell(text, once: UUID())
     }

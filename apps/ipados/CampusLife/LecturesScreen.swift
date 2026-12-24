@@ -33,7 +33,7 @@ final class LecturesScreen: ObservableObject {
     convenience init(link: DeviceLink, files: MaterialFiles) {
         let make = {
             LectureModel(
-                rows: { try link.cached(Lectures.entities) }, files: files,
+                rows: { try link.shelfRows() }, files: files,
                 run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
             )
         }

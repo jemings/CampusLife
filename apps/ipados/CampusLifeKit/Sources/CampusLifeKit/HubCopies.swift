@@ -23,7 +23,8 @@ public func isSHA256(_ text: String) -> Bool {
 /// part count toward no bound and never go to make room (#16 PR7, orchestrator decision 2026-12-07); the last page's
 /// prune takes them with their keep once no cached row names the Blob, and the user's clear or a move to another Hub
 /// takes them too (decision 2026-12-14). The copy of a PDF with an .ink stays through all of these, a clear too: a
-/// restored Hub may ask this device for it, and without it refuses the handwriting.
+/// restored Hub may ask this device for it, and without it refuses the handwriting. So does one open on a page, which may
+/// be written on any moment, until it is closed.
 public final class HubCopies: @unchecked Sendable {
     /// What every operation of a taken Fetch throws: a clear, or a prune that dropped its part, came, and the fetch
     /// writes and keeps nothing more.
@@ -66,6 +67,8 @@ public final class HubCopies: @unchecked Sendable {
     /// The fetches running now, by sha256; guarded by lock.
     private var writing: [String: Writing] = [:]
     private var clearsSoFar: Int64 = 0
+    /// How many pages show each PDF now; guarded by lock.
+    private var showing: [String: Int] = [:]
 
     /// now is the time in milliseconds; room, the bytes the folder's volume can still take.
     public init(
@@ -244,14 +247,14 @@ public final class HubCopies: @unchecked Sendable {
         locked { clearsSoFar }
     }
 
-    /// Drops every copy, part and keep, as the user's "내려받은 자료 지우기" and a move to another Hub do.
-    public func clear() {
+    /// Drops every copy, part and keep but the copies held for handwriting; HeldPDFs.clear says which those are first.
+    func clear() {
         locked {
             clearsSoFar += 1
             for state in writing.values {
                 state.take()
             }
-            let inked = marked(Self.inkMark)
+            let inked = inked()
             for file in files() {
                 if let sha256 = Self.blobName(file.name), inked.contains(sha256),
                    !file.name.hasSuffix(Self.part), !file.name.hasSuffix(Self.keepMark) { continue }
@@ -275,6 +278,14 @@ public final class HubCopies: @unchecked Sendable {
             guard holds(sha256), !marked(Self.inkMark).contains(sha256) else { return }
             try mark(sha256, Self.inkMark)
         }
+    }
+
+    func opened(_ sha256: String) {
+        locked { showing[sha256, default: 0] += 1 }
+    }
+
+    func closed(_ sha256: String) {
+        locked { showing[sha256] = showing[sha256].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
     /// Whether the copy of sha256 is here; unlike copy, this does not count as opening it.
@@ -373,6 +384,11 @@ public final class HubCopies: @unchecked Sendable {
         marked(Self.keepMark)
     }
 
+    /// The PDFs whose copies stay for the handwriting on them, or that may be written on now.
+    private func inked() -> Set<String> {
+        marked(Self.inkMark).union(showing.keys)
+    }
+
     /// The Blobs that have a file of suffix here.
     private func marked(_ suffix: String) -> Set<String> {
         Set(files().compactMap { $0.name.hasSuffix(suffix) ? Self.blobName($0.name) : nil })
@@ -389,7 +405,7 @@ public final class HubCopies: @unchecked Sendable {
     /// Past mostBytes, the files not kept that may go go, oldest first.
     private func trim(opening sha256: String) {
         let all = files()
-        let keeps = keptNow().union(marked(Self.inkMark))
+        let keeps = keptNow().union(inked())
         var bytes = all.filter { file in Self.blobName(file.name).map { !keeps.contains($0) } ?? true }.reduce(0) { $0 + $1.bytes }
         for file in spare(all, for: sha256) {
             if bytes <= mostBytes { return }
@@ -401,7 +417,7 @@ public final class HubCopies: @unchecked Sendable {
     /// The files that may go to make room for sha256, oldest first: none of its own, none of a kept Blob, no keep, and
     /// no part a fetch is writing.
     private func spare(_ files: [File], for sha256: String) -> [File] {
-        let keeps = keptNow().union(marked(Self.inkMark))
+        let keeps = keptNow().union(inked())
         return files
             .filter { file in
                 if file.name.hasSuffix(Self.keepMark) || file.name.hasSuffix(Self.inkMark) { return false }

@@ -173,6 +173,20 @@ extension StoreDatabase {
         return waiting.union(rows.compactMap { $0.text("target") })
     }
 
+    /// Whether the refused saves of rows need the PDF target, and no other save does.
+    func isHeld(_ target: String, byRefused rows: [OutboxRow]) throws -> Bool {
+        let seqs = Set(rows.map(\.seq))
+        let holding = try connection.rows(
+            "SELECT seq FROM mutation_outbox WHERE \(isSave) AND \(needsPDF) AND \(ofLayer("target_blob_sha256")) = ?", [.text(target)]
+        ).map { try $0.requiredInteger("seq") }
+        return !holding.isEmpty && seqs.isSuperset(of: holding)
+    }
+
+    /// Whether a row of the feed names the PDF target.
+    func feedNames(_ target: String) throws -> Bool {
+        try namesPDFs.contains { try !cached(entity: $0, holding: target).isEmpty }
+    }
+
     /// Every row of handwriting. A page is read, and a save made, without it: thousands are kept as sent (D24).
     func inkRows() throws -> [OutboxRow] {
         try outboxRows(entity: EntityName.annotationLayer.rawValue)
@@ -402,8 +416,9 @@ extension StoreDatabase {
                     [.text(target)]
                 )
             }
-            if try namesPDFs.contains(where: { try !cached(entity: $0, holding: target).isEmpty }) {
-                try note(false, where: "(\(refusedAsPurged) OR \(targetPurged) = 1)")
+            if try feedNames(target) {
+                // A page before the last may leave the row that a later one takes away: that is no word against the Hub's.
+                try note(false, where: isWhole ? "(\(refusedAsPurged) OR \(targetPurged) = 1)" : "\(targetPurged) = 1")
                 continue
             }
             let wasRefused = try isWhole && !connection.rows(
@@ -416,6 +431,32 @@ extension StoreDatabase {
 
 /// The rows of the feed that name a PDF. The Hub takes them away together as it purges one, in this order.
 private let namesPDFs = [EntityName.artifact, .attachment, .annotationLayer].map(\.rawValue)
+
+/// The copies of the PDFs that handwriting on this device needs, asked for at the moment others go. It waits for no pass:
+/// the store is read as the last commit left it, while nothing is written, queued or saved again.
+struct HeldPDFs {
+    let db: StoreDatabase
+    let files: BlobFiles
+    let copies: HubCopies
+
+    /// Holds the copies of the PDFs that handwriting needs, and of no other, then runs body on those and the ones open now.
+    func hold(_ body: (Set<String>) -> Void) throws {
+        try files.written.locked {
+            let needed = try db.snapshot { try $0.inkTargets(waiting: files.written.targets()) }
+            copies.hold(only: needed)
+            body(needed.union(try files.written.held()))
+        }
+    }
+
+    /// Every copy goes but those: the user's "내려받은 자료 지우기", and a move to another Hub. When the store does not read,
+    /// what was held before stays.
+    func clear() {
+        files.written.locked {
+            try? hold { _ in }
+            copies.clear()
+        }
+    }
+}
 
 /// Where this device has the bytes of a Blob it may have to upload: its own originals, and for a PDF written on also the
 /// copies fetched from the Hub.

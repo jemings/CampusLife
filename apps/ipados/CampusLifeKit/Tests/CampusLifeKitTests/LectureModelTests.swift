@@ -206,7 +206,9 @@ struct LectureModelTests {
     }
 
     func shelf(_ rows: [CachedRow], run: @escaping (@escaping @Sendable () -> Void) -> Void) -> ShelfModel {
-        ShelfModel(rows: { rows }, files: rig.materials(), exports: rig.root.appending(path: "exports", directoryHint: .isDirectory), run: run)
+        ShelfModel(
+            rows: { rows }, files: rig.materials(), exports: rig.root.appending(path: "exports", directoryHint: .isDirectory), clearCopies: {}, run: run
+        )
     }
 
     @Test func aSegmentsTranscriptIsReadAndOneWithoutIsMissing() throws {

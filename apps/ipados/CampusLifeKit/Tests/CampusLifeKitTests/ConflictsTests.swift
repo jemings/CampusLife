@@ -399,7 +399,7 @@ final class ConflictsTests {
     }
 
     @Test func aRefusedResolveOfAnotherRecordAfterTheEarlierRefusedResolveWasDroppedSaysNothingWasRestored() throws {
-        let rejected = Rejected(db: store.db, files: store.files)
+        let rejected = Rejected(db: store.db, ink: store.ink)
         let id = try cached(["title": .string("A"), "deleted_at": .string("2026-03-01T00:00:00.000Z")])
         let earlier = try pullRecord(id, ["title": .string("B")])
         let first = try #require(try conflicts.shown().first)
