@@ -143,6 +143,7 @@ class CardMakingTest {
         val timed = CardMaking(
             CardMaker(store.db, UserData(store.db), rig.feed),
             flowOf(making.shown.value!!.note),
+            { true },
             clock,
             store.scope(UnconfinedTestDispatcher(time)),
         )
@@ -282,6 +283,7 @@ class CardMakingTest {
         val making = CardMaking(
             CardMaker(store.db, UserData(store.db), rig.feed),
             flowOf(note),
+            { true },
             TestClock { rig.now },
             store.scope(busy),
         )
