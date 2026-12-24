@@ -552,7 +552,7 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             if goes is None:
                 unset.add(f"No provider is set for {capability}")
             elif local.get(goes.provider) or goes.provider in local and gateway.key_stored(goes.provider):
-                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried, and is now")
+                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried")
             else:
                 unset.add(f"{goes.provider} cannot be sent to for {capability}: its adapter or key is missing")
         elif job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None and not local.get(route.provider, False) and route.provider not in settings.allowed:

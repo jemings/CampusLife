@@ -559,7 +559,7 @@ async def test_a_note_planned_while_no_provider_was_set_goes_to_the_one_set_sinc
         await hub.settle()
         assert len(hub.sent(Capability.GENERATE)) == 1
     assert "No provider is set for generate" in words(before) and "/regenerate" not in before.text
-    assert "is missing" not in words(page) and "fake was not set up for generate when it was tried, and is now" in words(page)
+    assert "is missing" not in words(page) and "fake was not set up for generate when it was tried: retry it on the Providers page." in words(page)
 
 
 async def test_a_note_with_nothing_left_for_the_provider_set_since_is_offered_no_other(tmp_path):
