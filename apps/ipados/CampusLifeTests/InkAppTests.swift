@@ -386,7 +386,10 @@ final class InkAppTests {
 
         screen?.close()
         view?.removeFromSuperview()
+        weak var closed = screen
         (screen, view) = (nil, nil)
+        // Not before the document's own objects are gone: until then its screen keeps the canvas alive.
+        #expect(try await eventually { closed == nil })
         canvas.drawing = PKDrawing(strokes: [Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])])
         canvas.delegate?.canvasViewDrawingDidChange?(canvas)
 
