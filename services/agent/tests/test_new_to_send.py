@@ -22,7 +22,7 @@ from test_lecture_admin import HELD_BY_ITS_POLICY
 from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
     DOWN, NOT_JSON, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, photo_put_in_later, planned,
-    recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
+    purged, recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
 )
 
 from campuslife_hub import jobs, lectures, mutations, purge
@@ -1238,6 +1238,26 @@ async def test_a_note_asked_for_again_is_not_owed_once_the_one_before_was_writte
         await it.hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, LLM))
         await comes_to_nothing_more(it)
         assert it.sent == ["A"]
+
+
+async def test_a_note_asked_for_again_is_not_owed_once_a_file_it_waited_with_is_purged(tmp_path):
+    """What is left is what the note of A read, which is there again. A photo comes then, and is read again as nothing."""
+    async with lecture(tmp_path) as it:
+        await it.hub.settle()
+        await written_and_pressed(it, for_approval)
+        await purged(it)
+        await it.hub.settle()
+        notes = len(await it.notes())
+        it.see = ["칠판의 글", ""]
+        photo = await it.hub.photos(it.session, camera_photo())
+        it.files["C"] = photo["attachments"][0]
+        while len(await it.notes()) == notes:
+            assert await it.hub.runner.run_one() is not None
+        await _waits_for_the_user(it)
+        await _reprocess(it.client, photo)
+        await it.hub.settle()
+        await comes_to_nothing_more(it)
+        assert it.see == [] and it.sent == []
 
 
 # The last of what is read again ends in another way than by being read: the note comes once all the same.

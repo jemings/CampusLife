@@ -525,8 +525,8 @@ class _Press:
 def _press(runner: Tx | Snapshot, session_id: str) -> _Press | None:
     """The session's latest 다시 만들기, while every note job since has yet to write or ended for another
     (jobs.supersede): the note planned next is under its nonce too (_note_of), whatever brings it, so what the user asked
-    for passes on to the note that takes the place of theirs, and goes once (_is_sent). One that was sent, or that the
-    user turned away, answers it."""
+    for passes on to the note that takes the place of theirs, and goes once (_is_sent). One that was sent, that the user
+    turned away, or that a purge ended answers it."""
     notes = _notes_of(runner, session_id)
     by_id = {job.id: job for job in notes}
 
