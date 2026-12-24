@@ -576,6 +576,17 @@ async def test_a_key_that_is_stored_but_cannot_be_used_is_to_be_checked_before_t
     assert "fake was not set up for generate when it was tried: check its key, then retry it on the Providers page." in words(page)
 
 
+async def test_a_provider_on_this_computer_has_no_key_to_check_before_the_retry(tmp_path):
+    """An earlier build of the Hub had no adapter for it."""
+    async with lecture_hub(tmp_path) as hub:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("local", "fake-local-llm")))
+        await hub.document(session := await hub.session(), "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+    async with lecture_hub(tmp_path, others=[FakeProvider(name="local", local=True)]) as hub, admin_client(hub) as client:
+        page = await client.get(f"/lectures/{session}")
+    assert "local was not set up for generate when it was tried: retry it on the Providers page." in words(page)
+
+
 async def test_a_key_stored_for_a_provider_this_hub_has_no_adapter_for_sets_nothing_up(tmp_path):
     async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
         await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.GENERATE, Route("ghost", "ghost-llm")))
