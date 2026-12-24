@@ -1768,6 +1768,19 @@ async def test_what_was_stopped_is_read_when_another_capture_brings_it(tmp_path,
         assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
 
 
+@pytest.mark.parametrize("kind, step", [(a_text, "identify"), (a_text, "extract.text"), (a_scan, OCR), (a_photo, SEE), (a_recording, TRANSCRIBE)])
+async def test_bytes_whose_reading_itself_was_cancelled_are_not_read_when_another_capture_brings_them(tmp_path, kind, step):
+    """That reading is the one a second Capture of them would ask for."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await kind(it)
+        await up_to(it, step)
+        await all_cancelled(it)
+        await kind(it)
+        await it.hub.settle(retries=2)
+        assert it.sent == [] and not await reads_b(it) and "Not read" in said(await it.shown())
+
+
 async def test_a_text_stopped_here_that_is_read_for_the_inbox_is_waited_for(tmp_path):
     """A file is read once whichever Capture brought it, by no provider: the note comes once, with it."""
     async with lecture(tmp_path) as it:
