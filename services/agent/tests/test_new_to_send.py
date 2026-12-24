@@ -773,7 +773,8 @@ async def out_of_the_trash(hub, session):
 @pytest.mark.parametrize("restored", [False, True])
 async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in_the_trash(tmp_path, restored):
     """The session was put there as the photo was being read again, so no plan of it ended the note, which waits on.
-    Allowed there it sends nothing, and 다시 만들기, once the session is back, writes of what is read now."""
+    Allowed there it ends, and the note of what is read now goes in its place; 다시 만들기 has that one written once the
+    session is back."""
     async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
         session = await hub.session()
         capture = await hub.photos(session, camera_photo())
@@ -798,7 +799,7 @@ async def test_a_note_of_replaced_text_is_not_sent_either_when_its_session_is_in
         else:
             await decide(hub, client, note)
         assert (await hub.jobs(NOTE))[0].state is JobState.CANCELLED
-        assert ["칠판의 글" in each.text for each in hub.sent(Capability.GENERATE)] == [False] * restored
+        assert ["칠판의 글" in each.text for each in hub.sent(Capability.GENERATE)] == [False]
 
 
 async def test_a_file_read_again_in_part_replaces_nothing_yet(tmp_path):
@@ -1131,6 +1132,47 @@ async def test_the_note_of_what_is_left_goes_once_unless_the_user_turns_it_away(
         assert it.sent == sent
         await comes_to_nothing_more(it)
         assert it.sent == sent
+
+
+async def test_a_note_asked_for_again_goes_once_what_is_left_may_go_to_its_provider(tmp_path):
+    """B was tightened as the note waited, and A then read as nothing; the note there read B, and yet another is owed."""
+    async with lecture(tmp_path) as it:
+        await written_and_pressed(it, for_approval)
+        await tightened(it)
+        await a_is_read_again(it, "", "")
+        assert it.sent == [] and [job for job in await it.notes() if job.state in lectures.WRITING] == []
+        await allowed(it)
+        await it.hub.settle()
+        assert it.sent == ["B"]
+        await comes_to_nothing_more(it)
+        assert it.sent == ["B"]
+
+
+@pytest.mark.parametrize("build", ["this one", "an earlier one"])
+async def test_a_note_that_answered_what_was_asked_for_is_not_asked_for_again(tmp_path, build):
+    """The note of C took the place of the one asked for, in a job that an earlier build did not name by the press."""
+    async with lecture(tmp_path) as it:
+        await written_and_pressed(it, for_approval)
+        await it.add("C")
+        while len(await it.notes()) < 3:
+            assert await it.hub.runner.run_one() is not None
+        if build == "an earlier one":
+            took_its_place = (await it.notes())[-1].id
+            await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET params = json_remove(params, '$.reprocess') WHERE id = ?", (took_its_place,)))
+        await it.hub.settle()
+        assert it.sent == ["A B C"]
+        it.sent.clear()
+        notes = len(await it.notes())
+        it.see = ["칠판의 글", ""]
+        photo = await it.hub.photos(it.session, camera_photo())
+        it.files["D"] = photo["attachments"][0]
+        while len(await it.notes()) == notes:
+            assert await it.hub.runner.run_one() is not None
+        await _waits_for_the_user(it)
+        await _reprocess(it.client, photo)
+        await it.hub.settle()
+        await comes_to_nothing_more(it)
+        assert it.see == [] and it.sent == []
 
 
 # The last of what is read again ends in another way than by being read: the note comes once all the same.

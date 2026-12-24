@@ -790,7 +790,7 @@ async def test_a_note_a_policy_holds_ends_once_what_it_read_was_read_again(tmp_p
         held, *_ = await it.notes()
         summary = await it.hub.core.db.read(lambda snap: jobs.summary(snap, [f"item:{it.session}"]))
         assert it.sent == ["A2", "A2 B not JSON"] and await it.reads(held.params["inputs"]) == "A B"
-        assert (held.state, held.error) == (JobState.CANCELLED, jobs.SUPERSEDED)
+        assert (held.state, held.error) == (JobState.CANCELLED, jobs.OUTDATED)
     assert "blocked" not in summary and "blocked_reasons" not in summary and summary["failed"] == 1
 
 

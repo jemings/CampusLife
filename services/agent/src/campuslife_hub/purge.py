@@ -537,14 +537,15 @@ def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
 
 
 def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
-    """The jobs on what the purge removes that await the user's approval (jobs.awaiting_approval), and the lecture notes
-    (a job about an Item) that have yet to be written, in whatever state they wait. One its Blobs' going releases ends
-    there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again what waited for it,
-    such as a lecture note, or the note of what is left (#233 decision 16), and which the next runner's pass runs."""
+    """The jobs on what the purge removes that have yet to end or await the user's approval (jobs.awaiting_approval), and
+    the lecture notes (a job about an Item) that have yet to be written, in whatever state they wait. One its Blobs' going
+    releases ends there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again what waited
+    for it, such as a lecture note, or the note of what is left (#233 decision 16), and which the next runner's pass
+    runs."""
     rows = tx.execute(f"SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:waiting)) AND {_ON_TARGET} ORDER BY rowid",
                       {**_on(target), "waiting": json.dumps([*UNFINISHED_JOBS, JobState.BLOCKED.value])})
     return [job.id for job in (jobs.get(tx, job_id) for (job_id,) in rows)
-            if jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
+            if job.state in jobs.UNFINISHED or jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:

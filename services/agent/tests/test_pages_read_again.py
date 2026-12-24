@@ -519,7 +519,7 @@ async def test_a_note_planned_after_another_awaiting_approval_takes_its_place(tm
             await hub.settle(retries=1)
         made, notes = await hub.artifacts(LECTURE_NOTE), await hub.jobs(NOTE)
     assert jobs.awaiting_approval(old) and jobs.awaiting_approval(new)
-    assert (ended.id, ended.state, ended.error, ended.estimate) == (old.id, JobState.CANCELLED, jobs.SUPERSEDED, None)
+    assert (ended.id, ended.state, ended.error, ended.estimate) == (old.id, JobState.CANCELLED, jobs.OUTDATED, None)
     assert late.status_code == 409 and page.text.count("<section>") == 1
     assert [note["job_key"] for note in made] == [new.job_key] and len(notes) == 2 and len(hub.sent(Capability.GENERATE)) == 1
 
@@ -820,7 +820,7 @@ async def test_an_older_note_waiting_to_be_tried_again_ends_as_a_later_one_is_pl
             await read_again(client, await client.get(shown))
             await hub.settle(retries=2)
         (old, new), notes = await hub.jobs(NOTE), await hub.artifacts(LECTURE_NOTE)
-    assert (old.state, old.error, new.state) == (JobState.CANCELLED, jobs.SUPERSEDED, JobState.SUCCEEDED)
+    assert (old.state, old.error, new.state) == (JobState.CANCELLED, jobs.OUTDATED, JobState.SUCCEEDED)
     assert [note["job_key"] for note in notes] == [new.job_key] and len(hub.sent(Capability.GENERATE)) == 2
 
 

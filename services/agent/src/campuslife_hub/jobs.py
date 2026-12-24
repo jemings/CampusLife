@@ -87,6 +87,9 @@ SKIPPED = "the user skipped this send instead of approving it"
 SUPERSEDED = "a later request took its place, so this one sends nothing"
 """The error of a job ended by `supersede`."""
 
+OUTDATED = "what it was to read was read again since, so this one sends nothing"
+"""The error of a job ended by `supersede` for its text, whether or not another has taken its place (#263)."""
+
 KEPT = "cancelled after its result was recorded: the result is kept, nothing more is planned from it, and any job queued along with it still runs"
 """The error of a job ended by `keep`, which succeeded all the same."""
 
@@ -459,8 +462,8 @@ def try_now(tx: Tx, job_id: str, *, now: datetime) -> bool:
 
 
 def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
-    """The jobs whose end hooks no runner has run yet, oldest first: those a restart failed, and those awaiting
-    approval a purge released (owe_end_hooks)."""
+    """The jobs whose end hooks no runner has run yet, oldest first: those a restart failed, and those a purge released
+    before their end (owe_end_hooks)."""
     return [job_id for (job_id,) in runner.execute("SELECT id FROM processing_jobs WHERE end_hooks_owed = 1 ORDER BY rowid")]
 
 
@@ -508,19 +511,19 @@ def skip(tx: Tx, job_id: str, *, now: datetime | None = None) -> Job:
     return get(tx, job_id)
 
 
-def supersede(tx: Tx, job_id: str, *, itself: bool = False, now: datetime | None = None) -> Job:
+def supersede(tx: Tx, job_id: str, *, why: str = SUPERSEDED, itself: bool = False, now: datetime | None = None) -> Job:
     """A job that waits, to run, to be tried again or blocked for any reason, ends cancelled without sending because a
-    later one took its place, its error SUPERSEDED (#233); a finished or released one stays as it is, and so does a
-    running one unless its own handler asks (itself), before it sends. No end hooks run: what would be planned at its
-    end is planned by who asks."""
+    later one took its place, its error SUPERSEDED (#233), or OUTDATED (why); a finished or released one stays as it is,
+    and so does a running one unless its own handler asks (itself), before it sends. No end hooks run: what would be
+    planned at its end is planned by who asks."""
     if not is_released(get(tx, job_id)):
         sources = {JobState.PENDING, JobState.RETRY_WAIT, JobState.BLOCKED} | ({JobState.RUNNING} if itself else set())
-        _change(tx, job_id, JobState.CANCELLED, now, sources=sources, guarded={}, error=SUPERSEDED, next_attempt_at=None, estimate=None)
+        _change(tx, job_id, JobState.CANCELLED, now, sources=sources, guarded={}, error=why, next_attempt_at=None, estimate=None)
     return get(tx, job_id)
 
 
 def is_superseded(job: Job) -> bool:
-    return job.state is JobState.CANCELLED and job.error == SUPERSEDED
+    return job.state is JobState.CANCELLED and job.error in (SUPERSEDED, OUTDATED)
 
 
 @dataclass(frozen=True)
