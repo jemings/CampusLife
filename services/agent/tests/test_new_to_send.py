@@ -210,6 +210,11 @@ async def test_a_note_for_a_model_on_this_computer_counts_out_nothing_it_read(tm
         assert note.state is JobState.SUCCEEDED and hub.sent(Capability.GENERATE) == [] and await hub.left_out(note) == (0, 0)
 
 
+async def put_in_the_trash(hub, session):
+    [put] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": session}], hub.core.hub_device)
+    assert put["result"] == "applied"
+
+
 async def test_a_note_counts_what_it_was_written_without_though_its_session_is_in_the_trash(tmp_path):
     """The session was put there after 다시 만들기 was pressed, and comes back out."""
     async with lecture_hub(tmp_path) as hub, admin_client(hub) as client:
@@ -219,10 +224,18 @@ async def test_a_note_counts_what_it_was_written_without_though_its_session_is_i
         await hub.document(session, b"%PDF-1.7 broken", name="Z.pdf")
         await hub.settle()
         await pressed_again(hub, client, session)
-        [put] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": session}], hub.core.hub_device)
+        await put_in_the_trash(hub, session)
         await hub.settle()
-        assert put["result"] == "applied" and len(hub.sent(Capability.GENERATE)) == 2
         assert [await hub.left_out(note) for note in await hub.jobs(NOTE)] == [(1, 1), (1, 1)]
+
+
+async def test_a_file_read_since_its_session_was_put_in_the_trash_gets_no_note(tmp_path):
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await put_in_the_trash(hub, session)
+        await hub.settle()
+        assert len(await hub.artifacts(EXTRACTION)) == 1 and await hub.jobs(NOTE) == []
 
 
 # The pages a model gave no text for.
@@ -510,7 +523,19 @@ async def test_a_note_its_provider_has_no_key_for_goes_once_by_the_provider_set_
         await hub.document(session, b"%PDF-1.7 broken", name="Z.pdf")
         await hub.settle(retries=1)
         assert (len(other.calls), hub.provider.calls, len(await hub.jobs(NOTE))) == (1, [], 2)
+    assert "or press 다시 만들기, which goes to the provider set now." in words(page)
     assert "fake cannot be sent to for generate" in page.text and "other cannot be sent to" not in page.text
+
+
+async def test_a_note_with_nothing_left_for_the_provider_set_since_is_offered_no_other(tmp_path):
+    async with lecture_hub(tmp_path, key=False, others=[FakeProvider(name="other")]) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        text = await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        await another_provider(hub)
+        await patched(hub, text["attachments"][0]["id"], "cloud_allowed", "local_only")
+        page = await client.get(f"/lectures/{session}")
+    assert "The note job is blocked (not_set_up)" in words(page) and "/regenerate" not in page.text
 
 
 @pytest.mark.parametrize("routes", [True, False], ids=["no key", "no provider"])

@@ -221,6 +221,13 @@ async def test_a_session_without_text_says_so_beside_the_note_that_failed_for_it
         assert ("The last note job failed" in page) == (left_by != "this build")
 
 
+async def test_a_photo_in_which_nothing_was_ever_seen_is_not_told_as_one_that_held_text(tmp_path, monkeypatch, left_by):
+    """The earlier build named it among what the note reads."""
+    async with upgraded(tmp_path, monkeypatch, left_by) as it:
+        page = (await it.client.get(it.page(WRITTEN))).text
+        assert "Fork into a Note" in page and "that a later one replaced" not in page
+
+
 async def test_a_classification_that_waits_goes_once_it_is_approved_and_once_in_all(tmp_path, monkeypatch, left_by):
     """An earlier build named the pages in which nothing was seen among what it reads."""
     async with upgraded(tmp_path, monkeypatch, left_by) as it:
