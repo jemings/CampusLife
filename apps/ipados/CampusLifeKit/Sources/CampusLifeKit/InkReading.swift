@@ -38,9 +38,7 @@ extension StoreDatabase {
             // the Hub has taken this one, and what was made from it since
             if let taken = saves.firstIndex(of: save), saves[taken...].contains(where: { $0.layer.strokesBlob == now.strokes }) { return }
             let isOfIts = try family(of: layer.id, on: page)
-            if layers[save.mutationID] != nil {
-                layer.id = save.mutationID
-            } else if let same = layers.values.filter({ $0.isOwn && $0.strokes == base && isOfIts($0.id) }).map(\.id).min() {
+            if let same = layers.values.filter({ $0.isOwn && $0.strokes == base && isOfIts($0.id) }).map(\.id).min() {
                 layer.id = same
             } else {
                 layer.id = save.mutationID

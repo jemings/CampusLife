@@ -262,6 +262,47 @@ final class InkDeskTests: @unchecked Sendable {
         #expect(told.count == 2)
     }
 
+    // MARK: a page opened again
+
+    /// A late stroke of the canvas before waits as the page is read: the disk is newer than the reading once it is saved.
+    @Test func aPageSavedWhileItIsReadIsReadAgain() throws {
+        let one = open(page, from: nil)
+        open(page, from: nil)
+        desk.keep("1", by: one)
+        guard case .read(let reading) = desk.start(on: page) else { throw Broken() }
+        runAll()
+
+        #expect(desk.open(reading, from: nil) == nil)
+        guard case .read(let again) = desk.start(on: page) else { throw Broken() }
+        #expect(desk.open(again, from: nil) != nil)
+    }
+
+    /// The canvas that takes over what is being saved goes on from that save, and has nothing left to save itself.
+    @Test func aPageOpenedAgainWhileItIsSavedGoesOnFromThatSave() {
+        let one = open(page, from: nil)
+        desk.keep("1", by: one)
+        desk.putAway(one)
+        var two = one
+        meanwhile = { [unowned self] in two = open(page, from: nil) }
+        runAll()
+        #expect(two != one && desk.unsaved(on: page) == nil)
+
+        desk.keep("12", by: two)
+        runAll()
+        #expect(saved.map(\.from) == [nil, Canvas(layerID: "layer of 1", strokes: "1")])
+    }
+
+    /// What waits for another page's save is saved all the same once the canvas that takes it over writes nothing.
+    @Test func aPageOpenedAgainWhileItWaitsToBeSavedIsSaved() {
+        let one = open(page, from: nil)
+        desk.keep("1", by: one)
+        desk.putAway(one)
+        open(page, from: nil)
+        runAll()
+
+        #expect(saved.map(\.ink) == ["1"] && desk.unsaved(on: page) == nil)
+    }
+
     // MARK: one pen
 
     @Test func thePenGoesToAnotherWindowOnceItIsPutDown() {

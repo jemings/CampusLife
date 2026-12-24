@@ -239,7 +239,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func drop(_ asked: [UnsavedInk]) {
         lock.lock()
         let lifts = Set(asked.map(\.lift))
-        for (turn, entry) in entries where entry.trouble != nil && lifts.contains(entry.lift) {
+        for (turn, entry) in entries where lifts.contains(entry.lift) {
             entries[turn]?.latest = nil
             entries[turn]?.trouble = nil
             waiting.removeAll { $0 == turn }

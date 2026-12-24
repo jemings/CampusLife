@@ -162,6 +162,24 @@ final class HandwritingTests {
         #expect(shown.map(\.id) == [id] && shown.first?.strokes == strokes([1, 2, 3]))
     }
 
+    /// The same where the first of them goes on from a layer the feed had, so no save starts the layer anew.
+    @Test func whatARestoredHubHasTakenOfALayerFromTheFeedIsNoSibling() throws {
+        let id = UUID().uuidString.lowercased()
+        try pull([layer(id, [1])])
+        var canvas: Handwriting.Canvas? = Handwriting.Canvas(layerID: id, strokes: strokes([1]))
+        for last in 2...4 {
+            canvas = try write(Array(1...last), from: canvas)
+            try upload(); try takeAll()
+        }
+        try store.sync.epochChanged(F.epoch2)
+        try pull([layer(id, [1, 2, 3])])
+        #expect(try store.db.inkRows(in: unsentStates).count == 3)
+
+        let shown = try ink.shown(on: page).layers
+
+        #expect(shown.map(\.id) == [id] && shown.first?.strokes == strokes([1, 2, 3, 4]))
+    }
+
     @Test func aPageDoesNotWaitForAnotherAndNothingElseWaitsForAPage() throws {
         _ = try write([1], from: nil)
         try upload()
