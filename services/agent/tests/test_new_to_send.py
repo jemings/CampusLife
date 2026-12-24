@@ -701,6 +701,23 @@ async def test_a_reading_that_made_nothing_replaces_nothing(tmp_path, monkeypatc
         assert it.sent == ["A B"]
 
 
+async def test_a_note_of_replaced_text_ends_at_once_though_another_file_is_yet_to_be_read(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo())
+        while not await hub.jobs(NOTE):
+            assert await hub.runner.run_one() is not None
+        await confirm_sends(hub)
+        await hub.settle()
+        await confirm_sends(hub, False)
+        await _reprocess(client, capture)
+        await hub.photos(session, jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2"))
+        while len(await hub.artifacts(IMAGE_DESCRIPTION)) == 1:
+            assert await hub.runner.run_one() is not None
+        assert [job.state for job in await hub.jobs(SEE)] == [JobState.SUCCEEDED, JobState.SUCCEEDED, JobState.PENDING]
+        assert [job.state for job in await hub.jobs(NOTE)] == [JobState.CANCELLED]
+
+
 async def out_of_the_trash(hub, session):
     [back] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "restore", "entity": "item", "id": session}], hub.core.hub_device)
     assert back["result"] == "applied"
