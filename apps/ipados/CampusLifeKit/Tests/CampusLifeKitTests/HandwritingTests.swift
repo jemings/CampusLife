@@ -703,6 +703,36 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).conflicts.map(\.sibling.strokes) == [strokes([1, 2, 4])])
     }
 
+    /// The copy may have been gone on in too, and may stand beside another itself.
+    @Test(arguments: [nil, "root"]) func theCopyMeantIsTheOneDrawnNow(besides root: String?) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        _ = try write([1, 2], from: first)
+        try pull([
+            layer(first.layerID, [1], adoptedBy: "copy"), layer("copy", [1], by: Self.other, adoptedBy: "copy of it"),
+            layer("copy of it", [1, 3], by: Self.other, conflictOf: root), layer("root", [9], by: Self.other),
+        ])
+        let conflicts = try ink.shown(on: page).conflicts.filter { $0.sibling.isOwn }
+        #expect(conflicts.map(\.sibling.strokes) == [strokes([1, 2])] && conflicts.map(\.original.id) == [root ?? "copy of it"])
+    }
+
+    /// The other device went on in the layer first, while the adopt was on its way.
+    @Test func aCopyOfWhatAnotherDeviceWentOnInStandsBesideItsCopy() throws {
+        let (copy, _) = try adopted([1])
+        try pull([layer("source", [1], by: Self.other, adoptedBy: "theirs"), layer("theirs", [1, 2], by: Self.other)])
+        let conflicts = try ink.shown(on: page).conflicts
+        #expect(conflicts.map(\.sibling.id) == [copy.layerID] && conflicts.map(\.original.id) == ["theirs"])
+    }
+
+    /// The other device kept both while the choice was on its way, and the Hub then takes no other.
+    @Test(arguments: [LayerKept.original, .sibling]) func aChoiceHidesNothingOnceTheTwoDoNotConflict(keep: LayerKept) throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        #expect(try choose(keep, try #require(try ink.shown(on: page).conflicts.first)) == .done)
+        #expect(try ink.shown(on: page).layers.count == 1)
+        try pull([layer("a", [1]), layer("b", [2])])
+        #expect(try ink.shown(on: page).layers.map(\.id) == ["a", "b"])
+    }
+
     // MARK: what the user is asked
 
     @Test func eachSideIsToldWithWhoWroteItAndWhenTheHubFirstDrewIt() throws {
@@ -1629,6 +1659,7 @@ final class HandwritingTests {
         #expect(shown.layers.map(\.id) == expected.keys.sorted())
         #expect(Dictionary(uniqueKeysWithValues: shown.layers.map { ($0.id, $0.look) }) == expected)
         #expect(shown.own == own.layerID && shown.conflicts == 0 && shown.refused == 0)
+        #expect(shown.others == 3, "the erased one and its own are not gone on in")
     }
 
     /// What this device wrote is drawn as soon as it is written, also while a pass holds the store.

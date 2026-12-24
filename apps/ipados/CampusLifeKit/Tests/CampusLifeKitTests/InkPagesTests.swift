@@ -57,6 +57,12 @@ final class InkPagesTests: @unchecked Sendable {
         #expect(told[1]?.missing == nil && told[1]?.own == "b" && told[2] == nil)
     }
 
+    @Test func aPageTellsWhatTheUserCanDoAboutIt() {
+        ink[1] = PageInk(layers: [], own: nil, others: 1, conflicts: 2, refused: 3)
+        pages.appear(1)
+        #expect(told[1] == InkPages.Page(others: 1, conflicts: 2, refused: 3))
+    }
+
     @Test func aPageSaysThatItsHandwritingIsOnItsWay() {
         ink[1] = page([("a", .overlay("A"))])
         meanwhile = { [self] in #expect(told[1]?.missing == .coming && told[1]?.layers.isEmpty == true) }
