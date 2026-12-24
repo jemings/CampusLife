@@ -1166,7 +1166,8 @@ async def test_a_note_asked_for_again_goes_once_what_is_left_may_go_to_its_provi
 
 @pytest.mark.parametrize("build", ["this one", "an earlier one"])
 async def test_a_note_that_answered_what_was_asked_for_is_not_asked_for_again(tmp_path, build):
-    """The note of C took the place of the one asked for, in a job that an earlier build did not name by the press."""
+    """The note of C took the place of the one asked for, in a job that an earlier build did not name by the press. Of
+    what it read, less is left in the end: a note of its own, were one owed."""
     async with lecture(tmp_path) as it:
         await written_and_pressed(it, for_approval)
         await it.add("C")
@@ -1185,6 +1186,7 @@ async def test_a_note_that_answered_what_was_asked_for_is_not_asked_for_again(tm
         while len(await it.notes()) == notes:
             assert await it.hub.runner.run_one() is not None
         await _waits_for_the_user(it)
+        await tightened(it)
         await _reprocess(it.client, photo)
         await it.hub.settle()
         await comes_to_nothing_more(it)
