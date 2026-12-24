@@ -2,6 +2,7 @@
 has read (lectures._unread), or because the user asked. Synthetic files and the fake provider; nothing leaves this
 process."""
 
+import re
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from test_archive_extractor import zip_bytes
 from test_cut_answers import NOTE_JSON, read_again, reader
 from test_inbox_producer import NOTICE, classified, classifying
 from test_lecture_admin import HELD_BY_ITS_POLICY
-from test_pages_read_again import REFUSED, another_model, confirm_sends
+from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
     DOWN, approved, awaiting, done, failed, file_added, lecture, photo_put_in_later, planned, recorded_and_cancelled, reprocessed, restarted,
     retried, retrying, said, skipped, tightened, turned_away, written_again,
@@ -26,7 +27,7 @@ from test_which_note_stands import (
 from campuslife_hub import jobs, lectures, mutations
 from campuslife_hub.classify import CLASSIFICATION, CLASSIFY
 from campuslife_hub.jobs import JobState, OutcomeCode
-from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR
+from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR, OCR_TEXT
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.keys import KeyStore
@@ -122,6 +123,11 @@ async def test_new_text_and_what_the_user_asks_for_go_once_by_the_model_set_now(
         assert it.sent == [sends + " by another model"] and await it.current() == sends
 
 
+async def pressed_again(hub, client, session):
+    again = f"/lectures/{session}/regenerate"
+    assert (await client.post(again, headers=ORIGIN, data=form_of(await client.get(f"/lectures/{session}"), again))).status_code == 303
+
+
 # What a note says it was written without.
 
 async def over_the_budget(it, monkeypatch):
@@ -212,8 +218,7 @@ async def test_a_note_counts_what_it_was_written_without_though_its_session_is_i
         await hub.document(session, b"kept here", name="L.txt", mime="text/plain", policy="local_only")
         await hub.document(session, b"%PDF-1.7 broken", name="Z.pdf")
         await hub.settle()
-        again = f"/lectures/{session}/regenerate"
-        await client.post(again, headers=ORIGIN, data=form_of(await client.get(f"/lectures/{session}"), again))
+        await pressed_again(hub, client, session)
         [put] = await mutations.apply(hub.core.db, [{"mutation_id": new_id(), "op": "delete", "entity": "item", "id": session}], hub.core.hub_device)
         await hub.settle()
         assert put["result"] == "applied" and len(hub.sent(Capability.GENERATE)) == 2
@@ -241,18 +246,20 @@ async def test_the_pages_left_unread_are_counted_though_the_others_of_their_read
         assert await _cut(hub, made) == [2]
 
 
-async def test_a_page_of_a_file_read_twice_is_counted_once(tmp_path, monkeypatch):
-    """The note reads the first reading of a.pdf, whose second page was refused. In the second, which came as the note
-    waited, the first page is blank and the second refused again."""
-    async with lecture(tmp_path) as it:
-        await awaiting(it, monkeypatch)
-        await confirm_sends(it.hub, False)
-        it.see = ["", REFUSED]
-        await reprocessed(it)
-        await it.hub.settle()
-        await approved(it)
-        await it.hub.settle()
-        assert it.see == [] and it.sent == ["A B"] and await _cut(it.hub, LECTURE_NOTE) == [1]
+async def test_a_page_of_a_file_read_twice_is_counted_once(tmp_path):
+    """The note reads the first reading, whose third page was refused. In the second, which came as the note waited, the
+    first page is blank and the others were refused."""
+    async with lecture_hub(tmp_path, answer=reader("첫 쪽", "둘째 쪽", REFUSED, "", REFUSED, REFUSED)) as hub, admin_client(hub) as client:
+        await confirm_sends(hub)
+        scan = await hub.document(await hub.session(), pdf_bytes([IMAGE] * 3), name="scan.pdf")
+        await hub.settle()
+        await decide(hub, client, *await hub.jobs(OCR))
+        await confirm_sends(hub, False)
+        await _reprocess(client, scan)
+        await hub.settle()
+        [note] = await hub.jobs(NOTE)
+        await decide(hub, client, note)
+        assert len(await hub.artifacts(OCR_TEXT)) == 2 and await _cut(hub, LECTURE_NOTE) == [1]
 
 
 async def test_a_page_found_blank_since_is_not_counted(tmp_path):
@@ -266,10 +273,47 @@ async def test_a_page_found_blank_since_is_not_counted(tmp_path):
         await read_again(client, page)
         await hub.settle()
         assert await _cut(hub, LECTURE_NOTE) == [1]
-        again = f"/lectures/{session}/regenerate"
-        await client.post(again, headers=ORIGIN, data=form_of(page, again))
+        await pressed_again(hub, client, session)
         await hub.settle()
         assert await _cut(hub, LECTURE_NOTE) == [1, 0]
+
+
+async def test_a_file_its_policy_leaves_out_is_counted_as_one_and_not_by_its_pages(tmp_path):
+    async with lecture_hub(tmp_path, answer=reader("", REFUSED)) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        scan = await hub.document(session, pdf_bytes([IMAGE] * 2), name="scan.pdf")
+        await hub.settle()
+        await patched(hub, scan["attachments"][0]["id"], "cloud_allowed", "local_only")
+        await pressed_again(hub, client, session)
+        await hub.settle()
+        assert await _cut(hub, LECTURE_NOTE) == [1, 0]
+        assert [await hub.left_out(note) for note in await hub.jobs(NOTE)] == [(0, 0), (1, 0)]
+
+
+async def test_the_pages_of_a_file_with_text_the_user_turned_away_are_not_counted(tmp_path):
+    """The page says the note was written without the file, which another note may read."""
+    reads, written = reader("첫 쪽", REFUSED), ["not JSON", NOTE_JSON]
+
+    def answer(capability, payload):
+        return written.pop(0) if capability is Capability.GENERATE else reads(capability, payload)
+
+    async with lecture_hub(tmp_path, answer=answer) as hub, admin_client(hub) as client:
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        await confirm_sends(hub)
+        await hub.document(session, pdf_bytes([IMAGE] * 2), name="scan.pdf")
+        await hub.settle()
+        [reading] = await hub.jobs(OCR)
+        await decide(hub, client, reading)
+        [narrow, wide] = await hub.jobs(NOTE)
+        await decide(hub, client, wide, "/skip")
+        await confirm_sends(hub, False)
+        assert (await client.post(f"/jobs/{narrow.id}/retry", headers=ORIGIN)).status_code == 303
+        await hub.settle()
+        assert written == [] and await _cut(hub, LECTURE_NOTE) == [0]
+        assert "without scan.pdf, which the session has now" in words(await client.get(f"/lectures/{session}"))
 
 
 @pytest.mark.parametrize("where", ["lecture", "inbox"])
@@ -358,6 +402,11 @@ async def test_a_session_without_text_names_no_button_for_pages_no_reading_takes
 REPLACED = "The note was written from a reading of a photo that a later one replaced, and the later one holds no text"
 
 
+def words(page):
+    """What the page says, without its links."""
+    return re.sub(r"<[^>]+>", "", page.text)
+
+
 async def test_beside_a_note_of_a_photo_that_holds_no_text_any_more_the_page_says_so(tmp_path):
     """A.txt still holds some, so 다시 만들기 is there."""
     async with lecture_hub(tmp_path, answer=reader("칠판의 글", "")) as hub, admin_client(hub) as client:
@@ -370,11 +419,10 @@ async def test_beside_a_note_of_a_photo_that_holds_no_text_any_more_the_page_say
         await hub.settle()
         page = await client.get(f"/lectures/{session}")
         assert len(hub.sent(Capability.GENERATE)) == 1
-        again = f"/lectures/{session}/regenerate"
-        await client.post(again, headers=ORIGIN, data=form_of(page, again))
+        await pressed_again(hub, client, session)
         await hub.settle()
         after = await client.get(f"/lectures/{session}")
-    assert f"{REPLACED}." in page.text and REPLACED not in before.text + after.text
+    assert f"{REPLACED}." in words(page) and REPLACED not in words(before) + words(after)
 
 
 async def test_a_note_whose_files_hold_no_text_any_more_is_kept_and_offers_no_other(tmp_path):
@@ -392,7 +440,7 @@ async def test_a_note_whose_files_hold_no_text_any_more_is_kept_and_offers_no_ot
         page = await client.get(f"/lectures/{session}")
         assert len(hub.sent(Capability.GENERATE)) == 1 and len(await hub.artifacts(LECTURE_NOTE)) == 1
     assert "Fork into a Note" in page.text and NO_TEXT in page.text and "/regenerate" not in page.text
-    assert f"{REPLACED}, so there is nothing to write a new note from." in page.text
+    assert f"{REPLACED}, so there is nothing to write a new note from." in words(page)
 
 
 async def test_a_note_to_be_tried_again_is_shown_though_its_files_hold_no_text_any_more(tmp_path):
@@ -435,11 +483,6 @@ async def test_an_artifact_whose_body_the_hub_lost_is_not_taken_for_one_without_
 async def another_provider(hub):
     KeyStore(hub.core.layout.provider_keys).store("other", KEY)
     await hub.core.db.write(lambda tx: set_up(tx, route=Route("other", "other-llm")))
-
-
-async def pressed_again(hub, client, session):
-    again = f"/lectures/{session}/regenerate"
-    assert (await client.post(again, headers=ORIGIN, data=form_of(await client.get(f"/lectures/{session}"), again))).status_code == 303
 
 
 async def an_unrelated_file(hub, client, session):

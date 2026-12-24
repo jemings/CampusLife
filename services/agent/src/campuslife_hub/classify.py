@@ -228,24 +228,27 @@ class Classify:
         gateway = lectures._gateway(context)
         named = _reads(job.params)
 
-        def reading(snap: Snapshot) -> str | list[dict]:
+        def reading(snap: Snapshot) -> str | tuple[list[dict], int]:
             stale = _stale(snap, context.blobs, job)
-            return stale if stale is not None else [store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)) for artifact_id in named]
+            if stale is not None:
+                return stale
+            made = [store.get(snap, EntityRef(Entity.ARTIFACT, artifact_id)) for artifact_id in named]
+            return made, lectures.left_unread(snap, context.blobs, [job.subject_ref.removeprefix("blob:")], made)
 
-        read = await context.db.read(reading)
-        if isinstance(read, str):
-            return Failed(read)
+        found = await context.db.read(reading)
+        if isinstance(found, str):
+            return Failed(found)
+        read, unread = found
 
-        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]], int]:
-            held, cut, unread = [], set(), 0
+        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]]]:
+            held, cut = [], set()
             for artifact in read:
                 body = json.loads(context.blobs.path_of(artifact["content_blob"]).read_bytes())
                 cut |= {(artifact["id"], each) for each in answers.cut_blocks(body)}
-                unread += answers.warned(body, answers.PAGES_UNREAD)
                 held += [(artifact["id"], block, lectures.shown(block, (artifact["id"], block["id"]) in cut)) for block in body["blocks"] if lectures.sendable(block)]
-            return held, cut, unread
+            return held, cut
 
-        blocks, cut, unread = await asyncio.to_thread(read_blocks)
+        blocks, cut = await asyncio.to_thread(read_blocks)
         if not blocks:
             return Failed("nothing read off the file holds any text to classify")
 

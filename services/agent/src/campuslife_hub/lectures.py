@@ -388,6 +388,11 @@ class Unread:
     """The latest page reading job of the PDF."""
 
     @property
+    def count(self) -> int:
+        """How many pages of the PDF were not read, sent or not."""
+        return len(self.pages) + len(self.never_sent)
+
+    @property
     def stamp(self) -> str:
         """Names how the latest job stood, so a form drawn before it ran again starts nothing."""
         return "" if self.latest is None else f"{self.latest.id} {self.latest.updated_at}"
@@ -411,6 +416,15 @@ def unread_of(runner: Tx | Snapshot, blobs: BlobStore, shas: Collection[str]) ->
             if pages or never_sent:
                 found[sha256] = Unread(artifact, pages, never_sent, _latest(runner, OCR, f"blob:{sha256}"))
     return found
+
+
+def left_unread(runner: Tx | Snapshot, blobs: BlobStore, shas: Collection[str], read: Iterable[Mapping]) -> int:
+    """How many scanned pages no model gave text for, as what is written from the Artifacts read says of them: those left
+    by each page reading among read, and by the current one of each other PDF of shas when it holds no text, and so is
+    no input (#263 decision 5). A page counts once: a PDF's reading among read speaks for it."""
+    blank = [each.artifact for each in unread_of(runner, blobs, shas).values() if not holds_text(blobs, each.artifact)]
+    readings = {each["subject_ref"]: each for each in [*blank, *read] if each["artifact_type"] == OCR_TEXT}
+    return sum(len(_pages_unread(blobs.path_of(each["content_blob"]))) for each in readings.values())
 
 
 def _never_sent(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, reading: Mapping) -> tuple[int, ...]:
@@ -456,16 +470,24 @@ def _failed_unsent(runner: Tx | Snapshot, job: Job) -> bool:
 
 
 def _rests(runner: Tx | Snapshot, note: Job) -> bool:
-    """Whether the note job has sent nothing and nothing will send it: its policy holds it back, or it failed before it
-    sent. The rest of its session can be written meanwhile."""
-    return jobs.waits(note, {OutcomeCode.POLICY_BLOCKED}) or _failed_unsent(runner, note)
+    """Whether the note job has sent nothing and nothing will send it: its policy holds it back, its provider is not set
+    up, or it failed before it sent. The rest of its session can be written meanwhile, and its own text by the provider
+    set since."""
+    return jobs.waits(note, {OutcomeCode.POLICY_BLOCKED, OutcomeCode.NOT_SET_UP}) or _failed_unsent(runner, note)
+
+
+def waits_for_another(runner: Tx | Snapshot, note: Job) -> bool:
+    """Whether the note job waits for its provider to be set up while another is set for notes now: its Retry goes to its
+    own, and 다시 만들기 to the one set now."""
+    now, its = provider_settings.read(runner).routes.get(Capability.GENERATE), _route_of(note)
+    return jobs.waits(note, {OutcomeCode.NOT_SET_UP}) and now is not None and (its is None or its.provider != now.provider)
 
 
 def _was_read(runner: Tx | Snapshot, job: Job) -> bool:
     """Whether what the job reads has been read by it, or may yet be, so that no other job need read it (#233 decision
     10). What one ended for a later job was to read is not, and nor is what one that failed before it sent anything
-    was, or a note its policy holds back (_rests); a classification so held is, since the one file it reads is all of
-    it, and it goes once the policy lets it (decision 15). A job the user skipped or cancelled is: the user said no to
+    was, or a blocked note that rests (_rests); a classification so held is, since the one file it reads is all of
+    it, and it goes once what holds it lets it (decision 15). A job the user skipped or cancelled is: the user said no to
     that send. So is one that was sent and failed: it was paid for, and its Retry sends it."""
     if jobs.is_released(job) or jobs.is_superseded(job):
         return False
@@ -693,8 +715,8 @@ class _Survey:
     """The inputs the note's provider may not take."""
     unprocessed: int
     """The inputs whose job ended without an Artifact."""
-    blank: bool
-    """Whether an input was read and holds no text."""
+    blank: tuple[Input, ...]
+    """The inputs that were read and hold no text."""
     unmade: tuple[_Unmade, ...]
     """Those, and the inputs with no job yet, or whose file is still being read (not_read)."""
     busy: bool
@@ -712,7 +734,7 @@ class _Survey:
         return NoNote.NO_TEXT if self.blank else NoNote.NOTHING_READ
 
 
-_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, False, (), False)
+_NOTHING_ABOUT = _Survey((), True, (), (), 0, 0, (), (), False)
 """What planning finds of a session not in the Hub or in the trash."""
 
 
@@ -740,10 +762,11 @@ def plan_session(
 
 def _survey(
     runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore,
-    reprocess: str | None = None, captures: Collection[str] = frozenset(),
+    reprocess: str | None = None, captures: Collection[str] = frozenset(), in_trash: bool = False,
 ) -> _Survey:
+    """in_trash surveys a session in the trash as any other, for a note of it that is sent all the same."""
     session = store.get(runner, EntityRef(Entity.ITEM, session_id))
-    if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None:
+    if session is None or session.get("kind") != LECTURE_SESSION or session.get("deleted_at") is not None and not in_trash:
         return _NOTHING_ABOUT
     routes = provider_settings.read(runner).routes
     planned: list[JobSpec] = revision_specs(runner, registry, session)
@@ -753,7 +776,7 @@ def _survey(
     files_read: list[str] = []
     files_of: list[str] = []
     excluded = unprocessed = 0
-    blank = False
+    blank: list[Input] = []
     unmade: list[_Unmade] = []
     busy = False
     for each in session_inputs(runner, session_id):
@@ -798,7 +821,7 @@ def _survey(
                 unprocessed += 1
                 unmade.append(_Unmade(each, scanned=True))
             elif not holding:
-                blank = True
+                blank.append(each)
             continue
         job = _latest(runner, job_type, subject) if nonce is None else None
         if job is None:
@@ -822,11 +845,11 @@ def _survey(
             unmade.append(_Unmade(each))
             continue
         if not holds_text(blobs, made):
-            blank = True
+            blank.append(each)
             continue
         (files_read if each.is_file else read).append(made["id"])
         (files_of if each.is_file else made_of).append(each.sha256)
-    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, blank, tuple(unmade), busy)
+    return _Survey(tuple(planned), settled, (*read, *files_read), (*made_of, *files_of), excluded, unprocessed, tuple(blank), tuple(unmade), busy)
 
 
 def _note_of(runner: Tx | Snapshot, session_id: str, survey: _Survey, regenerate: str | None) -> JobSpec | NoNote:
@@ -1111,12 +1134,27 @@ class Lacking:
     """Those it read, of which more or something else has been read since."""
 
 
+def _writer(runner: Tx | Snapshot, session_id: str) -> Job | None:
+    """The job that wrote the session's current note; None without one."""
+    current = artifacts.current(runner, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
+    return None if current is None else _keyed(runner, current["job_key"])
+
+
+def emptied(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> tuple[Input, ...]:
+    """The inputs whose text the session's current note was written from, while what was read of them since holds none: it
+    brings no other note (_unread), so that one stays (#263 decision 5)."""
+    writer = _writer(runner, session_id)
+    if writer is None:
+        return ()
+    read = {_about(runner, each) for each in _texts(runner, blobs, writer)}
+    return tuple(each for each in _survey(runner, registry, session_id, takes=takes, blobs=blobs).blank if each.sha256 in read)
+
+
 def lacking(runner: Tx | Snapshot, registry: JobRegistry, session_id: str, *, takes: Collection[str], blobs: BlobStore) -> Lacking | None:
     """What the session's current note lacks of the one planning would write now, when that one is not coming (_standing)
     and so only 다시 만들기 brings it (#245 decision 4): a purge took the note that read it all, a Mutation let a file go,
     or the user turned the note away. None when it lacks nothing, and while there is no note."""
-    current = artifacts.current(runner, f"{Entity.ITEM}:{session_id}", LECTURE_NOTE)
-    writer = None if current is None else _keyed(runner, current["job_key"])
+    writer = _writer(runner, session_id)
     if writer is None:
         return None
     note = _note_of(runner, session_id, _survey(runner, registry, session_id, takes=takes, blobs=blobs), None)
@@ -1136,7 +1174,7 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
     recordings are not heard again (a Reprocess of their Capture does that). The same nonce again names the job it
     started. A session no note job stands for (note_job) gets the note planning would queue itself, under no nonce, so
     an input's end later plans no second one (why_unplanned). An input's job the session still needs
-    is queued (queue_plan); nothing is started while the session's note job is WRITING, unless that rests on a policy
+    is queued (queue_plan); nothing is started while the session's note job is WRITING, unless that rests
     (_rests) and so gives way, or while an input is still being read (NoNote.READING), the job just queued among them,
     or is read by a Reprocess alone (NotRead.planned); and the answer says why, as the session page does."""
     standing = note_job(tx, session_id, takes)
@@ -1152,6 +1190,9 @@ def regenerate(tx: Tx, registry: JobRegistry, session_id: str, nonce: str, *, ta
             return NotRegenerated("it waits for what nothing reads", tuple(held))
         return NotRegenerated("its recordings, photos and files are still being read; try again once they are")
     if note is NoNote.NO_TEXT:
+        if unread := sum(each.count for each in unread_of(tx, blobs, [each.sha256 for each in session_inputs(tx, session_id)]).values()):
+            return NotRegenerated("what was read of its recordings, photos and files holds no text to write a note from, and "
+                                  f"{unread} scanned {'page was' if unread == 1 else 'pages were'} not read, as the session's page says")
         return NotRegenerated("none of its recordings, photos and files holds any text to write a note from")
     if isinstance(note, NoNote):
         return NotRegenerated("none of what was made of its recordings, photos and files may go to the note's provider")
@@ -2023,8 +2064,10 @@ class Lectures:
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A note came to rest without sending anything (_rests), as when an input's policy became stricter after it was
         planned (decision 7: "그사이 정책이 엄격해졌으면 Blocked이고, 다시 계획합니다"), or a purge took one of its
-        files while it waited (#233 decisions 12 and 16): plan its session again, which writes the note of the rest."""
-        if jobs.is_released(job) or _rests(tx, job):
+        files while it waited (#233 decisions 12 and 16): plan its session again, which writes the note of the rest. One
+        that waits for its provider to be set up leaves no rest to write, and a plan has what else the session was given
+        since read, which costs."""
+        if jobs.is_released(job) or _rests(tx, job) and not jobs.waits(job, {OutcomeCode.NOT_SET_UP}):
             _plan_again(tx, [job.params["session"]], job, context)
 
     async def transcribe(self, job: Job, context: JobContext) -> Finished:
@@ -2298,23 +2341,28 @@ class Lectures:
         session = await context.db.read(lambda snap: _note_sources(snap, job))
         if isinstance(session, str):
             return Failed(session)
-        left_out = await context.db.read(lambda snap: _survey(
-            snap, context.registry, job.params["session"], takes=gateway.takes_in(snap, Capability.GENERATE, _route_of(job)), blobs=context.blobs))
 
-        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]], int]:
-            held, cut, unread = [], set(), 0
+        def without(snap: Snapshot) -> tuple[_Survey, int]:
+            takes, session_id = gateway.takes_in(snap, Capability.GENERATE, _route_of(job)), job.params["session"]
+            taken = [each.sha256 for each in session_inputs(snap, session_id) if policy.effective_policy(snap, [f"blob:{each.sha256}"]) in takes]
+            return (_survey(snap, context.registry, session_id, takes=takes, blobs=context.blobs, in_trash=True),
+                    left_unread(snap, context.blobs, taken, [source.artifact for source in session.sources]))
+
+        left_out, unread = await context.db.read(without)
+
+        def read_blocks() -> tuple[list[tuple[str, dict, str]], set[tuple[str, str]]]:
+            held, cut = [], set()
             for source in session.sources:
                 body = json.loads(context.blobs.path_of(source.artifact["content_blob"]).read_bytes())
                 cut |= {(source.artifact["id"], each) for each in answers.cut_blocks(body)}
-                unread += answers.warned(body, answers.PAGES_UNREAD)
                 places = []
                 if source.artifact["artifact_type"] == IMAGE_DESCRIPTION:
                     places = image_places(source.input, when_taken(context.blobs, source.input), session.recordings)
                 held += [(source.artifact["id"], {**block, "refs": source.refs(block, places)}, _label(source.input, block, source.artifact["artifact_type"] == TRANSCRIPT)) for block in body["blocks"]
                          if sendable(block)]
-            return held, cut, unread
+            return held, cut
 
-        blocks, cut, unread = await asyncio.to_thread(read_blocks)
+        blocks, cut = await asyncio.to_thread(read_blocks)
         if not blocks:
             return Failed("no transcript, photo description or file of the session holds any text to write a note from")
 

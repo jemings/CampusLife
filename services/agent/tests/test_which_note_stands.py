@@ -2069,12 +2069,13 @@ async def test_the_page_says_both_what_the_note_lacks_and_what_was_read_again(tm
 
 
 async def test_beside_a_note_that_waits_for_a_setting_the_page_says_what_the_note_lacks_and_offers_no_other(tmp_path, monkeypatch):
-    """The provider's key was taken away: Retry sends that note once there is one, and another would wait for it as well."""
+    """The provider's key was taken away: Retry sends that note once there is one, and another would wait for it as well, also by another model."""
     async with lecture(tmp_path) as it:
         await it.hub.settle()
         await planned(it, monkeypatch)
         KeyStore(it.hub.core.layout.provider_keys).remove(FAKE)
         await it.hub.settle()
+        await another_model(it.hub)
         shown, page = said(await it.shown()), await it.client.get(it.page)
         assert it.sent == ["A"] and jobs.waits(latest(await it.notes()), {OutcomeCode.NOT_SET_UP})
     assert "The note job is blocked (not_set_up)" in shown and "The note was written without B.txt, which the session has now." in shown
