@@ -1745,6 +1745,32 @@ async def test_what_was_stopped_waits_for_the_first_reprocess_though_a_second_is
         assert len(await it.hub.jobs(SEE)) == 1 and len(it.sent) == 1 and await reads_b(it)
 
 
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("stopped", [photo_stopped, recording_stopped])
+async def test_a_reprocess_of_either_capture_of_what_was_stopped_reads_it(tmp_path, stopped, first):
+    """The session has the bytes by the first of the two. The note of a text that comes as the Reprocess waits goes with them."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        brought = []
+        for _ in range(2):
+            await stopped(it, None)
+            brought.append(it.files["B"])
+        taken = {each.attachment["id"] for each in await it.hub.core.db.read(lambda snap: lectures.session_inputs(snap, it.session))}
+        [it.files["B"]] = [each for each in brought if (each["id"] in taken) is first]
+        await b_is_reprocessed(it)
+
+        def put_off(tx):
+            jobs.defer(tx, jobs.claim(tx, {INGEST}, now=it.hub.clock()).id, "to be tried again", at=it.hub.clock() + timedelta(hours=1), now=it.hub.clock())
+
+        await it.hub.core.db.write(put_off)
+        await it.add("C")
+        await it.hub.settle()
+        assert it.sent == []
+        await it.hub.settle(retries=1)
+        assert len(it.sent) == 1 and await it.current() == "A B C" and "Not read" not in said(await it.shown())
+        assert len(await it.hub.jobs(SEE)) + len(await it.hub.jobs(TRANSCRIBE)) == 1
+
+
 @pytest.mark.parametrize("step", [INGEST, "identify", "extract.pdf"])
 async def test_a_reprocess_that_is_cancelled_does_not_stop_the_first_reading(tmp_path, step):
     """The scan was being read as its Capture was reprocessed, and only that was cancelled."""
