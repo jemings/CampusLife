@@ -358,6 +358,97 @@ final class InkAppTests {
         #expect(try strokes(on: 1) == 1)
     }
 
+    /// The strokes of each layer of page that is shown, as how many each holds.
+    private func layers(on number: Int64) throws -> [Int] {
+        try ink.shown(on: page(number)).layers.map { layer in
+            let file = try #require(ink.file(layer.strokes))
+            return try WireJSON.decode(Strokes.self, from: Data(contentsOf: file)).strokes.count
+        }.sorted()
+    }
+
+    /// PencilKit may finish a stroke once the canvas is off the screen. The document is closed by then, and it is kept.
+    @Test func aStrokeFinishedAfterTheDocumentIsClosedIsKept() async throws {
+        var screen: InkScreen? = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        var view: PDFView? = PDFPane.view(document: document, page: 0, overlay: screen)
+        let window = try show(#require(view)).0
+        defer { window.isHidden = true }
+        screen?.write()
+        #expect(try await eventually { view?.layoutIfNeeded(); return screen?.canvas != nil })
+        try draw([Self.stroke(Self.bend)], in: #require(screen?.canvas))
+        let canvas = try #require(screen?.canvas?.view)
+
+        screen?.close()
+        view?.removeFromSuperview()
+        (screen, view) = (nil, nil)
+        canvas.drawing = PKDrawing(strokes: [Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])])
+        canvas.delegate?.canvasViewDrawingDidChange?(canvas)
+
+        #expect(try await eventually { (try? layers(on: 1)) == [2] })
+    }
+
+    /// The other window has the pen and does not know the stroke: neither takes the place of the other.
+    @Test func aStrokeFinishedAfterAnotherWindowTookThePenStandsBesideWhatThatOneWrites() async throws {
+        let (one, view, window) = try open()
+        let (two, other, second) = try open()
+        defer { [window, second].forEach { $0.isHidden = true } }
+        one.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return one.canvas != nil })
+        let first = try #require(one.canvas)
+        draw([Self.stroke(Self.bend)], in: first)
+        two.write()
+        #expect(try await eventually { other.layoutIfNeeded(); return two.canvas != nil })
+
+        draw([Self.stroke(Self.bend), Self.stroke([CGPoint(x: 9, y: 9)])], in: first)
+        let drawn = [Self.stroke(Self.bend), Self.stroke([CGPoint(x: 99, y: 99)]), Self.stroke([CGPoint(x: 199, y: 99)])]
+        draw(drawn, in: try #require(two.canvas))
+
+        #expect(try await eventually { (try? layers(on: 1)) == [2, 3] })
+    }
+
+    /// What the canvas holds and has not told of goes to the disk too as the app leaves the front.
+    @Test func leavingTheFrontSavesWhatTheOpenCanvasHolds() async throws {
+        let (screen, view, window) = try open()
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas != nil })
+        let canvas = try #require(screen.canvas)
+        canvas.view.delegate = nil
+        canvas.view.drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
+        canvas.view.delegate = canvas
+
+        works.settle()
+
+        #expect(try await eventually { time.steps.count == 2 })
+        #expect(try layers(on: 1) == [1])
+        screen.close()
+    }
+
+    /// The document of the window changes to a file that is no PDF: neither the one before nor its canvas stays, as what is
+    /// written would be of another file than the one shown.
+    @Test func aDocumentThatDoesNotReadLeavesNoOtherToWriteOn() async throws {
+        let app = try AgendaAppTests()
+        let broken = try files.put(InputStream(data: Data("no pdf".utf8))).sha256
+        func pane(_ blob: String) -> AnyView {
+            AnyView(DocumentPane(
+                screen: app.services.materials, works: works, blob: blob, file: files.file(blob), attempt: 0, page: 0, slides: nil,
+                turned: { _ in }
+            ))
+        }
+        let (window, host) = try app.show(pane(target))
+        defer { window.isHidden = true }
+        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) != nil })
+
+        host.rootView = pane(broken)
+
+        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) == nil }, "the PDF before is still shown")
+    }
+
+    private static func pdf(in view: UIView) -> PDFView? {
+        if let pdf = view as? PDFView { return pdf }
+        return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first
+    }
+
     final class Turns: ObservableObject {
         @Published var asked = PDFPaneView.Ask(page: 0)
         @Published var current = 0

@@ -5,7 +5,7 @@ import XCTest
 /// typed code, a course's PDF opened at its page, a conflict resolved by taking the value it kept, the alarm screen
 /// saying alarms cannot ring before permission is asked, a Suggestion accepted from the Inbox, the accept editor and
 /// evidence of one, the Inbox row's badge, a date picked in the editor, a refused card decided again, an excerpt
-/// asked again, two pages written on, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row once the user
+/// asked again, two pages written on, a page scrolled to and written on, a file imported into a lecture and sent, pasted text the Hub refused discarded from its row once the user
 /// says yes, a file and a link whose target comes back while that is asked, a link refused anew while that is asked, a link
 /// dropped from its sheet, the original of a sent file freed after its warning, what a tapped reminder and a file opened here
 /// do to typed text, a check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a
@@ -137,6 +137,37 @@ final class CampusLifeUITests: XCTestCase {
             XCTAssertEqual(page.count, 5, took.label)
             for (value, wanted) in zip(page, expected) { XCTAssertEqual(value, wanted, accuracy: 0.03, took.label) }
         }
+    }
+
+    /// The reader scrolled to another page first: "필기" stays on it, and the stroke is of that page.
+    func testWritingStartsOnThePageTheReaderScrolledTo() throws {
+        let app = launch("seeded")
+        open(app, section: "materials")
+        let file = showing(app, "트리.pdf")
+        XCTAssertTrue(file.waitForExistence(timeout: Self.wait))
+        file.tap()
+        let page = element(app, "pdf-page")
+        XCTAssertTrue(page.waitForExistence(timeout: Self.wait))
+        for _ in 0..<10 where page.label == "1 / 3쪽" {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+            _ = eventually(within: 2) { page.label != "1 / 3쪽" }
+        }
+        let shown = page.label
+        XCTAssertNotEqual(shown, "1 / 3쪽", "the page did not scroll")
+
+        button(app, "ink.write").tap()
+        draw(app, from: CGVector(dx: 0.3, dy: 0.2), to: CGVector(dx: 0.7, dy: 0.2))
+        XCTAssertEqual(page.label, shown)
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+
+        let took = element(app, "uitest.took")
+        XCTAssertTrue(eventually { took.exists }, "the Hub took nothing")
+        XCTAssertTrue(took.label.hasPrefix("p\(shown.prefix(1)) 1 ") && !took.label.contains(";"), took.label)
+        let ends = took.label.split(separator: " ").dropFirst(2).compactMap { Double($0) }
+        XCTAssertEqual(ends.count, 4, took.label)
+        for (value, wanted) in zip(ends, [0.3, 0.2, 0.7, 0.2]) { XCTAssertEqual(value, wanted, accuracy: 0.03, took.label) }
     }
 
     /// One stroke of a finger between two places of the page on the screen, counted from its top left. PDFKit tells only of
