@@ -13,6 +13,8 @@ final class InkPagesTests: @unchecked Sendable {
     var asked: [String] = []
     var told: [Int64: Page] = [:]
     var meanwhile: (() -> Void)?
+    /// Whether what comes is gone at once.
+    var vanishes = false
 
     lazy var pages: InkPages = {
         let pages = InkPages(
@@ -27,7 +29,7 @@ final class InkPagesTests: @unchecked Sendable {
                 meanwhile?()
                 if stopped() { throw CancellationError() }
                 let answer = opened[sha256] ?? .unavailable(.offline)
-                if case .ready = answer { here.insert(sha256) }
+                if case .ready = answer, !vanishes { here.insert(sha256) }
                 return answer
             },
             run: { $0() }
@@ -131,5 +133,54 @@ final class InkPagesTests: @unchecked Sendable {
         }
         pages.appear(1)
         #expect(asked == ["A"] && told.isEmpty)
+    }
+
+    /// Its copy went before it could be read, as with a clear: it is said, and not fetched over and over.
+    @Test func aFileThatIsGoneAsSoonAsItCameIsAskedForOnce() {
+        ink[1] = page([("a", .overlay("A"))])
+        opened["A"] = .ready(Self.file("A"))
+        meanwhile = { [self] in if asked.count > 3 { opened["A"] = .unavailable(.offline) } }
+        vanishes = true
+
+        pages.appear(1)
+
+        #expect(asked == ["A"] && told[1]?.missing == .unavailable(.cleared))
+    }
+
+    /// The reads run beside each other: one that began before another is told before it.
+    @Test func anOlderReadIsNotToldAfterANewerOne() throws {
+        final class Reads: @unchecked Sendable {
+            let lock = NSLock(), first = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+            var count = 0, told: [Int] = []
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                count += 1
+                return count
+            }
+            func tell(_ number: Int) {
+                lock.lock()
+                told.append(number)
+                lock.unlock()
+                done.signal()
+            }
+        }
+        let reads = Reads()
+        let pages = InkPages(target: "t", read: { _ in
+            let mine = reads.next()
+            if mine == 1 {
+                reads.first.signal()
+                _ = reads.release.wait(timeout: .now() + 0.5)
+            }
+            return PageInk(layers: [], own: nil, conflicts: mine, refused: 0)
+        }, file: { _ in nil }, open: { _, _ in .unavailable(.offline) }, run: { work in Thread.detachNewThread { work() } })
+        pages.changed = { reads.tell($1.conflicts) }
+        pages.appear(1)
+        #expect(reads.first.wait(timeout: .now() + 10) == .success)
+        pages.reload()
+        if reads.done.wait(timeout: .now() + 0.3) == .success { Issue.record("the newer read was told first") }
+        reads.release.signal()
+        for _ in 0..<2 { _ = reads.done.wait(timeout: .now() + 10) }
+        #expect(reads.told == [1, 2])
     }
 }
