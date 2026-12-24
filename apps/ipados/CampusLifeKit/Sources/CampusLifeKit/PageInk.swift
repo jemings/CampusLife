@@ -22,10 +22,42 @@ public struct PageInk: Sendable, Hashable {
     /// The layer this device goes on in, which an open canvas draws in its place. Another of its own is drawn beside the
     /// canvas, as one with a stroke that came late (InkDesk).
     public let own: String?
+    /// How many of layers are another Device's, which this one can go on in.
+    public let others: Int
     /// How many layers wait beside another for the user's choice; they are drawn one over the other until then.
     public let conflicts: Int
     /// How many refused saves the page has. They are in no layer.
     public let refused: Int
+}
+
+/// A layer as the user is asked about it (#17 PR6b).
+public struct InkSide: Sendable, Hashable, Identifiable {
+    public let layer: Handwriting.Layer
+    /// nil when all of it was erased.
+    public let look: PageInk.Look?
+    /// When the Hub first drew these strokes; nil when none of its drawings is here. Nothing tells when they were written: a
+    /// Device may have been offline, and a restored Hub draws them again.
+    public let drawnAt: Instant?
+
+    public var id: String { layer.id }
+}
+
+/// Two layers of which the user keeps both or one.
+public struct InkConflict: Sendable, Hashable {
+    public let sibling: InkSide
+    public let original: InkSide
+    /// The user chose between these before, and the Hub changed nothing, as one of them had changed by then.
+    public let isAskedAgain: Bool
+}
+
+/// What the user can do about the handwriting of a page.
+public struct InkMatters: Sendable, Hashable {
+    /// The one to be asked about now: a choice may change the others.
+    public let conflict: InkConflict?
+    public let conflicts: Int
+    /// The layers of other Devices that this one can go on in.
+    public let others: [InkSide]
+    public let refused: [Handwriting.Refused]
 }
 
 /// Where a canvas starts: what it goes on from, and the PencilKit drawing to put in it; nil of both on a page this device
@@ -40,21 +72,50 @@ public enum InkStart: Sendable, Hashable {
 
 extension StoreDatabase {
     func pageInk(of shown: Handwriting.Shown, on page: InkPage, open: OpenCanvas?, has: (String) -> Bool) throws -> PageInk {
-        let inked = Dictionary(try cachedLayers(on: page).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let layers = try shown.layers.compactMap { layer -> PageInk.Layer? in
-            if layer.isOwn && has(layer.drawing) { return PageInk.Layer(id: layer.id, look: .drawing(layer.drawing)) }
-            if let sent = inked[layer.id], sent.strokesBlob == layer.strokes, !sent.hasInk { return nil }
-            let subject = "blob:\(layer.strokes)"
-            let overlays = try cached(entity: EntityName.artifact.rawValue, holding: subject).compactMap { try? jsonValue([String: JSONValue].self, from: $0.data) }
-            guard case .string(let overlay)? = currentArtifact(overlays, subjectRef: subject, artifactType: "overlay")?["content_blob"]
-            else { return PageInk.Layer(id: layer.id, look: .notDrawn) }
-            return PageInk.Layer(id: layer.id, look: .overlay(overlay))
-        }
+        let layers = try shown.layers.compactMap { layer in try look(of: layer, has: has).map { PageInk.Layer(id: layer.id, look: $0) } }
+        let theirs = Set(shown.layers.filter { !$0.isOwn }.map(\.id))
         var own = shown.own
         if let open {
             let same = shown.layers.filter { $0.isOwn && $0.strokes == open.at?.strokes }.map(\.id)
             own = same.first { $0 == open.at?.layerID } ?? same.first
         }
-        return PageInk(layers: layers, own: own, conflicts: shown.conflicts.count, refused: shown.refused.count)
+        let others = layers.filter { theirs.contains($0.id) }.count
+        return PageInk(layers: layers, own: own, others: others, conflicts: shown.conflicts.count, refused: shown.refused.count)
+    }
+
+    /// What is drawn of layer; nil when all of it was erased.
+    private func look(of layer: Handwriting.Layer, has: (String) -> Bool) throws -> PageInk.Look? {
+        if layer.isOwn && has(layer.drawing) { return .drawing(layer.drawing) }
+        if try cachedLayers(on: layer.page).contains(where: { $0.id == layer.id && $0.strokesBlob == layer.strokes && !$0.hasInk }) { return nil }
+        guard case .string(let overlay)? = currentArtifact(try overlays(of: layer), subjectRef: "blob:\(layer.strokes)", artifactType: "overlay")?["content_blob"]
+        else { return .notDrawn }
+        return .overlay(overlay)
+    }
+
+    private func overlays(of layer: Handwriting.Layer) throws -> [[String: JSONValue]] {
+        try cached(entity: EntityName.artifact.rawValue, holding: "blob:\(layer.strokes)").compactMap { try? jsonValue([String: JSONValue].self, from: $0.data) }
+            .filter { $0["subject_ref"] == .string("blob:\(layer.strokes)") && $0["artifact_type"] == .string("overlay") }
+    }
+
+    func matters(of shown: Handwriting.Shown, file: (String) -> URL?) throws -> InkMatters {
+        func side(_ layer: Handwriting.Layer) throws -> InkSide {
+            let drawn = try overlays(of: layer).compactMap { overlay -> Instant? in
+                if case .string(let at)? = overlay["created_at"] { try? Instant(parsing: at) } else { nil }
+            }
+            var look = try look(of: layer) { file($0) != nil }
+            if case .drawing? = look, let strokes = file(layer.strokes).flatMap({ try? Data(contentsOf: $0) }), Strokes.isErased(strokes) { look = nil }
+            return InkSide(layer: layer, look: look, drawnAt: drawn.min())
+        }
+        let conflict = try shown.conflicts.first.map { sibling, original in
+            let isAskedAgain = try inkRows(in: [.settled]).contains { row in
+                guard row.op == layerResolve, case .resolveLayer(let chosen)? = try? jsonValue(Mutation.self, from: row.body) else { return false }
+                return chosen.siblingID == sibling.id && chosen.originalID == original.id
+            }
+            return InkConflict(sibling: try side(sibling), original: try side(original), isAskedAgain: isAskedAgain)
+        }
+        return InkMatters(
+            conflict: conflict, conflicts: shown.conflicts.count, others: try shown.layers.filter { !$0.isOwn }.map(side).filter { $0.look != nil },
+            refused: shown.refused
+        )
     }
 }

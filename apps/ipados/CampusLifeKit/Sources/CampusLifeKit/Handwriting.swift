@@ -101,6 +101,31 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
+    /// What "이어 쓰기" on another Device's layer came to. Nothing was done but on done.
+    public enum Adopted: Sendable, Hashable {
+        /// Where a canvas on the copy goes on.
+        case done(Canvas)
+        /// The page does not show the layer as the user saw it any more.
+        case changed
+        /// The page is written on now (Writing): what a canvas still hands over would be of another layer.
+        case isWrittenOn
+        /// The user left before the files were here.
+        case left
+        case newer
+        case unavailable(MaterialFiles.Reason)
+    }
+
+    /// What a choice between two layers came to. Nothing was done but on done.
+    public enum Chosen: Sendable, Hashable {
+        case done
+        /// The page does not show the two as the user saw them any more: to be asked again.
+        case changed
+        /// The page is written on now (Writing): a canvas may still go on from the one that would go.
+        case isWrittenOn
+        /// Only one was to stay, and the user has not seen both.
+        case unseen
+    }
+
     /// The layer holds what this app does not know, as a newer one wrote it: it is drawn, and not written on.
     public struct NewerThanThisApp: Error, Sendable, Hashable {}
 
@@ -200,6 +225,16 @@ public final class Handwriting: @unchecked Sendable {
         }
     }
 
+    /// What the user can do about the handwriting of page, as it is here now.
+    public func matters(on page: InkPage) throws -> InkMatters {
+        try files.written.locked {
+            let written = try files.written.entries().map(\.note)
+            return try db.snapshot { store in
+                try store.matters(of: store.shownInk(on: page, device: deviceID(), written: written)) { file($0) }
+            }
+        }
+    }
+
     /// What a canvas on page starts from. The files of this device's own layer that are gone from here, as once their save
     /// was kept its time, are fetched with open, which is MaterialFiles.open. Waits for what it fetches.
     public func start(on page: InkPage, open: (_ sha256: String) throws -> MaterialFiles.Opened) throws -> InkStart {
@@ -270,26 +305,46 @@ public final class Handwriting: @unchecked Sendable {
     /// Goes on in another Device's layer: the Hub copies it to a new one of this Device's, and the original is drawn no
     /// more. drawing and strokes are its files, fetched for this. The copy is kept as the user saw it too, beside the
     /// adopt: a restored Hub may hold only an older look of the original (HARNESS "앱이 지킬 것"). It is on the disk before
-    /// this returns, as a save is.
-    public func adopt(_ source: Layer, drawing: URL, strokes: URL) throws -> Canvas {
+    /// this returns, as a save is. A layer that changed since the user saw it is not adopted.
+    func adopt(_ source: Layer, drawing: URL, strokes: URL) throws -> Adopted {
         guard Strokes.isWhollyKnown(try Data(contentsOf: strokes)) else { throw NewerThanThisApp() }
         let copy = try copyIn(source, drawing: drawing, strokes: strokes)
         defer { copy.forEach(files.discard) }
         let seen = asSeen(source, id: newID())
         let adopt = AdoptLayer(mutationID: newID(), sourceID: source.id, id: seen.layer.id)
-        try files.written.locked {
+        let refusal = try files.written.locked { () -> Adopted? in
+            if files.written.isWritten(on: source.page) { return .isWrittenOn }
             let written = try files.written.entries().map(\.note)
             let device = deviceID()
             // The epoch of the very page the look is taken from: a pass may learn of a restore at any moment.
             let (isShown, epoch) = try db.snapshot { store in
                 (try store.shownInk(on: source.page, device: device, written: written).layers.contains(source), try store.meta()?.epoch)
             }
-            guard isShown, !source.isOwn else {
-                throw StoreError.gone("the layer \(source.id) is not shown as another Device's")
-            }
+            guard isShown, !source.isOwn else { return .changed }
             try keep(note(seen, copy, adopt: adopt, epoch: epoch), copy)
+            return nil
         }
-        return queued(seen, as: adopt.mutationID)
+        return refusal ?? .done(queued(seen, as: adopt.mutationID))
+    }
+
+    /// The same, with its files fetched by open, which is MaterialFiles.open. Waits for what it fetches; hasLeft says whether
+    /// the user is still there once it came.
+    public func adopt(_ source: Layer, hasLeft: () -> Bool, open: (_ sha256: String) throws -> MaterialFiles.Opened) throws -> Adopted {
+        if files.written.isWritten(on: source.page) { return .isWrittenOn }
+        var fetched: [URL] = []
+        for sha256 in [source.drawing, source.strokes] {
+            switch try open(sha256) {
+            case .ready(let file): fetched.append(file)
+            case .unavailable(let reason): return hasLeft() ? .left : .unavailable(reason)
+            case .large, .progress: return hasLeft() ? .left : .unavailable(.offline)
+            }
+        }
+        if hasLeft() { return .left }
+        do {
+            return try adopt(source, drawing: fetched[0], strokes: fetched[1])
+        } catch is NewerThanThisApp {
+            return .newer
+        }
     }
 
     private func note(
@@ -343,20 +398,27 @@ public final class Handwriting: @unchecked Sendable {
         return Canvas(layerID: layer.id, strokes: layer.strokes)
     }
 
-    /// The user's choice between a sibling and the layer it was written beside, both as the page showed them. The Hub
-    /// changes nothing when either changed since, and the page asks again.
-    public func resolve(_ sibling: Layer, _ original: Layer, keep: LayerKept) throws {
-        try gate.betweenPasses {
+    /// The user's choice between a sibling and the layer it was written beside, both as the page showed them. Nothing is
+    /// queued when either changed since, and the Hub, which may know of more, changes nothing then: the user is asked again.
+    /// seen: the strokes of the layers that were drawn before the user, as one is not given up for another unseen.
+    public func resolve(_ sibling: Layer, _ original: Layer, keep: LayerKept, seen: Set<String>) throws -> Chosen {
+        if keep != .both && !seen.isSuperset(of: [sibling.strokes, original.strokes]) { return .unseen }
+        let chosen = try gate.betweenPasses {
             try queue.take()
-            try db.inTransaction {
+            return try files.written.locked { try db.inTransaction { () -> Chosen in
+                if files.written.isWritten(on: sibling.page) { return .isWrittenOn }
+                let conflicts = try db.shownInk(on: sibling.page, device: deviceID()).conflicts
+                guard conflicts.contains(where: { $0 == (sibling, original) }) else { return .changed }
                 let resolve = ResolveLayer(
                     mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
                     originalID: original.id, originalStrokes: original.strokes, keep: keep
                 )
                 try db.enqueue(.resolveLayer(resolve), state: .pending)
-            }
+                return .done
+            } }
         }
-        wrote()
+        if chosen == .done { wrote() }
+        return chosen
     }
 
     // MARK: refused handwriting

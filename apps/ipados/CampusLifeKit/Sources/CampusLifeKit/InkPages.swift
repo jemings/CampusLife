@@ -35,16 +35,20 @@ public final class InkPages: @unchecked Sendable {
         public var missing: Missing?
         /// Whether what misses shows as it was before.
         public var showsBefore = false
+        /// How many of layers this device can go on in though another wrote them.
+        public var others = 0
         public var conflicts = 0
         public var refused = 0
 
         public init(
-            layers: [Drawn] = [], own: String? = nil, missing: Missing? = nil, showsBefore: Bool = false, conflicts: Int = 0, refused: Int = 0
+            layers: [Drawn] = [], own: String? = nil, missing: Missing? = nil, showsBefore: Bool = false, others: Int = 0, conflicts: Int = 0,
+            refused: Int = 0
         ) {
             self.layers = layers
             self.own = own
             self.missing = missing
             self.showsBefore = showsBefore
+            self.others = others
             self.conflicts = conflicts
             self.refused = refused
         }
@@ -134,7 +138,7 @@ public final class InkPages: @unchecked Sendable {
     /// The layers of number as they can be drawn now, kept for when one of them changes.
     private func tell(_ number: Int64) {
         guard var now = shown[number] else { return }
-        var page = Page(own: now.ink.own, conflicts: now.ink.conflicts, refused: now.ink.refused)
+        var page = Page(own: now.ink.own, others: now.ink.others, conflicts: now.ink.conflicts, refused: now.ink.refused)
         for layer in now.ink.layers {
             var drawn: Drawn?
             var missing: Missing?

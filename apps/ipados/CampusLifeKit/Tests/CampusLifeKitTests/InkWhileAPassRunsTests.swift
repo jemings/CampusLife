@@ -113,7 +113,7 @@ final class InkWhileAPassRunsTests: @unchecked Sendable {
         let files = try written([5, 6])
 
         let (canvas, shown) = try whilePassWaits { ink in
-            let canvas = try ink.adopt(source, drawing: files.0, strokes: files.1)
+            let canvas = try #require(try ink.adopt(source, drawing: files.0, strokes: files.1).done)
             let second = try #require(try self.write([5, 6, 7], from: canvas))
             return (second, try ink.shown(on: self.page))
         }

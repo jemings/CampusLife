@@ -487,14 +487,12 @@ private final class InkOrder: @unchecked Sendable {
     }
 
     private func choose(_ sibling: Handwriting.Layer, _ original: Handwriting.Layer, _ keep: LayerKept) throws -> Bool {
-        try ink.resolve(sibling, original, keep: keep)
-        return true
+        try ink.resolve(sibling, original, keep: keep, seen: [sibling.strokes, original.strokes]) == .done
     }
 
     private func goOn(in source: Handwriting.Layer, _ ids: [Int]) throws -> Bool {
         let files = try fetched(ids)
-        do { _ = try hand.adopt(source, drawing: files.0, strokes: files.1) } catch is StoreError { return false }
-        return true
+        return try hand.adopt(source, drawing: files.0, strokes: files.1).done != nil
     }
 
     private static func isBefore(_ one: [Int], _ other: [Int]) -> Bool { one.lexicographicallyPrecedes(other) }
