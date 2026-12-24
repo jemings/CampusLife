@@ -674,8 +674,10 @@ def _comparable(runner: Tx | Snapshot, registry: JobRegistry, each: Input) -> re
 
 
 def _all_sessions(runner: Tx | Snapshot) -> list[str]:
-    """Those in the trash too, which queue_plan plans next to nothing of."""
-    rows = runner.execute("SELECT id FROM items WHERE json_extract(data, '$.kind') = ? ORDER BY rowid", (LECTURE_SESSION,)).fetchall()
+    rows = runner.execute(
+        "SELECT id FROM items WHERE json_extract(data, '$.kind') = ? AND json_extract(data, '$.deleted_at') IS NULL ORDER BY rowid",
+        (LECTURE_SESSION,),
+    ).fetchall()
     return [session_id for (session_id,) in rows]
 
 
@@ -2180,14 +2182,17 @@ class Lectures:
 
     def ended(self, tx: Tx, job: Job, context: JobContext) -> None:
         """A segment's or photo's job ended, or a file's identify, reading or page reading, a restart's failure among those (its hook
-        runs when the runner starts): plan again each session its Blob is about. A job a purge released while it awaited
-        approval (#189) ended with its Blob's Attachments and their links gone, so which sessions it was about is not
-        known any more: every session is planned again, which plans nothing new where nothing changed (decision 3). One the
-        purge cancelled as it was yet to end sends no more than the note a session is left without (_is_vacant)."""
-        if jobs.is_released(job):
-            sessions = [each for each in _all_sessions(tx) if job.state is not JobState.CANCELLED or _is_vacant(tx, each)]
-        else:
+        runs when the runner starts): plan again each session its Blob is about, or was before a purge took its
+        Attachments and their links with it (jobs.WAS_ABOUT). A job that awaited approval as it was purged (#189) had held
+        the note, so that is planned as after an approval; one that had yet to end sends no more than the note a session is
+        left without (_is_vacant). Of a job an earlier build released the sessions are not known: every one is planned for
+        the first kind, which plans nothing new where nothing changed (#189 decision 3), and none for the second."""
+        if not jobs.is_released(job):
             sessions = _sessions_of(tx, [job.subject_ref.removeprefix("blob:")])
+        elif job.state is JobState.CANCELLED:
+            sessions = [each for each in job.params.get(jobs.WAS_ABOUT, ()) if _is_vacant(tx, each)]
+        else:
+            sessions = job.params[jobs.WAS_ABOUT] if jobs.WAS_ABOUT in job.params else _all_sessions(tx)
         _plan_again(tx, sessions, job, context)
 
     def note_ended(self, tx: Tx, job: Job, context: JobContext) -> None:

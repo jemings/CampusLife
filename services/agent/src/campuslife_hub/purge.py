@@ -549,6 +549,8 @@ def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
+    from .lectures import _sessions_of
+
     reached = _reach(tx, sha256, chosen)
     target, goes = reached.target, reached.goes
     dependents = [item for item, sources in _written_items(tx) if _rests_on(sources, goes)]
@@ -556,7 +558,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only what was written from what goes can go with it")
     now = now_instant()
-    waited_for = _waited_for(tx, target)
+    waited_for, was_about = _waited_for(tx, target), _sessions_of(tx, target.blobs)
     _forget_approvals(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
     cancelled = _cancel_jobs_on(tx, target)
@@ -577,7 +579,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     target = replace(target, uploads=tuple(end_uploads_of(tx, target.blobs)))
     for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
-            jobs.owe_end_hooks(tx, job_id)
+            jobs.owe_end_hooks(tx, job_id, was_about=was_about)
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
     return journal_id, target, tuple(marked), cancelled

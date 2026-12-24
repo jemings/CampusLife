@@ -467,9 +467,17 @@ def owing_end_hooks(runner: Tx | Snapshot) -> list[str]:
     return [job_id for (job_id,) in runner.execute("SELECT id FROM processing_jobs WHERE end_hooks_owed = 1 ORDER BY rowid")]
 
 
-def owe_end_hooks(tx: Tx, job_id: str) -> None:
-    """The job ended where no runner runs its end hooks: the next runner's pass runs them once (owing_end_hooks)."""
+WAS_ABOUT = "was_about"
+"""The param of a job a purge released before its end: the lecture sessions that what went with it was about, whose links
+went too, so that its end hooks plan those (#273). A job an earlier build released has none."""
+
+
+def owe_end_hooks(tx: Tx, job_id: str, *, was_about: Sequence[str] | None = None) -> None:
+    """The job ended where no runner runs its end hooks: the next runner's pass runs them once (owing_end_hooks), and
+    finds was_about in its params (WAS_ABOUT)."""
     tx.execute("UPDATE processing_jobs SET end_hooks_owed = 1 WHERE id = ?", (job_id,))
+    if was_about is not None:
+        tx.execute(f"UPDATE processing_jobs SET params = json_set(params, '$.{WAS_ABOUT}', json(?)) WHERE id = ?", (json.dumps(list(was_about)), job_id))
 
 
 def end_hooks_run(tx: Tx, job_id: str) -> None:

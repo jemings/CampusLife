@@ -1403,9 +1403,26 @@ async def purged_in_the_trash(it, monkeypatch):
     await out_of_the_trash(it.hub, it.session)
 
 
+async def as_its_reading_awaits_approval(hub):
+    await confirm_sends(hub)
+    await hub.settle()
+    await confirm_sends(hub, False)
+
+
+async def purged_as_it_awaits_approval(it, monkeypatch):
+    await as_its_reading_awaits_approval(it.hub)
+    await _purged(it)
+
+
+async def purged_in_the_trash_as_it_awaits_approval(it, monkeypatch):
+    await as_its_reading_awaits_approval(it.hub)
+    await purged_in_the_trash(it, monkeypatch)
+
+
 ENDS_AS = [
     (purged_before_it_is_read, ["첫 화면", "A의 글"]), (purged_as_it_waits_to_be_tried_again, ["첫 화면", "A의 글"]), (purged_as_it_is_read, ["첫 화면", "A의 글"]),
     (read_in_the_trash, ["첫 화면", "둘째 화면", "A의 글"]), (purged_in_the_trash, ["첫 화면", "A의 글"]),
+    (purged_as_it_awaits_approval, ["첫 화면", "A의 글"]), (purged_in_the_trash_as_it_awaits_approval, ["첫 화면", "A의 글"]),
 ]
 
 
@@ -1466,12 +1483,6 @@ async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the
 async def as_it_is_next(hub):
     while not [job for job in await hub.jobs(SEE) if job.state is JobState.PENDING]:
         assert await hub.runner.run_one() is not None
-
-
-async def as_its_reading_awaits_approval(hub):
-    await confirm_sends(hub)
-    await hub.settle()
-    await confirm_sends(hub, False)
 
 
 PURGED = [as_it_is_next, as_its_reading_awaits_approval]
@@ -1547,6 +1558,17 @@ async def test_a_purge_of_a_photo_two_sessions_hold_brings_the_note_of_each(tmp_
         await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=hub.core.purge_hooks)
         await hub.settle()
         assert sorted("A의 글" in each.text for each in hub.sent(Capability.GENERATE)) == [False, True]
+
+
+@pytest.mark.parametrize("purged, sent", [(as_it_is_next, []), (as_its_reading_awaits_approval, [["첫 화면", "A의 글"]])])
+async def test_a_job_an_earlier_build_released_plans_as_it_did_there(tmp_path, purged, sent):
+    """It does not say which sessions it was about: only one that awaited approval has its note planned."""
+    async with two_photos_read_again(tmp_path) as it:
+        await purged(it.hub)
+        await _purged(it)
+        await it.hub.core.db.write(lambda tx: tx.execute("UPDATE processing_jobs SET params = json_remove(params, ?)", (f"$.{jobs.WAS_ABOUT}",)))
+        await it.hub.settle(retries=1)
+        assert sent_since(it) == sent
 
 
 async def test_a_purge_plans_nothing_of_a_session_whose_ended_note_was_replaced(tmp_path):
