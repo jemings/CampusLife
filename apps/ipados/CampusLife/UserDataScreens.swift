@@ -189,7 +189,7 @@ final class RejectedScreen: ObservableObject {
         })
     }
 
-    static let isWrittenOn = "이 쪽의 필기가 아직 끝나지 않았거나 저장되지 않았습니다. 필기를 마치고 10초쯤 뒤에 다시 누르세요."
+    static let isWrittenOn = "이 쪽의 필기가 아직 끝나지 않았거나 저장되지 않았습니다. 필기를 마치고 10초쯤 뒤에 다시 누르세요. 저장하지 못한 필기가 있으면 먼저 저장하거나 버리세요."
 
     /// The user leaves the screen: what was said here and seen is not said again on return.
     func seen() { notDropped = nil }
