@@ -1507,6 +1507,32 @@ async def test_a_note_for_a_provider_on_this_computer_is_judged_by_what_that_one
     assert len(tried) == 1 and len(sent) == 1 and "A의 글" in sent[0] and GONE not in sent[0]
 
 
+async def test_a_note_that_reads_what_its_provider_may_not_take_any_more_waits_on_though_that_was_read_again(tmp_path):
+    """What holds it back is the policy, as its approval shows: the note of the rest goes then, and once allowed that of all."""
+    see = reader(GONE, "다시 읽은 글")
+    local = FakeProvider(name="local", local=True, answer=see)
+    async with lecture_hub(tmp_path, answer=see, others=[local]) as hub, admin_client(hub) as client:
+        await hub.core.db.write(lambda tx: provider_settings.set_route(tx, Capability.SEE, Route("local", "fake-local-eye")))
+        session = await hub.session()
+        capture = await hub.photos(session, camera_photo())
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await note_awaits_approval(hub)
+        await patched(hub, capture["attachments"][0]["id"], "cloud_allowed", "local_only")
+        await _reprocess(client, capture)
+        await read_until(hub, capture, IMAGE_DESCRIPTION, 2)
+        await hub.settle()
+        [note] = await hub.jobs(NOTE)
+        assert jobs.awaiting_approval(note) and hub.sent(Capability.GENERATE) == []
+        await decide(hub, client, note)
+        await hub.settle()
+        assert jobs.waits((await hub.jobs(NOTE))[0], {OutcomeCode.POLICY_BLOCKED})
+        page = f"/lectures/{session}"
+        await client.post(f"{page}/allow-cloud", headers=ORIGIN, data=form_of(await client.get(page), f"{page}/allow-cloud"))
+        await hub.settle(retries=1)
+        sent = [[text for text in (GONE, "다시 읽은 글", "A의 글") if text in each.text] for each in hub.sent(Capability.GENERATE)]
+    assert sent == [["A의 글"], ["다시 읽은 글", "A의 글"]]
+
+
 # The Inbox's classifications.
 
 async def _reprocess(client, capture):
