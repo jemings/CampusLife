@@ -49,13 +49,17 @@ final class InkDeskTests: @unchecked Sendable {
     }
     var written: [InkPage: Int] = [:]
 
+    /// The canvases that may still hand something over.
+    var turns: [InkDesk<String>.Turn] = []
+
     /// A canvas opens on page and goes on from canvas, or from what is not saved yet.
     @discardableResult
     private func open(_ page: InkPage, from canvas: Canvas?) -> InkDesk<String>.Turn {
         switch desk.start(on: page) {
-        case .unsaved(_, let turn): return turn
-        case .read(let reading): return desk.open(reading, from: canvas)!
+        case .unsaved(_, let turn): turns.append(turn)
+        case .read(let reading): turns.append(desk.open(reading, from: canvas)!)
         }
+        return turns[turns.count - 1]
     }
 
     private func runAll() {
@@ -89,24 +93,69 @@ final class InkDeskTests: @unchecked Sendable {
         #expect(desk.unsaved(on: page) == nil)
     }
 
-    /// Handwriting.saveAgain asks: from before the canvas is read until it is put away and nothing of it is only in memory.
-    @Test func aPageIsWrittenOnUntilItsCanvasIsPutAwayAndSaved() {
+    /// Handwriting.saveAgain asks: from before the canvas is read until it can hand nothing over any more and nothing of it is
+    /// only in memory.
+    @Test func aPageIsWrittenOnUntilItsCanvasIsLetGoAndSaved() {
         if case .read(let reading) = desk.start(on: page) {
             withExtendedLifetime(reading) { #expect(written[page] == 1) }
         }
         #expect(written[page] == 0, "nothing opened")
 
-        let turn = open(page, from: nil)
-        desk.keep("1", by: turn)
-        desk.putAway(turn)
-        #expect(written[page] == 1)
+        desk.keep("1", by: open(page, from: nil))
+        desk.putAway(turns[0])
         runAll()
-        #expect(written[page] == 0)
+        #expect(written[page] == 1 && desk.openCanvas(on: page) == nil, "a late stroke may come")
 
-        desk.keep("12", by: turn)
-        #expect(written[page] == 1, "a late stroke")
+        desk.keep("12", by: turns[0])
+        turns = []
+        #expect(written[page] == 1, "it is not saved")
         runAll()
         #expect(written[page] == 0)
+    }
+
+    /// As its window went without a word.
+    @Test func aCanvasThatIsGoneIsOpenNoMore() {
+        open(page, from: nil)
+        #expect(desk.openCanvas(on: page) != nil && written[page] == 1)
+        turns = []
+        #expect(desk.openCanvas(on: page) == nil && written[page] == 0)
+    }
+
+    /// The next canvas has it, and lets the page go as any.
+    @Test(arguments: [false, true]) func aPageWhoseUnsavedHandwritingWasTakenOverOrDroppedIsLetGo(isDropped: Bool) {
+        fails = Broken()
+        desk.keep("1", by: open(page, from: nil))
+        turns = []
+        runAll()
+        #expect(written[page] == 1)
+        if isDropped {
+            desk.drop(desk.troubles())
+        } else {
+            fails = nil
+            desk.keep("12", by: open(page, from: nil))
+            runAll()
+            #expect(desk.openCanvas(on: page) != nil && written[page] == 1, "still open once it is saved")
+            turns = []
+        }
+        #expect(written[page] == 0)
+    }
+
+    /// The page opens on the next canvas then: erasing there, and lifting the pen, does nothing for the late stroke.
+    @Test func whatALateStrokeCouldNotSaveIsNotOnThePage() {
+        let one = open(page, from: nil)
+        let two = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: two)
+        desk.keep("2", by: one)
+        runAll()
+        #expect(desk.troubles().map(\.isOnThePage) == [true, false])
+        fails = nil
+        desk.keep("13", by: two)
+        runAll()
+        #expect(desk.troubles().map(\.isOnThePage) == [false])
+        desk.again()
+        runAll()
+        #expect(desk.troubles().isEmpty)
     }
 
     @Test func aPageOpenedAgainGoesOnFromWhatItIsOpenedWith() {
@@ -285,7 +334,7 @@ final class InkDeskTests: @unchecked Sendable {
         var two = one
         meanwhile = { [unowned self] in two = open(page, from: nil) }
         runAll()
-        #expect(two != one && desk.unsaved(on: page) == nil)
+        #expect(two !== one && desk.unsaved(on: page) == nil)
 
         desk.keep("12", by: two)
         runAll()

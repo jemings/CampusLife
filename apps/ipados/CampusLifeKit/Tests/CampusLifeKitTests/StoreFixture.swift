@@ -38,8 +38,8 @@ final class StoreFixture {
     private(set) var items: UserData
     private(set) var sync: SyncStore
 
-    init(clock: String = "2026-03-02T01:00:00.123Z") throws {
-        root = FileManager.default.temporaryDirectory.appending(path: "store-\(UUID().uuidString)", directoryHint: .isDirectory)
+    init(clock: String = "2026-03-02T01:00:00.123Z", under directory: URL = FileManager.default.temporaryDirectory) throws {
+        root = directory.appending(path: "store-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         self.clock = try MovingClock(clock)
         files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))

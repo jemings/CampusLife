@@ -12,6 +12,9 @@ public enum InkTrouble: Sendable, Hashable {
 public struct UnsavedInk: Sendable, Hashable {
     public let page: InkPage
     public let trouble: InkTrouble
+    /// Whether the page opens with it, so that a canvas can erase of it and the next lift of the pen saves it. Not so for a
+    /// stroke that came late, once the page was open on another canvas: only trying again saves that.
+    public let isOnThePage: Bool
     /// Which lift of the pen it is of: what is written after is another.
     let lift: Int
 }
@@ -29,7 +32,9 @@ public struct OpenCanvas: Sendable, Hashable {
 ///
 /// Each canvas has a turn at its page, and hands its handwriting over by it. PencilKit may finish a stroke once the canvas
 /// was put away and the page is open on another. Such a stroke goes on from where its own canvas was, so the Hub makes it a
-/// layer beside the newer one: neither takes the place of the other.
+/// layer beside the newer one: neither takes the place of the other. Whoever can still hand something over holds the turn,
+/// and lets it go once nothing can come any more. The page is written on (writing) as long as a turn of it is held, or
+/// something of it is not saved: a window that is gone holds none.
 ///
 /// Ink is what a canvas hands over, as PencilKit has it: this knows nothing of it.
 public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
@@ -41,11 +46,17 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     /// Called as what troubles tells of may have changed, on the thread that changed it.
     public var changed: (@Sendable () -> Void)?
 
-    public struct Turn: Sendable, Hashable {
+    public final class Turn: Sendable {
         fileprivate let number: Int
+        fileprivate let page: InkPage
+        fileprivate let writing: any Sendable
+
+        fileprivate init(_ number: Int, _ page: InkPage, _ writing: any Sendable) {
+            (self.number, self.page, self.writing) = (number, page, writing)
+        }
     }
 
-    /// What a canvas starts from is being read. The page counts as written on until this is gone.
+    /// What a canvas starts from is being read. The page is written on already.
     public struct Reading: Sendable {
         fileprivate let page: InkPage
         fileprivate let changes: Int
@@ -58,15 +69,20 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         case read(Reading)
     }
 
+    /// What a canvas handed over and is not saved yet.
+    private struct Unsaved {
+        let ink: Ink
+        let lift: Int
+        var trouble: InkTrouble?
+        let writing: any Sendable
+    }
+
     private struct Entry {
         let page: InkPage
+        weak var turn: Turn?
         var canvas: Handwriting.Canvas?
-        var latest: Ink?
-        var trouble: InkTrouble?
-        var lift = 0
-        var isOpen = true
-        /// Held while the canvas is open or something of it is not saved.
-        var writing: (any Sendable)?
+        var latest: Unsaved?
+        var isPutAway = false
     }
 
     private let save: Save
@@ -75,17 +91,18 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
     private let writing: @Sendable (InkPage) -> any Sendable
     private let lock = NSRecursiveLock()
-    private var entries: [Turn: Entry] = [:]
+    /// By the number of the turn, as those below.
+    private var entries: [Int: Entry] = [:]
     /// The last turn of each page.
-    private var newest: [InkPage: Turn] = [:]
+    private var newest: [InkPage: Int] = [:]
     /// Moves on as something of a page is handed over or saved, so that what was read of it before is known to be old.
     private var changes: [InkPage: Int] = [:]
     private var lifts = 0
     /// The turns with something to save, in the order it came.
-    private var waiting: [Turn] = []
+    private var waiting: [Int] = []
     private var isSaving = false
     /// Whose save runs. The last has what it saves; those before it handed that on as the page was opened again.
-    private var saving: [Turn] = []
+    private var saving: [Int] = []
     private var settled: [@Sendable () -> Void] = []
     /// Moves on with each save, so only the last one's rest sends.
     private var saves = 0
@@ -130,14 +147,14 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func unsaved(on page: InkPage) -> Ink? {
         lock.lock()
         defer { lock.unlock() }
-        return newest[page].flatMap { entries[$0]?.latest }
+        return newest[page].flatMap { entries[$0]?.latest?.ink }
     }
 
     /// The canvas open on page, in whatever window; nil when none is.
     public func openCanvas(on page: InkPage) -> OpenCanvas? {
         lock.lock()
         defer { lock.unlock() }
-        guard let turn = newest[page], let entry = entries[turn], entry.isOpen else { return nil }
+        guard let entry = newest[page].flatMap({ entries[$0] }), entry.turn != nil, !entry.isPutAway else { return nil }
         return OpenCanvas(at: entry.canvas)
     }
 
@@ -146,17 +163,15 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func start(on page: InkPage) -> Start {
         lock.lock()
         defer { lock.unlock() }
-        guard let last = newest[page], var entry = entries[last], let ink = entry.latest else {
+        guard let last = newest[page], let entry = entries[last], let unsaved = entry.latest else {
             return .read(Reading(page: page, changes: changes[page, default: 0], writing: writing(page)))
         }
-        entry.isOpen = true
-        let turn = turn(entry)
+        let turn = turn(on: page, from: entry.canvas, writing: unsaved.writing)
+        entries[turn.number]?.latest = unsaved
         entries[last]?.latest = nil
-        entries[last]?.trouble = nil
-        letGo(last)
-        if let place = waiting.firstIndex(of: last) { waiting[place] = turn }
-        if saving.last == last { saving.append(turn) }
-        return .unsaved(ink, turn)
+        if let place = waiting.firstIndex(of: last) { waiting[place] = turn.number }
+        if saving.last == last { saving.append(turn.number) }
+        return .unsaved(unsaved.ink, turn)
     }
 
     /// The canvas read since start opens, and goes on from canvas. nil when something of the page was handed over or saved
@@ -165,13 +180,13 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard changes[reading.page, default: 0] == reading.changes else { return nil }
-        return turn(Entry(page: reading.page, canvas: canvas, writing: reading.writing))
+        return turn(on: reading.page, from: canvas, writing: reading.writing)
     }
 
-    private func turn(_ entry: Entry) -> Turn {
-        let turn = Turn(number: entries.count)
-        entries[turn] = entry
-        newest[entry.page] = turn
+    private func turn(on page: InkPage, from canvas: Handwriting.Canvas?, writing: any Sendable) -> Turn {
+        let turn = Turn(entries.count, page, writing)
+        entries[turn.number] = Entry(page: page, turn: turn, canvas: canvas)
+        newest[page] = turn.number
         return turn
     }
 
@@ -179,27 +194,20 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func keep(_ ink: Ink, by turn: Turn) {
         lock.lock()
         defer { lock.unlock() }
-        guard let page = entries[turn]?.page else { return }
         lifts += 1
-        entries[turn]?.latest = ink
-        entries[turn]?.lift = lifts
-        if entries[turn]?.writing == nil { entries[turn]?.writing = writing(page) }
-        changes[page, default: 0] += 1
-        want(turn)
+        let trouble = entries[turn.number]?.latest?.trouble
+        entries[turn.number]?.latest = Unsaved(ink: ink, lift: lifts, trouble: trouble, writing: turn.writing)
+        changes[turn.page, default: 0] += 1
+        want(turn.number)
     }
 
     /// The canvas of turn was put away, as the page was turned or the document closed: what it wrote is sent without a rest.
+    /// It may hand over still, until its turn is let go.
     public func putAway(_ turn: Turn) {
         lock.lock()
         defer { lock.unlock() }
-        entries[turn]?.isOpen = false
-        letGo(turn)
+        entries[turn.number]?.isPutAway = true
         sendSoon()
-    }
-
-    /// The page counts as written on no more once nothing of turn is open or unsaved.
-    private func letGo(_ turn: Turn) {
-        if let entry = entries[turn], !entry.isOpen, entry.latest == nil { entries[turn]?.writing = nil }
     }
 
     /// Sends what was written, once the saves that run are done, as the app goes to the background; done is called then.
@@ -217,9 +225,9 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func troubles(of target: String? = nil) -> [UnsavedInk] {
         lock.lock()
         defer { lock.unlock() }
-        return entries.values.compactMap { entry in
-            guard target == nil || entry.page.target == target else { return nil }
-            return entry.trouble.map { UnsavedInk(page: entry.page, trouble: $0, lift: entry.lift) }
+        return entries.compactMap { turn, entry in
+            guard target == nil || entry.page.target == target, let latest = entry.latest, let trouble = latest.trouble else { return nil }
+            return UnsavedInk(page: entry.page, trouble: trouble, isOnThePage: newest[entry.page] == turn, lift: latest.lift)
         }.sorted { ($0.page.target, $0.page.number, $0.lift) < ($1.page.target, $1.page.number, $1.lift) }
     }
 
@@ -231,7 +239,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     }
 
     private func wantTroubled() {
-        for turn in entries.keys.sorted(by: { $0.number < $1.number }) where entries[turn]?.trouble != nil { want(turn) }
+        for turn in entries.keys.sorted() where entries[turn]?.latest?.trouble != nil { want(turn) }
     }
 
     /// The user lets go of what could not be saved, as asked about. What was written on the page after the question holds
@@ -239,11 +247,9 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     public func drop(_ asked: [UnsavedInk]) {
         lock.lock()
         let lifts = Set(asked.map(\.lift))
-        for (turn, entry) in entries where lifts.contains(entry.lift) {
+        for (turn, entry) in entries where entry.latest.map({ lifts.contains($0.lift) }) == true {
             entries[turn]?.latest = nil
-            entries[turn]?.trouble = nil
             waiting.removeAll { $0 == turn }
-            letGo(turn)
         }
         let changed = changed
         lock.unlock()
@@ -252,7 +258,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
 
     // MARK: saving
 
-    private func want(_ turn: Turn) {
+    private func want(_ turn: Int) {
         if !waiting.contains(turn) { waiting.append(turn) }
         if isSaving { return }
         isSaving = true
@@ -264,9 +270,9 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         defer { lock.unlock() }
         while !waiting.isEmpty {
             let turn = waiting.removeFirst()
-            if let entry = entries[turn], let ink = entry.latest {
+            if let entry = entries[turn], let latest = entry.latest {
                 saving = [turn]
-                return (entry.page, ink, entry.canvas)
+                return (entry.page, latest.ink, entry.canvas)
             }
         }
         saving = []
@@ -285,16 +291,13 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
             switch result {
             case .success(let canvas):
                 for turn in saving { entries[turn]?.canvas = canvas }
-                entries[turn]?.trouble = nil
+                entries[turn]?.latest?.trouble = nil
                 // Otherwise something newer came: it is waiting already, and holds this too.
                 if !waiting.contains(turn) { entries[turn]?.latest = nil }
-                letGo(turn)
                 changes[page, default: 0] += 1
                 saved()
             case .failure(let error):
-                if entries[turn]?.latest != nil {
-                    entries[turn]?.trouble = error is Strokes.TooLarge ? .tooLarge : .notWritten("\(error)")
-                }
+                entries[turn]?.latest?.trouble = error is Strokes.TooLarge ? .tooLarge : .notWritten("\(error)")
             }
             let changed = changed
             lock.unlock()

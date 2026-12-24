@@ -473,6 +473,18 @@ final class InkAppTests {
 
         #expect(said.contains("트리.pdf · 1쪽, 3쪽의 필기를 저장하지 못했습니다. iPad에 남은 공간이"), "\(said)")
         #expect(said.contains("이름을 알 수 없는 문서 · 1쪽의 필기를 저장하지 못했습니다."), "\(said)")
+
+        // Late strokes: the page was opened on another canvas since.
+        for number: Int64 in [1, 3] {
+            guard case .unsaved(let held, let first) = works.desk.start(on: page(number)) else { throw CocoaError(.fileReadUnknown) }
+            guard case .unsaved(_, let second) = works.desk.start(on: page(number)) else { throw CocoaError(.fileReadUnknown) }
+            works.desk.keep(held, by: first)
+            withExtendedLifetime(second) {}
+        }
+        #expect(try await eventually { works.unsaved.filter { !$0.isOnThePage }.count == 2 })
+        let late: String = InkWords.of(works.unsaved.filter { !$0.isOnThePage }) ?? ""
+        #expect(late.contains("1쪽, 3쪽을 떠난 뒤에 끝난 필기를 저장하지 못했습니다."), "\(late)")
+        #expect(late.contains("저장 다시 시도") && !late.contains("지우면"), "\(late)")
         try FileManager.default.removeItem(at: waiting)
     }
 

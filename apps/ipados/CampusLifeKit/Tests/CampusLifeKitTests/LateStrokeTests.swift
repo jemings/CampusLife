@@ -16,9 +16,14 @@ final class LateStrokeTests: @unchecked Sendable {
     var fails: (any Error)?
     /// Whether what is saved waits for a pass to end, before it is queued.
     var aPassRuns = false
+    /// Runs once as a save does.
+    var meanwhile: (() -> Void)?
 
     lazy var desk = InkDesk<[Int]>(
         save: { [unowned self] ids, page, canvas in
+            let hook = meanwhile
+            meanwhile = nil
+            hook?()
             if let fails { throw fails }
             let hand = aPassRuns
                 ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: HandwritingTests.PassRuns(), deviceID: { F.deviceID }) : ink
@@ -159,6 +164,151 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(desk.troubles().isEmpty)
     }
 
+    /// The save that runs as the page is opened again is one both canvases go on from.
+    @Test func aStrokeOfTheCanvasWhoseSaveRanAsThePageWasOpenedAgainIsToldOf() throws {
+        let one = try open()
+        desk.keep([1], by: one.turn)
+        var two: Canvas?
+        meanwhile = { [unowned self] in two = try? open() }
+        saveAll()
+        let next = try #require(two)
+        #expect(next.holds == [1])
+
+        write([1, 3], on: next)
+        write([1, 2], on: one)
+
+        #expect(try shown() == [[1, 2], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
+    /// Whichever was saved first: the page draws the other under the canvas.
+    @Test func theOpenCanvasDrawsItsOwnThoughALateStrokeWasSavedFirst() throws {
+        let one = try open()
+        write([1], on: one)
+        let two = try open()
+        write([1, 2], on: one)
+        write([1, 3], on: two)
+
+        let layers = try layers()
+        #expect(try ink.ink(on: page, open: desk.openCanvas(on: page)).own.flatMap { layers[$0] } == [1, 3])
+        withExtendedLifetime(two) {}
+    }
+
+    /// As after a Hub restored without it. What the page has stays in sight.
+    @Test func aCanvasWhoseStrokesNoLayerHoldsHidesNone() throws {
+        write([1], on: try open())
+        let gone = OpenCanvas(at: Handwriting.Canvas(layerID: "gone", strokes: "gone"))
+        #expect(try ink.ink(on: page, open: gone).own == nil)
+        #expect(try ink.ink(on: page).own != nil)
+    }
+
+    /// What waits is shown as the queue will send it: what is erased back to the strokes of another layer is no third one.
+    @Test func handwritingErasedBackToAnotherLayerIsNoThirdOneAsAPassRuns() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        aPassRuns = true
+        write([1, 2], on: two)
+        write([1, 2, 3], on: one)
+        let three = try open()
+        #expect(three.holds == [1, 2, 3])
+        write([1, 2, 3, 4], on: one)
+        write([1, 2], on: three)
+
+        #expect(try shown() == [[1, 2], [1, 2, 3, 4]])
+        aPassRuns = false
+        try store.sync.queueWrittenInk()
+        #expect(try shown() == [[1, 2], [1, 2, 3, 4]])
+    }
+
+    /// The Hub goes on in the layer that holds what a save was made from, though another has what it leaves already.
+    @Test func aStrokeErasedInASiblingIsGoneThoughTheOtherLayerHasTheSameLeft() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        write([1, 2], on: two)
+        write([1, 3], on: one)
+        write([1], on: two)
+        try takeAll()
+        #expect(try shown() == [[1], [1, 3]])
+        write([1], on: one)
+        #expect(try shown() == [[1], [1]])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
+    /// What waits to be queued was never sent, so it is not why the page has those strokes already.
+    @Test func aSiblingStaysAsItsLastStrokeIsErasedWhileAPassRuns() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        write([1, 2], on: two)
+        write([1, 2, 3], on: one)
+        try takeAll()
+        aPassRuns = true
+        write([1, 2], on: one)
+        #expect(try shown() == [[1, 2], [1, 2]])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
+    @Test func twoCanvasesThatWriteInTurnAsAPassRunsLeaveTwoLayers() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        aPassRuns = true
+        write([1, 2], on: one)
+        write([1, 3], on: two)
+        write([1, 2, 4], on: one)
+        write([1, 3, 5], on: two)
+        #expect(try shown() == [[1, 2, 4], [1, 3, 5]])
+    }
+
+    /// The first save goes as it is once the pass has ended, as the Hub has its files from before, and the next one is a
+    /// save of its own.
+    @Test func aSiblingWrittenAsAPassRunsKeepsItsIDOnceQueued() throws {
+        let one = try open()
+        write([1, 3], on: one)
+        try takeAll()
+        write([1], on: one)
+        try takeAll()
+        write([1, 2], on: try open())
+        try takeAll()
+        aPassRuns = true
+        write([1, 3], on: one)
+        write([1, 3, 4], on: one)
+
+        let waiting = try layers()
+        #expect(Set(waiting.values) == [[1, 2], [1, 3, 4]])
+        aPassRuns = false
+        try store.sync.queueWrittenInk()
+        #expect(try layers() == waiting)
+    }
+
+    /// The refused strokes are gone by the user's own hand: there is nothing to save again.
+    @Test func aRefusedStrokeThatIsErasedIsToldOfNoMore() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        write([1, 2], on: one)
+        try refuseAll()
+        #expect(try ink.refused().count == 1)
+        write([1], on: one)
+        #expect(try ink.refused().isEmpty)
+    }
+
+    @Test func aPageIsWrittenOnWhileOneOfTwoCanvasesIs() throws {
+        let one = try open()
+        write([1], on: one)
+        do {
+            let two = try open()
+            withExtendedLifetime(two) { #expect(store.files.written.isWritten(on: page)) }
+        }
+        withExtendedLifetime(one) { #expect(store.files.written.isWritten(on: page)) }
+    }
+
     /// The canvas draws its own layer, and the page draws the one with the late stroke beside it.
     @Test func thePageDrawsTheLayerOfALateStrokeUnderTheOpenCanvas() throws {
         let one = try open()
@@ -220,7 +370,7 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(try ink.shown(on: page).conflicts.count == 2)
     }
 
-    /// The same where the late canvas takes back what it wrote, and nothing of the save is left.
+    /// The same where the late canvas takes back what it wrote. No other layer holds what that leaves, so it stays.
     @Test func aPageOpenedOnASaveThatIsTakenBackGoesOnBesideTheOthers() throws {
         let one = try open()
         write([1], on: one)
@@ -235,8 +385,55 @@ final class LateStrokeTests: @unchecked Sendable {
         write([1], on: one)
         write([1, 2, 6], on: three)
 
-        #expect(try shown() == [[1, 2, 6], [1, 3]])
-        #expect(try ink.shown(on: page).conflicts.count == 1)
+        #expect(try shown() == [[1], [1, 2, 6], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 2)
+    }
+
+    /// The other layer is wholly erased too, and says nothing of this one.
+    @Test func aSiblingWhollyErasedStaysErased() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        write([], on: try open())
+        write([1, 2], on: one)
+        let three = try open()
+        #expect(three.holds == [1, 2])
+
+        write([], on: three)
+
+        #expect(try shown() == [[], []])
+    }
+
+    /// The open canvas goes on and back to what its layer held as the late stroke came.
+    @Test(arguments: [false, true]) func aLateStrokeStaysInSightAsTheOpenCanvasUndoes(duringAPass: Bool) throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        aPassRuns = duringAPass
+        write([1, 3], on: two)
+        write([1, 2], on: one)
+        write([1, 3, 4], on: two)
+        write([1, 3], on: two)
+
+        #expect(try shown() == [[1, 2], [1, 3]])
+    }
+
+    /// The page keeps what the canvas holds as it is put away, though the other canvas erased it.
+    @Test func aStrokeWhoseSiblingIsTakenBackIsNotLost() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        let two = try open()
+        write([], on: two)
+        write([1, 2], on: one)
+        let three = try open()
+        #expect(three.holds == [1, 2])
+
+        write([1], on: three)
+
+        #expect(try shown() == [[], [1]])
+        #expect(try open().holds == [1])
     }
 
     // MARK: "버리기" and "다시 저장"
@@ -290,9 +487,7 @@ final class LateStrokeTests: @unchecked Sendable {
             let began = DispatchSemaphore(value: 0)
             var waited: DispatchTimeoutResult?
         }
-        let canvas = try open()
-        write([1], on: canvas)
-        desk.putAway(canvas.turn)
+        try write([1], on: open())
         try refuseAll()
         let seq = try #require(try ink.refused().first).seq
         let (ink, page, meanwhile) = (ink, page, Meanwhile())
@@ -310,13 +505,13 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(meanwhile.began.wait(timeout: .now() + 10) == .success)
     }
 
-    @Test func refusedHandwritingIsSavedAgainOnceItsCanvasIsPutAway() throws {
-        let canvas = try open()
-        write([1], on: canvas)
+    @Test func refusedHandwritingIsSavedAgainOnceItsCanvasIsLetGo() throws {
+        var canvas: Canvas? = try open()
+        write([1], on: try #require(canvas))
         try refuseAll()
         let seq = try #require(try ink.refused().first).seq
 
-        desk.putAway(canvas.turn)
+        canvas = nil
 
         #expect(try ink.saveAgain(seq).canvas != nil)
         #expect(try shown() == [[1]])

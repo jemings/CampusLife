@@ -111,17 +111,26 @@ enum InkWords {
     static func of(_ unsaved: [UnsavedInk], name: ((String) -> String?)? = nil) -> String? {
         let targets = unsaved.map(\.page.target).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         let lines = targets.flatMap { target in
-            [true, false].compactMap { isTooLarge -> String? in
-                let pages = unsaved.filter { $0.page.target == target && ($0.trouble == .tooLarge) == isTooLarge }.map(\.page.number)
+            [(true, true), (true, false), (false, true), (false, false)].compactMap { isTooLarge, isOnThePage -> String? in
+                let pages = unsaved
+                    .filter { $0.page.target == target && ($0.trouble == .tooLarge) == isTooLarge && $0.isOnThePage == isOnThePage }
+                    .map(\.page.number)
                 if pages.isEmpty { return nil }
                 let document = name.map { "\($0(target) ?? "이름을 알 수 없는 문서") · " } ?? ""
-                let why = isTooLarge
-                    ? "한 쪽에 담을 수 있는 양을 넘었습니다. 그 쪽의 필기를 조금 지우면 저장합니다."
-                    : "iPad에 남은 공간이 모자랄 수 있습니다."
-                return "\(document)\(Set(pages).sorted().map { "\($0)쪽" }.joined(separator: ", "))의 필기를 저장하지 못했습니다. \(why)"
+                let numbers = Set(pages).sorted().map { "\($0)쪽" }.joined(separator: ", ")
+                return "\(document)\(numbers)\(isOnThePage ? "의" : "을 떠난 뒤에 끝난") 필기를 저장하지 못했습니다. \(why(isTooLarge, isOnThePage))"
             }
         }
         return lines.isEmpty ? nil : (lines + ["저장하기 전에 앱이 꺼지면 사라집니다."]).joined(separator: "\n")
+    }
+
+    private static func why(_ isTooLarge: Bool, _ isOnThePage: Bool) -> String {
+        switch (isTooLarge, isOnThePage) {
+        case (true, true): "한 쪽에 담을 수 있는 양을 넘었습니다. 그 쪽의 필기를 조금 지우면 저장합니다."
+        case (true, false): "한 쪽에 담을 수 있는 양을 넘었고, 지금 그 쪽에 보이지 않아 줄일 수 없습니다. \"버리기\"로 버릴 수 있습니다."
+        case (false, true): "iPad에 남은 공간이 모자랄 수 있습니다."
+        case (false, false): "iPad에 남은 공간이 모자랄 수 있습니다. 공간을 비운 뒤 \"저장 다시 시도\"를 누르세요."
+        }
     }
 }
 
