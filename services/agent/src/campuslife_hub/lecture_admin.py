@@ -41,7 +41,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from typing import TYPE_CHECKING
@@ -78,8 +79,9 @@ CAPTURE_VALUE = "{n} Capture's own cloud_policy"
 CAPTURE_VALUES = "{n} Captures' own cloud_policies"
 FILE = "{n} recording, photo or file"
 FILES = "{n} recordings, photos and files"
-CALLED = {"audio_segment": "a recording", "photo": "a photo"}
-"""What an input without a name is called by its Attachment's role; any other is a file."""
+CALLED = {"audio_segment": ("a recording", "recordings"), "photo": ("a photo", "photos")}
+"""What an input without a name is called by its Attachment's role, and several of them; any other is a file."""
+A_FILE = ("a file", "files")
 SNAPSHOT = "{n} link snapshot"
 SNAPSHOTS = "{n} link snapshots"
 
@@ -244,10 +246,19 @@ def _why_unplanned(admin: Admin, snap: Snapshot, session_id: str) -> lectures.No
     return lectures.why_unplanned(snap, admin.runner.context.registry, session_id, takes=takes, blobs=admin.core.blobs)
 
 
-def _named(inputs: Iterable[lectures.Input]) -> str:
-    """The inputs by their names, linked; one without a name, as phones send photos and recordings, by what it is
-    (CALLED). Escaped."""
-    return ", ".join(evidence.link({"original_filename": CALLED.get(each.attachment["role"], "a file"), **each.attachment}) for each in inputs)
+def _named(inputs: Sequence[lectures.Input]) -> str:
+    """The inputs by their names, linked; one without a name, as phones send photos and recordings, by what it is, and
+    several of those by their number (CALLED). Escaped."""
+    unnamed = Counter(each.attachment["role"] for each in inputs if not each.attachment.get("original_filename"))
+    said = []
+    for each in inputs:
+        role, name = each.attachment["role"], each.attachment.get("original_filename")
+        one, many = CALLED.get(role, A_FILE)
+        if name or unnamed[role] == 1:
+            said.append(evidence.link({**each.attachment, "original_filename": name or one}))
+        elif count := unnamed.pop(role, 0):
+            said.append(f"{count} {many}")
+    return ", ".join(said)
 
 
 def _lacking(admin: Admin, snap: Snapshot, session_id: str) -> str:
@@ -531,16 +542,23 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
     blocked = [job for job in [*(lectures.input_job(snap, each) for each in inputs), lectures.note_job(snap, session_id, gateway.takes_in(snap, Capability.GENERATE))]
                if job is not None and job.state is JobState.BLOCKED]
     unset: set[str] = set()
+    set_since: set[str] = set()
     off_list: set[str] = set()
     for job in blocked:
         capability = lectures.CAPABILITY.get(job.job_type, Capability.GENERATE)
         route = settings.routes.get(capability)
         if job.outcome_code is OutcomeCode.NOT_SET_UP:
             goes = lectures._route_of(job) or route
-            unset.add(f"No provider is set for {capability}" if goes is None else f"{goes.provider} cannot be sent to for {capability}: its adapter or key is missing")
+            if goes is None:
+                unset.add(f"No provider is set for {capability}")
+            elif local.get(goes.provider) or goes.provider in local and gateway.key_stored(goes.provider):
+                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried, and is now")
+            else:
+                unset.add(f"{goes.provider} cannot be sent to for {capability}: its adapter or key is missing")
         elif job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None and not local.get(route.provider, False) and route.provider not in settings.allowed:
             off_list.add(route.provider)
     parts += [f'<p class="warning">{escape(why)}: set it up on the <a href="/providers">Providers page</a>, then retry there.</p>' for why in sorted(unset)]
+    parts += [f'<p class="warning">{escape(why)}: retry it on the <a href="/providers">Providers page</a>.</p>' for why in sorted(set_since)]
     parts += [f'<p class="warning">{escape(name)} is not on the provider allow-list, so nothing goes to it: allow it on the '
               '<a href="/providers">Providers page</a>.</p>' for name in sorted(off_list)]
     return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
