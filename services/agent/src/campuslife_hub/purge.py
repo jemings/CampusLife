@@ -537,17 +537,20 @@ def _jobs_on(tx: Tx, target: PurgeTarget) -> tuple[str, ...]:
 
 
 def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
-    """The jobs on what the purge removes that await the user's approval (jobs.awaiting_approval), and the lecture notes
-    (a job about an Item) that have yet to be written, in whatever state they wait. One its Blobs' going releases ends
-    there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again what waited for it,
-    such as a lecture note, or the note of what is left (#233 decision 16), and which the next runner's pass runs."""
+    """The jobs on what the purge removes that have yet to end or await the user's approval (jobs.awaiting_approval), and
+    the lecture notes (a job about an Item) that have yet to be written, in whatever state they wait. One its Blobs' going
+    releases ends there, as an approval or a skip would end it (#189): it owes its end hooks, which plan again what waited
+    for it, such as a lecture note, or the note of what is left (#233 decision 16), and which the next runner's pass
+    runs."""
     rows = tx.execute(f"SELECT id FROM processing_jobs WHERE state IN (SELECT value FROM json_each(:waiting)) AND {_ON_TARGET} ORDER BY rowid",
                       {**_on(target), "waiting": json.dumps([*UNFINISHED_JOBS, JobState.BLOCKED.value])})
     return [job.id for job in (jobs.get(tx, job_id) for (job_id,) in rows)
-            if jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
+            if job.state in jobs.UNFINISHED or jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
 
 
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
+    from .lectures import _sessions_of
+
     reached = _reach(tx, sha256, chosen)
     target, goes = reached.target, reached.goes
     dependents = [item for item, sources in _written_items(tx) if _rests_on(sources, goes)]
@@ -555,7 +558,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only what was written from what goes can go with it")
     now = now_instant()
-    waited_for = _waited_for(tx, target)
+    waited_for, was_about = _waited_for(tx, target), _sessions_of(tx, target.blobs)
     _forget_approvals(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
     cancelled = _cancel_jobs_on(tx, target)
@@ -576,7 +579,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     target = replace(target, uploads=tuple(end_uploads_of(tx, target.blobs)))
     for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
-            jobs.owe_end_hooks(tx, job_id)
+            jobs.owe_end_hooks(tx, job_id, was_about=was_about)
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
     return journal_id, target, tuple(marked), cancelled

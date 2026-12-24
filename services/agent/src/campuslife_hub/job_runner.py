@@ -159,8 +159,8 @@ class JobRegistry:
     def on_end(self, job_type: str, hook: EndHook) -> None:
         """Run hook when a job of job_type ends, in the transaction that ends it: what plans on a job's end (a lecture
         session's note, #8 decision 3) commits with that end or, raising, is undone alone. A job a restart failed
-        ended where no hook ran (an opening, which may serve no runner, or a runner's recovery), and so did a job
-        awaiting approval a purge released (#189); that end marks its hooks owed in the same transaction, and the next
+        ended where no hook ran (an opening, which may serve no runner, or a runner's recovery), and so did one a
+        purge released before its end (#189); that end marks its hooks owed in the same transaction, and the next
         runner's start or pass runs them once (jobs.owing_end_hooks)."""
         self._end_hooks.setdefault(job_type, []).append(hook)
 
@@ -308,7 +308,7 @@ class JobRunner:
 
     def _ended_owed(self, tx: Tx, job_id: str) -> Job:
         """The end hooks the job owes, run while it is still as it ended (a restart's failure, a retry since having
-        not ended; a purge's release of a job awaiting approval, #189), and owed no longer."""
+        not ended; a purge's release, #189), and owed no longer."""
         ended = jobs.get(tx, job_id)
         if ended.state is JobState.FAILED or jobs.is_released(ended):
             self._end_hooks(tx, ended)
