@@ -226,23 +226,43 @@ final class HeldPDFTests {
     /// Nothing was written on it: once it is closed it counts toward the most bytes as any other copy, before any pull.
     @Test func aPDFClosedWithoutHandwritingGoesToMakeRoom() throws {
         let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 1)
-        func fetch(_ text: String) throws {
-            _ = try tight.fetching(HandwritingTests.sha(text)) { fetch in
-                try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(text.utf8)) }
-                return try fetch.promote()
-            }
-        }
         let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
-        try fetch(F.abc)
+        try fetch(F.abc, into: tight)
         var window: Handwriting.OpenPDF? = ink.open(F.abcSHA)
 
-        try fetch("one")
+        try fetch("one", into: tight)
         #expect(tight.holds(F.abcSHA), "open")
+        // as a pull does while the page is open
+        try HeldPDFs(db: store.db, files: store.files, copies: tight).hold { _ in }
         withExtendedLifetime(window) {}
         window = nil
-        try fetch("another")
+        try fetch("another", into: tight)
 
         #expect(!tight.holds(F.abcSHA))
+    }
+
+    /// The limit is of the copies that may go.
+    @Test func anOpenPDFTakesNoRoomFromTheOthers() throws {
+        let tight = HubCopies(directory: store.copies.directory, now: { 0 }, mostBytes: 4)
+        let ink = Handwriting(db: store.db, files: store.files, copies: tight, deviceID: { F.deviceID })
+        try fetch(F.abc, into: tight)
+        let window = ink.open(F.abcSHA)
+
+        try fetch("one", into: tight)
+        try fetch("x", into: tight)
+
+        withExtendedLifetime(window) { #expect(tight.holds(HandwritingTests.sha("one"))) }
+    }
+
+    /// What could not be saved is only in memory, and no window shows its page any more.
+    @Test func thePDFStaysAsLongAsItsPageIsWrittenOn() throws {
+        try fetch()
+        var writing: Handwriting.Writing? = ink.write(on: page)
+        ink.clearCopies()
+        withExtendedLifetime(writing) { #expect(isHere) }
+        writing = nil
+        ink.clearCopies()
+        #expect(!isHere)
     }
 
     /// The question before a refused Capture goes tells of what handwriting holds, not of what is only open.
@@ -610,9 +630,9 @@ final class HeldPDFTests {
         [gone(.attachment, Self.onTheHub)] + (bytes == .originalOfACapture ? [gone(.attachment, attachmentHere)] : [])
     }
 
-    private func fetch() throws {
-        _ = try store.copies.fetching(F.abcSHA) { fetch in
-            try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(F.abc.utf8)) }
+    private func fetch(_ text: String = F.abc, into copies: HubCopies? = nil) throws {
+        _ = try (copies ?? store.copies).fetching(HandwritingTests.sha(text)) { fetch in
+            try fetch.writePart(from: 0) { try $0.write(contentsOf: Data(text.utf8)) }
             return try fetch.promote()
         }
     }
