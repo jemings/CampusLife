@@ -169,12 +169,16 @@ final class CampusLifeUITests: XCTestCase {
         let yes = answering(app, "이어 쓰기", besides: ["matters.go-on"])
         XCTAssertTrue(yes.waitForExistence(timeout: Self.wait))
         yes.tap()
-        draw(app, from: CGVector(dx: 0.3, dy: 0.6), to: CGVector(dx: 0.7, dy: 0.6))
+        // The part of the page on the screen ends above the tools, halfway down.
+        draw(app, from: CGVector(dx: 0.3, dy: 0.3), to: CGVector(dx: 0.7, dy: 0.3))
         button(app, "ink.stop").tap()
         app.buttons["닫기"].firstMatch.tap()
 
         let took = element(app, "uitest.took")
-        XCTAssertTrue(eventually { took.exists && took.label.hasPrefix("p1 2 ") }, "the Hub took \(took.exists ? took.label : "nothing")")
+        if !eventually({ took.exists && took.label.hasPrefix("p1 2 ") }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Hub took \(took.exists ? took.label : "nothing")")
+        }
     }
 
     /// The reader scrolled to another page first: "필기" stays on it, and the stroke is of that page.
