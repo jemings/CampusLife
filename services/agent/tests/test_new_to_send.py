@@ -22,7 +22,7 @@ from test_lecture_admin import HELD_BY_ITS_POLICY
 from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
     DOWN, NOT_JSON, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, linked_again, photo_put_in_later,
-    planned, purged, recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
+    planned, purged, recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, unlinked, written_again,
 )
 
 from campuslife_hub import jobs, lectures, mutations, purge
@@ -1558,6 +1558,21 @@ async def test_a_purge_of_a_photo_two_sessions_hold_brings_the_note_of_each(tmp_
         await purge.purge_blob(hub.core.db, hub.core.blobs, capture["attachments"][0]["blob_sha256"], hooks=hub.core.purge_hooks)
         await hub.settle()
         assert sorted("A의 글" in each.text for each in hub.sent(Capability.GENERATE)) == [False, True]
+
+
+async def test_a_purge_of_a_photo_that_was_taken_out_of_its_session_plans_none(tmp_path):
+    """B.txt waited for it, and its note is left to the button or the next plan, as when the photo is not purged."""
+    async with lecture_hub(tmp_path) as hub:
+        session = await hub.session()
+        await hub.document(session, "A의 글".encode(), name="A.txt", mime="text/plain")
+        await hub.settle()
+        await hub.document(session, "B의 글".encode(), name="B.txt", mime="text/plain")
+        photo = (await hub.photos(session, camera_photo()))["attachments"][0]
+        await as_its_reading_awaits_approval(hub)
+        await unlinked(SimpleNamespace(hub=hub, session=session, files={"C": photo}), "C")
+        await purge.purge_blob(hub.core.db, hub.core.blobs, photo["blob_sha256"], hooks=hub.core.purge_hooks)
+        await hub.settle()
+        assert [job.state for job in await hub.jobs(NOTE)] == [JobState.SUCCEEDED]
 
 
 @pytest.mark.parametrize("purged, sent", [(as_it_is_next, []), (as_its_reading_awaits_approval, [["첫 화면", "A의 글"]])])

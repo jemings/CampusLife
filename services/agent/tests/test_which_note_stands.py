@@ -17,6 +17,7 @@ from pdf_files import IMAGE, pdf_bytes
 from test_admin import ORIGIN
 from test_cut_answers import NOTE_JSON, latest, read_again
 from test_pages_read_again import REFUSED, another_model, confirm_sends, patched, text_file
+from test_web_snapshots import fetching
 
 from campuslife_hub import artifacts, ingest, jobs, lectures, mutations, purge
 from campuslife_hub.extract import framework
@@ -28,6 +29,7 @@ from campuslife_hub.lectures import EXTRACTION, LECTURE_NOTE, NOTE, OCR, SEE, TR
 from campuslife_hub.providers import Capability, Cut, Reply
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.web_snapshots import FETCH
 
 DOWN, NOT_JSON = "down", "not JSON"
 
@@ -102,9 +104,9 @@ class Lecture:
 
 
 @asynccontextmanager
-async def lecture(tmp_path):
+async def lecture(tmp_path, **options):
     held = []
-    async with lecture_hub(tmp_path, answer=lambda *asked: held[0].answer(*asked)) as hub, admin_client(hub) as client:
+    async with lecture_hub(tmp_path, answer=lambda *asked: held[0].answer(*asked), **options) as hub, admin_client(hub) as client:
         lecture = Lecture(hub, client, await hub.session())
         held.append(lecture)
         generate = hub.gateway.generate
@@ -1745,30 +1747,80 @@ async def test_what_was_stopped_waits_for_the_first_reprocess_though_a_second_is
         assert len(await it.hub.jobs(SEE)) == 1 and len(it.sent) == 1 and await reads_b(it)
 
 
+async def stopped_in_two_captures(it, monkeypatch, left, again, *, first):
+    """B is known by the first of the two, by which the session has it, or by the later."""
+    brought = []
+    for stopped in (left, again):
+        await stopped(it, monkeypatch)
+        brought.append(it.files["B"])
+    taken = {each.attachment["id"] for each in await it.hub.core.db.read(lambda snap: lectures.session_inputs(snap, it.session))}
+    [it.files["B"]] = [each for each in brought if (each["id"] in taken) is first]
+
+
+async def scan_stopped(it, monkeypatch):
+    await a_scan(it)
+    await all_cancelled(it)
+
+
+async def reprocessed_an_hour_later(it):
+    """The Reprocess of B's Capture waits meanwhile."""
+    await b_is_reprocessed(it)
+
+    def put_off(tx):
+        jobs.defer(tx, jobs.claim(tx, {INGEST}, now=it.hub.clock()).id, "to be tried again", at=it.hub.clock() + timedelta(hours=1), now=it.hub.clock())
+
+    await it.hub.core.db.write(put_off)
+
+
 @pytest.mark.parametrize("first", [True, False])
 @pytest.mark.parametrize("stopped", [photo_stopped, recording_stopped])
 async def test_a_reprocess_of_either_capture_of_what_was_stopped_reads_it(tmp_path, stopped, first):
-    """The session has the bytes by the first of the two. The note of a text that comes as the Reprocess waits goes with them."""
+    """The note of a text that comes as the Reprocess waits goes with it."""
     async with lecture(tmp_path) as it:
         await note_there(it, True)
-        brought = []
-        for _ in range(2):
-            await stopped(it, None)
-            brought.append(it.files["B"])
-        taken = {each.attachment["id"] for each in await it.hub.core.db.read(lambda snap: lectures.session_inputs(snap, it.session))}
-        [it.files["B"]] = [each for each in brought if (each["id"] in taken) is first]
-        await b_is_reprocessed(it)
-
-        def put_off(tx):
-            jobs.defer(tx, jobs.claim(tx, {INGEST}, now=it.hub.clock()).id, "to be tried again", at=it.hub.clock() + timedelta(hours=1), now=it.hub.clock())
-
-        await it.hub.core.db.write(put_off)
+        await stopped_in_two_captures(it, None, stopped, stopped, first=first)
+        await reprocessed_an_hour_later(it)
         await it.add("C")
         await it.hub.settle()
         assert it.sent == []
         await it.hub.settle(retries=1)
         assert len(it.sent) == 1 and await it.current() == "A B C" and "Not read" not in said(await it.shown())
         assert len(await it.hub.jobs(SEE)) + len(await it.hub.jobs(TRANSCRIBE)) == 1
+
+
+@pytest.mark.parametrize("first", [True, False])
+async def test_a_reprocess_of_either_capture_of_a_stopped_scan_asks_for_the_pages_found_before(tmp_path, monkeypatch, first):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await stopped_in_two_captures(it, monkeypatch, scan_stopped_as_recorded, scan_stopped, first=first)
+        await b_is_reprocessed(it)
+        assert (await it.hub.runner.run_one()).job_type == INGEST
+        assert [job.state for job in await it.hub.jobs(OCR) if it.files["B"]["blob_sha256"] in job.inputs] == [JobState.PENDING]
+
+
+async def test_a_reprocess_reads_nothing_of_another_capture_that_waits_for_its_own(tmp_path):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        for letter, photo in (("C", camera_photo()), ("B", jpeg(APP0, DQT, SOF0, DHT))):
+            it.files[letter] = (await it.hub.photos(it.session, photo))["attachments"][0]
+        await all_cancelled(it)
+        for _ in range(2):
+            await b_is_reprocessed(it)
+            it.files["B"], it.files["C"] = it.files["C"], it.files["B"]
+        await it.hub.settle()
+        assert len(await it.hub.jobs(SEE)) == 2 and it.sent == ["A B C"]
+
+
+async def test_a_capture_that_brings_what_was_stopped_leaves_it_to_the_reprocess_that_waits(tmp_path, monkeypatch):
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await image_stopped_as_recorded(it, monkeypatch)
+        await reprocessed_an_hour_later(it)
+        await an_image_file(it)
+        await it.hub.settle()
+        assert await it.hub.jobs(SEE) == [] and it.sent == []
+        await it.hub.settle(retries=1)
+        assert len(await it.hub.jobs(SEE)) == 1 and len(it.sent) == 1 and await reads_b(it)
 
 
 @pytest.mark.parametrize("step", [INGEST, "identify", "extract.pdf"])
@@ -2153,6 +2205,29 @@ async def test_cancelling_a_reading_whose_result_is_recorded_sends_nothing_later
             assert (f"The note was written without {CALLED.get(kind, 'B.pdf')}, which the session has now." if beside else LEFT) in shown
             await pressed_twice(it)
             assert len(it.sent) == 1 and await reads_b(it)
+
+
+async def a_photo_beside_a_page(it):
+    """A shared link and a photo in one Capture, in no session: its ingest was cancelled, and that of its Reprocess is next."""
+    capture = await it.hub._committed({"id": new_id(), "created_at": "2026-03-02T00:40:00.000Z", "origin": {"type": "share"}, "url": "http://nowhere.test/a",
+                                       "links": [], "attachments": [await it.hub._photo(camera_photo(), None, "cloud_allowed")]})
+    it.files["B"] = capture["attachments"][0]
+    await all_cancelled(it)
+    await b_is_reprocessed(it)
+
+
+async def test_a_page_still_to_be_fetched_reads_nothing_of_what_was_stopped_beside_it(tmp_path, monkeypatch):
+    """The Reprocess was cancelled as well, once it had asked for the page."""
+    async with lecture(tmp_path, web=fetching(None)) as it:
+        await note_there(it, True)
+        await recorded_and_cancelled(it, monkeypatch, a_photo_beside_a_page, INGEST)
+        await linked_again(it, "B")
+        await it.add("C")
+        await it.hub.settle()
+        assert [job.state for job in await it.hub.jobs(FETCH)] == [JobState.RETRY_WAIT] and it.sent == ["A C"]
+        assert await the_button(it) == (303, False)
+        await it.hub.settle()
+        assert await it.hub.jobs(SEE) == [] and "Not read" in said(await it.shown())
 
 
 async def read_in_part(it, monkeypatch, kind):
