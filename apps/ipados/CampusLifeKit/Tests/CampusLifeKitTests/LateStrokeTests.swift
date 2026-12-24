@@ -14,11 +14,15 @@ final class LateStrokeTests: @unchecked Sendable {
     let page = InkPage(target: F.abcSHA, number: 1)
     var work: [@Sendable () -> Void] = []
     var fails: (any Error)?
+    /// Whether what is saved waits for a pass to end, before it is queued.
+    var aPassRuns = false
 
     lazy var desk = InkDesk<[Int]>(
         save: { [unowned self] ids, page, canvas in
             if let fails { throw fails }
-            return try ink.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, sends: false)
+            let hand = aPassRuns
+                ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: HandwritingTests.PassRuns(), deviceID: { F.deviceID }) : ink
+            return try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, sends: false)
         },
         send: {}, run: { [unowned self] in work.append($0) }, after: { _, _ in }, writing: { [ink] in ink.write(on: $0) }
     )
@@ -171,6 +175,70 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(try ink.ink(on: page).own.flatMap { layers[$0] } == [1, 2], "the last written goes on")
     }
 
+    // MARK: the page opened again before the Hub has the layer of a late stroke
+
+    /// The page is opened on what a pass keeps from being queued, and it is queued as the canvas is open.
+    @Test func aStrokeErasedOnThePageOpenedDuringAPassIsGone() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        desk.putAway(one.turn)
+        let two = try open()
+        write([1, 2], on: one)
+        write([1, 3], on: two)
+        aPassRuns = true
+        write([1, 3, 4], on: two)
+        desk.putAway(two.turn)
+        let three = try open()
+        #expect(three.holds == [1, 3, 4])
+        aPassRuns = false
+        try store.sync.queueWrittenInk()
+
+        write([1, 3], on: three)
+
+        #expect(try shown() == [[1, 2], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
+    /// The save the page was opened on gives way to one the late canvas makes from it.
+    @Test func aSecondLateStrokeAfterThePageWasOpenedAgainIsToldOfToo() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        desk.putAway(one.turn)
+        let two = try open()
+        write([1, 3], on: two)
+        write([1, 2], on: one)
+        desk.putAway(two.turn)
+        let three = try open()
+        #expect(three.holds == [1, 2])
+
+        write([1, 2, 5], on: one)
+        write([1, 2, 6], on: three)
+
+        #expect(try shown() == [[1, 2, 5], [1, 2, 6], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 2)
+    }
+
+    /// The same where the late canvas takes back what it wrote, and nothing of the save is left.
+    @Test func aPageOpenedOnASaveThatIsTakenBackGoesOnBesideTheOthers() throws {
+        let one = try open()
+        write([1], on: one)
+        try takeAll()
+        desk.putAway(one.turn)
+        let two = try open()
+        write([1, 3], on: two)
+        write([1, 2], on: one)
+        desk.putAway(two.turn)
+        let three = try open()
+
+        write([1], on: one)
+        write([1, 2, 6], on: three)
+
+        #expect(try shown() == [[1, 2, 6], [1, 3]])
+        #expect(try ink.shown(on: page).conflicts.count == 1)
+    }
+
     // MARK: "버리기" and "다시 저장"
 
     @Test func whatIsWrittenAfterTheQuestionIsNotDropped() throws {
@@ -196,8 +264,7 @@ final class LateStrokeTests: @unchecked Sendable {
         let canvas = try open()
         write([1], on: canvas)
         _ = try ink.save(Self.strokes([7]), drawing: Data("d7".utf8), on: other, from: nil)
-        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
-        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        try refuseAll()
         let refused = Dictionary(uniqueKeysWithValues: try ink.refused().map { ($0.page, $0.seq) })
         let seq = try #require(refused[page])
 
@@ -226,8 +293,7 @@ final class LateStrokeTests: @unchecked Sendable {
         let canvas = try open()
         write([1], on: canvas)
         desk.putAway(canvas.turn)
-        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
-        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        try refuseAll()
         let seq = try #require(try ink.refused().first).seq
         let (ink, page, meanwhile) = (ink, page, Meanwhile())
         store.db.connection.ended = {
@@ -247,14 +313,47 @@ final class LateStrokeTests: @unchecked Sendable {
     @Test func refusedHandwritingIsSavedAgainOnceItsCanvasIsPutAway() throws {
         let canvas = try open()
         write([1], on: canvas)
-        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
-        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
+        try refuseAll()
         let seq = try #require(try ink.refused().first).seq
 
         desk.putAway(canvas.turn)
 
         #expect(try ink.saveAgain(seq).canvas != nil)
         #expect(try shown() == [[1]])
+    }
+
+    /// Its canvas can still hand over a stroke, which would bring those saved again a second time.
+    @Test func refusedHandwritingIsNotSavedAgainWhileALateStrokeMayCome() throws {
+        let canvas = try open()
+        write([1], on: canvas)
+        try refuseAll()
+        desk.putAway(canvas.turn)
+
+        #expect(try ink.saveAgain(#require(ink.refused().first).seq) == .isWrittenOn)
+        write([1, 2], on: canvas)
+        #expect(try shown() == [[1, 2]])
+        #expect(try ink.refused().isEmpty)
+    }
+
+    /// A window may go without a word, and the page is opened again after.
+    @Test func aWindowThatIsGoneKeepsNoRefusedHandwritingFromBeingSavedAgain() throws {
+        do {
+            let gone = try open()
+            write([1], on: gone)
+        }
+        try refuseAll()
+        do {
+            let next = try open()
+            desk.putAway(next.turn)
+        }
+
+        #expect(desk.openCanvas(on: page) == nil)
+        #expect(try ink.saveAgain(#require(ink.refused().first).seq).canvas != nil)
+    }
+
+    private func refuseAll() throws {
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .rejected, reason: .schema) })
     }
 
     private static func strokes(_ ids: [Int]) -> Strokes {
