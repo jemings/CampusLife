@@ -1693,6 +1693,19 @@ async def test_what_nobody_stopped_is_read_though_the_reprocess_that_waits_never
         assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
 
 
+async def test_the_pages_of_a_scan_are_read_though_the_reprocess_that_waits_never_starts(tmp_path):
+    """Its first reading found them as the Reprocess waited."""
+    async with lecture(tmp_path) as it:
+        await note_there(it, True)
+        await a_scan(it)
+        await up_to(it, "extract.pdf")
+        await b_is_reprocessed(it)
+        assert (await it.hub.runner.run_one()).job_type == "extract.pdf"
+        await is_cancelled(it, next(job for job in await it.hub.jobs(INGEST) if job.state is JobState.PENDING))
+        await it.hub.settle(retries=2)
+        assert len(it.sent) == 1 and await reads_b(it) and "Not read" not in said(await it.shown())
+
+
 async def test_what_nobody_stopped_is_read_twice_when_its_reprocess_goes_on(tmp_path):
     """What the user asked for: whether the Reprocess will read it is not known as the first ingest runs."""
     async with lecture(tmp_path) as it:
