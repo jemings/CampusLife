@@ -178,16 +178,16 @@ async def test_a_prompt_the_bound_leaves_no_block_of_is_not_sent(tmp_path, monke
 
 async def test_a_file_no_reader_reads_is_counted_once_identify_ends(tmp_path):
     """Fix 1 row 2 (the reviewer's counterexample): a HEIC imported as a file has no reader, and is not seen (PR6c
-    decision 7 sees a JPEG or a PNG), so only identify's end plans its session again."""
+    decision 7 sees a JPEG or a PNG), so only identify's end plans the note that waited for it."""
     async with lecture_hub(tmp_path) as hub:
         session = await hub.session()
         await hub.recording(session)
-        await hub.settle()
         await hub.document(session, HEIC, name="board.heic", mime="image/heic")
         await hub.settle()
-        notes = await hub.jobs(NOTE)
+        [note] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note)
 
-    assert len(notes) == 2 and notes[-1].params.get("unprocessed") == 1
+    assert left_out == (0, 1)
 
 
 def a_zip(members: dict[str, str]) -> bytes:

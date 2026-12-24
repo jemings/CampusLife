@@ -213,7 +213,7 @@ async def test_what_the_reading_held_back_is_written_once_it_ends_without_text(t
             held = len(await hub.jobs(NOTE))
             await decide(hub, client, latest(await hub.jobs(OCR)), "/skip")
         notes = await hub.jobs(NOTE)
-    assert held == 1 and len(notes) == 2 and len(notes[-1].params["inputs"]) == 3 and jobs.awaiting_approval(notes[-1])
+    assert held == 1 and len(notes) == 2 and len(notes[-1].params["inputs"]) == 2 and jobs.awaiting_approval(notes[-1])
 
 
 # A blocked reading.
@@ -599,9 +599,10 @@ async def test_a_note_its_policy_kept_from_going_out_did_not_read_the_files_left
             await decide(hub, client, latest(await hub.jobs(OCR)), "/skip" if end == "skipped" else "")
             await hub.settle(retries=6)
         blocked, note = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note) if end == "down" else None
     assert [job.outcome_code for job in held] == [OutcomeCode.POLICY_BLOCKED] == [blocked.outcome_code]
-    assert note.state is JobState.SUCCEEDED if end == "down" else jobs.awaiting_approval(note)
-    assert note.params["excluded"] == 1 and len(note.params["inputs"]) == 2
+    assert note.state is JobState.SUCCEEDED and left_out == (1, 0) if end == "down" else jobs.awaiting_approval(note)
+    assert len(note.params["inputs"]) == 1
 
 
 @pytest.mark.parametrize("ended", ["skipped", "cancelled", "failed"])
@@ -784,8 +785,8 @@ async def test_a_note_whose_place_was_taken_is_written_anew_once_the_later_one_l
     assert len(notes) == 3 and notes[-1].state is JobState.SUCCEEDED and len(hub.sent(Capability.GENERATE)) == 1
 
 
-async def test_a_model_set_back_makes_no_second_note_of_what_the_later_one_wrote(tmp_path):
-    """The plan names the note whose place was taken, and the one that took it read the same files."""
+async def test_a_model_changed_and_set_back_leaves_the_note_that_waits_to_go_by_its_own(tmp_path):
+    """The Approvals page showed that model (#263 decision 8), and the text is the same (decision 1)."""
     async with lecture_hub(tmp_path, confirm_each_send=True) as hub:
         session = await hub.session()
         await text_file(hub, session, "가", "a.txt")
@@ -802,7 +803,7 @@ async def test_a_model_set_back_makes_no_second_note_of_what_the_later_one_wrote
                     if jobs.awaiting_approval(job):
                         await decide(hub, client, job)
         notes = await hub.jobs(NOTE)
-    assert [job.state for job in notes] == [JobState.CANCELLED, JobState.SUCCEEDED] and len(hub.sent(Capability.GENERATE)) == 1
+    assert [(job.id, job.state) for job in notes] == [(old.id, JobState.SUCCEEDED)] and len(hub.sent(Capability.GENERATE)) == 1
 
 
 async def test_an_older_note_waiting_to_be_tried_again_ends_as_a_later_one_is_planned(tmp_path):

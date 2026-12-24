@@ -552,10 +552,11 @@ async def test_a_local_only_file_whose_page_reading_has_no_sendable_route_still_
         await hub.core.db.write(lambda tx: lectures.provider_settings.set_route(tx, Capability.SEE, lectures.Route("missing", "m")))
         await hub.settle()
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
         async with admin_client(hub) as client:
             shown = await client.get(f"/lectures/{session}")
 
-    assert note_job.params["excluded"] == 1
+    assert left_out == (1, 0)
     assert f"/lectures/{session}/allow-cloud" in shown.text
     assert f"missing cannot be sent to for {Capability.SEE}" in shown.text
 
@@ -583,8 +584,9 @@ async def test_a_local_only_typed_file_whose_note_is_written_on_this_computer_ge
         await hub.document(session, pdf_bytes([Page(text=TYPED[0])]), policy="local_only")
         await hub.settle()
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
         async with admin_client(hub) as client:
             main = (await client.get(f"/lectures/{session}")).text.split("<main>")[1]
 
-    assert note_job.state is JobState.SUCCEEDED and note_job.params["excluded"] == 0
+    assert note_job.state is JobState.SUCCEEDED and left_out == (0, 0)
     assert "allow-cloud" not in main and "still held back" not in main

@@ -366,13 +366,14 @@ async def test_a_sessions_note_leaves_out_a_recording_whose_send_was_skipped(tmp
             await approve_waiting(hub, client, TRANSCRIBE)
             await approve_waiting(hub, client, NOTE)
         [note] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note)
         sends = await hub.sends(Capability.TRANSCRIBE)
 
     assert sent.status_code == 303
     assert {tuple(send["inputs"]) for send in sends} == {(f"blob:{kept['attachments'][0]['blob_sha256']}",)}
     assert len(hub.sent(Capability.GENERATE)) == 1
     assert note.state is JobState.SUCCEEDED and note.inputs == (kept["attachments"][0]["blob_sha256"],)
-    assert (len(note.params["inputs"]), note.params["unprocessed"], note.params["excluded"]) == (1, 1, 0)
+    assert len(note.params["inputs"]) == 1 and left_out == (0, 1)
 
 
 async def test_a_skipped_recording_is_asked_about_again_once_its_capture_is_reprocessed(tmp_path):

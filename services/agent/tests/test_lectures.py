@@ -560,15 +560,9 @@ def describing_nothing(capability, payload):
     return "" if capability is Capability.SEE else answering(REPLY)(capability, payload)
 
 
-def made_of(made, capture):
-    """The Artifacts made of capture's Blobs, as a note's call names them."""
-    held = {f"blob:{sha}" for sha in blobs(capture)}
-    return sorted(f"artifact:{artifact['id']}" for artifact in made if artifact["subject_ref"] in held)
-
-
-async def test_two_sessions_whose_photos_describe_to_nothing_each_get_their_note_of_their_own_inputs(tmp_path):
-    """An empty description is the same bytes for every photo, so one content Blob (D2): each note still names the
-    Artifacts of its own session by id, and the other session's photo neither breaks it nor reaches its policy."""
+async def test_two_sessions_whose_photos_describe_to_nothing_each_get_their_note_of_their_own_recording(tmp_path):
+    """An empty description is the same bytes for every photo, so one content Blob (D2). It holds no text, so it is no
+    input of either note (#263 decision 5), which reads its own session's transcript alone."""
     async with lecture_hub(tmp_path, answer=describing_nothing) as hub:
         course = await hub.course()
         first, second = await hub.session(course, "1주차"), await hub.session(course, "2주차")
@@ -578,12 +572,12 @@ async def test_two_sessions_whose_photos_describe_to_nothing_each_get_their_note
         await hub.settle()
         notes = await hub.jobs(NOTE)
         described = await hub.artifacts(IMAGE_DESCRIPTION)
-        made = await hub.artifacts()
+        heard = {each["subject_ref"]: f"artifact:{each['id']}" for each in await hub.artifacts(TRANSCRIPT)}
         sends = await hub.sends(Capability.GENERATE)
 
-    assert len({each["content_blob"] for each in described}) == 1
+    assert len(described) == 2 and len({each["content_blob"] for each in described}) == 1
     assert [(job.state, job.error) for job in notes] == [(JobState.SUCCEEDED, None)] * 2
-    assert [sorted(send["inputs"]) for send in sends] == [made_of(made, earlier), made_of(made, later)]
+    assert [send["inputs"] for send in sends] == [[heard[f"blob:{blobs(each)[0]}"]] for each in (earlier, later)]
 
 
 async def test_two_sessions_holding_the_same_recording_each_note_it_from_its_one_transcript(tmp_path):
@@ -638,7 +632,7 @@ async def test_a_note_blocked_by_a_stricter_policy_plans_its_session_again_witho
         note, body = await the_note(hub)
 
     assert [(job.state, job.outcome_code) for job in notes] == [(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED), (JobState.SUCCEEDED, None)]
-    assert (notes[1].params["excluded"], len(notes[1].params["inputs"])) == (1, 1)
+    assert len(notes[1].params["inputs"]) == 1
     assert note["job_key"] == notes[1].job_key
     assert body["warnings"] == [{"code": "inputs_excluded", "payload": {"count": 1}}]
 
@@ -1066,22 +1060,22 @@ async def test_a_recording_no_job_was_planned_for_is_transcribed_when_its_sessio
     assert [payload.duration_ms for payload in hub.sent(Capability.TRANSCRIBE)] == [40_000, 30_000]
 
 
-async def test_purging_a_photo_described_as_nothing_takes_its_own_sessions_note_and_no_other(tmp_path):
-    """Every empty description is one content Blob, yet a note names its inputs by their own Blobs: purging one photo
-    takes the note made of it (U2) and leaves the other session's."""
+async def test_purging_a_photo_described_as_nothing_or_an_empty_file_takes_no_note(tmp_path):
+    """No note is made of what holds no text (#263 decision 5): U2 has none to take."""
     async with lecture_hub(tmp_path, answer=describing_nothing) as hub:
         course = await hub.course()
         first, second = await hub.session(course, "1주차"), await hub.session(course, "2주차")
         earlier = await hub.recording(first, segments=(SEGMENT_1,), photos=[(camera_photo(), PHOTO_AT_NS)])
+        empty = await hub.document(first, b"\n", name="empty.txt", mime="text/plain")
         await hub.settle()
         await hub.recording(second, segments=(SEGMENT_0,), photos=[(OTHER_PHOTO, PHOTO_AT_NS)])
         await hub.settle()
         before = [note["subject_ref"] for note in await hub.artifacts(LECTURE_NOTE)]
-        await purge.purge_blob(hub.core.db, hub.core.blobs, blobs(earlier)[1], hooks=hub.core.purge_hooks)
+        for sha256 in (blobs(earlier)[1], *blobs(empty)):
+            await purge.purge_blob(hub.core.db, hub.core.blobs, sha256, hooks=hub.core.purge_hooks)
         after = [note["subject_ref"] for note in await hub.artifacts(LECTURE_NOTE)]
 
-    assert before == [f"item:{first}", f"item:{second}"]
-    assert after == [f"item:{second}"]
+    assert before == after == [f"item:{first}", f"item:{second}"]
 
 
 async def test_a_block_cited_twice_rests_on_it_once(tmp_path):

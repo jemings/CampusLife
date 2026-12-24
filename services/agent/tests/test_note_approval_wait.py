@@ -52,9 +52,10 @@ async def test_a_note_waits_for_every_input_held_for_approval_and_is_planned_and
             await approve_waiting(hub, client, NOTE)
         notes = await hub.artifacts(LECTURE_NOTE)
         [done] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(done)
 
     assert jobs.awaiting_approval(note) and len(note.params["inputs"]) == 3
-    assert (done.state, done.params["unprocessed"], done.params["excluded"]) == (JobState.SUCCEEDED, 0, 0)
+    assert (done.state, left_out) == (JobState.SUCCEEDED, (0, 0))
     assert len(note_prompts(hub)) == 1 and len(notes) == 1
 
 
@@ -76,15 +77,16 @@ async def test_skipping_the_page_reading_held_for_approval_plans_the_note_from_t
             [note] = await hub.jobs(NOTE)
             await approve_waiting(hub, client, NOTE)
         [done] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(done)
 
     assert before == [] and sent.status_code == 303 and planned.state is JobState.PENDING
-    assert jobs.awaiting_approval(note) and (len(note.params["inputs"]), note.params["unprocessed"]) == (2, 1)
+    assert jobs.awaiting_approval(note) and len(note.params["inputs"]) == 2 and left_out == (0, 1)
     assert done.state is JobState.SUCCEEDED and hub.sent(Capability.SEE) == [] and len(note_prompts(hub)) == 1
 
 
 async def note_state(hub):
-    """Each note job's (excluded, unprocessed, number of inputs), and the number of notes written."""
-    return [(job.params["excluded"], job.params["unprocessed"], len(job.params["inputs"])) for job in await hub.jobs(NOTE)], len(await hub.artifacts(LECTURE_NOTE))
+    """Each note's (excluded, unprocessed, number of inputs), every note job having written one, and how many there are."""
+    return [(*await hub.left_out(job), len(job.params["inputs"])) for job in await hub.jobs(NOTE)], len(await hub.artifacts(LECTURE_NOTE))
 
 
 async def test_a_file_held_back_by_its_policy_is_left_out_of_the_note_until_it_is_allowed_once(tmp_path):
@@ -175,7 +177,7 @@ async def test_an_input_held_for_approval_whose_policy_then_keeps_it_from_the_no
         [note] = await hub.plan(session)
 
     assert jobs.awaiting_approval(waiting) and before == []
-    assert note.job_type == NOTE and (note.params["excluded"], len(note.params["inputs"])) == (1, 1)
+    assert note.job_type == NOTE and len(note.params["inputs"]) == 1
 
 
 async def one_heard_one_held(hub):
@@ -275,10 +277,12 @@ async def test_a_note_nothing_holds_back_any_more_can_be_written_from_the_sessio
             [written] = await hub.jobs(NOTE)
             await client.post(f"/approvals/{held.id}/skip", data={"approval": "confirmation"}, headers=ORIGIN)
             await hub.settle()
+            await approve_waiting(hub, client, NOTE)
         notes = await hub.jobs(NOTE)
+        left_out = await hub.left_out(written)
 
     assert "승인을 기다리는 입력" not in shown.text and sent.status_code == 303
-    assert (written.params["excluded"], len(written.params["inputs"])) == (1, 1)
+    assert (left_out, len(written.params["inputs"])) == ((1, 0), 1)
     assert [note.id for note in notes] == [written.id]
 
 
@@ -307,7 +311,7 @@ async def test_a_session_whose_held_recording_moved_to_another_session_can_have_
     assert sent.status_code == 303 and note.params["session"] == session and len(note.params["inputs"]) == 1
 
 
-async def test_a_page_reading_held_for_approval_whose_file_left_the_notes_policy_is_counted_out(tmp_path):
+async def test_a_page_reading_held_for_approval_whose_file_left_the_notes_policy_is_not_waited_for(tmp_path):
     """#189 decision 4 on the file branch (the page reading): the reviewer's c9."""
     async with lecture_hub(tmp_path, answer=reading(), confirm_each_send=True) as hub:
         session = await hub.session()
@@ -322,4 +326,4 @@ async def test_a_page_reading_held_for_approval_whose_file_left_the_notes_policy
         after = [spec for spec in await hub.plan(session) if spec.job_type == NOTE]
 
     assert jobs.awaiting_approval(ocr) and before == []
-    assert len(after) == 1 and (after[0].params["excluded"], len(after[0].params["inputs"])) == (1, 1)
+    assert len(after) == 1 and len(after[0].params["inputs"]) == 1

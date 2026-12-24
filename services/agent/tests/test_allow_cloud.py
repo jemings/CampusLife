@@ -761,8 +761,9 @@ async def test_a_note_job_released_by_a_purge_does_not_keep_the_allow_from_plann
             posted = await client.post(f"/lectures/{session}/allow-cloud", data=form, headers=ORIGIN)
         await hub.settle()
         notes = await hub.jobs(NOTE)
+        planned = notes[-1]
+        left_out = await hub.left_out(planned)
 
     assert (stale.state, jobs.is_released(stale)) == (JobState.BLOCKED, True)
     assert posted.status_code == 303 and len(notes) == len(before) + 1
-    planned = notes[-1]
-    assert (planned.state, planned.params["excluded"], jobs.is_released(planned)) == (JobState.SUCCEEDED, 0, False)
+    assert (planned.state, left_out, jobs.is_released(planned)) == (JobState.SUCCEEDED, (0, 0), False)

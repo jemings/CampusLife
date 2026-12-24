@@ -33,7 +33,7 @@ from campuslife_hub.extract import extractors
 from campuslife_hub.extract.framework import Files
 from campuslife_hub.ffmpeg_tool import DecodeFailed
 from campuslife_hub.job_runner import JobContext, JobRegistry, JobRunner
-from campuslife_hub.lectures import Lectures, plan_session
+from campuslife_hub.lectures import LECTURE_NOTE, Lectures, plan_session
 from campuslife_hub.providers import Capability, Route
 from campuslife_hub.providers.gateway import ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
@@ -272,6 +272,13 @@ class LectureHub:
 
     async def body(self, artifact: dict) -> dict:
         return json.loads(self.core.blobs.path_of(artifact["content_blob"]).read_bytes())
+
+    async def left_out(self, note: jobs.Job) -> tuple[int, int]:
+        """What the note the job wrote says it was written without: the inputs its provider may not take, and those the
+        Hub could read nothing of."""
+        [made] = [each for each in await self.artifacts(LECTURE_NOTE) if each["job_key"] == note.job_key]
+        counts = {warning["code"]: warning["payload"]["count"] for warning in (await self.body(made)).get("warnings", [])}
+        return counts.get("inputs_excluded", 0), counts.get("inputs_unprocessed", 0)
 
     async def suggestions(self) -> list[dict]:
         return await self.core.db.read(lambda snap: [json.loads(data) for (data,) in snap.execute("SELECT data FROM suggestions ORDER BY rowid")])

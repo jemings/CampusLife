@@ -443,7 +443,7 @@ async def test_a_hub_without_a_gateway_plans_no_classification(db, device, blob_
     assert [job for job in await hub.jobs() if job.job_type == CLASSIFY] == []
 
 
-async def test_a_scanned_pdf_whose_pages_read_as_nothing_fails_without_sending(tmp_path):
+async def test_a_scanned_pdf_whose_pages_read_as_nothing_is_not_classified(tmp_path):
     blank = classifying()
 
     def answer(capability, payload):
@@ -452,11 +452,10 @@ async def test_a_scanned_pdf_whose_pages_read_as_nothing_fails_without_sending(t
     async with lecture_hub(tmp_path, answer=answer, inbox=True) as hub:
         await hub.unfiled(pdf_bytes([IMAGE]), name="scan.pdf", mime="application/pdf")
         await hub.settle()
-        [read] = await hub.artifacts(OCR_TEXT)
-        [job] = await hub.jobs(CLASSIFY)
+        read = await hub.artifacts(OCR_TEXT)
+        classifications = await hub.jobs(CLASSIFY)
 
-    assert job.params["ocr"] == read["id"]
-    assert job.state is JobState.FAILED and job.error.startswith("nothing read off") and classified(hub) == []
+    assert len(read) == 1 and classifications == [] and classified(hub) == []
 
 
 async def test_a_send_the_gateway_finds_made_already_ends_the_job_as_done(tmp_path, monkeypatch):

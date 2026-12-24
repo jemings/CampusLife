@@ -184,10 +184,11 @@ async def test_a_blocked_audio_file_is_never_sent_and_the_note_counts_it_out(tmp
         await hub.settle()
         held = [job for job in await hub.jobs(TRANSCRIBE) if job.subject_ref == f"blob:{sha_of(imported)}"]
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
         sends = await hub.sends(Capability.TRANSCRIBE)
 
     assert [(job.state, job.outcome_code) for job in held] == [(JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)]
-    assert note_job.params["excluded"] == 1
+    assert left_out == (1, 0)
     assert [f"blob:{sha_of(imported)}"] not in [send["inputs"] for send in sends]
 
 
@@ -486,10 +487,11 @@ async def test_a_file_longer_than_the_hub_hears_is_refused_unsafe_and_counted_un
         await hub.settle()
         refused = [job for job in await hub.jobs(TRANSCRIBE) if job.subject_ref == f"blob:{sha_of(imported)}"]
         [note_job] = await hub.jobs(NOTE)
+        left_out = await hub.left_out(note_job)
         sends = await hub.sends(Capability.TRANSCRIBE)
 
     assert [(job.state, job.outcome_code) for job in refused] == [(JobState.FAILED, OutcomeCode.UNSAFE_INPUT)]
-    assert note_job.params["unprocessed"] == 1
+    assert left_out == (0, 1)
     assert [f"blob:{sha_of(imported)}"] not in [send["inputs"] for send in sends]
     assert all(window is None for window in hub.decoder.windows)
 
