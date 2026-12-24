@@ -21,8 +21,8 @@ from test_inbox_producer import NOTICE, classified, classifying
 from test_lecture_admin import HELD_BY_ITS_POLICY
 from test_pages_read_again import REFUSED, another_model, confirm_sends, decide, patched
 from test_which_note_stands import (
-    DOWN, NOT_JSON, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, photo_put_in_later, planned,
-    purged, recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
+    DOWN, NOT_JSON, allowed, approved, awaiting, done, failed, failed_unsent, file_added, held_by_a_file, lecture, linked_again, photo_put_in_later,
+    planned, purged, recorded_and_cancelled, reprocessed, restarted, retried, retrying, said, skipped, tightened, turned_away, written_again,
 )
 
 from campuslife_hub import jobs, lectures, mutations, purge
@@ -1419,6 +1419,20 @@ async def test_a_cancel_of_the_last_reading_leaves_the_note_to_the_button_or_the
                 await then(it)
             await it.hub.settle(retries=1)
             assert sent_since(it) == [["둘째 칠판", *([] if asked else ["첫 화면"]), "A의 글"]]
+
+
+async def test_a_photo_put_in_later_is_not_read_in_the_trash(tmp_path):
+    """The last reading ends there, and the note that would take the place of the one that ended waits for the photo."""
+    async with two_photos_read_again(tmp_path) as it:
+        it.trouble.append(RuntimeError(DOWN))
+        assert (await it.hub.runner.run_one()).state is JobState.RETRY_WAIT
+        later = await it.hub.unfiled(jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"3"), name="C.jpg", mime="image/jpeg")
+        await it.hub.settle()
+        it.files = {"C": later["attachments"][0]}
+        await linked_again(it, "C")
+        await put_in_the_trash(it.hub, it.session)
+        await it.hub.settle(retries=1)
+        assert (await it.hub.jobs(SEE))[-1].id == it.reading.id and sent_since(it) == []
 
 
 async def test_a_note_asked_for_again_goes_too_as_its_text_is_let_go_in_another_session(tmp_path):
