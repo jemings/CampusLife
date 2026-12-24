@@ -724,6 +724,8 @@ async def test_a_note_of_replaced_text_ends_at_once_though_another_file_is_yet_t
         await hub.settle()
         await confirm_sends(hub, False)
         await _reprocess(client, capture)
+        while len(await hub.jobs(SEE)) == 1:
+            assert await hub.runner.run_one() is not None
         await hub.photos(session, jpeg(APP0, DQT, SOF0, DHT, scan=SCAN + b"2"))
         while len(await hub.artifacts(IMAGE_DESCRIPTION)) == 1:
             assert await hub.runner.run_one() is not None
