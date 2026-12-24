@@ -161,10 +161,13 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
         view.bounds = CGRect(origin: .zero, size: size)
         view.center = CGPoint(x: box.w / 2, y: box.h / 2)
         view.transform = CGAffineTransform(scaleX: 1 / Self.sharpness, y: 1 / Self.sharpness)
-        view.contentSize = size
+        view.contentInsetAdjustmentBehavior = .never
         view.minimumZoomScale = Self.sharpness
         view.maximumZoomScale = Self.sharpness
         view.zoomScale = Self.sharpness
+        // Zooming holds the middle still, which moves the page away from the corner and makes the content larger.
+        view.contentSize = size
+        view.contentOffset = .zero
         view.drawing = drawing
         view.delegate = self
     }

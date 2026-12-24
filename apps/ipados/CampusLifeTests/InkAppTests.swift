@@ -293,6 +293,21 @@ final class InkAppTests {
         #expect(try Data(contentsOf: files.file(target)) == pdf)
     }
 
+    /// A place of the drawing lies at the same place of the page: what is drawn there is written there.
+    @Test func theCanvasCountsFromTheCornerOfThePage() async throws {
+        let (screen, view, window) = try open()
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { view.layoutIfNeeded(); return screen.canvas?.view.window != nil })
+        let canvas = try #require(screen.canvas).view
+        let content = try #require(canvas.superview)
+        for place in [CGPoint.zero, CGPoint(x: 180, y: 160), CGPoint(x: 612, y: 792)] {
+            let shown = canvas.convert(CGPoint(x: place.x * canvas.zoomScale, y: place.y * canvas.zoomScale), to: content)
+            #expect(hypot(shown.x - place.x, shown.y - place.y) < 0.5, "\(place) is shown at \(shown)")
+        }
+        screen.close()
+    }
+
     /// Decision 10: the window the pen goes to has the one canvas, with what the other wrote last.
     @Test func thePenGoesFromOneWindowToTheOther() async throws {
         let (one, view, window) = try open()
