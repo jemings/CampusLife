@@ -1243,8 +1243,9 @@ async def policy_of(it, letters, to):
 
 
 async def test_a_note_held_back_whose_file_was_read_again_since_is_written_when_asked(tmp_path):
-    """The note of B and C, which rests, is not the one planning would write now: that reads B again and nothing planned it.
-    There is no button while the policy holds both, nor while they are being read, when a press would be refused."""
+    """The note of B and C, which rests, ends as B is read again (#263), and the Cancel of C's reading plans no other: the
+    page says so. There is no button while the policy holds both, nor while they are being read, when a press would be
+    refused."""
     async with lecture(tmp_path) as it:
         await unlinked(it, "A")
         for letter in "BC":
@@ -1261,7 +1262,7 @@ async def test_a_note_held_back_whose_file_was_read_again_since_is_written_when_
             assert await it.hub.runner.run_one() is not None
         await cancelled(it)
         await it.hub.settle(retries=2)
-        assert it.sent == [] and NO_NOTE[held_by_its_policy] in said(await it.shown())
+        assert it.sent == [] and LEFT in said(await it.shown())
         await pressed_twice(it)
         assert it.sent == ["B2 C"] and await it.current() == "B2 C"
 
