@@ -1124,10 +1124,11 @@ async def test_a_note_of_content_two_artifacts_shared_is_not_named_for_a_file_wh
 
 
 async def test_a_job_that_awaits_approval_and_keeps_its_blobs_owes_no_end_hook_to_a_purge_of_its_subject(db, device, blob_store, tmp_path):
-    """Only a job the purge lets go of has ended there."""
+    """Only a job the purge lets go of has ended there: the one that read the file and has yet to end is another."""
     files = {name: await store_bytes(blob_store, tmp_path, f"file {name}".encode()) for name in "ab"}
     await commit_files(db, device, *files.values())
     seen = await made(db, blob_store, tmp_path, "see.a", f"blob:{files['a']}", [files["a"]], b"a text")
+    [reading] = await db.read(lambda snap: jobs.of_subject(snap, f"blob:{files['a']}"))
     waits, goes = [await db.write(lambda tx, inputs=inputs: jobs.enqueue(tx, JobSpec("write", f"artifact:{seen['id']}", inputs, {}), Pipeline("write-1")))
                    for inputs in ((files["b"],), (files["a"],))]
     for job in (waits, goes):
@@ -1136,7 +1137,7 @@ async def test_a_job_that_awaits_approval_and_keeps_its_blobs_owes_no_end_hook_t
     await purge.purge_blob(db, blob_store, files["a"], hooks=PurgeHooks())
 
     after = await db.read(lambda snap: [jobs.is_released(jobs.get(snap, job.id)) for job in (waits, goes)])
-    assert (after, await db.read(jobs.owing_end_hooks)) == ([False, True], [goes.id])
+    assert (after, await db.read(jobs.owing_end_hooks)) == ([False, True], [reading.id, goes.id])
 
 
 async def test_a_purge_of_another_file_does_not_end_what_an_earlier_one_wrote_of_content_that_is_left(db, device, blob_store, tmp_path):

@@ -298,7 +298,7 @@ def _emptied(admin: Admin, snap: Snapshot, session_id: str, *, nothing_else: boo
 def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *, button: bool = False) -> str:
     """The inputs nothing was read of and nothing reads (lectures.not_read), why, and what reads them, but for those Held
     back below speaks of; empty when there are none. Those the next plan of the session has read (NotRead.planned) are
-    said apart, with what brings that about: 다시 만들기 where the page has it (button). Escaped."""
+    said apart, with an example of what plans it: 다시 만들기 where the page has it (button). Escaped."""
     gateway = admin.gateway
     if gateway is None:
         return ""
@@ -323,9 +323,9 @@ def _not_read(admin: Admin, snap: Snapshot, left: Sequence[lectures.NotRead], *,
         if any(each.holds for each in others):
             said[-1] += " No new note is written until then."
     if planned := [each for each in left if each.planned]:
-        by = "다시 만들기 is pressed" if button else 'its Capture is reprocessed on the <a href="/">Captures page</a>'
-        said.append(f"{named(planned)} {_plural(len(planned), 'Its provider reads it', 'Their providers read them')}, which costs, once {by}, "
-                    "another file is sent to this session or another reading of the session ends, as far as "
+        by = "다시 만들기 is pressed" if button else f"{_plural(len(planned), 'its Capture is', 'their Captures are')} reprocessed on the <a href=\"/\">Captures page</a>"
+        said.append(f"{named(planned)} {_plural(len(planned), 'Its provider reads it', 'Their providers read them')}, which costs, once anything is "
+                    f"planned for this session next (for example, when {by} or another file is sent to it), as far as "
                     f"{_plural(len(planned), 'its', 'their')} cloud_policy and the Providers page allow.")
     return "".join(f'<p class="warning">{each}</p>' for each in said)
 
@@ -552,13 +552,14 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             if goes is None:
                 unset.add(f"No provider is set for {capability}")
             elif local.get(goes.provider) or goes.provider in local and gateway.key_stored(goes.provider):
-                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried")
+                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried: "
+                              + ("retry it" if local[goes.provider] else "check its key, then retry it"))
             else:
                 unset.add(f"{goes.provider} cannot be sent to for {capability}: its adapter or key is missing")
         elif job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None and not local.get(route.provider, False) and route.provider not in settings.allowed:
             off_list.add(route.provider)
     parts += [f'<p class="warning">{escape(why)}: set it up on the <a href="/providers">Providers page</a>, then retry there.</p>' for why in sorted(unset)]
-    parts += [f'<p class="warning">{escape(why)}: retry it on the <a href="/providers">Providers page</a>.</p>' for why in sorted(set_since)]
+    parts += [f'<p class="warning">{escape(why)} on the <a href="/providers">Providers page</a>.</p>' for why in sorted(set_since)]
     parts += [f'<p class="warning">{escape(name)} is not on the provider allow-list, so nothing goes to it: allow it on the '
               '<a href="/providers">Providers page</a>.</p>' for name in sorted(off_list)]
     return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
