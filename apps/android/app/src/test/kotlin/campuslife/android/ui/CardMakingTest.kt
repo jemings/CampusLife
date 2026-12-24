@@ -11,19 +11,24 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CardMaker
 import campuslife.android.data.CardMaker.Card
 import campuslife.android.data.UserData
+import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.NoteVersion
+import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.CardMaking.Told
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.wire.CreateItem
 import campuslife.wire.MutationSerializer
 import campuslife.wire.wireJson
+import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -35,6 +40,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -176,6 +182,47 @@ class CardMakingTest {
         assertNull(held.state.value.undo)
     }
 
+    /** What the page shows follows what is open from other threads: here none has a turn between opening the lecture and the press. */
+    @Test
+    fun `a press as another lecture is opened makes no card of the one before`() {
+        val late = lateModel()
+
+        late.leave()
+        late.open(lecture(late, 2))
+        assertEquals(id(1), late.making.shown.value?.note?.session)
+        late.making.make()
+
+        turnsUntil { late.making.shown.value == null && !late.making.state.value.writing }
+        assertEquals(emptyList<String>(), creates())
+    }
+
+    @Test
+    fun `a press as another version of the note is asked for makes no card of the one before`() {
+        val late = lateModel()
+
+        late.read(NoteVersion(id(40), "a2".repeat(32), Instant.parse("2026-03-03T01:00:00Z")))
+        assertEquals(id(41), late.making.shown.value?.note?.id)
+        late.making.make()
+
+        turnsUntil { late.making.shown.value == null && !late.making.state.value.writing }
+        assertEquals(emptyList<String>(), creates())
+    }
+
+    /** The order `leaving the lecture ends the taking back` fell into now and then (#271): its wait, and then the emptying. */
+    @Test
+    fun `a lecture left and opened again has its cards once its note is read again`() {
+        val late = lateModel()
+        val read = CompletableDeferred<Unit>()
+        rig.on(NOTE) { flow { read.await().also { emit(Opened.Ready(File(folder.root, NOTE))) } } }
+
+        late.leave()
+        late.open(lecture(late, 1))
+        eventually(late.making.shown) { it != null }
+        turnsUntil { late.making.shown.value == null }
+
+        assertEquals(id(41), late.making.shown.value!!.note.id)
+    }
+
     @Test
     fun `cards the store does not take are told of, nothing is there to take back, and the next press stores them`() {
         store.fillDisk()
@@ -245,6 +292,29 @@ class CardMakingTest {
             Thread.sleep(10)
         }
         return making
+    }
+
+    /** A model with the lecture 1 open and its cards shown, which follows what is open only as [busy] runs. */
+    private fun lateModel(): LecturesModel {
+        val late = rig.model(store.scope(busy))
+        val screen = store.scope(Dispatchers.Default)
+        for (flow in listOf(late.list, late.detail, late.making.shown)) screen.shows(flow)
+        turnsUntil { late.list.value?.courses?.isNotEmpty() == true }
+        late.open(lecture(late, 1))
+        turnsUntil { late.making.shown.value != null }
+        return late
+    }
+
+    private fun lecture(of: LecturesModel, at: Int): Lecture = of.list.value!!.courses.flatMap { it.lectures }.single { it.id == id(at) }
+
+    /** Runs what is given to [busy], also from the store's threads, until [holds]. */
+    private fun turnsUntil(holds: () -> Boolean) {
+        val end = System.nanoTime() + TIMEOUT * 1_000_000
+        while (!holds() && System.nanoTime() < end) {
+            busy.runAll()
+            Thread.sleep(10)
+        }
+        assertTrue(holds())
     }
 
     private fun make(block: String?) {
