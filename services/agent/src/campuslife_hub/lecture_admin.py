@@ -552,13 +552,14 @@ def _held_back(admin: Admin, snap: Snapshot, session_id: str) -> str:
             if goes is None:
                 unset.add(f"No provider is set for {capability}")
             elif local.get(goes.provider) or goes.provider in local and gateway.key_stored(goes.provider):
-                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried")
+                set_since.add(f"{goes.provider} was not set up for {capability} when it was tried: "
+                              + ("retry it" if local[goes.provider] else "check its key, then retry it"))
             else:
                 unset.add(f"{goes.provider} cannot be sent to for {capability}: its adapter or key is missing")
         elif job.outcome_code is OutcomeCode.POLICY_BLOCKED and route is not None and not local.get(route.provider, False) and route.provider not in settings.allowed:
             off_list.add(route.provider)
     parts += [f'<p class="warning">{escape(why)}: set it up on the <a href="/providers">Providers page</a>, then retry there.</p>' for why in sorted(unset)]
-    parts += [f'<p class="warning">{escape(why)}: retry it on the <a href="/providers">Providers page</a>.</p>' for why in sorted(set_since)]
+    parts += [f'<p class="warning">{escape(why)} on the <a href="/providers">Providers page</a>.</p>' for why in sorted(set_since)]
     parts += [f'<p class="warning">{escape(name)} is not on the provider allow-list, so nothing goes to it: allow it on the '
               '<a href="/providers">Providers page</a>.</p>' for name in sorted(off_list)]
     return ("<h2>Held back</h2>" + "".join(parts + stricter)) if parts or stricter else ""
