@@ -825,7 +825,8 @@ def _last_read(runner: Tx | Snapshot, blobs: BlobStore, sha256: str, job_type: s
 
 
 def _yet_to_reprocess(job: Job) -> bool:
-    """Whether it is the ingest of a Reprocess that has yet to have anything read: it may still be cancelled, or fail."""
+    """Whether it is the ingest of a Reprocess, yet to end: it may still be cancelled, or fail. So is that of the one that
+    plans now, which leaves nothing to itself (_survey)."""
     return job.state in jobs.UNFINISHED and REPROCESS in job.params
 
 
@@ -880,6 +881,8 @@ def _survey(
     for each in session_inputs(runner, session_id):
         subject = f"blob:{each.sha256}"
         nonce = reprocess if reprocess is not None and each.capture["id"] in captures else None
+        # This plan is of the Reprocess that reads it, also where the session has the Blob by an earlier Capture.
+        reprocessed = reprocess is not None and not set(captures).isdisjoint(holders[each.sha256])
         job_type = _file_job_type(runner, registry, each.attachment) if each.is_file else each.job_type
         taken = policy.effective_policy(runner, [subject]) in takes
         if taken:
@@ -896,7 +899,7 @@ def _survey(
                 if job is None:
                     job = _keyed(runner, jobs.job_key(reading, registry.pipeline(OCR)))
                     if job is None and not _is_over(runner, registry, each, holders[each.sha256]):
-                        queues = nonce is not None or not _is_stopped(runner, registry, each, holders[each.sha256])
+                        queues = reprocessed or not _is_stopped(runner, registry, each, holders[each.sha256])
                         if queues:
                             planned.append(reading)
                         settled = False
@@ -931,7 +934,7 @@ def _survey(
             spec = JobSpec(job_type, subject, (each.sha256,), params)
             job = _keyed(runner, jobs.job_key(spec, registry.pipeline(job_type)))
             if job is None and not _is_over(runner, registry, each, holders[each.sha256]):
-                queues = nonce is not None or not _is_stopped(runner, registry, each, holders[each.sha256])
+                queues = reprocessed or not _is_stopped(runner, registry, each, holders[each.sha256])
                 if queues:
                     planned.append(spec)
                 settled = False
