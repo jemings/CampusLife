@@ -50,7 +50,7 @@ extension StoreDatabase {
             else { return PageInk.Layer(id: layer.id, look: .notDrawn) }
             return PageInk.Layer(id: layer.id, look: .overlay(overlay))
         }
-        var own = shown.canvas?.layerID
+        var own = shown.own
         if let open {
             let same = shown.layers.filter { $0.isOwn && $0.strokes == open.at?.strokes }.map(\.id)
             own = same.first { $0 == open.at?.layerID } ?? same.first

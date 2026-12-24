@@ -33,18 +33,13 @@ struct InkQueue {
         }
     }
 
-    /// Where the canvas of note goes on when there is nothing to queue: the process died with its Mutation in the Outbox and
-    /// its folder still here, or the layer it was written on in holds its strokes already, as after an undo that took a save
-    /// back. That another layer holds the same strokes, as two wholly erased ones do, says nothing of this one.
+    /// Where the canvas of note goes on when there is nothing to queue, as when the process died with its Mutation in the
+    /// Outbox and its folder still here.
     private func taken(_ note: WrittenInk.Note) throws -> Handwriting.Canvas? {
-        if let row = try db.outbox(mutationID: note.mutationID) {
-            return Handwriting.Canvas(layerID: row.entityID, strokes: note.save.layer.strokesBlob)
-        }
-        guard let canvas = note.canvas else { return nil }
-        let id = try db.holder(of: canvas, on: note.page, device: note.deviceID)
-        return try db.shownInk(on: note.page, device: note.deviceID).layers
-            .first { $0.id == id && $0.isOwn && $0.strokes == note.save.layer.strokesBlob }
-            .map { Handwriting.Canvas(layerID: $0.id, strokes: $0.strokes) }
+        let strokes = note.save.layer.strokesBlob
+        if let row = try db.outbox(mutationID: note.mutationID) { return Handwriting.Canvas(layerID: row.entityID, strokes: strokes) }
+        guard let canvas = note.canvas, try db.isTakenBack(note, after: db.inkSteps(on: note.page, device: note.deviceID)) else { return nil }
+        return Handwriting.Canvas(layerID: try holder(of: canvas, note), strokes: strokes)
     }
 
     /// Queues note, and returns where its canvas goes on and the Blobs of the save it took the place of.
@@ -60,26 +55,31 @@ struct InkQueue {
         }
         try nameBlobs(of: note, state: .waiting)
         let page = note.page
-        if let canvas = note.canvas { layer.id = try db.holder(of: canvas, on: page, device: note.deviceID) }
+        if let canvas = note.canvas { layer.id = try holder(of: canvas, note) }
         let now = Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob)
-        let waiting = try db.inkRows(in: overlaidStates).last { row in
-            row.savedLayer.map { InkPage($0.layer) == page } == true
-        }
-        if let waiting, let before = waiting.savedLayer, waiting.isIn([.held]), waiting.answeredAtMs == nil, !before.isCopyAsSeen,
-           before.layer.id == layer.id, before.layer.strokesBlob == note.save.baseStrokes {
-            if before.baseStrokes == layer.strokesBlob {
-                try db.removeOutbox(seq: waiting.seq)
-            } else {
-                let save = SaveLayer(mutationID: note.mutationID, layer: layer, baseStrokes: before.baseStrokes)
-                try db.replaceOutbox(seq: waiting.seq, mutationID: save.mutationID, body: try jsonText(Mutation.saveLayer(save)), state: .held)
-            }
-            try db.settleHeld()
-            return (now, InkBlobs(before.layer).payload)
-        }
         let save = SaveLayer(mutationID: note.mutationID, layer: layer, baseStrokes: note.save.baseStrokes)
-        try db.enqueue(.saveLayer(save), state: .held)
+        func seq(of last: SaveLayer) throws -> Int64 {
+            guard let row = try db.outbox(mutationID: last.mutationID) else { throw StoreError.gone("no save \(last.mutationID)") }
+            return row.seq
+        }
+        var dropped: Set<String> = []
+        switch try db.joined(save, to: db.inkSteps(on: page, device: note.deviceID), device: note.deviceID).0 {
+        case .apart:
+            try db.enqueue(.saveLayer(save), state: .held)
+        case .one(let both, insteadOf: let last):
+            try db.replaceOutbox(seq: seq(of: last), mutationID: both.mutationID, body: try jsonText(Mutation.saveLayer(both)), state: .held)
+            dropped = InkBlobs(last.layer).payload
+        case .takenBack(let last):
+            try db.removeOutbox(seq: seq(of: last))
+            dropped = InkBlobs(last.layer).payload
+        }
         try db.settleHeld()
-        return (now, [])
+        return (now, dropped)
+    }
+
+    private func holder(of canvas: Handwriting.Canvas, _ note: WrittenInk.Note) throws -> String {
+        let saves = try db.inkRows(in: overlaidStates).compactMap(\.savedLayer).filter { InkPage($0.layer) == note.page }
+        return try db.holder(of: canvas, on: note.page, device: note.deviceID, saves: saves)
     }
 
     private func nameBlobs(of note: WrittenInk.Note, state: TransferState) throws {

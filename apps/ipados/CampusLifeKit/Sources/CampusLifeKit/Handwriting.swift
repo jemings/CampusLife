@@ -24,7 +24,10 @@ public final class Handwriting: @unchecked Sendable {
         public let conflictOf: String?
     }
 
-    /// Where the editing canvas goes on: a layer, and the strokes the drawing in the canvas was made from.
+    /// Where the editing canvas goes on: a layer, and the strokes the drawing in the canvas was made from. The layer is one
+    /// the Hub has, or gets with the first save of the page. For a sibling the Hub has not made yet it is the one it will
+    /// stand beside, and the strokes tell the Hub which of the family is meant: the save that makes the sibling may still be
+    /// replaced or taken back, and its id would go with it.
     public struct Canvas: Sendable, Hashable {
         public let layerID: String
         public let strokes: String
@@ -81,6 +84,8 @@ public final class Handwriting: @unchecked Sendable {
         public let layers: [Layer]
         /// Where this device goes on; nil when it has written nothing here.
         public let canvas: Canvas?
+        /// The layer that is in.
+        let own: String?
         /// The refused handwriting of the page, the latest first. It is in no layer.
         public let refused: [Refused]
 
@@ -142,8 +147,9 @@ public final class Handwriting: @unchecked Sendable {
         OpenPDF(sha256, files.written, copies)
     }
 
-    /// A page written on, from before its canvas is read until that one is put away and all of it is on the disk. Until then
-    /// the canvas may hold refused strokes, so they are not saved again (saveAgain), and the PDF stays.
+    /// A page written on, from before its canvas is read until that one can hand nothing over any more and all of it is on
+    /// the disk (InkDesk.Turn). Until then the canvas may hold refused strokes, so they are not saved again (saveAgain), and
+    /// the PDF stays.
     public final class Writing: Sendable {
         private let page: InkPage
         private let written: WrittenInk
@@ -175,7 +181,7 @@ public final class Handwriting: @unchecked Sendable {
         let device = deviceID()
         return try db.snapshot { store in
             let shown = try store.shownInk(on: page, device: device, written: written)
-            return Shown(layers: shown.layers, canvas: shown.canvas, refused: try shown.refused.map { try withFiles($0, store, written) })
+            return Shown(layers: shown.layers, canvas: shown.canvas, own: shown.own, refused: try shown.refused.map { try withFiles($0, store, written) })
         }
     }
 
@@ -194,7 +200,7 @@ public final class Handwriting: @unchecked Sendable {
     /// was kept its time, are fetched with open, which is MaterialFiles.open. Waits for what it fetches.
     public func start(on page: InkPage, open: (_ sha256: String) throws -> MaterialFiles.Opened) throws -> InkStart {
         let shown = try shown(on: page)
-        guard let canvas = shown.canvas, let layer = shown.layers.first(where: { $0.id == canvas.layerID }) else {
+        guard let canvas = shown.canvas, let layer = shown.layers.first(where: { $0.id == shown.own }) else {
             return .ready(nil, drawing: nil)
         }
         if let strokes = data(layer.strokes), let drawing = data(layer.drawing) {

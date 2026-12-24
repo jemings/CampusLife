@@ -123,6 +123,19 @@ final class HandwritingTests {
         #expect(try rows().map(\.baseStrokes) == [nil, first.strokes, first.strokes])
     }
 
+    /// conflict_of names roots only, and no layer of another root's takes a save.
+    @Test func aSaveOfAnOlderLookStandsBesideItsOwnRoot() throws {
+        let (root, sibling, other) = ("10000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002", "30000000-0000-4000-8000-000000000003")
+        try pull([layer(root, [1]), layer(sibling, [1, 2, 3], conflictOf: root), layer(other, [1, 2])])
+
+        _ = try write([1, 2, 4], from: Handwriting.Canvas(layerID: sibling, strokes: strokes([1, 2])))
+
+        let shown = try ink.shown(on: page).layers
+        let new = try #require(shown.first { ![root, sibling, other].contains($0.id) })
+        #expect(new.conflictOf == root && new.strokes == strokes([1, 2, 4]))
+        #expect(shown.first { $0.id == other }?.strokes == strokes([1, 2]))
+    }
+
     /// Before the Hub answers the page shows what the Hub makes of them, a layer and its sibling, and no stroke is out of sight.
     @Test(arguments: [false, true]) func twoSavesFromTheSameStrokesShowAsTheHubMakesThem(whileAPassRuns: Bool) throws {
         let first = try #require(try write([1], from: nil))
