@@ -5,8 +5,9 @@ import Wire
 /// file open, and the copies handed to the system's save sheet. Its lock guards only the state in memory and is never
 /// held while the cache or the disk is read, so the state never waits for a reload. The user's keep and clear write the
 /// copies folder under that folder's own lock, so of a reload they wait only for its one listing of the copies folder
-/// as it reads the keeps. The user's clear runs on the caller's thread at once, even while a kept file is fetched or a
-/// pass holds the store (#16, orchestrator decision 2026-12-14), and reads and fetches each go to run on their own.
+/// as it reads the keeps. The user's clear runs on the caller's thread, even while a kept file is fetched or a pass
+/// holds the store (#16, orchestrator decision 2026-12-14), but waits for handwriting that is being saved or files that are
+/// being cleaned up: not to be called on the main thread. Reads and fetches each go to run on their own.
 public final class ShelfModel: @unchecked Sendable {
     /// The text of an extraction, as the text pane shows it.
     public enum Reading: Sendable, Hashable {
