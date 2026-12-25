@@ -3,6 +3,7 @@ copied to the same pages of another."""
 
 import asyncio
 import hashlib
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import pytest
@@ -11,7 +12,7 @@ from test_capture_commit import blob_store
 from test_layer_purge import attached, purged
 from test_policy import effective
 
-from campuslife_hub import artifacts, backup, fsck, handwriting, jobs, store, suggestions
+from campuslife_hub import artifacts, backup, fsck, handwriting, jobs, purge, store, suggestions
 from campuslife_hub.core import open_core
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.store import Entity, EntityRef
@@ -198,7 +199,7 @@ async def test_a_pair_the_user_decided_is_not_proposed_again(editions):
 
 async def between_erased(editions, layer):
     await editions.write(layer=layer, base=(1,))
-    return {copy_of(layer, editions.new): (1, set(), editions.pad, None)}
+    return {}
 
 
 async def between_written_on(editions, layer):
@@ -235,6 +236,51 @@ async def test_what_is_drawn_when_the_user_accepts_goes_over_and_not_what_was_wh
     assert await editions.accept(suggestion) == APPLIED
 
     assert await editions.on(editions.new) == {copy_of(kept, editions.new): (2, {9}, editions.pad, None), **now}
+
+
+async def test_erased_layers_are_not_copied_and_do_not_make_a_page_of_handwriting(editions):
+    layer = await editions.write(1)
+    await editions.write(layer=layer, base=(1,))
+    assert await editions.accept() == APPLIED
+    assert await editions.on(editions.new) == {}
+    assert (await editions.bench.db.read(lambda snap: purge.plan(snap, editions.new))).handwritten_pages == 0
+
+
+async def test_a_sibling_of_an_erased_root_goes_over_as_a_layer_of_its_own_and_beside_the_roots_copy_once_there_is_one(editions):
+    layer, sibling, other = await editions.conflicted()
+    await editions.write(layer=layer, base=(1,))
+    assert await editions.accept() == APPLIED
+    assert await editions.on(editions.new) == {copy_of(sibling, editions.new): (1, {2}, other, None)}
+
+    root, late, third = await editions.write(3, page=2), new_id(), await add_device(editions.bench.db)
+    await editions.bench.db.write(lambda tx: handwriting.carry(tx, handwriting.Carry(editions.old, editions.new)))
+    await editions.write(4, layer=root, base=(9,), page=2, pad=third, mutation_id=late)
+    await editions.write(layer=root, base=(3,), page=2)
+    await editions.bench.db.write(lambda tx: handwriting.carry(tx, handwriting.Carry(editions.old, editions.new)))
+    assert (await editions.on(editions.new))[copy_of(late, editions.new)] == (2, {4}, third, copy_of(root, editions.new))
+
+
+async def test_an_error_in_the_middle_of_a_carry_leaves_nothing_of_it_and_the_same_accept_goes_through_later(editions, monkeypatch):
+    for page in (1, 2, 3):
+        await editions.write(page, page=page)
+    suggestion, before = await editions.propose(), await editions.bench.feed()
+    written, write = [], handwriting._write_revision
+
+    def failing(tx, layer):
+        written.append(layer["id"])
+        if len(written) == 3:
+            raise RuntimeError("synthetic")
+        write(tx, layer)
+
+    accept = accepting(suggestion)
+    with monkeypatch.context() as patched, pytest.raises(RuntimeError, match="synthetic"):
+        patched.setattr(handwriting, "_write_revision", failing)
+        await editions.bench.send(editions.user, accept)
+
+    assert len(written) == 3 and await editions.bench.feed() == before and await editions.state(suggestion) == "open"
+    assert await editions.bench.db.read(lambda snap: snap.execute("SELECT count(*) FROM carried_ink").fetchone()) == (0,)
+    assert await editions.bench.send(editions.user, accept) == [APPLIED]
+    assert len(await editions.on(editions.new)) == 3
 
 
 async def test_with_nothing_drawn_any_more_the_accept_writes_nothing(editions):
@@ -361,7 +407,7 @@ async def test_the_ink_takes_the_stricter_policy_of_the_two_editions(tmp_path, w
 
 
 @pytest.mark.parametrize("first", ["the save", "the accept"])
-async def test_a_hub_restored_from_before_the_accept_makes_the_same_copies_whatever_comes_first(tmp_path, first):
+async def test_a_hub_restored_from_before_the_accept_makes_the_same_copies_whichever_of_a_save_on_a_copy_and_the_accept_comes_first(tmp_path, first):
     """The tablet wrote on in the copy, and sends that save again; the user's device sends the accept again."""
     async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
         editions = await editions_on(core.db, core.blobs)
@@ -393,3 +439,69 @@ async def test_a_hub_restored_from_before_the_accept_makes_the_same_copies_whate
             copy: (1, {1, 7}, editions.pad, None), copy_of(sibling, editions.new): (1, {2}, other, copy),
         }
         assert await fsck.check(core) == []
+
+
+@asynccontextmanager
+async def restored_to_the_proposal(tmp_path, drawn):
+    """A Hub that drawn wrote on and that proposes the carry, backed up as it is then: gives the editions, what drawn gave and
+    the accept. After the block tmp_path/restored is that backup, for the devices to send again to."""
+    async with open_core(tmp_path / "root", create=True, sync_roots=[]) as core:
+        editions = await editions_on(core.db, core.blobs)
+        for pdf in (editions.old, editions.new):
+            await attached(editions.bench, core.hub_device, pdf)
+        layers = await drawn(editions)
+        accept = accepting(await editions.propose())
+        assert (await backup.back_up(core, tmp_path / "drive")).missing == ()
+        yield editions, layers, accept
+    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[])
+
+
+async def test_after_a_restore_ink_sent_after_the_accept_stays_on_the_old_edition_alone(tmp_path):
+    """Why the iPad keeps an accept back until its own ink on the old edition is answered (HARNESS "필기 이월")."""
+    async with restored_to_the_proposal(tmp_path, lambda editions: editions.write(1)) as (editions, layer, accept):
+        await editions.write(1, 2, layer=layer, base=(1,))
+        assert await editions.bench.send(editions.user, accept) == [APPLIED]
+        assert await editions.on(editions.new) == {copy_of(layer, editions.new): (1, {1, 2}, editions.pad, None)}
+
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        editions.bench = Bench(core.db, core.blobs, editions.bench.stored)
+        assert await editions.bench.send(editions.user, accept) == [APPLIED]
+        await editions.write(1, 2, layer=layer, base=(1,))
+        assert await editions.on(editions.new) == {copy_of(layer, editions.new): (1, {1}, editions.pad, None)}
+        assert await editions.on(editions.old) == {layer: (1, {1, 2}, editions.pad, None)}
+
+
+async def test_after_a_restore_an_adopt_on_the_old_edition_sent_before_the_accept_doubles_the_ink(tmp_path):
+    """A limit (HARNESS "필기 이월"): the ids are those of other layers. No stroke is lost."""
+    async with restored_to_the_proposal(tmp_path, lambda editions: editions.write(1)) as (editions, layer, accept):
+        copy = new_id()
+        adopts = adopt(layer, copy)
+        assert await editions.bench.send(editions.user, accept, adopts) == [APPLIED] * 2
+        await editions.write(1, 7, layer=copy_of(layer, editions.new), base=(1,), on=editions.new)
+
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        editions.bench = Bench(core.db, core.blobs, editions.bench.stored)
+        assert await editions.bench.send(editions.user, adopts, accept) == [APPLIED] * 2
+        await editions.write(1, 7, layer=copy_of(layer, editions.new), base=(1,), on=editions.new)
+        assert await editions.on(editions.new) == {
+            copy_of(layer, editions.new): (1, {1, 7}, editions.pad, None), copy_of(copy, editions.new): (1, {1}, editions.user, None),
+        }
+
+
+async def test_after_a_restore_a_choice_on_the_new_edition_sent_before_the_accept_brings_back_what_was_not_chosen(tmp_path):
+    """A limit (HARNESS "필기 이월"): the choice names layers the Hub does not hold yet, so it settles nothing. No stroke is lost."""
+    async with restored_to_the_proposal(tmp_path, lambda editions: editions.conflicted()) as (editions, (layer, sibling, other), accept):
+        root, beside = copy_of(layer, editions.new), copy_of(sibling, editions.new)
+        await editions.bench.send(editions.user, accept)
+        rows = await editions.bench.layers()
+        choice = resolve(rows[beside], rows[root], "sibling")
+        assert await editions.bench.send(other, choice) == [APPLIED]
+        await editions.write(2, 3, layer=beside, base=(2,), on=editions.new, pad=other)
+        assert await editions.on(editions.new) == {beside: (1, {2, 3}, other, None)}
+
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        editions.bench = Bench(core.db, core.blobs, editions.bench.stored)
+        assert await editions.bench.send(other, choice) == [APPLIED]
+        await editions.write(2, 3, layer=beside, base=(2,), on=editions.new, pad=other)
+        assert await editions.bench.send(editions.user, accept) == [APPLIED]
+        assert await editions.on(editions.new) == {beside: (1, {2, 3}, other, None), root: (1, {1}, editions.pad, None)}

@@ -5,7 +5,11 @@ import re
 from handwriting_bench import Bench, add_device
 from test_admin import ORIGIN, hub, log_in, submitted
 from test_carry_ink import Editions, copy_of
+from test_layer_purge import purged
 from test_review_admin import MUTATION_ID, chosen_form, imported
+
+from campuslife_hub import store
+from campuslife_hub.store import Entity, EntityRef
 
 LEFT = "옛 판의 필기는 그대로 남습니다."
 SHIFTED = "쪽 안에서 내용이 밀린 것은 알아차리지 못하므로"
@@ -49,6 +53,7 @@ async def test_the_inbox_and_the_page_say_from_which_file_to_which_how_many_page
             assert f"그 가운데 1쪽은 새 판에 {THERE}. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다." in said
             assert SHIFTED in said and "수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다" in said
             assert "Edit and accept" not in said and "A field left empty" not in said and "only dismiss" not in said
+            assert "건너뜁니다" not in said
             for pdf, first in ((editions.old, 2), (editions.new, 5)):
                 assert f'href="/handwriting/{pdf}/pages/{first}"' in page.text
 
@@ -62,6 +67,73 @@ async def test_ink_of_the_new_edition_on_other_pages_is_not_said_to_be_met(tmp_p
         await editions.propose()
         said = words(await client.get("/inbox"))
     assert "옛 판의 필기 1쪽" in said and THERE not in said
+
+
+async def test_the_links_open_the_first_page_where_the_two_meet_and_the_first_page_that_was_carried(tmp_path):
+    """Not the first page with ink on either edition."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        editions = await desk(admin, tmp_path)
+        for page in (3, 4, 6):
+            await editions.write(page, page=page)
+        for page in (1, 4, 6):
+            await editions.write(9, page=page, on=editions.new)
+        suggestion = await editions.propose()
+        address = f"/suggestions/{suggestion['id']}"
+        shown = (await client.get(address)).text
+        _, answer = await accepted(client, address)
+        decided = (await client.get(address)).text
+
+    assert f'<a href="/handwriting/{editions.old}/pages/3">필기 3쪽</a>' in shown
+    assert f'그 가운데 2쪽은 <a href="/handwriting/{editions.new}/pages/4">새 판에 이미 필기가 있습니다</a>' in shown
+    assert answer.headers["location"] == f"/handwriting/{editions.new}/pages/3"
+    assert f'<a href="/handwriting/{editions.new}/pages/3">새 판의 필기 보기</a>' in decided
+
+
+async def test_with_nothing_carried_the_answer_leads_to_the_inbox_though_the_new_edition_has_ink(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        editions = await desk(admin, tmp_path)
+        await editions.write(1, on=editions.new)
+        address = f"/suggestions/{(await editions.propose())['id']}"
+        _, answer = await accepted(client, address)
+        decided = (await client.get(address)).text
+    assert answer.headers["location"] == "/inbox" and "새 판의 필기 보기" not in decided
+
+
+async def purged_and_imported_again(admin, tmp_path, editions):
+    await purged(editions.bench, editions.new)
+    assert (await imported(admin, tmp_path, "week3 (1).pdf", b"%PDF synthetic week3 (1).pdf2"))[1]["blob_sha256"] == editions.new
+
+
+async def test_the_card_counts_what_the_accept_copies_and_says_how_many_pages_it_skips(tmp_path):
+    """The user purged the new edition, to be rid of the copies, and imported it again."""
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        editions = await desk(admin, tmp_path)
+        for page in (1, 2):
+            await editions.write(page, page=page)
+        await editions.accept()
+        await purged_and_imported_again(admin, tmp_path, editions)
+        nothing = await editions.propose(pipeline="2")
+        address = f"/suggestions/{nothing['id']}"
+        before = words(await client.get(address))
+        _, answer = await accepted(client, address)
+        assert await editions.on(editions.new) == {}
+
+        await editions.bench.db.write(lambda tx: store.write(tx, EntityRef(Entity.SUGGESTION, nothing["id"]), None))
+        for page in (5, 7):
+            await editions.write(page, page=page)
+        some = await editions.propose(pipeline="3")
+        after = words(await client.get(f"/suggestions/{some['id']}"))
+        await editions.accept(some)
+        copied = await editions.on(editions.new)
+
+    skips = "전에 새 판에 복사했거나 새 판과 함께 지운 필기 2쪽은 건너뜁니다"
+    assert "지금 새로 옮길 필기가 없습니다" in before and skips in before and "같은 쪽에 복사합니다" not in before
+    assert answer.headers["location"] == "/inbox"
+    assert "옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다" in after and skips in after
+    assert sorted(page for page, *_ in copied.values()) == [5, 7]
 
 
 async def test_with_no_ink_left_the_page_says_that_an_accept_copies_nothing_and_ends_the_proposal(tmp_path):
