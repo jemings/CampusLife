@@ -5,7 +5,7 @@ import Wire
 @testable import CampusLifeKit
 
 /// Random queues of handwriting on three editions of one PDF, of accepts that carry it from any to any other, and of what has
-/// nothing to do with it (#17 decision 17 (바)): nothing goes before what it depends on, nothing else is held, and every wait ends.
+/// nothing to do with it (#17 decision 17 (바), (바2)): nothing goes before what it depends on, nothing else is held, and every wait ends.
 struct OutboxOrdersTests {
     /// Others for a run by hand, as OUTBOX_ORDERS=1000-20000.
     private static let seeds: Range<UInt64> = {
@@ -53,8 +53,7 @@ private final class Queue {
             switch (self, earlier) {
             case (.accept(let from, _), .save(let pdf)), (.accept(let from, _), .change(let pdf)), (.accept(let from, _), .accept(_, let pdf)):
                 pdf == from
-            case (.save(let pdf), .accept(let from, _)): pdf == from
-            case (.change(let pdf), .accept(let from, let to)): pdf == from || pdf == to
+            case (.save(let pdf), .accept(let from, let to)), (.change(let pdf), .accept(let from, let to)): pdf == from || pdf == to
             default: false
             }
         }

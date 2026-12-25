@@ -547,14 +547,60 @@ final class HandwritingTests {
     }
 
     /// A save on the copy is taken before the accept as well as after it, and the Hub knows it by its id.
-    @Test func aSaveOnTheNewEditionWaitsForNoAccept() throws {
+    /// What this iPad writes on the new edition meanwhile is there at once and goes as one save, behind the accept.
+    @Test func aSaveOnTheNewEditionWaitsForTheAcceptToo() throws {
         let new = try secondEdition()
         _ = try write([1], from: nil)
-        let accept = try accepted(to: new, besides: [layer("copy", [1], on: new)])
-        _ = try write([1, 2], on: new, from: ink.shown(on: new).canvas)
-        for blob in [strokes([1, 2]), drawing([1, 2])] { try store.storeBlob(blob) }
-        #expect(try store.batch() == [lastInk(layerSave)])
-        #expect(try !store.batch().contains(accept))
+        let before = try lastInk(layerSave), accept = try accepted(to: new, besides: [layer("copy", [1], on: new)])
+        func uploadAllButTheFirst() throws {
+            for blob in try store.sync.uploads() where ![strokes([1]), drawing([1])].contains(blob.sha256) { try store.storeBlob(blob.sha256) }
+        }
+        var canvas = try ink.shown(on: new).canvas, had = [1]
+        for more in 2...5 {
+            had.append(more)
+            canvas = try write(had, on: new, from: canvas)
+            if more == 3 { try uploadAllButTheFirst() }
+        }
+        try uploadAllButTheFirst()
+        #expect(try store.batch().isEmpty)
+        #expect(try ink.shown(on: new).layers.map(\.strokes) == [strokes([1, 2, 3, 4, 5])])
+        let saves = try store.db.inkRows().filter { $0.entityID == "copy" }.map(\.mutationID)
+        #expect(saves.count <= 2)
+        try upload()
+        #expect(try store.batch() == [before])
+        try take(before)
+        #expect(try store.batch() == [accept] + saves.prefix(1))
+        try takeAll(); try takeAll()
+        #expect(try store.batch().isEmpty)
+    }
+
+    /// A save that comes to a restored Hub before the accept leaves the copy without its conflict, and the choice changes nothing.
+    @Test func whatIWroteInACopiedConflictGoesAfterTheAcceptThatMadeItToARestoredHub() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([2], from: nil))
+        let old = try lastInk(layerSave)
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [layer("root", [1], by: Self.other), layer(first.layerID, [2], conflictOf: "root")])
+        try takeAll()
+        try pull([layer("root copy", [1], by: Self.other, on: new), layer("copy", [2], on: new, conflictOf: "root copy")])
+        _ = try write([2, 3], on: new, from: ink.shown(on: new).canvas)
+        let save = try lastInk(layerSave)
+        try upload(); try takeAll()
+        try pull([layer("copy", [2, 3], on: new, conflictOf: "root copy")])
+        let (sibling, original) = try #require(try ink.shown(on: new).conflicts.first)
+        #expect(try ink.resolve(sibling, original, keep: .sibling, seen: [sibling.strokes, original.strokes]) == .done)
+        try takeAll()
+
+        try store.sync.epochChanged(F.epoch2)
+        try upload()
+        #expect(try store.batch() == [old])
+        try take(old)
+        var sent: [String] = []
+        while let next = try store.batch().first {
+            sent.append(next)
+            try take(next)
+        }
+        #expect(sent == [accept, save, try lastInk(layerResolve)])
     }
 
     /// What the Hub copied as the user accepted is what it copies again: no later stroke, and nothing erased, chosen against
