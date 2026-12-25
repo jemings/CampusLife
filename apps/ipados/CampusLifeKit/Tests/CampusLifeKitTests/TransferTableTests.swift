@@ -52,7 +52,7 @@ struct TransferTableTests {
         (.acked, .outbox(.copyMayDiffer), .held),
         (.pulling, .outbox(.copyMayDiffer), .held),
         (.settled, .outbox(.copyMayDiffer), .held),
-        (.held, .outbox(.copyIsThere), .settled),
+        (.held, .outbox(.copyNeedNotGo), .settled),
     ]
 
     @Test func everyStateAndEventMovesAsAndroidsTableAndThatOfHandwritingSayAndAPairNeitherListsStays() {

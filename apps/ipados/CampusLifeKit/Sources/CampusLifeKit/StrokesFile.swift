@@ -42,6 +42,11 @@ extension Strokes {
         return members(said).isSubset(of: members(known))
     }
 
+    /// Whether file is of a page that was wholly erased.
+    static func isErased(_ file: Data) -> Bool {
+        (try? WireJSON.decode(Strokes.self, from: file))?.strokes.allSatisfy(\.points.isEmpty) == true
+    }
+
     /// The names of the members in value, each with those it is in. Names alone: a number may be written in two ways.
     private static func members(_ value: JSONValue, in path: String = "") -> Set<String> {
         switch value {

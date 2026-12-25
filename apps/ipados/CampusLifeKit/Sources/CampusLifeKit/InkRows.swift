@@ -254,23 +254,33 @@ extension StoreDatabase {
         try inkRows(of: id).filter { $0.savedLayer?.isCopyAsSeen == true }
     }
 
-    /// The Hub answered the layer.adopt of adopted. A Hub that remembers it holds the copy. One that made the copy anew,
-    /// after a restore, may have copied an older look of the source than the user adopted, and one that refused made none:
-    /// then the copy as seen goes, the refused adopt giving way to it, and the Hub judges it.
+    /// The Hub answered the layer.adopt of adopted. One that made the copy after a restore may have copied an older look of
+    /// the source than the user adopted, and one that refused made none: then the copy as seen goes, the refused adopt giving
+    /// way to it, and the Hub judges it. That a Hub remembers the adopt does not tell which look it copied, as the answer
+    /// before may have been lost; but a save made from the copy as seen takes what the user saw there by itself.
     func adoptAnswered(_ adopted: OutboxRow, refused: Bool, remembered: Bool) throws {
         let seen = try copiesAsSeen(of: adopted.entityID)
         for row in seen {
             let state = try TransferState.of(row.state)
             if refused {
                 try move(seq: row.seq, to: state.after(.copyMayDiffer))
-            } else if remembered {
-                try move(seq: row.seq, to: state.after(.copyIsThere))
+            } else if remembered, try isWrittenOn(row) {
+                try move(seq: row.seq, to: state.after(.copyNeedNotGo))
             }
         }
         if refused {
             if !seen.isEmpty { try removeOutbox(seq: adopted.seq) }
         } else if let answered = try outbox(seq: adopted.seq)?.answeredAtMs {
             for row in seen { try setAnswered(seq: row.seq, at: answered) }
+        }
+    }
+
+    /// Whether a save made from the strokes of the copy as seen is here that a Hub took. One without an answer may never have
+    /// gone, or come back for its files, and the user may take it back then: nothing would hold those strokes.
+    private func isWrittenOn(_ copy: OutboxRow) throws -> Bool {
+        try inkRows(of: copy.entityID).contains { row in
+            guard let save = row.savedLayer, !save.isCopyAsSeen, !row.isIn([.rejected]), row.answeredAtMs != nil else { return false }
+            return save.baseStrokes == copy.savedLayer?.layer.strokesBlob
         }
     }
 

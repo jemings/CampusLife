@@ -41,7 +41,7 @@ final class InkPagesTests: @unchecked Sendable {
     static func file(_ sha256: String) -> URL { URL(filePath: "/copies/\(sha256)") }
 
     private func page(_ layers: [(String, PageInk.Look)], own: String? = nil) -> PageInk {
-        PageInk(layers: layers.map { PageInk.Layer(id: $0.0, look: $0.1) }, own: own, conflicts: 0, refused: 0)
+        PageInk(layers: layers.map { PageInk.Layer(id: $0.0, look: $0.1) }, own: own, others: 0, conflicts: 0, refused: 0)
     }
 
     @Test func aPageOnTheScreenIsDrawnAndWhatIsNotHereIsFetched() {
@@ -55,6 +55,12 @@ final class InkPagesTests: @unchecked Sendable {
         #expect(asked == ["A"], "the pages off the screen ask for nothing")
         #expect(told[1]?.layers.map(\.file) == [.overlay(Self.file("A")), .drawing(Self.file("B"))])
         #expect(told[1]?.missing == nil && told[1]?.own == "b" && told[2] == nil)
+    }
+
+    @Test func aPageTellsWhatTheUserCanDoAboutIt() {
+        ink[1] = PageInk(layers: [], own: nil, others: 1, conflicts: 2, refused: 3)
+        pages.appear(1)
+        #expect(told[1] == InkPages.Page(others: 1, conflicts: 2, refused: 3))
     }
 
     @Test func aPageSaysThatItsHandwritingIsOnItsWay() {
@@ -172,7 +178,7 @@ final class InkPagesTests: @unchecked Sendable {
                 reads.first.signal()
                 _ = reads.release.wait(timeout: .now() + 0.5)
             }
-            return PageInk(layers: [], own: nil, conflicts: mine, refused: 0)
+            return PageInk(layers: [], own: nil, others: 0, conflicts: mine, refused: 0)
         }, file: { _ in nil }, open: { _, _ in .unavailable(.offline) }, run: { work in Thread.detachNewThread { work() } })
         pages.changed = { reads.tell($1.conflicts) }
         pages.appear(1)

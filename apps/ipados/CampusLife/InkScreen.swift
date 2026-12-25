@@ -14,19 +14,23 @@ final class InkWorks: ObservableObject {
     let desk: InkDesk<DrawnInk>
     let ink: Handwriting
     let files: MaterialFiles
+    /// "확인 필요", whose refused handwriting a page shows too.
+    let rejected: RejectedScreen
     private let time: any BackgroundTime
     private let screens = NSHashTable<InkScreen>.weakObjects()
     /// The canvases put away just now, of closed documents too: PencilKit may still finish a stroke on one.
     private var retired: [PageCanvas] = []
+    private var answers: AnyCancellable?
     /// How long one is kept for that. Chosen, not measured.
     private static let finishing: TimeInterval = 10
 
     init(
-        ink: Handwriting, files: MaterialFiles, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.ink"),
+        ink: Handwriting, files: MaterialFiles, rejected: RejectedScreen, time: any BackgroundTime = SystemBackgroundTime(name: "campuslife.ink"),
         saves: DispatchQueue = DispatchQueue(label: "campuslife.ink", qos: .userInitiated)
     ) {
         self.ink = ink
         self.files = files
+        self.rejected = rejected
         self.time = time
         desk = InkDesk(
             save: { drawn, page, canvas in
@@ -41,6 +45,10 @@ final class InkWorks: ObservableObject {
             writing: { ink.write(on: $0) }
         )
         desk.changed = { [weak self] in Task { @MainActor in self?.refresh() } }
+        // dropped or saved again, wherever the user did it
+        answers = rejected.$entries.map { $0.compactMap(\.ink) }.removeDuplicates().dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
     }
 
     /// The handwriting of the PDF target for a window that is about to read it: the PDF stays while the screen lives.
@@ -50,7 +58,8 @@ final class InkWorks: ObservableObject {
         return screen
     }
 
-    private func refresh() {
+    /// What the pages show has changed here.
+    func refresh() {
         unsaved = desk.troubles()
         screens.allObjects.forEach { $0.reload(again: false) }
     }
@@ -101,6 +110,8 @@ final class InkScreen: NSObject, ObservableObject {
     /// The pages with a layer whose file does not read as a picture.
     @Published private(set) var unreadable: Set<Int64> = []
     @Published private(set) var unsaved: [UnsavedInk] = []
+    /// "이 쪽의 필기", while it is open.
+    @Published private(set) var matters: MattersScreen?
     /// The page on the screen, from 1.
     @Published private(set) var number: Int64 = 1
 
@@ -134,6 +145,7 @@ final class InkScreen: NSObject, ObservableObject {
 
     /// The document is closed, or shows its text: what is written is sent, and the pen is free.
     func close() {
+        leaveMatters()
         putAway()
         mode = .reading
         works.desk.release(window)
@@ -143,6 +155,24 @@ final class InkScreen: NSObject, ObservableObject {
     func reload(again: Bool) {
         unsaved = works.desk.troubles(of: target)
         reading.reload(again: again)
+        matters?.reload(again: again)
+    }
+
+    // MARK: "이 쪽의 필기"
+
+    /// paper: a picture of the page, to draw its handwriting on.
+    func openMatters(on paper: UIImage?) {
+        guard matters == nil, let box = views[number]?.space.pageBox else { return }
+        matters = MattersScreen(page: InkPage(target: target, number: number), box: box, paper: paper, works: works) { [weak self] in
+            guard let self else { return }
+            leaveMatters()
+            if mode == .writing { start() } else { write() }
+        }
+    }
+
+    func leaveMatters() {
+        matters?.close()
+        matters = nil
     }
 
     func again() {

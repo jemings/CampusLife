@@ -129,7 +129,7 @@ struct RejectedView: View {
             }
         }
         .confirmationDialog(
-            discarding?.ink == nil ? "이 변경을 버릴까요? Hub에 다시 보내지 않습니다." : "이 필기를 버릴까요?", isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
+            discarding?.ink == nil ? "이 변경을 버릴까요? Hub에 다시 보내지 않습니다." : Self.discardsInk, isPresented: discardAsked, titleVisibility: .visible, presenting: discarding
         ) { entry in
             Button("버리기", role: .destructive) { screen.discard(entry) }
         } message: { entry in
@@ -142,6 +142,8 @@ struct RejectedView: View {
     private var discardAsked: Binding<Bool> {
         Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
     }
+
+    static let discardsInk = "이 필기를 버릴까요?"
 
     /// What the question says besides that it goes: which one, as its row names it, and that it would go again.
     static func question(_ entry: Rejected.Entry) -> String {

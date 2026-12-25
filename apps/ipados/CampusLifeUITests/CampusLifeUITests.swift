@@ -53,7 +53,12 @@ final class CampusLifeUITests: XCTestCase {
 
     /// The "버리기" that answers a question, not the one of the row that asked it.
     func dropping(_ app: XCUIApplication, besides asked: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "버리기", asked)).firstMatch
+        answering(app, "버리기", besides: [asked])
+    }
+
+    /// The button that answers a question, not those of the same label that ask it.
+    func answering(_ app: XCUIApplication, _ label: String, besides asked: [String]) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier IN %@", label, asked)).firstMatch
     }
 
     /// Whatever shows text: a row's button carries the texts of its label, so a text is looked for in labels.
@@ -136,6 +141,43 @@ final class CampusLifeUITests: XCTestCase {
         for (page, expected) in zip(pages, [[1, 0.3, 0.2, 0.7, 0.2], [1, 0.2, 0.15, 0.2, 0.35]]) {
             XCTAssertEqual(page.count, 5, took.label)
             for (value, wanted) in zip(page, expected) { XCTAssertEqual(value, wanted, accuracy: 0.03, took.label) }
+        }
+    }
+
+    /// #17 PR6b: another device's handwriting and this iPad's conflict on a page. One goes once both were shown and the
+    /// user said yes, and the pen then goes on in the other device's, which is copied with its stroke.
+    func testTheUserKeepsOneOfTwoInksAndGoesOnInTheOtherDevices() throws {
+        let app = launch("seeded", trouble: "two-inks")
+        open(app, section: "materials")
+        let file = showing(app, "트리.pdf")
+        XCTAssertTrue(file.waitForExistence(timeout: Self.wait))
+        file.tap()
+        let matters = button(app, "ink.matters")
+        XCTAssertTrue(matters.waitForExistence(timeout: Self.wait), "nothing leads to the handwriting of the page")
+        matters.tap()
+
+        let keep = button(app, "matters.keep.original")
+        XCTAssertTrue(eventually { keep.exists && keep.isEnabled }, "both were not shown")
+        XCTAssertTrue(showing(app, "다른 기기").exists && showing(app, "이 iPad").exists)
+        XCTAssertTrue(showing(app, "Hub가 그린 때").exists)
+        keep.tap()
+        XCTAssertTrue(showing(app, "모든 기기에서 사라지고, 앱에서 되돌릴 수 없습니다.").waitForExistence(timeout: Self.wait))
+        answering(app, "이것만 두기", besides: ["matters.keep.original", "matters.keep.sibling"]).tap()
+        XCTAssertTrue(eventually { !keep.exists }, "the two are still asked about")
+
+        button(app, "matters.go-on").tap()
+        let yes = answering(app, "이어 쓰기", besides: ["matters.go-on"])
+        XCTAssertTrue(yes.waitForExistence(timeout: Self.wait))
+        yes.tap()
+        // The part of the page on the screen ends above the tools, halfway down.
+        draw(app, from: CGVector(dx: 0.3, dy: 0.3), to: CGVector(dx: 0.7, dy: 0.3))
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+
+        let took = element(app, "uitest.took")
+        if !eventually({ took.exists && took.label.hasPrefix("p1 2 ") }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Hub took \(took.exists ? took.label : "nothing")")
         }
     }
 

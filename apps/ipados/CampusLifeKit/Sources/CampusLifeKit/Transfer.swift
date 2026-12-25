@@ -110,8 +110,8 @@ public enum OutboxEvent: Sendable, Hashable, CaseIterable {
     /// refused. Its copy as seen, a layer.save kept beside it, waits for the answer (#17).
     case copyMayDiffer
 
-    /// The Hub remembers the layer.adopt, so the copy it made is there and the copy as seen need not go.
-    case copyIsThere
+    /// The Hub remembers the layer.adopt, and a save made from the copy as seen takes its strokes there.
+    case copyNeedNotGo
 
     /// The device paired with another Hub: a Mutation the previous Hub refused goes to the new one.
     case hubChanged
@@ -152,7 +152,7 @@ private let transitions: [Move: TransferState] = {
     add([.pulling], .outbox(.pullDone), .settled)
     add([.acked, .pulling, .settled], .outbox(.epochChanged), .pending)
     add([.acked, .pulling, .settled], .outbox(.copyMayDiffer), .held)
-    add([.held], .outbox(.copyIsThere), .settled)
+    add([.held], .outbox(.copyNeedNotGo), .settled)
     add([.rejected], .outbox(.targetsBack), .pending)
     add([.rejected], .outbox(.hubChanged), .pending)
     add([.acked, .pulling, .settled], .outbox(.hubChanged), .previousHub)
