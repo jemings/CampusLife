@@ -93,11 +93,13 @@ public final class Review: @unchecked Sendable {
     public static let madeKinds: [ItemKind] = [.announcement, .course, .event, .note, .opportunity, .organization]
 
     private let db: StoreDatabase
+    private let ink: InkQueue
     private let zone: TimeZone
     private let wrote: () -> Void
 
-    public init(db: StoreDatabase, zone: TimeZone = TimeZone(identifier: displayZone) ?? .current, wrote: @escaping () -> Void = {}) {
+    public init(db: StoreDatabase, files: BlobFiles, copies: HubCopies, zone: TimeZone = TimeZone(identifier: displayZone) ?? .current, wrote: @escaping () -> Void = {}) {
         self.db = db
+        ink = InkQueue(db: db, files: files, copies: copies)
         self.zone = zone
         self.wrote = wrote
     }
@@ -107,7 +109,9 @@ public final class Review: @unchecked Sendable {
     /// judges invalid: the screen shows the form's judgement before an accept.
     @discardableResult
     public func accept(_ suggestionID: String, changes: [Cell: CellValue] = [:]) throws -> Bool {
-        try decide(suggestionID) { suggestion in
+        // so that what was written before stands before it in the Outbox (carriesThatWait)
+        if try isCarry(suggestionID) { try ink.take() }
+        return try decide(suggestionID) { suggestion in
             var item: [String: JSONValue]?
             if case .itemPatch(let id, _) = suggestion.proposal(), let row = try db.cached(entity: "item", id: id) {
                 item = try jsonValue([String: JSONValue].self, from: row.data)
@@ -182,9 +186,13 @@ public final class Review: @unchecked Sendable {
             items[row.id] = try? jsonValue([String: JSONValue].self, from: row.data)
         }
 
+        var written: [WrittenInk.Note]?
         var carries: [String: InkCarry] = [:]
         for shown in open + decided + others where carries[shown.id] == nil {
-            if case .inkCarry(let from, let to) = shown.proposal() { carries[shown.id] = try db.inkCarry(from: from, to: to) }
+            guard case .inkCarry(let from, let to) = shown.proposal() else { continue }
+            let notes = try written ?? ink.files.written.entries().map(\.note)
+            written = notes
+            carries[shown.id] = try db.inkCarry(from: from, to: to, written: notes)
         }
 
         func sending(_ id: String) -> Bool {
@@ -273,6 +281,13 @@ public final class Review: @unchecked Sendable {
             inbox: try Inbox(rows: rows), suggestions: suggestions, snapshots: Snapshot.of(artifacts),
             extractions: Self.extractions(of: artifacts), last: last, captureSeqs: captureSeqs
         )
+    }
+
+    private func isCarry(_ suggestionID: String) throws -> Bool {
+        guard let cached = try db.cached(entity: EntityName.suggestion.rawValue, id: suggestionID),
+              case .inkCarry = try Suggestion.read(jsonValue([String: JSONValue].self, from: cached.data)).proposal()
+        else { return false }
+        return true
     }
 
     private func decide(_ suggestionID: String, _ mutation: (Suggestion) throws -> Mutation) throws -> Bool {

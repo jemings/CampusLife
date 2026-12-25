@@ -280,7 +280,7 @@ final class HandwritingTests {
 
     // MARK: the accept of a carry and the handwriting before it
 
-    private var review: Review { Review(db: store.db) }
+    private var review: Review { Review(db: store.db, files: store.files, copies: store.copies) }
 
     /// The feed as a pull brings it, with the Suggestion to carry the handwriting of page to new. Accepted, it gives its
     /// mutation_id.
@@ -408,11 +408,37 @@ final class HandwritingTests {
         #expect(try store.batch() == [accept])
     }
 
+    /// The card says so before the user accepts, wherever the handwriting is on its way: on the disk, waiting for its files,
+    /// or refused.
+    @Test func theCardOfACarryTellsOfHandwritingOnTheOldEditionThatIsNotOnTheHub() throws {
+        let new = try secondEdition()
+        let (id, data) = Self.carry(from: page.target, to: new.target), (back, other) = Self.carry(from: new.target, to: page.target)
+        try pull([(id, data), (back, other)].map { Change(entity: .suggestion, id: $0.0, rev: 1, deleted: false, data: $0.1) })
+        func told(_ id: String) throws -> [Bool] {
+            let carry = try #require(try review.shown().card(id)?.carry)
+            return [carry.isUnsent, carry.isRefused]
+        }
+        #expect(try told(id) == [false, false])
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        #expect(try told(id) == [true, false], "it is on the disk")
+        try store.sync.queueWrittenInk()
+        #expect(try told(id) == [true, false], "its files wait")
+        try upload()
+        #expect(try told(id) == [true, false])
+        try refuse(try #require(try store.batch().first), .linkTargetMissing)
+        #expect(try told(id) == [false, true])
+        #expect(try told(back) == [false, false])
+        _ = try ink.saveAgain(refusedFirst())
+        #expect(try told(id) == [true, false])
+        while let next = try store.batch().first { try take(next) }
+        #expect(try told(id) == [false, false])
+    }
+
     @Test func anAcceptWaitsForTheCopyAsSeenOfAnAdoptAfterARestore() throws {
         let new = try secondEdition()
-        let (_, adopt) = try adopted([5])
+        let (copy, adopt) = try adopted([5])
         try take(adopt)
-        let accept = try accepted(to: new)
+        let accept = try accepted(to: new, besides: [layer(copy.layerID, [5]), layer("source", [5], by: Self.other, adoptedBy: copy.layerID)])
         try takeAll()
         try pull([])
         try store.sync.epochChanged(F.epoch2)

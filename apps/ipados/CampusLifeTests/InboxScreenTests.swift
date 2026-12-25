@@ -142,6 +142,15 @@ final class InboxScreenTests {
         #expect(lines.dropFirst().first == "그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.")
         #expect(lines.last?.hasPrefix("쪽 번호만 맞춥니다.") == true)
 
+        // handwriting of this iPad's on its way and refused, on the old edition
+        for (page, state) in [(Int64(3), TransferState.held), (4, .rejected)] {
+            let ink = LayerRevision(id: UUID().uuidString.lowercased(), targetBlobSHA256: old, pageNumber: page, drawingBlob: Self.sha, strokesBlob: Self.sha)
+            try store.db.enqueue(.saveLayer(SaveLayer(mutationID: UUID().uuidString.lowercased(), layer: ink, baseStrokes: nil)), state: state)
+        }
+        screen.reload()
+        let ways = CardRow.carryLines(try card(screen, id))
+        #expect(ways.count == 5 && ways[2].hasSuffix("수락하면 그 필기를 먼저 보내고 함께 복사합니다.") && ways[3].contains("다시 저장한 뒤에 수락해야 함께 복사됩니다."))
+
         screen.accept(try card(screen, id))
         #expect(CardRow.carryLines(try card(screen, id)).isEmpty)
     }

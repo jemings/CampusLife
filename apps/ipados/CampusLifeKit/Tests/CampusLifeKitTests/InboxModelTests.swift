@@ -44,7 +44,7 @@ final class InboxModelTests {
         let store = try StoreFixture(clock: "2026-03-02T01:00:00.000Z")
         try store.sync.knowHub(hubID: StoreFixture.hubID, epoch: StoreFixture.epoch)
         self.store = store
-        review = Review(db: store.db)
+        review = Review(db: store.db, files: store.files, copies: store.copies)
         let work = work
         model = InboxModel(review: review, work: StoreWork(gate: Ungated(), run: { work.run($0) }, back: { MainActor.assumeIsolated($0) }))
     }

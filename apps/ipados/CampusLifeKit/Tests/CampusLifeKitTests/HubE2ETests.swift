@@ -203,7 +203,7 @@ struct HubE2ETests {
     func theSeededSuggestionIsAcceptedWithAnEdit(_ store: StoreFixture, hub: HubClient) throws {
         let clock = store.clock
         let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion) { clock.now }
-        let review = Review(db: store.db)
+        let review = Review(db: store.db, files: store.files, copies: store.copies)
         #expect(try engine.run(allowLarge: false) == .synced())
         let before = try review.shown()
         let card = try #require(before.cards.first { card in

@@ -28,7 +28,7 @@ final class ReviewTests {
         try store.sync.knowHub(hubID: Self.hub, epoch: Self.epoch)
         self.store = store
         let counter = wrote
-        review = Review(db: store.db, wrote: { counter.count += 1 })
+        review = Review(db: store.db, files: store.files, copies: store.copies, wrote: { counter.count += 1 })
     }
 
     // MARK: helpers
@@ -315,7 +315,6 @@ final class ReviewTests {
         #expect(try review.shown().card(id)?.carry?.to == "week3.pptx")
     }
 
-    /// The accept may reach the Hub before a save whose files are not up: that one's ink would stay in the old edition alone.
     @Test func aCarrySaysThatHandwritingOfTheOldEditionIsStillOnItsWay() throws {
         let ink = LayerRevision(id: UUID().uuidString.lowercased(), targetBlobSHA256: Self.old, pageNumber: 1, drawingBlob: Self.sha, strokesBlob: Self.sha)
         try store.db.enqueue(.saveLayer(SaveLayer(mutationID: UUID().uuidString.lowercased(), layer: ink, baseStrokes: nil)), state: .held)
