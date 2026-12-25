@@ -229,6 +229,622 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).canvas?.layerID == sent)
     }
 
+    // MARK: handwriting carried to another edition (decision 17)
+
+    private func secondEdition() throws -> InkPage {
+        try fetch("%PDF-1.7 synthetic slides, second edition")
+        return InkPage(target: Self.sha("%PDF-1.7 synthetic slides, second edition"), number: 1)
+    }
+
+    /// The copy has the strokes and the author of the layer it was made of, on another PDF. It is written on as it comes,
+    /// while a save on the old edition still waits: each save is of its own layer and goes from its own strokes.
+    @Test func aCarriedCopyIsGoneOnInAtOnceBesideWhatWaitsOnTheOldEdition() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1])])
+        _ = try write([1, 2], from: first)
+        try pull([layer("copy", [1], on: new)])
+
+        let shown = try ink.shown(on: new)
+        #expect(shown.layers.map(\.id) == ["copy"] && shown.layers.first?.isOwn == true)
+        #expect(shown.canvas == Handwriting.Canvas(layerID: "copy", strokes: strokes([1])))
+        let onCopy = try write([1, 3], on: new, from: shown.canvas)
+        try upload()
+        _ = try write([1, 3, 4], on: new, from: onCopy)
+        try upload()
+
+        let sent = try rows().suffix(3)
+        #expect(sent.map(\.layer.id) == [first.layerID, "copy", "copy"])
+        #expect(sent.map(\.layer.targetBlobSHA256) == [page.target, new.target, new.target])
+        #expect(sent.map(\.baseStrokes) == [strokes([1]), strokes([1]), strokes([1, 3])])
+        #expect(try sendAll() == [strokes([1, 2]), strokes([1, 3]), strokes([1, 3, 4])])
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 2])])
+        #expect(try ink.shown(on: new).layers.map(\.strokes) == [strokes([1, 3, 4])])
+    }
+
+    @Test func aCarriedCopyAndWhatWasWrittenThereAreBothDrawnAndOneIsGoneOnIn() throws {
+        let new = try secondEdition()
+        try pull([layer("mine", [1]), layer("there", [5], on: new), layer("copy", [1], on: new)])
+
+        let shown = try ink.shown(on: new)
+        #expect(Set(shown.layers.map(\.id)) == ["there", "copy"])
+        let canvas = try #require(shown.canvas)
+        let had = canvas.layerID == "copy" ? [1] : [5]
+        _ = try write(had + [2], on: new, from: canvas)
+
+        #expect(try only().layer.id == canvas.layerID)
+        #expect(Set(try ink.shown(on: new).layers.map(\.strokes)) == [strokes(had + [2]), strokes(had == [1] ? [5] : [1])])
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1])])
+    }
+
+    // MARK: which of this device's own layers the pen goes on in
+
+    /// The copy of what this device wrote comes to a page it had written on. Gives the layer it wrote there.
+    private func carriedOntoOwn(_ new: InkPage) throws -> String {
+        let there = try #require(try write([5], on: new, from: nil))
+        try upload(); try takeAll()
+        try pull([layer(there.layerID, [5], on: new), layer("copy", [1, 2], on: new)])
+        return there.layerID
+    }
+
+    private func pick(_ id: String, on page: InkPage) throws -> Handwriting.Canvas? {
+        let layer = try #require(try ink.shown(on: page).layers.first { $0.id == id })
+        #expect(try ink.pick(layer))
+        return try ink.shown(on: page).canvas
+    }
+
+    /// All of what came is written on and erased, though the page had this device's own before.
+    @Test func thePenGoesOnInTheLayerTheUserPicksAndTheNextTimeToo() throws {
+        let new = try secondEdition()
+        let there = try carriedOntoOwn(new)
+        #expect(try ink.shown(on: new).canvas?.layerID == there, "by default the one written last")
+        let queued = try inkRows()
+
+        let canvas = try #require(try pick("copy", on: new))
+        #expect(canvas == Handwriting.Canvas(layerID: "copy", strokes: strokes([1, 2])))
+        #expect(try inkRows() == queued && store.batch().isEmpty, "a pick sends nothing")
+        #expect(try ink.ink(on: new).own == "copy")
+        let erased = try write([1], on: new, from: canvas)
+        try upload(); try takeAll()
+        try reopen()
+        #expect(try ink.shown(on: new).canvas == erased, "it is the one written last now")
+        _ = try write([], on: new, from: erased)
+        #expect(try rows().last?.layer.id == "copy" && rows().last?.layer.strokesBlob == strokes([]))
+        #expect(try ink.shown(on: new).layers.first { $0.id == there }?.strokes == strokes([5]))
+    }
+
+    @Test func whatIsNotSentYetStaysInTheLayerItWasWrittenOnAsThePickChanges() throws {
+        let new = try secondEdition()
+        let there = try carriedOntoOwn(new)
+        let open = try #require(try write([5, 6], on: new, from: ink.shown(on: new).canvas))
+        let canvas = try pick("copy", on: new)
+        _ = try write([1, 2, 3], on: new, from: canvas)
+        // a stroke of the canvas before, which came late
+        _ = try write([5, 6, 7], on: new, from: open)
+        #expect(try ink.shown(on: new).canvas?.layerID == there, "the pick was over once it was written on")
+        try upload()
+        var sent: [[String?]] = []
+        while let next = try store.batch().first {
+            let save = try save(next)
+            sent.append([save.layer.id, save.baseStrokes, save.layer.strokesBlob])
+            try take(next)
+            try upload()
+        }
+        #expect(sent == [
+            [there, strokes([5]), strokes([5, 6])], ["copy", strokes([1, 2]), strokes([1, 2, 3])], [there, strokes([5, 6]), strokes([5, 6, 7])],
+        ])
+        #expect(try ink.shown(on: new).conflicts.isEmpty && ink.shown(on: new).layers.count == 2)
+    }
+
+    @Test func afterBothOfTwoWereKeptEitherIsWrittenOnAndErased() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+        try choose(.both, [sibling, first.layerID])
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3])])
+        for (id, had) in [(first.layerID, [1, 2]), (sibling, [1, 3])] {
+            let canvas = try #require(try pick(id, on: page))
+            #expect(canvas == Handwriting.Canvas(layerID: id, strokes: strokes(had)))
+            _ = try write([], from: canvas)
+            try upload(); try takeAll()
+        }
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([]), strokes([])])
+    }
+
+    @Test func onlyALayerOfItsOwnThatIsAsTheUserSawItIsPicked() throws {
+        let new = try secondEdition()
+        _ = try carriedOntoOwn(new)
+        try pull([layer("theirs", [8], by: Self.other, on: new)])
+        let shown = try ink.shown(on: new).layers
+        let (copy, theirs) = (try #require(shown.first { $0.id == "copy" }), try #require(shown.first { $0.id == "theirs" }))
+        #expect(try !ink.pick(theirs))
+        try pull([layer("copy", [1, 9], on: new)])
+        #expect(try !ink.pick(copy))
+        #expect(try ink.shown(on: new).canvas?.layerID != "copy")
+    }
+
+    /// Two layers may hold the same strokes, as after an accept onto a page the user had copied by hand.
+    @Test func ofTwoLayersWithTheSameStrokesTheOnePickedIsGoneOnIn() throws {
+        try pull([layer("a", [1]), layer("b", [1]), layer("c", [1])])
+        for id in ["b", "c", "a"] {
+            #expect(try pick(id, on: page)?.layerID == id)
+        }
+    }
+
+    /// The layer the user made last by such an act is the one to go on in, whatever was picked before.
+    @Test func goingOnInAnotherDevicesLayerOrSavingRefusedHandwritingAgainEndsAPick() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload()
+        try refuse(try #require(try store.batch().first), .schema)
+        try pull([layer("a", [2]), layer("b", [3]), layer("source", [4], by: Self.other)])
+        _ = try pick("b", on: page)
+        guard case .saved(let again) = try ink.saveAgain(refusedFirst()) else { Issue.record("not saved again"); return }
+        #expect(again.layerID != first.layerID)
+        #expect(try ink.shown(on: page).canvas == again)
+        _ = try pick("a", on: page)
+        let files = try written([4])
+        let source = try #require(try ink.shown(on: page).layers.first { $0.id == "source" })
+        let copy = try #require(try ink.adopt(source, drawing: files.0, strokes: files.1).done)
+        #expect(try ink.shown(on: page).canvas == copy)
+    }
+
+    @Test func thePageSaysHowManyMoreOfItsOwnThereAreAndTheMattersShowThem() throws {
+        let new = try secondEdition()
+        let there = try #require(try write([5], on: new, from: nil))
+        #expect(try ink.ink(on: new).pickable == 0 && ink.matters(on: new).own.isEmpty)
+        try upload(); try takeAll()
+        try pull([layer(there.layerID, [5], on: new), layer("copy", [1], on: new), layer("theirs", [8], by: Self.other, on: new)])
+        #expect(try ink.ink(on: new).pickable == 1)
+        var matters = try ink.matters(on: new)
+        #expect(Set(matters.own.map(\.id)) == [there.layerID, "copy"] && matters.goesOnIn == there.layerID)
+        #expect(matters.others.map(\.id) == ["theirs"])
+
+        // erased, it is where the pen is still, and no one to go on in from the other
+        _ = try write([], on: new, from: there)
+        matters = try ink.matters(on: new)
+        #expect(matters.own.first { $0.id == there.layerID }?.look == .some(nil) && matters.own.count == 2)
+        _ = try pick("copy", on: new)
+        #expect(try ink.ink(on: new).pickable == 0 && ink.matters(on: new).own.isEmpty)
+    }
+
+    // MARK: the accept of a carry and the handwriting before it
+
+    private var review: Review { Review(db: store.db, files: store.files, copies: store.copies) }
+
+    /// The feed as a pull brings it, with the Suggestion to carry the handwriting of page to new. Accepted, it gives its
+    /// mutation_id.
+    private func accepted(to new: InkPage, besides changes: [Change] = []) throws -> String {
+        let (id, data) = Self.carry(from: page.target, to: new.target)
+        try pull(changes + [Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.accept(id))
+        return try #require(try store.db.lastOutbox(entity: "suggestion", entityID: id)).mutationID
+    }
+
+    private static func carry(from: String, to: String) -> (String, [String: JSONValue]) {
+        let id = newID()
+        return (id, [
+            "id": .string(id), "source_artifact_id": .string(newID()), "action": .string("carry_ink"),
+            "proposed": .object(["from": .string(from), "to": .string(to)]), "evidence": .array([]),
+            "fingerprint": .string(to), "state": .string("open"),
+        ])
+    }
+
+    /// Handwriting on the old edition and the accept after it, both taken, and the Hub restored from before.
+    private func carriedAndRestored() throws -> (ink: String, accept: String) {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
+        #expect(try store.batch() == [accept])
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        return (try #require(try store.db.inkRows().first).mutationID, accept)
+    }
+
+    /// The Hub copies the handwriting it holds as it accepts.
+    @Test func anAcceptThatGoesAgainAfterARestoreWaitsForTheHandwritingThatWasBeforeIt() throws {
+        let (ink, accept) = try carriedAndRestored()
+        #expect(try store.batch() == [ink])
+        try store.retry(ink, missing: [strokes([1]), drawing([1]), page.target])
+        #expect(try store.batch().isEmpty, "the accept goes while the handwriting waits for its files")
+        try upload()
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        #expect(try store.batch() == [accept])
+    }
+
+    @Test func aSecondRestoreBeforeTheFeedIsReadAgainOrBeforeTheAnswerToTheAcceptChangesNothingOfIt() throws {
+        let (ink, accept) = try carriedAndRestored()
+        try store.sync.epochChanged(F.epoch)
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        try take(accept)
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        #expect(try store.batch() == [accept])
+    }
+
+    // PR #276 review 2, rows 1 and 2: what stands behind a waiting accept and rests on it, or on what it copies, waits too
+
+    /// The mutation_id of the accept of the Suggestion id.
+    private func acceptOf(_ id: String) throws -> String {
+        try #require(try store.db.lastOutbox(entity: "suggestion", entityID: id)).mutationID
+    }
+
+    private func lastInk(_ op: String) throws -> String {
+        try #require(try store.db.inkRows().last { $0.op == op }).mutationID
+    }
+
+    /// The layer the last adopt made.
+    private func adoptedLayer() throws -> String {
+        try #require(try store.db.inkRows().last { $0.op == layerAdopt }).entityID
+    }
+
+    /// Three editions, both cards accepted with handwriting on the first not sent yet. Gives the save and the accepts.
+    private func chain() throws -> (ink: String, first: String, second: String) {
+        let new = try secondEdition(), third = Self.sha("a third edition")
+        let (one, two) = (Self.carry(from: page.target, to: new.target), Self.carry(from: new.target, to: third))
+        try pull([layer("b", [7], on: new)] + [one, two].map { Change(entity: .suggestion, id: $0.0, rev: 1, deleted: false, data: $0.1) })
+        _ = try write([1], from: nil)
+        #expect(try review.accept(one.0) && review.accept(two.0))
+        return (try lastInk(layerSave), try acceptOf(one.0), try acceptOf(two.0))
+    }
+
+    @Test func theAcceptsOfAChainOfEditionsGoInTheirOrder() throws {
+        let (ink, first, second) = try chain()
+        let item = try store.create("합성 과목")
+        #expect(try store.batch() == [item])
+        try take(item)
+        try upload()
+        #expect(try store.batch() == [ink], "the second goes while the first waits")
+        try take(ink)
+        #expect(try store.batch() == [first, second])
+    }
+
+    @Test func theAcceptsOfAChainGoInTheirOrderToARestoredHubToo() throws {
+        let (ink, first, second) = try chain()
+        try upload(); try takeAll(); try takeAll()
+        try pull([layer(save(ink).layer.id, [1])])
+        for epoch in [F.epoch2, F.epoch] {
+            try store.sync.epochChanged(epoch)
+            #expect(try store.batch() == [ink])
+            try store.retry(ink, missing: [strokes([1])])
+            #expect(try store.batch().isEmpty)
+            try upload()
+            #expect(try store.batch() == [ink])
+            try take(ink)
+            #expect(try store.batch() == [first, second])
+            try takeAll()
+        }
+    }
+
+    @Test func aChoiceOrAnAdoptOnTheNewEditionGoesAfterTheAcceptThatMadeWhatItIsOf() throws {
+        let new = try secondEdition(), fourth = InkPage(target: new.target, number: 4)
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
+        try takeAll()
+        try pull([
+            layer("copy", [1], on: new), layer("beside", [2], by: Self.other, on: new, conflictOf: "copy"),
+            layer("theirs", [3], by: Self.other, on: fourth),
+        ])
+        let (sibling, original) = try #require(try ink.shown(on: new).conflicts.first)
+        #expect(try ink.resolve(sibling, original, keep: .original, seen: [sibling.strokes, original.strokes]) == .done)
+        let files = try written([3]), theirs = try #require(try ink.shown(on: fourth).layers.first)
+        _ = try #require(try ink.adopt(theirs, drawing: files.0, strokes: files.1).done)
+        let (choice, adopt) = (try lastInk(layerResolve), try lastInk(layerAdopt))
+        try takeAll()
+        try pull([layer(adoptedLayer(), [3], on: fourth)])
+        try store.sync.epochChanged(F.epoch2)
+        let saved = try #require(try store.db.inkRows().first).mutationID
+        #expect(try store.batch() == [saved])
+        try take(saved)
+        #expect(try store.batch() == [accept, choice, adopt])
+    }
+
+    /// A save on the copy is taken before the accept as well as after it, and the Hub knows it by its id.
+    @Test func aSaveOnTheNewEditionWaitsForNoAccept() throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        let accept = try accepted(to: new, besides: [layer("copy", [1], on: new)])
+        _ = try write([1, 2], on: new, from: ink.shown(on: new).canvas)
+        for blob in [strokes([1, 2]), drawing([1, 2])] { try store.storeBlob(blob) }
+        #expect(try store.batch() == [lastInk(layerSave)])
+        #expect(try !store.batch().contains(accept))
+    }
+
+    /// What the Hub copied as the user accepted is what it copies again: no later stroke, and nothing erased, chosen against
+    /// or gone on in by an adopt since.
+    @Test func whatWasDoneOnTheOldEditionAfterTheAcceptGoesAfterItToARestoredHubToo() throws {
+        let new = try secondEdition()
+        func on(_ number: Int64) -> InkPage { InkPage(target: page.target, number: number) }
+        let first = try #require(try write([1], from: nil)), there = try #require(try write([5], on: on(4), from: nil))
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [
+            layer(first.layerID, [1]), layer(there.layerID, [5], on: on(4)), layer("theirs", [6], by: Self.other, on: on(5)),
+            layer("a", [7], by: Self.other, on: on(6)), layer("b", [8], by: Self.other, on: on(6), conflictOf: "a"),
+        ])
+        try takeAll()
+        _ = try write([], on: on(4), from: there)
+        let erased = try lastInk(layerSave)
+        let files = try written([6]), theirs = try #require(try ink.shown(on: on(5)).layers.first)
+        _ = try #require(try ink.adopt(theirs, drawing: files.0, strokes: files.1).done)
+        let (sibling, original) = try #require(try ink.shown(on: on(6)).conflicts.first)
+        #expect(try ink.resolve(sibling, original, keep: .original, seen: [sibling.strokes, original.strokes]) == .done)
+        try upload()
+        while try !store.batch().isEmpty { try takeAll() }
+        try pull([layer(adoptedLayer(), [6], on: on(5))])
+        try store.sync.epochChanged(F.epoch2)
+        let before = try store.db.inkRows().prefix(2).map(\.mutationID)
+        #expect(try store.batch() == before)
+        for each in before { try take(each) }
+        #expect(try store.batch() == [accept, erased, lastInk(layerAdopt)])
+        for each in try store.batch() { try take(each) }
+        #expect(try store.batch() == [lastInk(layerSave), lastInk(layerResolve)], "the copy as seen goes behind its adopt")
+    }
+
+    /// The next save of a page takes the place of the last one that was never sent. It may not where an accept stands
+    /// between: the Hub would copy what the user wrote, or not what the user erased, since.
+    @Test(arguments: [[1, 2], []]) func aSaveAfterTheAcceptTakesNoPlaceBeforeIt(_ then: [Int]) throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        let accept = try accepted(to: new)
+        let second = try #require(try write(then, from: first))
+        #expect(try ink.shown(on: page).canvas == second)
+        _ = try write([3], from: second)
+        try upload()
+        #expect(try store.batch().map { try save($0).layer.strokesBlob } == [strokes([1])])
+        try takeAll()
+        #expect(try store.batch() == [accept, lastInk(layerSave)])
+        #expect(try save(lastInk(layerSave)).layer.strokesBlob == strokes([3]))
+        #expect(try save(lastInk(layerSave)).baseStrokes == strokes([1]))
+    }
+
+    @Test func aSaveTakesThePlaceOfTheLastOneAcrossAnAcceptThatCarriesNothingOfItsPDF() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        let (id, data) = Self.carry(from: new.target, to: page.target)
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.accept(id))
+        _ = try write([1, 2], from: first)
+        #expect(try only().layer.strokesBlob == strokes([1, 2]))
+    }
+
+    /// As the user undoes it before it went: it is two saves then, and the first is what the Hub copies.
+    @Test func whatIsTakenBackAfterTheAcceptWasThereAsTheUserAccepted() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let second = try write([1, 2], from: first)
+        let accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
+        _ = try write([1], from: second)
+        try upload()
+        #expect(try store.batch().map { try save($0).layer.strokesBlob } == [strokes([1, 2])])
+        try takeAll()
+        #expect(try store.batch() == [accept, lastInk(layerSave)])
+        #expect(try save(lastInk(layerSave)).layer.strokesBlob == strokes([1]))
+    }
+
+    /// Handwriting behind the accept goes on too when that before it never reaches the Hub.
+    @Test(arguments: Ends.allCases) func whatWaitsBehindAnAcceptGoesOnceTheHandwritingBeforeItIsRefusedForGood(_ end: Ends) throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        let ink = try lastInk(layerSave)
+        let accept = try accepted(to: new)
+        _ = try write([2], on: InkPage(target: page.target, number: 4), from: nil)
+        let behind = try lastInk(layerSave)
+        for blob in [strokes([2]), drawing([2])] { try store.storeBlob(blob) }
+        #expect(try store.batch().isEmpty)
+        try fail(ink, end)
+        #expect(try store.batch() == [accept, behind])
+    }
+
+    private func fail(_ save: String, _ end: Ends) throws {
+        switch end {
+        case .refused:
+            try upload()
+            try refuse(save, .linkTargetMissing)
+        case .askedInVain:
+            try upload()
+            try askInVain(save)
+        case .filesGone:
+            try store.deleteBlobFile(strokes([1]))
+            try store.sync.onUpload(sha256: strokes([1]), event: .copyLost)
+        }
+        #expect(try store.state(of: save) == .rejected)
+    }
+
+    /// The Hub was restored before the accept was sent at all.
+    @Test func anAcceptThatWasNotSentYetAsTheHubWasRestoredWaitsToo() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
+        #expect(try store.batch() == [accept])
+        try store.sync.epochChanged(F.epoch2)
+        try store.retry(#require(try store.db.inkRows().first).mutationID, missing: [strokes([1])])
+        #expect(try store.batch().isEmpty)
+        try upload(); try takeAll()
+        #expect(try store.batch() == [accept])
+    }
+
+    /// The card says so, for each accept of a chain, and no more once the accept may go.
+    @Test func theCardOfAnAcceptThatWaitsTellsIt() throws {
+        let (ink, first, second) = try chain()
+        func waiting() throws -> [Bool] {
+            let shown = try review.shown()
+            return try [first, second].map { id in
+                let row = try #require(try store.db.outbox(mutationID: id))
+                let card = try #require(shown.card(row.entityID))
+                return try #require(card.carry).isWaiting
+            }
+        }
+        #expect(try waiting() == [true, true])
+        try upload()
+        #expect(try waiting() == [true, true], "it is not answered yet")
+        try take(ink)
+        #expect(try waiting() == [false, false])
+        try takeAll()
+        #expect(try waiting() == [false, false])
+    }
+
+    @Test func aDismissOfACarryWaitsForNothing() throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        let (id, data) = Self.carry(from: page.target, to: new.target)
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.dismiss(id))
+        #expect(try store.batch() == [acceptOf(id)])
+    }
+
+    enum Ends: CaseIterable { case refused, askedInVain, filesGone }
+
+    /// What the Hub never takes holds the accept back no longer than until that is known.
+    @Test(arguments: Ends.allCases) func anAcceptGoesOnceTheHandwritingBeforeItIsRefusedForGood(_ end: Ends) throws {
+        let (ink, accept) = try carriedAndRestored()
+        #expect(try store.batch() == [ink])
+        switch end {
+        case .refused: try refuse(ink, .linkTargetMissing)
+        case .askedInVain: try askInVain(ink)
+        case .filesGone:
+            try store.retry(ink, missing: [strokes([1])])
+            #expect(try store.batch().isEmpty)
+            try store.deleteBlobFile(strokes([1]))
+            try store.sync.onUpload(sha256: strokes([1]), event: .copyLost)
+        }
+        #expect(try store.state(of: ink) == .rejected)
+        #expect(try store.batch() == [accept])
+    }
+
+    /// It holds back nothing but the accept, and nothing of another PDF holds the accept.
+    @Test func onlyTheHandwritingOnTheOldEditionHoldsAnAcceptAndTheAcceptHoldsNothing() throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        _ = try write([2], on: InkPage(target: page.target, number: 4), from: nil)
+        let accept = try accepted(to: new)
+        let item = try store.create("합성 과목")
+        #expect(try store.batch() == [item])
+        for blob in [strokes([1]), drawing([1])] { try store.storeBlob(blob) }
+        #expect(try store.batch().count == 2, "the first page went up")
+        try take(try #require(try store.batch().first))
+        try take(item)
+        #expect(try store.batch().isEmpty, "the fourth page has not")
+        try upload()
+        try take(try #require(try store.batch().first))
+        #expect(try store.batch() == [accept])
+        try take(accept)
+
+        _ = try write([3], on: new, from: nil)
+        let (id, data) = Self.carry(from: page.target, to: Self.sha("another"))
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.accept(id))
+        #expect(try store.batch().count == 1, "what waits is on the new edition")
+    }
+
+    /// The card says that it does not go over, and a restored Hub gets the two in the order they were made too.
+    @Test func whatIsWrittenOnTheOldEditionAfterTheAcceptHoldsItNotAndIsNotCarriedByItAgain() throws {
+        let new = try secondEdition()
+        let accept = try accepted(to: new)
+        _ = try write([1], from: nil)
+        #expect(try store.batch() == [accept])
+        try upload()
+        #expect(try store.batch().first == accept)
+        while let next = try store.batch().first { try take(next) }
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch().first == accept)
+    }
+
+    /// It is on the disk and not in the Outbox yet as the user accepts.
+    @Test func whatWasWrittenWhileAPassRanBeforeTheAcceptHoldsItToo() throws {
+        let new = try secondEdition()
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        let accept = try accepted(to: new)
+        try store.sync.queueWrittenInk()
+        #expect(try store.batch().isEmpty)
+        try upload()
+        #expect(try store.batch().count == 1)
+        try takeAll()
+        #expect(try store.batch() == [accept])
+    }
+
+    /// The card says so before the user accepts, wherever the handwriting is on its way: on the disk, waiting for its files,
+    /// or refused.
+    @Test func theCardOfACarryTellsOfHandwritingOnTheOldEditionThatIsNotOnTheHub() throws {
+        let new = try secondEdition()
+        let (id, data) = Self.carry(from: page.target, to: new.target), (back, other) = Self.carry(from: new.target, to: page.target)
+        try pull([(id, data), (back, other)].map { Change(entity: .suggestion, id: $0.0, rev: 1, deleted: false, data: $0.1) })
+        func told(_ id: String) throws -> [Bool] {
+            let carry = try #require(try review.shown().card(id)?.carry)
+            return [carry.isUnsent, carry.isRefused]
+        }
+        #expect(try told(id) == [false, false])
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        #expect(try told(id) == [true, false], "it is on the disk")
+        try store.sync.queueWrittenInk()
+        #expect(try told(id) == [true, false], "its files wait")
+        try upload()
+        #expect(try told(id) == [true, false])
+        try refuse(try #require(try store.batch().first), .linkTargetMissing)
+        #expect(try told(id) == [false, true])
+        #expect(try told(back) == [false, false])
+        _ = try ink.saveAgain(refusedFirst())
+        #expect(try told(id) == [true, false])
+        while let next = try store.batch().first { try take(next) }
+        #expect(try told(id) == [false, false])
+    }
+
+    @Test func anAcceptWaitsForTheCopyAsSeenOfAnAdoptAfterARestore() throws {
+        let new = try secondEdition()
+        let (copy, adopt) = try adopted([5])
+        try take(adopt)
+        let accept = try accepted(to: new, besides: [layer(copy.layerID, [5]), layer("source", [5], by: Self.other, adoptedBy: copy.layerID)])
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [adopt])
+        try refuse(adopt, .deleted)
+        #expect(try !store.batch().contains(accept), "the copy as seen goes first")
+        try upload(); try takeAll()
+        #expect(try store.batch() == [accept])
+    }
+
+    /// As before: with no accept of a carry among them, what is ready goes in the order it was made.
+    @Test func anAcceptOfAnotherKindGoesWhateverHandwritingWaits() throws {
+        _ = try write([1], from: nil)
+        let id = newID()
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: [
+            "id": .string(id), "source_artifact_id": .string(newID()), "action": .string("create_item"),
+            "proposed": .object(["kind": .string("note"), "title": .string("합성 공지"), "fields": .object([:])]), "evidence": .array([]),
+            "fingerprint": .string(page.target), "state": .string("open"),
+        ])])
+        let first = try store.create("합성 과목")
+        #expect(try review.accept(id))
+        let accept = try #require(try store.db.lastOutbox(entity: "suggestion", entityID: id)).mutationID
+        #expect(try store.batch() == [first, accept])
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [first, accept])
+    }
+
+    @Test func theFilesOfACarriedCopyStayWhenTheOldEditionGoes() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1]), layer("copy", [1], on: new)])
+        try pull([gone(first.layerID)])
+
+        try clean()
+
+        #expect(try stored().isSuperset(of: [drawing([1]), strokes([1])]))
+        #expect(try ink.shown(on: new).canvas?.layerID == "copy")
+    }
+
     @Test func aLayerOfTheFormerDeviceOrOfAnotherIsNotGoneOnWith() throws {
         try pull([layer("a", [1], by: Self.other)])
         #expect(try ink.shown(on: page).canvas == nil)
@@ -2245,10 +2861,12 @@ final class HandwritingTests {
     }
 
     private func layer(
-        _ id: String, _ strokes: [Int], by device: String = device, conflictOf: String? = nil, adoptedBy: String? = nil
+        _ id: String, _ strokes: [Int], by device: String = device, on other: InkPage? = nil, conflictOf: String? = nil,
+        adoptedBy: String? = nil
     ) -> Change {
+        let page = other ?? page
         var data: [String: JSONValue] = [
-            "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(1),
+            "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(page.number),
             "author_device_id": .string(device), "drawing_blob": .string(drawing(strokes)),
             "strokes_blob": .string(self.strokes(strokes)), "has_ink": .bool(!strokes.isEmpty),
         ]

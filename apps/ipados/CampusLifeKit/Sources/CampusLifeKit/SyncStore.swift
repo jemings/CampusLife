@@ -261,13 +261,13 @@ public final class SyncStore {
         return true
     }
 
-    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made, but handwriting of an op in
-    /// withheld, or behind some of its page that waits. A batch ends with a layer.adopt, as its answer decides whether the
-    /// copy as seen goes right behind it.
+    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made, but those that wait
+    /// (rowsThatWait), as handwriting of an op in withheld does. A batch ends with a layer.adopt, as its answer decides
+    /// whether the copy as seen goes right behind it.
     public func nextBatch(max: Int = SyncStore.maxBatch, withholding withheld: Set<String> = []) throws -> [Outgoing] {
-        let waits = try db.inkThatWaits(withholding: withheld)
+        let waits = try db.rowsThatWait(withholding: withheld)
         var batch: [Outgoing] = []
-        for row in try db.pending(max: max + waits.count) where !waits.contains(row.seq) && batch.count < max {
+        for row in try db.pending(max: max + waits.count) where waits[row.seq] == nil && batch.count < max {
             batch.append(Outgoing(mutationID: row.mutationID, body: row.body))
             if row.op == layerAdopt { break }
         }
@@ -459,6 +459,7 @@ public final class SyncStore {
                 try db.decided(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
             }
         }
+        if let editions = row.editions { try db.note(editions, seq: row.seq) }
         if row.op == layerAdopt {
             try db.adoptAnswered(row, refused: to == .rejected, remembered: result.result == .duplicate)
         }

@@ -36,7 +36,7 @@ Kotlin(#3)·Swift(#16) 앱 모델이 계약과 같은 JSON을 읽고 쓰는지 �
 | processing_summary·refs | Capture·Attachment·Item 행의 `processing_summary`와 note·flashcard의 `fields.refs`(`common/evidence_refs`)는 클라이언트가 해석하지 않는 JSON으로 받아 그대로 보존합니다(#8). refs는 클라이언트가 보낼 때 닫힙니다: create의 `data.fields.refs`와 patch·conflict.resolve의 `fields.refs` `to`는 ref의 `key`·`locators`와 Locator kind별 멤버만 받습니다. `from`은 Hub가 보낸 값이라 열려 있습니다. |
 | 글의 출처 | note의 `fields.input_artifacts`는 저장한 답을 쓸 때 모델에 보낸 Artifact 전부이고, 인용했는지와 상관없습니다(#226, D41). 근거(`refs`)와 다릅니다. **`refs`를 보내는 클라이언트는 그 글의 출처 Artifact도 함께 보냅니다**: fork면 `forked_from_artifact`, 여럿으로 쓴 글이면 `input_artifacts`. Hub는 purge 뒤에 늦게 온 create를 이 둘로만 알아보고 `evidence_purged_at`을 찍습니다. 클라이언트는 Item을 고칠 때 바꾼 키만 patch로 보내므로, 모르는 field는 그대로 남습니다. |
 | Mutation 결과 | 멤버마다 나타나는 `result`가 정해져 있습니다: `reason`은 rejected, `original`은 duplicate, `missing_blobs`는 retry, `conflicted_fields`는 conflict, `applied_fields`는 applied·conflict, `conflict_record_ids`는 conflict와 rejected{deleted}. 없는 멤버를 `null`로 쓰면 다른 값이 됩니다. |
-| Locator·Suggestion | Locator(`locator/locator`)의 `kind`와 Suggestion의 `action`은 Hub가 보내는 열린 값입니다. 알려진 값은 갈래(`$defs/known`의 판별 union)로 검사하고, `^[a-z][a-z_]*$`인 모르는 값은 멤버째 보존합니다(forward fixture `kind_unknown`, `action_unknown`). Locator `v`는 1 이상이고 늘 수 있습니다. 모르는 kind도 `blob`(sha256 문자열), `capture`(UUID 문자열), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지키므로 `blob`을 문자열로 읽어도 됩니다. 클라이언트 규칙: 모르는 kind는 `blob`이 있으면 그 원본의 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 모르는 action은 표시만 하고 수락할 수 없게 합니다. Suggestion `proposed`는 action에 따라 Item create의 data, `{entity, id, set}`, Relation 모양이며 안쪽도 열려 있습니다. 예외로 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보내며, `tests/test_open_closed.py`의 `FREE_FORM_IN_FEED`가 이 자리를 열림 시험에서 면제합니다). Relation `locators`는 Hub만 쓰고, 규칙 `locator_anchor`는 모르는 Relation type의 locators를 막지 않습니다(알려진 type은 Relation `type`의 `examples`로 판정합니다. `x-open` 필드의 `examples`는 문서용이 아니라 알려진 값 목록(규범)이고 규칙 `locator_anchor`·`set_type`이 읽으며, 목록을 바꾸면 규칙 판정이 함께 바뀌고 fixture와 변이 시험이 고정합니다). `media_time`은 `capture`나 `blob` 가운데 정확히 하나를 앵커로 가집니다(D33). `capture`이면 Capture 녹음 타임라인(D15)이고, `blob`이면 그 Blob 자신의 타임라인(오디오·비디오 파일의 시각, 자막 파일이 큐에 적은 시각)을 처음부터 잰 것입니다. 둘 다 있거나 둘 다 없으면 계약 위반입니다(invalid `media_time_with_both_anchors`·`media_time_without_anchor`). `line_range`는 텍스트 파일의 줄 범위 `start_line`–`end_line`(양 끝 포함)이고, 줄은 디코드한 텍스트에서 1부터 세며 LF·CR LF·CR만 줄을 끝냅니다. `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`는 이 정의가 아닙니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 끊습니다. `archive_member`는 압축 파일(`blob`) 안의 멤버이고, `member`는 경로(`/`로 폴더를 나눔)를 바깥 압축 파일부터 차례로 담은 배열입니다. 각 경로는 Hub가 디코드한 이름을 NFC로 바꾸고 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것이고, 스키마가 제어 문자를 거부합니다. 한 압축 파일 안에서 두 멤버의 경로가 같은 일은 없습니다(같아지면 Hub가 그 파일을 `unsafe_input`으로 끝냄). `..`, 절대 경로, 드라이브 문자도 없습니다. 멤버 안의 위치는 아직 없고 나중에 멤버로 더해집니다. 클라이언트는 이 두 kind를 모르면 다른 모르는 kind처럼 문서 수준 근거로 보여 줍니다. `sheet_range`의 `sheet`는 선택 멤버입니다. 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위이고, 클라이언트는 시트 이름 없이 `a1`만 보여 줍니다. 있으면 빈 문자열이 아닙니다. 클라이언트가 보내는 쪽에 Locator가 들어가면 닫힌 view `locator/locator#/$defs/input`(알려진 kind, `v` = 1)을 씁니다. 이 view는 `kind`와 `v`만 닫으므로 멤버는 Locator를 싣는 입력 스키마가 닫습니다. |
+| Locator·Suggestion | Locator(`locator/locator`)의 `kind`와 Suggestion의 `action`은 Hub가 보내는 열린 값입니다. 알려진 값은 갈래(`$defs/known`의 판별 union)로 검사하고, `^[a-z][a-z_]*$`인 모르는 값은 멤버째 보존합니다(forward fixture `kind_unknown`, `action_unknown`). Locator `v`는 1 이상이고 늘 수 있습니다. 모르는 kind도 `blob`(sha256 문자열), `capture`(UUID 문자열), `box`(정규화 `[x, y, w, h]`(D12·E17), `box_extent` 규칙도 적용)는 타입을 지키므로 `blob`을 문자열로 읽어도 됩니다. 클라이언트 규칙: 모르는 kind는 `blob`이 있으면 그 원본의 문서 수준 근거로, 없으면 "근거 위치 모름"으로 표시합니다. 모르는 action은 표시만 하고 수락할 수 없게 합니다. Suggestion `proposed`는 action에 따라 Item create의 data, `{entity, id, set}`, Relation, `{from, to}`(PDF Blob 둘, 아래 "필기 이월") 모양이며 안쪽도 열려 있습니다. 예외로 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보내며, `tests/test_open_closed.py`의 `FREE_FORM_IN_FEED`가 이 자리를 열림 시험에서 면제합니다). Relation `locators`는 Hub만 쓰고, 규칙 `locator_anchor`는 모르는 Relation type의 locators를 막지 않습니다(알려진 type은 Relation `type`의 `examples`로 판정합니다. `x-open` 필드의 `examples`는 문서용이 아니라 알려진 값 목록(규범)이고 규칙 `locator_anchor`·`set_type`이 읽으며, 목록을 바꾸면 규칙 판정이 함께 바뀌고 fixture와 변이 시험이 고정합니다). `media_time`은 `capture`나 `blob` 가운데 정확히 하나를 앵커로 가집니다(D33). `capture`이면 Capture 녹음 타임라인(D15)이고, `blob`이면 그 Blob 자신의 타임라인(오디오·비디오 파일의 시각, 자막 파일이 큐에 적은 시각)을 처음부터 잰 것입니다. 둘 다 있거나 둘 다 없으면 계약 위반입니다(invalid `media_time_with_both_anchors`·`media_time_without_anchor`). `line_range`는 텍스트 파일의 줄 범위 `start_line`–`end_line`(양 끝 포함)이고, 줄은 디코드한 텍스트에서 1부터 세며 LF·CR LF·CR만 줄을 끝냅니다. `str.splitlines`, Hub의 `document.LINE_BREAK`, Swift `.newlines`는 이 정의가 아닙니다. 그것들은 VT·FF·U+001C–U+001E·U+0085·U+2028·U+2029에서도 끊습니다. `archive_member`는 압축 파일(`blob`) 안의 멤버이고, `member`는 경로(`/`로 폴더를 나눔)를 바깥 압축 파일부터 차례로 담은 배열입니다. 각 경로는 Hub가 디코드한 이름을 NFC로 바꾸고 제어 문자(U+0000–U+001F, U+007F–U+009F)를 U+FFFD로 바꾼 것이고, 스키마가 제어 문자를 거부합니다. 한 압축 파일 안에서 두 멤버의 경로가 같은 일은 없습니다(같아지면 Hub가 그 파일을 `unsafe_input`으로 끝냄). `..`, 절대 경로, 드라이브 문자도 없습니다. 멤버 안의 위치는 아직 없고 나중에 멤버로 더해집니다. 클라이언트는 이 두 kind를 모르면 다른 모르는 kind처럼 문서 수준 근거로 보여 줍니다. `sheet_range`의 `sheet`는 선택 멤버입니다. 없으면 이름 없는 시트 하나뿐인 구분자 파일(CSV·TSV)의 범위이고, 클라이언트는 시트 이름 없이 `a1`만 보여 줍니다. 있으면 빈 문자열이 아닙니다. 클라이언트가 보내는 쪽에 Locator가 들어가면 닫힌 view `locator/locator#/$defs/input`(알려진 kind, `v` = 1)을 씁니다. 이 view는 `kind`와 `v`만 닫으므로 멤버는 Locator를 싣는 입력 스키마가 닫습니다. |
 | 시각 문자열 | `instant`는 `YYYY-MM-DDTHH:MM:SS.sssZ` 문자열 그대로 돌아와야 합니다. 날짜 타입으로 바꿔 담는다면 밀리초 3자리 형식으로 다시 써야 합니다. |
 | JSON 형식 | 엄격한 JSON: UTF-8, BOM 없음, 중복 멤버 없음, `NaN`/`Infinity` 없음, 짝 없는 서로게이트 이스케이프(`\ud800`) 없음. |
 
@@ -260,13 +260,13 @@ AI 노트의 문제로 카드를 만드는 일은 Hub 화면과 휴대폰이 각
 
 PDF Blob 한 쪽에 장치 하나가 쓴 필기입니다(D12·D42). 모양은 셋입니다.
 
-- **레이어 행** `annotation_layer/annotation_layer`: changes의 entity `annotation_layer`. 쪽은 1부터 셉니다. `has_ink`·`author_device_id`·`conflict_of`·`adopted_by`는 Hub가 적습니다. `layer.resolve`에서 진 레이어는 tombstone으로 옵니다. 레이어는 id로만 구별합니다. adopt한 뒤나 `both`를 고른 뒤에는 한 장치가 한 쪽에 레이어를 둘 이상 가질 수 있습니다.
+- **레이어 행** `annotation_layer/annotation_layer`: changes의 entity `annotation_layer`. 쪽은 1부터 셉니다. `has_ink`·`author_device_id`·`conflict_of`·`adopted_by`는 Hub가 적습니다. `layer.resolve`에서 진 레이어는 tombstone으로 옵니다. `author_device_id`는 Hub가 인증한 장치이고, 예외는 하나입니다: 필기 이월의 복사본은 수락한 장치가 아니라 원래 레이어를 쓴 장치를 적습니다(아래 "필기 이월"). 레이어는 id로만 구별합니다. adopt한 뒤나 `both`를 고른 뒤에는 한 장치가 한 쪽에 레이어를 둘 이상 가질 수 있습니다.
 - **`strokes.v1`** `annotation_layer/strokes`: `strokes_blob`이 가리키는 JSON 파일의 내용입니다. 좌표와 굵기를 읽는 데 필요한 `page_box`가 이 안에만 있으므로, 그리는 쪽은 레이어 행을 보지 않습니다.
 - **op 셋** `layer.save`·`layer.adopt`·`layer.resolve`(`mutation/mutation`). `annotation_layer`는 `create`·`patch`·`delete`·`restore`의 entity가 아닙니다. `base_strokes`는 필수이고 첫 저장이면 `null`이므로, 멤버를 빼지 않고 `null`을 씁니다.
 
 ### 레이어 op의 적용 규칙
 
-세 op의 규칙 전부를 여기에만 적습니다(#17 결정 1·13·14). 스키마의 설명과 D42는 이 절을 가리킵니다.
+세 op의 규칙 전부를 여기에만 적습니다(#17 결정 1·13·14). 레이어를 쓰는 길은 이 세 op와 "필기 이월"의 수락뿐입니다. 스키마의 설명과 D42는 이 절을 가리킵니다.
 
 **쓰는 말.**
 - _그리는 레이어_: tombstone이 아니고 `adopted_by`가 없는 행.
@@ -362,6 +362,46 @@ _없는 경우_: 대상 PDF는 purge로만 지우고, 그 purge가 레이어도 
 - `retry{missing_blobs}`에 대상 PDF가 있으면 두 Blob과 똑같이 올립니다.
 
 Hub는 적용하는 op의 이름을 모두 `GET /v1/hub`의 `applied_ops`에 적습니다(#17 PR2). 앱은 세 op를 거기에 있을 때부터 보내고, 그때까지는 Outbox에 둡니다. `applied_ops`가 없는 Hub는 세 op를 적용하지 않는 옛 Hub입니다: #17 PR1과 PR2 사이의 Hub는 세 op 가운데 하나라도 든 배치를 400으로 거부하고, 그보다 옛 Hub는 그 op를 `rejected{schema}`로 답하고 그 답을 기억합니다. 앱은 400을 받은 Mutation도 거절함으로 옮기고 스스로 다시 보내지 않으므로, 먼저 보내면 안 됩니다. 모르는 이름은 건너뜁니다.
+
+### 필기 이월 (`carry_ink`)
+
+_필기 이월_ 은 옛 판 PDF에 그리는 레이어를 새 판 PDF의 같은 쪽에 복사하는 것입니다(#17 결정 17). 원래 레이어는 그대로 남아 계속 그려집니다. 그 점이 `layer.adopt`(이어 쓰기)와 다릅니다. 클라이언트가 보내는 op는 없고, Suggestion `carry_ink`의 `suggestion.accept`만 이 일을 합니다. `proposed`는 `{from, to}`이고 둘은 서로 다른 PDF Blob의 sha256입니다. `from`이 옛 판입니다.
+
+수락은 위에서부터 처음 맞는 것으로 답합니다. Suggestion이 없거나 열려 있지 않을 때의 답은 다른 action과 같습니다.
+
+| 조건 | 답 |
+|---|---|
+| `edits`가 있거나 `from`과 `to`가 같음 | `rejected{schema}`. Hub는 둘이 같은 제안을 저장하지도 않음 |
+| 두 PDF 가운데 하나라도 Hub에 없음 | `rejected{link_target_missing}`. Suggestion은 열린 채 남음 |
+| 그 밖 | 아래대로 복사함. `applied`. 복사할 레이어가 없어도 같음 |
+
+- **복사하는 것:** 수락하는 그 순간 `from`에 그리는, `has_ink`인 레이어 전부이고, 뿌리와 형제 둘 다입니다. 보여 준 뒤에 쓴 획은 들어가고, 획을 다 지운 레이어, adopt된 원본, `layer.resolve`에서 진 레이어, purge한 레이어는 들어가지 않습니다. 쪽 번호, 두 Blob, `has_ink`, `author_device_id`가 원래 레이어와 같습니다. Blob을 나눠 쓰므로 overlay도 OCR도 다시 만들지 않습니다.
+- **바꾸지 않는 것:** `from`의 레이어와 `to`에 이미 있는 레이어의 행. 두 PDF의 바이트도 그대로입니다.
+- **id**는 원래 레이어의 id와 `to`에서 유도합니다. Hub만 계산합니다. 그 id를 Hub가 _가진 적이 있으면_ 그 레이어는 건너뜁니다. 그래서 다른 제안으로 다시 수락해도 겹치지 않고, 새 판에서 이어 쓰거나 고르거나 purge한 것을 되돌리지 않습니다. 복원한 Hub는 백업에 있던 id만 가진 적이 있으므로, 그때는 아래 "복원한 뒤"를 따릅니다.
+- **`conflict_of`:** 형제의 복사본은 뿌리의 복사본을 가리킵니다. 그 복사본을 전부터 갖고 있었으면 그것의 지금 뿌리를 가리킵니다. 뿌리를 복사하지 않았거나(획을 다 지운 뿌리) 그 복사본이 purge한 id이면 `conflict_of`를 적지 않습니다.
+- **쪽 수와 쪽 크기는 수락에서 보지 않습니다.** 같다는 판정은 제안을 내는 쪽의 것이고, Blob의 바이트는 바뀌지 않으므로 수락할 때도 맞습니다. 그런 판정 없이 낸 제안이면 `to`에 없는 쪽의 레이어도 그대로 복사됩니다. `layer.save`도 쪽이 PDF에 있는지 보지 않습니다. 화면에 나오지 않을 뿐, 옛 판의 필기는 남아 있습니다.
+- **정책:** `to`의 필기는 두 PDF의 정책 가운데 엄격한 쪽을 따릅니다. 복사본만이 아니라 `to`에 전부터 있던 필기와 나중에 쓴 필기도 같습니다. `from`도 이월을 받은 PDF면 그 앞 판까지 이어서 따릅니다. 옛 판의 정책을 나중에 조이면 다음 호출부터 새 판의 필기에도 듭니다. Hub는 이 짝을 수락과 같은 트랜잭션에서 Hub만 쓰는 표에 적습니다. 그 순간 `from`에 `has_ink`인 레이어가 있으면 모두 건너뛰어도 적습니다. **수락이 오지 않아도 적을 때가 있습니다.** 어느 레이어의 id가 다른 PDF의 레이어에서 유도한 복사본의 id이면, Hub는 그 레이어를 받을 때 두 PDF의 짝을 적습니다. 두 레이어 가운데 어느 것이 먼저 오든, 제안을 기각했든, 앞 레이어를 purge했든 같습니다. 그래서 수락 전으로 복원한 Hub에 복사본의 save가 먼저 와도 옛 판의 정책을 따릅니다. `to`의 쪽 내용과 그 PDF 자체의 정책은 바뀌지 않습니다.
+- **옛 판을 purge하면** 그때 `from`의 필기에 듣던 유효 정책(앞 판의 것까지)이 그 짝에 남고, 더 느슨하게 할 수 없습니다. 같은 PDF를 다시 넣으면 남긴 정책과 지금 정책 가운데 엄격한 쪽입니다. `to`를 purge하면 짝도 지웁니다. 가운데 판을 purge하면(A→B→C의 B) A와 C의 짝을 적으므로, C의 필기는 B가 남긴 정책과 A의 지금 정책을 함께 따릅니다.
+- **보내는 순서:** Hub는 수락할 때 가진 것만 복사합니다. 그래서 필기를 쓰는 클라이언트는 `from`에 쓴 자기 save 가운데 수락보다 먼저 만든 것의 답(거절 포함)이 모두 온 뒤에 그 수락을 보냅니다. **기다리는 수락보다 뒤에 만든 것 가운데 다음은 그 수락도 기다립니다:** `to`에서 나가는 이월의 수락, `to`나 `from`의 레이어에 대한 `layer.adopt`와 `layer.resolve`, `from`의 save. 수락이 이어지면 끝까지 그렇습니다. 앞지르면 이월이 비거나, 고르기가 아무것도 하지 않거나, 수락한 뒤 옛 판에서 쓰고 지운 것이 새 판에 섞입니다. 그 밖의 것은 `to`의 save까지 기다리지 않습니다. 복원 뒤에 다시 보낼 때도 같습니다.
+  - 어느 기다림이든 먼저 만든 것만 보므로 서로 기다리는 일이 없고, 앞선 것의 답이 오면 끝납니다. Hub가 거절했거나 이 기기에 파일이 없어 보낼 수 없게 된 것도 답입니다.
+  - 값: 옛 판에 먼저 쓴 필기의 파일이 올라가지 않는 동안, 수락한 뒤 옛 판에 쓴 필기도 늦게 갑니다.
+  - 보내지 않은 save를 다음 save로 바꾸는 클라이언트는 둘 사이에 그 `from`의 수락이 있으면 바꾸지 않습니다. 바꾸면 수락할 때 있던 필기가 이월에서 빠집니다.
+- **복원한 뒤:** 수락하기 전의 백업으로 복원하면 다시 온 수락이 다시 복사합니다. 수락보다 먼저 온 `layer.save`가 복사본을 그 id로 만들었으면 겹치지 않습니다. 수락, 필기, 고르기, 이어 쓰기를 모두 한 iPad에서 했으면 위 순서대로 오므로 전과 같습니다. **수락한 기기와 필기한 기기가 다르면**(Hub의 Inbox나 Android에서 수락했거나 iPad가 둘) 서로 기다리지 못합니다. 잃는 획은 없지만 다음은 남습니다.
+  - 한 iPad가 새 판에서 한 `layer.resolve`가 다른 기기의 수락보다 먼저 오면 고르기는 아무것도 하지 않고, 수락이 버린 필기까지 되돌립니다.
+  - 새 판의 사본을 이어받은 `layer.adopt`가 다른 기기의 수락보다 먼저 와서 거절되고 그 "본 모습"이 새 레이어로 저장되면, 수락한 복사본과 함께 두 번 보입니다. 옛 판의 레이어를 이어받은 adopt가 다른 기기의 수락보다 먼저 왔을 때도, 그 복사본은 id가 전과 달라 새 판에 이미 있는 필기와 겹칩니다.
+  - 다른 기기가 옛 판에 쓴 필기가 아직 오지 않았으면 따라가지 않고 옛 판에만 남습니다. 수락한 기기는 그것을 알지 못합니다.
+  - Hub의 Inbox에서 한 수락은 백업에 없으면 다시 오지 않습니다. 그 복사본에 iPad가 쓴 save만 돌아오고, 쓰지 않은 복사본은 다시 수락해야 생깁니다.
+- **옛 판의 정책이 붙지 않는 때:** 짝은 수락이나 복사본의 id로만 압니다. 다음은 그것만으로 알 수 없습니다.
+  - 새 판을 purge하고 같은 파일을 다시 넣은 뒤, 거절된 필기를 새 id로 다시 저장한 것.
+  - 옛 판의 레이어가 없는 복원된 Hub에서 사본의 adopt가 거절되고, 그 "본 모습"이 새 id로 저장된 것.
+  - 다시 오지 않은 수락의 새 판에 전부터 있던 필기. 그 새 판에 복사본이 하나라도 돌아오면 함께 묶입니다.
+  - 두 번 이월한 사본(A→B→C)만 돌아오고 가운데 레이어가 아직 오지 않은 것. 가운데 레이어가 오면 묶입니다.
+  - 가운데 판에서 이어 쓴(adopt) 레이어의 복사본이, 그 판을 purge한 뒤에 수락 없이 온 것. 이어 쓴 레이어의 id는 첫 판을 말하지 않습니다. purge할 때 첫 판에서 온 정책까지는 따르지만, 그 뒤에 첫 판을 조인 것은 들지 않습니다.
+- **한계:** 수락한 뒤 옛 판에 쓴 것은 따라가지 않습니다. 쪽 안에서 내용이 밀린 것은 Hub가 알지 못하므로 화면이 그렇게 말합니다.
+- **더는 열리지 않는 PDF:** 제안한 뒤 문서를 다시 처리해 `to`가 그 문서에서 열리는 PDF가 아니게 되어도 수락은 막지 않습니다. 그런 제안을 거두거나 막는 것은 제안을 내는 쪽(#17 PR7c)의 일입니다.
+- **옛 앱**은 이 action을 모르므로 보여 주고 기각만 합니다. 기각은 되돌릴 수 없으므로, 제안을 내는 Hub는 그것을 아는 앱보다 뒤에 나갑니다.
+
+화면이 말하는 것: 어느 파일에서 어느 파일로인지, 지금 옮길 쪽 수, 그 가운데 `to`에도 그런 레이어가 있는 쪽 수, 옛 판의 필기는 남는다는 것, 새 판의 필기가 전부터 있던 것까지 옛 판의 정책도 따른다는 것, 밀린 내용은 알아차리지 못한다는 것. 수락이 위 순서 때문에 기다리는 동안에는 옛 판의 필기를 먼저 보낸다고 말합니다. Hub의 화면은 수락이 실제로 복사할 쪽만 세고, 건너뛸 쪽 수를 따로 말합니다. 앱은 `from`에 그리는, `has_ink`인 레이어가 있는 쪽을 캐시에서 셉니다. 유도한 id는 모르므로 전에 이월한 쪽도 옮길 쪽과 _이미 필기가 있는 쪽_ 으로 셉니다.
 
 ### `strokes.v1`의 좌표와 점
 

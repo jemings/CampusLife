@@ -48,7 +48,7 @@ struct WrittenPane: View {
             MattersSheet(screen: matters, close: { ink.leaveMatters() })
         }
         .toolbar {
-            if let page = ink.pages[ink.number], page.conflicts + page.refused + page.others > 0 {
+            if let page = ink.pages[ink.number], page.conflicts + page.refused + page.others + page.pickable > 0 {
                 ToolbarItem(placement: .primaryAction) {
                     Button("이 쪽의 필기", systemImage: "square.3.layers.3d") { ink.openMatters(on: paper) }
                         .labelStyle(.titleAndIcon)
@@ -106,6 +106,9 @@ enum InkWords {
             said.append("Hub가 받지 않은 필기가 이 쪽에 \(page.refused)개 있습니다.\(unseen) \"이 쪽의 필기\"나 \"확인 필요\"에서 다시 저장하거나 버리세요.")
         }
         if page.conflicts > 0 { said.append("이 쪽에 서로 어긋난 필기가 있습니다. 둘 다 남겨 두고 겹쳐 보입니다. 어느 것을 둘지 \"이 쪽의 필기\"에서 고르세요.") }
+        if isWritten && page.pickable > 0 {
+            said.append("이 쪽에 이 iPad의 필기가 더 있습니다. 지금 이어 쓰는 필기만 지울 수 있습니다. 다른 필기에 이어 쓰거나 그것을 지우려면 \"필기 마침\"을 누르고 \"이 쪽의 필기\"에서 고르세요.")
+        }
         if let missing = page.missing {
             let what = page.showsBefore ? "다른 필기의 바뀐 내용을" : page.layers.isEmpty ? "이 쪽의 필기를" : "이 쪽의 필기 일부를"
             switch missing {

@@ -42,7 +42,8 @@ public final class Review: @unchecked Sendable {
     /// accepted, by the Hub or by a decision of this device on its way. snapshots holds, by sha256, what each web page
     /// Blob its web_snapshot and doc_path Locators rest on was fetched as, of those whose snapshot Artifact is cached;
     /// extractions the current extraction of each such Blob that has one. patchedTitle is the title of the Item a
-    /// patch_item changes, as cached; nil for another action, or when that Item is not cached.
+    /// patch_item changes, as cached; nil for another action, or when that Item is not cached. carry is what a
+    /// carry_ink would copy; nil for another action.
     public struct Card: Sendable, Identifiable {
         public let suggestion: Suggestion
         public let decision: Decision
@@ -51,6 +52,7 @@ public final class Review: @unchecked Sendable {
         public let snapshots: [String: Snapshot]
         public let extractions: [String: Excerpts.Extraction]
         public let patchedTitle: String?
+        public let carry: InkCarry?
 
         public var id: String { suggestion.id }
 
@@ -91,11 +93,13 @@ public final class Review: @unchecked Sendable {
     public static let madeKinds: [ItemKind] = [.announcement, .course, .event, .note, .opportunity, .organization]
 
     private let db: StoreDatabase
+    private let ink: InkQueue
     private let zone: TimeZone
     private let wrote: () -> Void
 
-    public init(db: StoreDatabase, zone: TimeZone = TimeZone(identifier: displayZone) ?? .current, wrote: @escaping () -> Void = {}) {
+    public init(db: StoreDatabase, files: BlobFiles, copies: HubCopies, zone: TimeZone = TimeZone(identifier: displayZone) ?? .current, wrote: @escaping () -> Void = {}) {
         self.db = db
+        ink = InkQueue(db: db, files: files, copies: copies)
         self.zone = zone
         self.wrote = wrote
     }
@@ -105,7 +109,9 @@ public final class Review: @unchecked Sendable {
     /// judges invalid: the screen shows the form's judgement before an accept.
     @discardableResult
     public func accept(_ suggestionID: String, changes: [Cell: CellValue] = [:]) throws -> Bool {
-        try decide(suggestionID) { suggestion in
+        // so that what was written before stands before it in the Outbox (rowsThatWait)
+        if try isCarry(suggestionID) { try ink.take() }
+        return try decide(suggestionID) { suggestion in
             var item: [String: JSONValue]?
             if case .itemPatch(let id, _) = suggestion.proposal(), let row = try db.cached(entity: "item", id: id) {
                 item = try jsonValue([String: JSONValue].self, from: row.data)
@@ -180,6 +186,22 @@ public final class Review: @unchecked Sendable {
             items[row.id] = try? jsonValue([String: JSONValue].self, from: row.data)
         }
 
+        var written: [WrittenInk.Note]?
+        var waits: [Int64: Set<Int64>]?
+        var carries: [String: InkCarry] = [:]
+        for shown in open + decided + others where carries[shown.id] == nil {
+            guard case .inkCarry(let from, let to) = shown.proposal() else { continue }
+            let notes = try written ?? ink.files.written.entries().map(\.note)
+            written = notes
+            var carry = try db.inkCarry(from: from, to: to, written: notes)
+            if let last = layers.last[shown.id], last.isIn(unsentStates) {
+                let waiting = try waits ?? db.rowsThatWait()
+                waits = waiting
+                carry.isWaiting = waiting[last.seq] != nil
+            }
+            carries[shown.id] = carry
+        }
+
         func sending(_ id: String) -> Bool {
             layers.last[id].map { overlaidStates.map(\.column).contains($0.state) } ?? false
         }
@@ -203,7 +225,8 @@ public final class Review: @unchecked Sendable {
                 decision: decision(suggestion, last: layers.last[suggestion.id]) { items[$0].flatMap(Self.madeItem) },
                 pairAccepted: suggestion.conflictsWith.contains(where: accepted),
                 form: AcceptForm.of(suggestion, zone: zone, item: patched),
-                snapshots: snapshots, extractions: extractions, patchedTitle: title
+                snapshots: snapshots, extractions: extractions, patchedTitle: title,
+                carry: carries[suggestion.id]
             )
         }
         var seqs = layers.captureSeqs
@@ -267,13 +290,23 @@ public final class Review: @unchecked Sendable {
         )
     }
 
+    private func isCarry(_ suggestionID: String) throws -> Bool {
+        guard let cached = try db.cached(entity: EntityName.suggestion.rawValue, id: suggestionID),
+              case .inkCarry = try Suggestion.read(jsonValue([String: JSONValue].self, from: cached.data)).proposal()
+        else { return false }
+        return true
+    }
+
     private func decide(_ suggestionID: String, _ mutation: (Suggestion) throws -> Mutation) throws -> Bool {
         let queued = try db.inTransaction { () throws -> Bool in
             guard let cached = try db.cached(entity: EntityName.suggestion.rawValue, id: suggestionID) else { return false }
             let suggestion = try Suggestion.read(try jsonValue([String: JSONValue].self, from: cached.data))
             let last = try db.lastOutbox(entity: EntityName.suggestion.rawValue, entityID: suggestionID)
             guard decision(suggestion, last: last, item: { _ in nil }).isOpen else { return false }
-            try db.enqueue(try mutation(suggestion), state: .pending)
+            let decided = try mutation(suggestion)
+            var editions: Editions?
+            if case .acceptSuggestion = decided, case .inkCarry(let from, let to) = suggestion.proposal() { editions = .carry(from: from, to: to) }
+            try db.enqueue(decided, state: .pending, editions: editions)
             return true
         }
         if queued { wrote() }

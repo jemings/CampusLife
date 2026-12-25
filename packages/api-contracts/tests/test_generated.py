@@ -326,6 +326,8 @@ REQUIRED = {
     "suggestion/suggestion#/$defs/create_item": {"action", "proposed"},
     "suggestion/suggestion#/$defs/patch_item": {"action", "proposed"},
     "suggestion/suggestion#/$defs/add_relation": {"action", "proposed"},
+    "suggestion/suggestion#/$defs/carry_ink": {"action", "proposed"},
+    "suggestion/suggestion#/$defs/ink_carry": {"from", "to"},
     "suggestion/suggestion#/$defs/item_patch": {"entity", "id", "set"},
     "suggestion/suggestion#/$defs/known": {"action", "proposed"},
     "suggestion/suggestion#/$defs/item_proposal": {"kind", "title", "fields"},

@@ -90,6 +90,7 @@ value class SuggestionAction(val value: String) {
         val CREATE_ITEM = SuggestionAction("create_item")
         val PATCH_ITEM = SuggestionAction("patch_item")
         val ADD_RELATION = SuggestionAction("add_relation")
+        val CARRY_INK = SuggestionAction("carry_ink")
     }
 }
 

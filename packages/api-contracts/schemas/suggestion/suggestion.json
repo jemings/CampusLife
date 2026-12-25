@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/suggestion/suggestion.json",
   "title": "Suggestion",
-  "description": "A proposal the AI pipeline made from an Artifact (D10). It is not an entity: an Item or Relation exists only after the user accepts it with suggestion.accept. The user decides state with suggestion.accept or suggestion.dismiss and the Hub records it; the Hub writes every column. On accept of create_item, or of a patch_item whose result applies at least one key, the Hub makes one item:<id> -evidence-> blob:<sha> | capture:<id> Relation per anchor among the evidence and puts that anchor's Locators, joined with any it already has, in its locators. On accept of add_relation only an evidence Relation carries Locators, those of the evidence whose anchor is its to (rule locator_anchor); a Relation of another type has none, and its evidence stays on the Suggestion. Open, as the Hub sends it, inside proposed too: a known action is checked by its branch (known), and an unknown action matching the name pattern is kept; a client shows it and offers no accept. Clients ignore members they do not know.",
+  "description": "A proposal the AI pipeline made from an Artifact (D10). It is not an entity: what it proposes, an Item, a Relation or carried handwriting, exists only after the user accepts it with suggestion.accept. The user decides state with suggestion.accept or suggestion.dismiss and the Hub records it; the Hub writes every column. On accept of create_item, or of a patch_item whose result applies at least one key, the Hub makes one item:<id> -evidence-> blob:<sha> | capture:<id> Relation per anchor among the evidence and puts that anchor's Locators, joined with any it already has, in its locators. On accept of add_relation only an evidence Relation carries Locators, those of the evidence whose anchor is its to (rule locator_anchor); a Relation of another type has none, and its evidence stays on the Suggestion. On accept of carry_ink the Hub writes annotation layers and nothing else, and the evidence stays on the Suggestion. Open, as the Hub sends it, inside proposed too: a known action is checked by its branch (known), and an unknown action matching the name pattern is kept; a client shows it and offers no accept. Clients ignore members they do not know.",
   "type": "object",
   "required": ["id", "source_artifact_id", "action", "proposed", "evidence", "fingerprint", "state"],
   "properties": {
@@ -12,7 +12,7 @@
       "description": "Known actions are the examples; a newer Hub may send others.",
       "type": "string",
       "pattern": "^[a-z][a-z_]*$",
-      "examples": ["create_item", "patch_item", "add_relation"],
+      "examples": ["create_item", "patch_item", "add_relation", "carry_ink"],
       "x-open": true,
       "x-owner": "hub"
     },
@@ -34,7 +34,7 @@
       "x-owner": "hub"
     },
     "created_item_id": {
-      "description": "The Item that accepting a create_item made, written in the same transaction, so every device finds the Item a Suggestion became. Only an accepted Suggestion has it, never a patch_item or add_relation, which make no Item; an unknown action may.",
+      "description": "The Item that accepting a create_item made, written in the same transaction, so every device finds the Item a Suggestion became. Only an accepted Suggestion has it, never a patch_item, add_relation or carry_ink, which make no Item; an unknown action may.",
       "$ref": "../common/uuid.json",
       "x-owner": "hub"
     }
@@ -51,19 +51,21 @@
       "type": "object",
       "required": ["action", "proposed"],
       "properties": {
-        "action": { "enum": ["create_item", "patch_item", "add_relation"] }
+        "action": { "enum": ["create_item", "patch_item", "add_relation", "carry_ink"] }
       },
       "oneOf": [
         { "$ref": "#/$defs/create_item" },
         { "$ref": "#/$defs/patch_item" },
-        { "$ref": "#/$defs/add_relation" }
+        { "$ref": "#/$defs/add_relation" },
+        { "$ref": "#/$defs/carry_ink" }
       ],
       "discriminator": {
         "propertyName": "action",
         "mapping": {
           "create_item": "#/$defs/create_item",
           "patch_item": "#/$defs/patch_item",
-          "add_relation": "#/$defs/add_relation"
+          "add_relation": "#/$defs/add_relation",
+          "carry_ink": "#/$defs/carry_ink"
         }
       }
     },
@@ -92,6 +94,24 @@
         "proposed": { "description": "The Relation accepting creates.", "$ref": "../relation/relation.json" }
       },
       "not": { "required": ["created_item_id"] }
+    },
+    "carry_ink": {
+      "type": "object",
+      "required": ["action", "proposed"],
+      "properties": {
+        "action": { "const": "carry_ink" },
+        "proposed": { "$ref": "#/$defs/ink_carry" }
+      },
+      "not": { "required": ["created_item_id"] }
+    },
+    "ink_carry": {
+      "description": "The handwriting accepting carries over (#17 decision 17): the Hub copies the layers drawn on the PDF from at that moment to the same pages of the PDF to, another edition of it. from and what is on to already are not changed. The rules are HARNESS.md \"필기 이월\". suggestion.accept takes no edits of it.",
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "description": "The PDF the handwriting is on.", "$ref": "../common/sha256.json" },
+        "to": { "description": "The PDF it is copied to, never the same as from.", "$ref": "../common/sha256.json" }
+      }
     },
     "item_proposal": {
       "description": "The Item columns accepting creates: what a client's create sends (mutation item_data), but open like the Item, fields of a known kind included. The Hub picks the new Item's id.",

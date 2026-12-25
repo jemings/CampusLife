@@ -231,22 +231,6 @@ extension StoreDatabase {
         }
     }
 
-    // MARK: the order of a page
-
-    /// The seqs of the handwriting that may not go now: held, of an op in withheld, or behind one that may not and is of the
-    /// same page. Nothing else waits for them.
-    func inkThatWaits(withholding withheld: Set<String>) throws -> Set<Int64> {
-        var waits: Set<Int64> = []
-        var ahead: Set<String> = []
-        for row in try inkRows(in: unsentStates) {
-            let names = row.inkNames
-            guard row.state == TransferState.held.column || withheld.contains(row.op) || !names.isDisjoint(with: ahead) else { continue }
-            waits.insert(row.seq)
-            ahead.formUnion(names)
-        }
-        return waits
-    }
-
     // MARK: the copy as seen (HARNESS "앱이 지킬 것")
 
     /// The copies as seen of the layer id.

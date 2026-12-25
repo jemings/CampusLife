@@ -359,7 +359,7 @@ struct Parts {
         captures = CaptureOutbox(db: db, files: files, now: now, gate: paired, wrote: wrote)
         shares = Shares(captures: captures, campus: Campus(data: items))
         conflicts = Conflicts(db: db, wrote: wrote)
-        review = Review(db: db, wrote: wrote)
+        review = Review(db: db, files: files, copies: copies, wrote: wrote)
         let fetched = materials
         excerpts = Excerpts(open: { try fetched.open($0, large: $1, progress: $2) }, clears: { copies.clears })
         ink = Handwriting(

@@ -6,7 +6,8 @@
 - POST /inbox/decide: those decisions, each its own Mutation, so one the Hub refuses does not hold back the others; a
   page then gives each one's answer.
 - GET /suggestions/{id} and POST /suggestions/{id}/accept: one Suggestion, its evidence quoted as on an Item's page,
-  accepted with edits (#9 decision 3); a create_item one also opens the new Item form of another kind (item_admin,
+  accepted with edits (#9 decision 3); a carry_ink one says instead what of the handwriting goes where (#17 decision 17),
+  and leads to the new edition once accepted; a create_item one also opens the new Item form of another kind (item_admin,
   #10 decision 9).
 - GET /items/{id}: an Item with its evidence and, for a Note or a flashcard, the places its refs cite, each quoted from the blocks of
   its file that rest on it (evidence.quotes, #10 decision 7), and its Tags; one a purge marked says how much of what it
@@ -25,7 +26,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
@@ -35,13 +36,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import artifacts, course_policy, evidence, inbox, item_form, mutations, purge, store
+from . import artifacts, course_policy, evidence, handwriting, inbox, item_form, mutations, page_views, purge, store
 from .admin_page import page
 from .clock import instant
 from .db import Snapshot
 from .item_form import ItemForm, displayed, hidden, in_display_zone, new_id, normalized, required_fields, skipped_line
 from .store import Entity, EntityRef
-from .suggestions import KIND_FIELDS, accepted_write
+from .suggestions import ACTIONS, KIND_FIELDS, accepted_write
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -120,8 +121,34 @@ def label(snap: Snapshot, suggestion: dict) -> str:
             return f"Change {', '.join(proposed['set'])} of {_item_title(snap, proposed['id'])}"
         case "add_relation":
             return f"{proposed['from']} {proposed['type']} {proposed['to']}"
+        case "carry_ink":
+            names = page_views.names_of(snap, [proposed["from"], proposed["to"]])
+            return f"필기 이월: 옛 판 {names[proposed['from']]} → 새 판 {names[proposed['to']]}"
         case action:
             return f"{action} (this Hub can only dismiss it)"
+
+
+def _carry_html(snap: Snapshot, proposed: dict) -> str:
+    """What accepting a carry_ink does, by the ink drawn now (HARNESS "필기 이월")."""
+    will = handwriting.to_carry(snap, handwriting.Carry(proposed["from"], proposed["to"]))
+    skipped = f"<p>전에 새 판에 복사했거나 새 판과 함께 지운 필기 {len(will.skips)}쪽은 건너뜁니다.</p>" if will.skips else ""
+    held = ("<p>수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다.</p>"
+            if will.copies or will.skips else "")
+    if not will.copies:
+        none = "지금 새로 옮길 필기가 없습니다" if will.skips else "지금 옛 판에는 옮길 필기가 없습니다"
+        return f"<p>{none}. 수락해도 옮기는 것이 없고, 이 제안은 다시 나오지 않습니다.</p>{skipped}{held}"
+    met = [page for page in page_views.pages_with_ink(snap, proposed["to"]) if page in will.copies]
+    said = (f'<p>옛 판의 <a href="{_drawn_at(proposed["from"], will.copies)}">필기 {len(will.copies)}쪽</a>을 새 판의 같은 쪽에 복사합니다. '
+            f"옛 판의 필기는 그대로 남습니다.</p>{skipped}")
+    if met:
+        said += (f'<p class="warning">그 가운데 {len(met)}쪽은 <a href="{_drawn_at(proposed["to"], met)}">새 판에 이미 필기가 있습니다</a>. '
+                 "그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.</p>")
+    return said + held + ("<p><small>쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. "
+                   "수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.</small></p>")
+
+
+def _drawn_at(pdf: str, pages: Sequence[int]) -> str:
+    return f"/handwriting/{escape(pdf)}/pages/{pages[0]}"
 
 
 def _conflicts(snap: Snapshot, suggestion: dict) -> str:
@@ -138,15 +165,15 @@ def _conflicts(snap: Snapshot, suggestion: dict) -> str:
 
 def _suggestion_card(snap: Snapshot, suggestion: dict) -> str:
     sid = escape(suggestion["id"])
-    accept = suggestion["action"] in ("create_item", "patch_item", "add_relation")
+    accept, carry = suggestion["action"] in ACTIONS, suggestion["action"] == "carry_ink"
     buttons = (f'<button name="decide" value="{sid}:accept">Accept</button>' if accept else "") + (
-        f'<button name="decide" value="{sid}:dismiss">Dismiss</button> <a href="/suggestions/{sid}">Edit and accept</a>'
+        f'<button name="decide" value="{sid}:dismiss">Dismiss</button> <a href="/suggestions/{sid}">{"Open it" if carry else "Edit and accept"}</a>'
     )
     kind = f" <small>{escape(suggestion['proposed'].get('kind', ''))}</small>" if suggestion["action"] == "create_item" else ""
     return (
         f'<section class="card"><label><input type="checkbox" name="chosen" value="{sid}"> '
         f'<a href="/suggestions/{sid}">{escape(label(snap, suggestion))}</a></label>{kind}'
-        f"{_conflicts(snap, suggestion)}{evidence.html(snap, suggestion['evidence'])}"
+        f"{_conflicts(snap, suggestion)}{_carry_html(snap, suggestion['proposed']) if carry else ''}{evidence.html(snap, suggestion['evidence'])}"
         + "".join(hidden(f"mutation_id.{suggestion['id']}.{decision}", new_id()) for decision in DECISIONS)
         + f"<p>{buttons}</p></section>"
     )
@@ -262,14 +289,30 @@ def outcome_of(result: dict) -> dict:
     return result["original"] if result["result"] == "duplicate" else result
 
 
-def _where_it_went(snap: Snapshot, suggestion_id: str) -> str | None:
-    """The Item an accepted Suggestion made or changed."""
+@dataclass(frozen=True)
+class Went:
+    """Where to see what an accepted Suggestion made or changed: an Item, or the ink on the new edition."""
+
+    href: str
+    says: str = "Open the Item"
+    item: str | None = None
+
+    @property
+    def link(self) -> str:
+        return f'<a href="{escape(self.href)}">{escape(self.says)}</a>'
+
+
+def _where_it_went(snap: Snapshot, suggestion_id: str) -> Went | None:
     suggestion = store.get(snap, EntityRef(Entity.SUGGESTION, suggestion_id))
     if suggestion is None or suggestion["state"] != "accepted":
         return None
-    if "created_item_id" in suggestion:
-        return suggestion["created_item_id"]
-    return suggestion["proposed"]["id"] if suggestion["action"] == "patch_item" else None
+    if suggestion["action"] == "carry_ink":
+        pdf = suggestion["proposed"]["to"]
+        carried = handwriting.carried_pages(snap, handwriting.Carry(suggestion["proposed"]["from"], pdf))
+        pages = [page for page in page_views.pages_with_ink(snap, pdf) if page in carried]
+        return Went(_drawn_at(pdf, pages), "새 판의 필기 보기") if pages else None
+    item = suggestion.get("created_item_id") or (suggestion["proposed"]["id"] if suggestion["action"] == "patch_item" else None)
+    return None if item is None else Went(f"/items/{item}", item=item)
 
 
 async def apply_as_hub(admin: Admin, batch: list[dict]) -> list[dict]:
@@ -307,7 +350,7 @@ async def decide_form(request: Request) -> Response:
     ]) if decided else []
     went = await admin.core.db.read(lambda snap: {sid: _where_it_went(snap, sid) for sid, _, _ in decided})
     for (sid, decision, _), result in zip(decided, results, strict=True):
-        link = f' <a href="/items/{escape(went[sid])}">Open the Item</a>' if decision == "accept" and went[sid] else ""
+        link = f" {went[sid].link}" if decision == "accept" and went[sid] else ""
         rows.append(
             f'<tr class="result-{escape(result["result"])}"><td>{escape(labels[sid])}</td><td>{decision}</td>'
             f"<td>{escape(answer(result))}{link}</td></tr>"
@@ -331,7 +374,7 @@ def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list
              "<h2>Evidence</h2>", evidence.html(snap, suggestion["evidence"], quotes)]
     if suggestion["state"] != "open":
         went = _where_it_went(snap, sid)
-        parts.append(f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else "")
+        parts.append(f"<p>{went.link}</p>" if went else "")
         return "".join(parts)
     proposed, surface = suggestion["proposed"], item_form.accept(snap, suggestion)
     if suggestion["action"] == "create_item":
@@ -342,13 +385,16 @@ def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list
             _edit_field(key, surface, displayed(key, _now_at(item, key), item["kind"]) if item else "unknown: this Hub does not have the Item")
             for key in surface.held
         ]
+    elif suggestion["action"] == "carry_ink":
+        fields = [_carry_html(snap, proposed)]
     else:
         fields = [f"<p>{escape(label(snap, suggestion))}</p>"]
     box = course_policy.box() if course_policy.has_control(surface.kind, surface.held) else ""
     accept = (
         f'<form method="post" action="/suggestions/{escape(sid)}/accept">{hidden("mutation_id", new_id())}{"".join(fields)}{box}'
-        f"<p><small>{HOW_EDITS_READ}</small></p><p><button>Accept</button></p></form>"
-        if surface.held or suggestion["action"] == "add_relation"
+        + (f"<p><small>{HOW_EDITS_READ}</small></p>" if suggestion["action"] != "carry_ink" else "")
+        + "<p><button>Accept</button></p></form>"
+        if surface.held or suggestion["action"] in ("add_relation", "carry_ink")
         else ""
     )
     dismiss = (
@@ -364,10 +410,10 @@ def _suggestion_page(snap: Snapshot, suggestion: dict, quotes: Mapping[str, list
     return "".join(parts) + accept + dismiss + another
 
 
-def sent_before(firsts: list[dict], to: str | None) -> Response:
+def sent_before(firsts: list[dict], to: str | None, says: str = "Open the Item") -> Response:
     """A form whose mutation_ids were used, with the first send's answers: nothing this send asks is written."""
     answers = "; ".join(answer(first) for first in firsts)
-    link = f'<p><a href="{escape(to)}">Open the Item</a></p>' if to else ""
+    link = f'<p><a href="{escape(to)}">{escape(says)}</a></p>' if to else ""
     return page("Sent before", f"<p>This form was sent before, so what it says now is not written. The first answer was: {escape(answers)}.</p>"
                 f"{link}<p><small>To send it again, open its page anew.</small></p>")
 
@@ -412,25 +458,25 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
     [result] = await apply_as_hub(admin, [{**mutation, "edits": edits} if edits else mutation])
     went = await admin.core.db.read(lambda snap: _where_it_went(snap, suggestion_id))
     if result["result"] == "duplicate":
-        return sent_before([result["original"]], f"/items/{went}" if went else None)
+        return sent_before([result["original"]], went.href, went.says) if went else sent_before([result["original"]], None)
     said = [skipped_line(typed, taken) for typed, taken in surface.skipped(form)]
-    course = await admin.core.db.read(lambda snap: _saved_course(snap, mutation_id, went))
+    course = await admin.core.db.read(lambda snap: _saved_course(snap, mutation_id, went.item if went else None))
     if result["result"] == "applied" and said:
-        link = f'<p><a href="/items/{escape(went)}">Open the Item</a></p>' if went else ""
+        link = f"<p>{went.link}</p>" if went else ""
         told = await admin.core.db.read(lambda snap: course_policy.lines(snap, course, mutation_id)) if course else ""
         return page("Accepted", "".join(f'<p class="warning">{escape(line)}</p>' for line in said) + told + link)
     if result["result"] == "applied":
-        return RedirectResponse((f"/items/{went}?saved={mutation_id}" if course else f"/items/{went}") if went else "/inbox", status_code=303)
-    link = f' <a href="/items/{escape(went)}">Open the Item</a>' if went else ""
+        return RedirectResponse((f"{went.href}?saved={mutation_id}" if course else went.href) if went else "/inbox", status_code=303)
+    link = f" {went.link}" if went else ""
     return page("Not accepted as sent", f"<p>{escape(answer(result))}{link}</p><p><a href=\"/suggestions/{escape(suggestion_id)}\">Back</a></p>",
                 status=409)
 
 
 def _course_save(snap: Snapshot, suggestion: dict, edits: dict, mutation_id: str, confirmed: bool, at: str) -> course_policy.Save | None:
     """What accepting the Suggestion with edits saves of a course's default (course_policy.judged), from the write the
-    accept makes."""
+    accept makes; None for one that is no Mutation."""
     write = accepted_write(snap, suggestion["action"], suggestion["proposed"], edits, mutation_id)
-    return None if write is None else course_policy.judged(snap, write, mutation_id, confirmed, at)
+    return course_policy.judged(snap, write, mutation_id, confirmed, at) if isinstance(write, dict) else None
 
 
 def _saved_course(snap: Snapshot, mutation_id: str, went: str | None) -> dict | None:

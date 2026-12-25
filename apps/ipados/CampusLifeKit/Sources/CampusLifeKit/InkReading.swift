@@ -16,11 +16,14 @@ enum InkStep {
 
 extension StoreDatabase {
     /// What a page shows: the Hub's layers with this device's unanswered Mutations laid over them.
-    func shownInk(on page: InkPage, device: String?, written: [WrittenInk.Note] = []) throws -> Handwriting.Shown {
+    /// picked: the layer the user has the canvas go on in (Handwriting.pick), instead of the one written last.
+    func shownInk(
+        on page: InkPage, device: String?, written: [WrittenInk.Note] = [], picked: Handwriting.Layer? = nil
+    ) throws -> Handwriting.Shown {
         let steps = try inkSteps(on: page, device: device, written: written)
         let (drawn, last, beside) = try laid(steps, on: page, device: device)
         let own = drawn.filter(\.isOwn)
-        let goesOn = own.first { $0.id == last } ?? own.first { $0.conflictOf == nil } ?? own.first
+        let goesOn = own.first { $0.id == picked?.id && $0.strokes == picked?.strokes } ?? own.first { $0.id == last } ?? own.first { $0.conflictOf == nil } ?? own.first
         return Handwriting.Shown(
             layers: drawn, canvas: goesOn.map { Handwriting.Canvas(layerID: beside[$0.id] ?? $0.id, strokes: $0.strokes) },
             own: goesOn?.id,
@@ -144,7 +147,8 @@ extension StoreDatabase {
     /// back to what the last was made from, and a layer still holds that. at: where in steps the one save stands.
     func joined(_ save: SaveLayer, to steps: [InkStep], device: String?) throws -> (Joined, at: Int) {
         guard let index = steps.lastIndex(where: { $0.save != nil }), case .save(let last, .held, _) = steps[index],
-              last.layer.id == save.layer.id, last.layer.strokesBlob == save.baseStrokes, !last.isCopyAsSeen
+              last.layer.id == save.layer.id, last.layer.strokesBlob == save.baseStrokes, !last.isCopyAsSeen,
+              try !isCarried(last.layer.targetBlobSHA256, behind: last.mutationID)
         else { return (.apart, steps.count) }
         guard last.baseStrokes == save.layer.strokesBlob else {
             return (.one(SaveLayer(mutationID: save.mutationID, layer: save.layer, baseStrokes: last.baseStrokes), insteadOf: last), index)

@@ -1,15 +1,20 @@
-"""layer.save, layer.adopt and layer.resolve (#17 decisions 1, 13 and 14, D42): the one place that writes annotation layers.
+"""layer.save, layer.adopt, layer.resolve and the carry of carry_ink (#17 decisions 1, 13, 14 and 17, D42): the one place
+that writes annotation layers.
 
-The rules, their table and what must hold in any order are HARNESS.md "레이어 op의 적용 규칙". Handwriting cannot be made
+The rules, their table and what must hold in any order are HARNESS.md "레이어 op의 적용 규칙" and "필기 이월". Handwriting cannot be made
 again, so no answer here drops a stroke: a save that fits no layer of its Device is kept as a sibling of the root. A layer
 is drawn when its row has no adopted_by; a root is a drawn layer without conflict_of, and conflict_of only names roots.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+
+from campuslife_contracts import effective_cloud_policy
 
 from . import store
 from .blobs import has_blob, was_purged
@@ -41,7 +46,7 @@ def _get(tx: Tx, layer_id: str) -> dict | None:
     return store.get(tx, EntityRef(Entity.ANNOTATION_LAYER, layer_id))
 
 
-def _was_purged(tx: Tx, layer_id: str) -> bool:
+def _was_purged(tx: Tx | Snapshot, layer_id: str) -> bool:
     return tx.execute("SELECT 1 FROM purged_annotation_layers WHERE id = ?", (layer_id,)).fetchone() is not None
 
 
@@ -54,7 +59,7 @@ def _page_of(tx: Tx, layer_id: str) -> Page | None:
     return None if row is None else Page(*row)
 
 
-def _was_held(tx: Tx, layer_id: str) -> bool:
+def _was_held(tx: Tx | Snapshot, layer_id: str) -> bool:
     return _page_of(tx, layer_id) is not None or _was_purged(tx, layer_id)
 
 
@@ -123,6 +128,8 @@ def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk, no_file: Co
     revision = {"drawing_blob": sent["drawing_blob"], "strokes_blob": sent["strokes_blob"], "has_ink": ink.any}
     if _page_of(tx, sent["id"]) is None:
         _write_revision(tx, {**sent, **revision, "author_device_id": device})
+        _tie_to_its_source(tx, sent["id"], sent["target_blob_sha256"])
+        _tie_its_copies(tx, [sent["id"]], sent["target_blob_sha256"])
         return Applied()
     root = _root_of(tx, sent["id"])
     layer = _continued(tx, sent["id"], root, device, mutation["base_strokes"])
@@ -133,6 +140,7 @@ def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk, no_file: Co
     if _was_held(tx, sibling):
         return Rejected(Reason.ID_REUSE)
     _write_revision(tx, {**sent, **revision, "id": sibling, "author_device_id": device, "conflict_of": root})
+    _tie_its_copies(tx, [sibling], sent["target_blob_sha256"])
     return Applied()
 
 
@@ -169,7 +177,10 @@ def adopt(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
     if _was_held(tx, copy_id):
         return Rejected(Reason.ID_REUSE)
     if _was_purged(tx, source_id):
-        tx.execute("INSERT INTO purged_annotation_layers (id) VALUES (?)", (copy_id,))
+        tx.execute(
+            "INSERT INTO purged_annotation_layers (id, target_blob_sha256, kept_policy)"
+            " SELECT ?, target_blob_sha256, kept_policy FROM purged_annotation_layers WHERE id = ?", (copy_id, source_id),
+        )
         return Rejected(Reason.DELETED)
     if _page_of(tx, source_id) is None:
         return Rejected(Reason.LINK_TARGET_MISSING)
@@ -183,6 +194,7 @@ def adopt(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
         _write_revision(tx, {**source, **own})
         _put(tx, {**_without(source, "conflict_of"), "adopted_by": copy_id})
         _move_siblings(tx, source_id, copy_id)
+    _tie_its_copies(tx, [copy_id], _page_of(tx, copy_id).target_blob_sha256)
     return Applied()
 
 
@@ -205,6 +217,169 @@ def resolve(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
         )
         store.write(tx, EntityRef(Entity.ANNOTATION_LAYER, lost["id"]), None)
     return Applied()
+
+
+@dataclass(frozen=True)
+class Carry:
+    """The PDF whose handwriting is copied and the other edition it is copied to: two different Blobs."""
+
+    source: str
+    target: str
+
+
+def _carried_id(layer_id: str, target: str) -> str:
+    """The UUIDv4 of the copy of a layer on target. It comes from nothing the accept brings, so that every accept, of
+    another Suggestion or by a Hub restored from before the first, makes the same one."""
+    digest = hashlib.sha256(f"carry_ink {layer_id} {target}".encode()).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+def _tie(tx: Tx, source: str, target: str, left: str | None = None) -> None:
+    """Have the ink on the target take the source's policy from now on, and left, what a purge of the source left, made no
+    looser by what an earlier one did. A PDF is not tied to itself."""
+    if source == target:
+        return
+    row = tx.execute("SELECT kept_policy FROM carried_ink WHERE source = ? AND target = ?", (source, target)).fetchone()
+    policies = [each for each in (left, *(row or ())) if each is not None]
+    kept = effective_cloud_policy(policies) if policies else None
+    tx.execute("INSERT OR REPLACE INTO carried_ink (source, target, kept_policy) VALUES (?, ?, ?)", (source, target, kept))
+
+
+_EVER_HELD = (
+    "SELECT id, target_blob_sha256, NULL, 0 FROM annotation_layers UNION ALL SELECT id, target_blob_sha256, NULL, 0 FROM lost_annotation_layers"
+    " UNION ALL SELECT id, target_blob_sha256, kept_policy, 1 FROM purged_annotation_layers WHERE target_blob_sha256 IS NOT NULL"
+)
+
+
+def _tie_to_its_source(tx: Tx, layer_id: str, pdf: str) -> None:
+    """A new layer whose id is that of a copy is one, whether or not an accept made it: a Hub restored from before the accept
+    gets the save on the copy without it. It is tied to the PDF of the layer it is of and, as a purge ended the ties of a
+    copy between, to those of all that one came from."""
+    held = tx.execute(_EVER_HELD).fetchall()
+    of, on = layer_id, pdf
+    source = pdf
+    while True:
+        found = next((row for row in held if _carried_id(row[0], on) == of), None)
+        if found is None:
+            return
+        of, on, left, _ = found
+        if on != pdf:
+            source = on
+        # ink that is back on the PDF it was once purged from: what that purge left holds by the tie it came through
+        _tie(tx, source, pdf, left)
+
+
+def _tie_its_copies(tx: Tx, layers: Collection[str], pdf: str) -> None:
+    """The other order: the copies of new layers of the PDF that are here already. Where one was purged, what its PDF was
+    carried on to is tied, as the purge would have done."""
+    held = {layer_id: (on, bool(is_purged)) for layer_id, on, _, is_purged in tx.execute(_EVER_HELD)}
+    pdfs = {on for on, _ in held.values()}
+    copies = {held[copy_id] for of in layers for target in pdfs if (copy_id := _carried_id(of, target)) in held}
+    for target, is_purged in copies:
+        onto = tx.execute("SELECT target FROM carried_ink WHERE source = ?", (target,)).fetchall() if is_purged else [(target,)]
+        for (each,) in onto:
+            _tie(tx, pdf, each)
+
+
+def _drawn_with_ink(runner: Tx | Snapshot, pdf: str) -> list[dict]:
+    """The layers a carry from the PDF copies, erased ones left out: the roots first, as a sibling's copy names its root's."""
+    rows = runner.execute(
+        "SELECT data FROM annotation_layers WHERE target_blob_sha256 = ? AND json_extract(data, '$.has_ink')"
+        " AND json_extract(data, '$.adopted_by') IS NULL ORDER BY conflict_of IS NOT NULL, page_number, id", (pdf,)
+    )
+    return [json.loads(data) for (data,) in rows.fetchall()]
+
+
+def carry(tx: Tx, asked: Carry) -> None:
+    """Copy each layer drawn with ink on the source to its page of the target, as its author's own, and tie the ink on the
+    target to the source's policy (carried_onto), whatever was copied. A copy the Hub ever held is left as it is now, gone
+    included."""
+    layers = _drawn_with_ink(tx, asked.source)
+    if layers:
+        _tie(tx, asked.source, asked.target)
+    copies: list[str] = []
+    for layer in layers:
+        copy_id = _carried_id(layer["id"], asked.target)
+        if _was_held(tx, copy_id):
+            continue
+        links = {}
+        if "conflict_of" in layer:
+            root = _carried_id(layer["conflict_of"], asked.target)
+            links = {"conflict_of": _root_of(tx, root)} if _was_held(tx, root) and not _was_purged(tx, root) else {}
+        _write_revision(tx, {**_without(layer, "conflict_of"), "id": copy_id, "target_blob_sha256": asked.target, **links})
+        copies.append(copy_id)
+    _tie_its_copies(tx, copies, asked.target)
+
+
+@dataclass(frozen=True)
+class ToCarry:
+    """What a carry would do now, by page number."""
+
+    copies: tuple[int, ...]
+    skips: tuple[int, ...]
+    """The pages with ink none of which it copies: the Hub held each copy before."""
+
+
+def to_carry(runner: Tx | Snapshot, asked: Carry) -> ToCarry:
+    drawn = [(layer["page_number"], _was_held(runner, _carried_id(layer["id"], asked.target))) for layer in _drawn_with_ink(runner, asked.source)]
+    copies = {page for page, held in drawn if not held}
+    return ToCarry(tuple(sorted(copies)), tuple(sorted({page for page, _ in drawn} - copies)))
+
+
+def carried_pages(runner: Tx | Snapshot, asked: Carry) -> set[int]:
+    """The pages of the target that got a copy from the source and still have a layer, whatever became of the copy."""
+    sources = runner.execute("SELECT id FROM annotation_layers WHERE target_blob_sha256 = ?", (asked.source,)).fetchall()
+    rows = runner.execute("SELECT DISTINCT page_number FROM annotation_layers WHERE id IN (SELECT value FROM json_each(?))",
+                          (_listed(_carried_id(layer_id, asked.target) for (layer_id,) in sources),))
+    return {page for (page,) in rows}
+
+
+def carried_onto(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[tuple[str, str | None]]:
+    """The PDFs ink was carried from onto any of the PDFs, theirs too and so on to the first, each with the policy a purge of
+    it left."""
+    return runner.execute(
+        "WITH RECURSIVE behind (source, kept) AS ("
+        "SELECT source, kept_policy FROM carried_ink WHERE target IN (SELECT value FROM json_each(?))"
+        " UNION SELECT carried_ink.source, kept_policy FROM behind JOIN carried_ink ON target = behind.source"
+        ") SELECT source, kept FROM behind ORDER BY source, kept", (_listed(pdfs),),
+    ).fetchall()
+
+
+def carried_from(runner: Tx | Snapshot, pdfs: Collection[str]) -> dict[str, set[str]]:
+    """Which other PDFs ink was carried to straight from each of the PDFs, those carried nowhere left out."""
+    found: dict[str, set[str]] = {}
+    rows = runner.execute("SELECT source, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(:pdfs))"
+                          " AND target NOT IN (SELECT value FROM json_each(:pdfs))", {"pdfs": _listed(pdfs)})
+    for source, target in rows:
+        found.setdefault(source, set()).add(target)
+    return found
+
+
+def pdfs_ever_inked(runner: Tx | Snapshot, pdfs: Collection[str]) -> set[str]:
+    """Those of the PDFs a layer was ever on, purged ones too, so every one ink was carried from."""
+    rows = runner.execute(f"SELECT DISTINCT target_blob_sha256 FROM ({_EVER_HELD}) WHERE target_blob_sha256 IN (SELECT value FROM json_each(?))",
+                          (_listed(pdfs),))
+    return {pdf for (pdf,) in rows}
+
+
+def end_carries(tx: Tx, purged: Collection[str], left: Mapping[str, str]) -> None:
+    """For a purge, once the layers are gone: the carries onto a purged PDF are over, those from one hold by left, the policy
+    each source leaves, and what came through it holds what it went on to straight."""
+    through = tx.execute(
+        "WITH RECURSIVE behind (source, kept, target) AS ("
+        "SELECT source, kept_policy, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(?))"
+        " UNION SELECT carried_ink.source, kept_policy, behind.target FROM behind JOIN carried_ink ON carried_ink.target = behind.source"
+        ") SELECT source, target, kept FROM behind", (_listed(purged),),
+    ).fetchall()
+    for source, target, kept in through:
+        _tie(tx, source, target, kept)
+    tx.execute("DELETE FROM carried_ink WHERE target IN (SELECT value FROM json_each(?))", (_listed(purged),))
+    for source, policy in left.items():
+        for (target,) in tx.execute("SELECT target FROM carried_ink WHERE source = ?", (source,)).fetchall():
+            _tie(tx, source, target, policy)
+        for (kept,) in tx.execute("SELECT DISTINCT kept_policy FROM purged_annotation_layers WHERE target_blob_sha256 = ?", (source,)).fetchall():
+            tx.execute("UPDATE purged_annotation_layers SET kept_policy = ? WHERE target_blob_sha256 = ? AND kept_policy IS ?",
+                       (effective_cloud_policy([each for each in (policy, kept) if each is not None]), source, kept))
 
 
 _ON_PAGES = "SELECT id, target_blob_sha256, page_number FROM annotation_layers UNION ALL SELECT id, target_blob_sha256, page_number FROM lost_annotation_layers"
@@ -395,8 +570,9 @@ def strokes_under(runner: Tx | Snapshot, documents: Mapping[str, Iterable[str]])
 def destroy(tx: Tx, layers: Iterable[str]) -> None:
     """Remove the layers with their history, for a purge, and remember their ids, so that no late op brings them back."""
     for layer_id in sorted(layers):
+        page = _page_of(tx, layer_id)
         if _get(tx, layer_id) is not None:
             store.write(tx, EntityRef(Entity.ANNOTATION_LAYER, layer_id), None)
         tx.execute("DELETE FROM lost_annotation_layers WHERE id = ?", (layer_id,))
         tx.execute("DELETE FROM annotation_layer_revisions WHERE id = ?", (layer_id,))
-        tx.execute("INSERT INTO purged_annotation_layers (id) VALUES (?)", (layer_id,))
+        tx.execute("INSERT INTO purged_annotation_layers (id, target_blob_sha256) VALUES (?, ?)", (layer_id, page.target_blob_sha256))

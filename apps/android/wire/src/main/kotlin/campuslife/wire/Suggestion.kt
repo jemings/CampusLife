@@ -4,10 +4,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * suggestion/suggestion: a proposal the Hub made from an Artifact (D10), decided by suggestion.accept or
@@ -56,6 +56,9 @@ sealed interface Proposal {
     /** add_relation: the Relation accepting creates. */
     data class NewRelation(val relation: Relation) : Proposal
 
+    /** carry_ink: the Hub copies the handwriting drawn on the PDF Blob [from] to the same pages of the PDF Blob [to] (#17). */
+    data class InkCarry(val from: String, val to: String) : Proposal
+
     /** Shown, and decided only by dismissing it. */
     data class Unknown(val action: SuggestionAction, val json: JsonObject) : Proposal
 
@@ -69,19 +72,31 @@ sealed interface Proposal {
             ),
         )
         is NewRelation -> wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject
+        is InkCarry -> JsonObject(mapOf("from" to JsonPrimitive(from), "to" to JsonPrimitive(to)))
         is Unknown -> json
     }
 
     companion object {
-        fun read(action: SuggestionAction, proposed: JsonObject): Proposal = when (action) {
+        /** [Unknown] too for a known action whose members do not read, so that one row does not close the Inbox. */
+        fun read(action: SuggestionAction, proposed: JsonObject): Proposal = try {
+            known(action, proposed)
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: Unknown(action, proposed)
+
+        /** Null, or an IllegalArgumentException as each decoder throws, for one that does not read. */
+        private fun known(action: SuggestionAction, proposed: JsonObject): Proposal? = when (action) {
             SuggestionAction.CREATE_ITEM -> NewItem(wireJson.decodeFromJsonElement(ItemData.serializer(), proposed))
-            SuggestionAction.PATCH_ITEM -> ItemPatch(
-                proposed.getValue("id").jsonPrimitive.content,
-                wireJson.decodeFromJsonElement(patchSet, proposed.getValue("set")),
-            )
+            SuggestionAction.PATCH_ITEM -> {
+                val set = proposed["set"]?.let { wireJson.decodeFromJsonElement(patchSet, it) }
+                text(proposed["id"])?.let { id -> set?.let { ItemPatch(id, it) } }
+            }
             SuggestionAction.ADD_RELATION -> NewRelation(wireJson.decodeFromJsonElement(Relation.serializer(), proposed))
-            else -> Unknown(action, proposed)
+            SuggestionAction.CARRY_INK -> text(proposed["from"])?.let { from -> text(proposed["to"])?.let { to -> InkCarry(from, to) } }
+            else -> null
         }
+
+        private fun text(member: JsonElement?): String? = (member as? JsonPrimitive)?.takeIf { it.isString }?.content
     }
 }
 

@@ -144,6 +144,19 @@ public final class Handwriting: @unchecked Sendable {
     private let deviceID: () -> String?
     private let wrote: () -> Void
     private let queue: InkQueue
+    /// What the user picked on each page, as it was then: once it is written on it is the one written last, and this is
+    /// none of the page's layers any more.
+    private let picks = Picks()
+
+    private final class Picks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var layers: [InkPage: Layer] = [:]
+
+        subscript(page: InkPage) -> Layer? {
+            get { lock.withLock { layers[page] } }
+            set { lock.withLock { layers[page] = newValue } }
+        }
+    }
 
     /// gate: what holds the store between passes; deviceID: the Device this one is paired as.
     public init(
@@ -217,7 +230,7 @@ public final class Handwriting: @unchecked Sendable {
     private func shown(on page: InkPage, written: [WrittenInk.Note]) throws -> Shown {
         let device = deviceID()
         return try db.snapshot { store in
-            let shown = try store.shownInk(on: page, device: device, written: written)
+            let shown = try store.shownInk(on: page, device: device, written: written, picked: picks[page])
             return Shown(
                 layers: shown.layers, canvas: shown.canvas, own: shown.own,
                 refused: try shown.refused.map { try withFiles($0, store, written) }, isAhead: shown.isAhead
@@ -230,8 +243,8 @@ public final class Handwriting: @unchecked Sendable {
         try files.written.locked {
             let written = try files.written.entries().map(\.note)
             return try db.snapshot { store in
-                let shown = try store.shownInk(on: page, device: deviceID(), written: written)
-                return try store.pageInk(of: shown, on: page, open: open) { file($0) != nil }
+                let shown = try store.shownInk(on: page, device: deviceID(), written: written, picked: picks[page])
+                return try store.pageInk(of: shown, on: page, open: open) { file($0) }
             }
         }
     }
@@ -241,7 +254,7 @@ public final class Handwriting: @unchecked Sendable {
         try files.written.locked {
             let written = try files.written.entries().map(\.note)
             return try db.snapshot { store in
-                try store.matters(of: store.shownInk(on: page, device: deviceID(), written: written)) { file($0) }
+                try store.matters(of: store.shownInk(on: page, device: deviceID(), written: written, picked: picks[page])) { file($0) }
             }
         }
     }
@@ -283,6 +296,16 @@ public final class Handwriting: @unchecked Sendable {
         files.written.locked {
             files.has(sha256) ? files.file(sha256) : files.written.file(sha256) ?? copies.copy(sha256)
         }
+    }
+
+    /// The next canvas on the page goes on in layer, one of this device's own, as long as the app runs: nothing is written or
+    /// sent. A canvas that has not handed over all goes on where it was. False when the page does not show the layer as the
+    /// user saw it any more.
+    public func pick(_ layer: Layer) throws -> Bool {
+        guard try shown(on: layer.page).layers.contains(where: { $0.id == layer.id && $0.isOwn && $0.strokes == layer.strokes })
+        else { return false }
+        picks[layer.page] = layer
+        return true
     }
 
     // MARK: writing
@@ -333,6 +356,7 @@ public final class Handwriting: @unchecked Sendable {
             }
             guard isShown, !source.isOwn else { return .changed }
             try keep(note(seen, copy, adopt: adopt, epoch: epoch), copy)
+            picks[source.page] = nil
             return nil
         }
         return refusal ?? .done(queued(seen, as: adopt.mutationID))
@@ -428,7 +452,7 @@ public final class Handwriting: @unchecked Sendable {
                         mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
                         originalID: original.id, originalStrokes: original.strokes, keep: keep
                     )
-                    try db.enqueue(.resolveLayer(resolve), state: .pending)
+                    try db.enqueue(.resolveLayer(resolve), state: .pending, editions: .on(sibling.page.target))
                     return .done
                 }
             }
@@ -474,6 +498,7 @@ public final class Handwriting: @unchecked Sendable {
                 var layer = save.layer
                 layer.id = newID()
                 try db.enqueue(.saveLayer(SaveLayer(mutationID: newID(), layer: layer, baseStrokes: nil)), state: .held)
+                picks[InkPage(layer)] = nil
                 try db.settleHeld()
                 return .saved(Canvas(layerID: layer.id, strokes: layer.strokesBlob))
             } }

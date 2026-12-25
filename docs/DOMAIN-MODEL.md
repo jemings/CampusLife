@@ -56,7 +56,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 | Entity | 주요 필드 |
 |---|---|
 | Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note\|comparison\|classification, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note·ocr·comparison·classification은 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
-| Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
+| Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation\|carry_ink(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
 | ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error, estimate?(막힌 job이 승인을 기다리는 Estimate, D36) (상세는 동기화하지 않고 `processing_summary`만 노출) |
 
 - Artifact의 provider·model·prompt_version은 모델을 쓴 job에만 있습니다(렌디션에는 없음). `image_description`은 사진 한 장을 provider가 읽은 결과이고 본문은 `artifact/body`를 따릅니다(따로 색인하지 않고 노트로 찾힘). `lecture_note`의 `input_hashes`는 입력 Artifact(transcript, image_description)의 content Blob이 아니라 그것들이 가리키는 원본 Blob(세그먼트, 사진)입니다. 어느 transcript로 만들었는지는 job params만 압니다(D36). `processing_summary`는 Hub가 피드의 Capture·Attachment·Item 행을 보낼 때마다 계산해 싣는 열린 객체이고 저장하지 않습니다(#8 결정 13): job이 하나 이상인 state별 개수와, blocked job을 outcome_code별로 센 `blocked_reasons`입니다. Attachment는 그 blob이 subject인 job, Capture는 자기와 Attachment들의 job, Item은 그 Item이 subject인 job을 셉니다. 유효 `cloud_policy`는 저장하지 않고 호출 때 계산합니다(D8).
@@ -64,7 +64,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - 알려진 block_type은 `heading`(payload `{level}`), `paragraph`, `page`(PDF 쪽, 텍스트 층이 없으면 text 없음), `table`(문서 안 표, payload 없음), `table_row`(시트·CSV의 행, payload `{formulas?}`), `table_header`, `notes`(슬라이드 노트)(#6), `footnote`(각주·미주), `equation`(한컴 수식 스크립트)(#7), `code`(소스·구조화 텍스트·노트북 셀), `cue`(자막 큐), `archive_listing`(압축 파일 멤버 목록, payload `{executables?}`), `media_info`(컨테이너 정보, payload `{duration_ms?, tracks[]}`)(#13, D33), `question`(학생이 생각할 질문, text 필수, payload 없음), `quiz`(객관식, text 필수, payload `{choices[2+], answer, explanation?}`)(#8)입니다. 각 블록의 text·ref·payload 규칙은 `packages/api-contracts/HARNESS.md`의 "Artifact 본문"에 있습니다. extraction warning은 `no_text_layer`, `limit_reached`, `replaced_characters`, `objects_skipped`, `syntax_error`, `outputs_skipped`, `member_unreadable`, `malformed_cues`입니다.
 - 본문이 있는 Artifact의 `content_blob`은 공통 envelope `artifact/body` `{v, blocks:[{id, block_type, text?, payload?, refs}]}`이고 type마다 스키마가 좁힙니다(`extraction`, `identify`, `transcript`, `lecture_note`). `rendition`은 본문이 없고 `content_blob`이 렌디션 PDF 자체입니다. 파이프라인은 렌디션을 Relation으로 잇지 않습니다(D26).
 - `web_snapshot` Artifact는 Hub가 링크 Capture의 `url`을 가져온 결과입니다(#63). subject는 `capture:<id>`, `content_blob`은 받은 응답 본문 바이트 그대로(envelope 없음), `input_hashes`는 빈 배열, 가져온 시각은 `created_at`입니다. `fetched`에 리다이렉트 뒤 최종 URL과 매개변수를 뺀 media type을 둡니다. 200 응답만 저장하므로 상태 코드는 없고, 사용자가 준 URL은 Capture `url`에 그대로 남습니다.
-- Suggestion `proposed`의 모양은 action을 따릅니다. create_item은 Item create의 data, patch_item은 `{entity: item, id, set}`, add_relation은 Relation이며, Hub가 보내는 모양이라 안쪽도 열려 있습니다. 다만 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보냅니다). 모르는 action은 표시만 하고 수락할 수 없습니다.
+- Suggestion `proposed`의 모양은 action을 따릅니다. create_item은 Item create의 data, patch_item은 `{entity: item, id, set}`, add_relation은 Relation, carry_ink는 `{from, to}`(PDF Blob 둘의 sha256)이며, Hub가 보내는 모양이라 안쪽도 열려 있습니다. 다만 patch_item의 `set` 키는 같은 계약의 열 이름이라 열려 있지 않습니다(새 열을 제안하는 patch는 계약 버전이 같은 Hub만 보냅니다). 모르는 action은 표시만 하고 수락할 수 없습니다.
 - `suggestion.accept`의 `edits`는 patch의 set처럼 키를 쓰고, 값은 그 키에 쓸 값입니다(#9 결정 3·4).
   - create_item은 제안에 없던 사용자 열과 그 kind의 `fields.<key>`도 받습니다. Hub는 edits를 반영한 결과를 클라이언트의 create처럼 닫힌 fields로 판정합니다.
   - patch_item은 `proposed.set`에 있는 키만 받습니다. 새 키에는 compare-and-set할 `from`이 없기 때문입니다.
@@ -93,9 +93,11 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
   - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 지금 만드는 쪽은 없습니다. #8은 스냅샷 extraction의 `doc_path` ref를 그대로 인용합니다(#8 결정 12, D36).
 - **정체(identity):** 같은 항목을 가리키는 create_item 제안의 키: kind, `course_id`, 정규화한 제목(D36, #8 결정 5). 같은 정체·같은 날짜는 한 제안이고, 다시 만든 노트가 같은 정체를 내면 다른 Artifact가 낸 열린 행을 superseded로 바꿉니다.
 - **상충 짝:** 같은 정체인데 날짜가 다른 제안들. 서로를 `conflicts_with`로 가리키고, 이미 수락한 Item이 있으면 짝 대신 그 Item의 `patch_item` 제안이 됩니다(#8 결정 10).
-- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9).
+- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9). 두 판의 _쪽 맞춤_(쪽 수와 쪽 크기가 같은지)은 보지 않습니다. 그것은 필기 이월을 제안하는 쪽이 따로 봅니다(#17 PR7c).
 - **쪽 OCR:** 텍스트 층 없는 PDF 쪽을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<pdf>`, 쪽마다 `pdf_page` ref). 세션 노트와 Inbox 제안의 입력인 PDF만 읽습니다(#8 결정 6).
 - **필기 OCR:** 필기 strokes 하나를 그린 그림을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<strokes>`, 그려진 자리마다 `annotation` ref). 사용자가 Hub 화면에서 누를 때만 읽고, 검색과 질문만 씁니다(D42).
+- **그리는 레이어:** 화면에 보이는 필기 레이어. adopt된 원본, `layer.resolve`에서 진 레이어, purge한 레이어를 뺀 나머지이고, 충돌한 형제는 들어갑니다. 획을 모두 지운 레이어도 그리는 레이어이며 `has_ink`가 거짓입니다(D42).
+- **필기 이월:** 옛 판 PDF에 그리는 레이어를 새 판의 같은 쪽에 복사하는 것. Suggestion `carry_ink`를 수락할 때만 하고, 원래 레이어는 남아 계속 그려집니다. 다른 장치의 레이어를 이어받아 원본을 그리지 않게 되는 이어 쓰기(adopt)와 다릅니다. 새 판의 필기는 그 뒤로 옛 판의 정책도 따릅니다(D42).
 - **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
@@ -223,7 +225,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 
 - `AnnotationLayer(target_blob, page_number, author_device)`는 작성자가 하나입니다. 이 셋은 유일하지 않습니다. adopt한 뒤나 충돌에서 둘 다 남긴 뒤에는 한 장치가 한 쪽에 둘 이상 가지므로 레이어는 id로 구별합니다. 화면에서는 같은 (Blob, page)의 레이어를 adopt된 원본만 빼고 겹쳐 그립니다.
 - payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표, 잉크만). `page_box{w, h, rotation}`은 `strokes.v1.json`에만 있습니다(D42).
-- 레이어는 `layer.save`·`layer.adopt`·`layer.resolve`로만 바뀝니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
+- 클라이언트는 레이어를 `layer.save`·`layer.adopt`·`layer.resolve`로만 바꿉니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 레이어를 쓰는 다른 길은 필기 이월 하나이고, 있는 레이어를 바꾸지 않고 복사본만 더합니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
 - `has_ink`는 Hub가 strokes에서 셉니다. 획을 모두 지운 레이어는 거짓입니다.
 - overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다. 그리는 레이어 가운데 `has_ink`가 참인 것의 지금 strokes마다 하나이고, 앱은 그것을 쪽 위에 겹쳐 그립니다. 앱이 믿어도 되는 것은 HARNESS "Artifact 본문"의 `overlay`에 있습니다.
 - Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다. pin은 저장하는 표시가 아니라, 그리는 레이어 가운데 `has_ink`가 참인 것이 있는 렌디션을 먼저 고르고 지우지 않는다는 규칙입니다(D42).

@@ -354,6 +354,7 @@ private fun SuggestionCard(
     OutlinedCard(Modifier.fillMaxWidth().semantics { if (editing) selected = true }, colors = colors) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Headline(card)
+            if (card.decision.takesDecision()) card.carry?.let { CarryOf(it) }
             when {
                 card.pairAccepted -> Text(stringResource(R.string.inbox_pair_accepted), color = MaterialTheme.colorScheme.primary)
                 !suggestion.conflictsWith.isNullOrEmpty() -> Text(stringResource(R.string.inbox_conflicts))
@@ -383,7 +384,21 @@ private fun nameOf(card: Review.Card): String = when (val proposal = card.sugges
     }
     is Proposal.NewRelation ->
         stringResource(R.string.inbox_relation, proposal.relation.from, proposal.relation.to, proposal.relation.type.value)
+    is Proposal.InkCarry -> {
+        val unnamed = stringResource(R.string.materials_unnamed)
+        stringResource(R.string.inbox_carry, card.carry?.from ?: unnamed, card.carry?.to ?: unnamed)
+    }
     is Proposal.Unknown -> stringResource(R.string.inbox_unknown_kind, proposal.action.value)
+}
+
+/** What accepting a carry_ink does, as the Hub's Inbox says it (HARNESS "필기 이월"). */
+@Composable
+private fun CarryOf(carry: Review.Carry) {
+    if (carry.pages == 0) return Text(stringResource(R.string.inbox_carry_none), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.inbox_carry_pages, carry.pages), style = MaterialTheme.typography.bodySmall)
+    if (carry.met > 0) Text(stringResource(R.string.inbox_carry_met, carry.met), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.inbox_carry_policy), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.inbox_carry_limits), style = MaterialTheme.typography.bodySmall)
 }
 
 /**

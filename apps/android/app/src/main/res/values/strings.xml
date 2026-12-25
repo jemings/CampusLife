@@ -300,6 +300,12 @@
     <string name="inbox_on">켬</string>
     <string name="inbox_off">끔</string>
     <string name="inbox_relation">관계 추가: %1$s → %2$s (%3$s)</string>
+    <string name="inbox_carry">필기 이월: 옛 판 %1$s → 새 판 %2$s</string>
+    <string name="inbox_carry_pages">옛 판의 필기 %1$d쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다.</string>
+    <string name="inbox_carry_met">그 가운데 %1$d쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.</string>
+    <string name="inbox_carry_policy">수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다.</string>
+    <string name="inbox_carry_limits">쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. 수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.</string>
+    <string name="inbox_carry_none">Hub에서 받은 옛 판의 필기가 없습니다. 이대로 수락하면 옮기는 것이 없을 수 있고, 이 제안은 다시 나오지 않습니다.</string>
     <string name="inbox_snapshot">가져온 주소 %1$s · %2$s · %3$s</string>
     <string name="inbox_excerpt_coming">발췌를 받는 중…</string>
     <string name="inbox_excerpt_cut">%1$s…</string>

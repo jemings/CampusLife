@@ -22,6 +22,7 @@ struct ProposalTests {
         case .newItem: "create_item"
         case .itemPatch: "patch_item"
         case .newRelation: "add_relation"
+        case .inkCarry: "carry_ink"
         case .unknown: "unknown"
         }
     }
@@ -30,7 +31,7 @@ struct ProposalTests {
         var read = 0
         for path in try Self.suggestions("valid") + Self.suggestions("forward") {
             let suggestion = try Self.suggestion(path)
-            guard ["create_item", "patch_item", "add_relation"].contains(suggestion.action) else { continue }
+            guard ["create_item", "patch_item", "add_relation", "carry_ink"].contains(suggestion.action) else { continue }
             #expect(Self.kind(suggestion.proposal()) == suggestion.action, "\(path.lastPathComponent)")
             read += 1
         }
@@ -38,10 +39,31 @@ struct ProposalTests {
         #expect(read >= 10)
     }
 
+    /// The Hub sends an action only once the apps that know it are out: one it accepts is not to be dismissed alone here.
+    @Test func eachActionTheContractKnowsCanBeAccepted() throws {
+        for path in try Self.suggestions("valid") {
+            #expect(try Self.suggestion(path).acceptable, "\(path.lastPathComponent)")
+        }
+    }
+
     @Test func anActionThisBuildDoesNotKnowReadsAsUnknownAndKeepsWhatWasProposed() throws {
         let suggestion = try Self.suggestion(Self.fixtures.appending(path: "forward/suggestion/suggestion/action_unknown.json"))
 
         #expect(suggestion.proposal() == .unknown(action: "merge_items", json: suggestion.proposed))
+    }
+
+    @Test func aCarryReadsBothPDFsAndOneWithoutItsTargetIsOnlyDismissed() throws {
+        let carry = try Self.suggestion(Self.fixtures.appending(path: "valid/suggestion/suggestion/carry_ink.json"))
+        guard case .string(let from)? = carry.proposed["from"], case .string(let to)? = carry.proposed["to"] else {
+            Issue.record("the fixture names no two PDFs")
+            return
+        }
+        #expect(from != to && carry.proposal() == .inkCarry(from: from, to: to))
+        let form = try #require(AcceptForm.of(carry, zone: .gmt))
+        #expect(form.cells.isEmpty, "there is nothing to change in it")
+
+        let broken = Proposal.read(action: "carry_ink", proposed: ["from": .string(from)])
+        #expect(broken == .unknown(action: "carry_ink", json: ["from": .string(from)]))
     }
 
     @Test func aPatchProposalReadsItsItemAndSetKeysACreateItsKind() throws {

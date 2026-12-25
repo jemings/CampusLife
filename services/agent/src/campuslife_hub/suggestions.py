@@ -2,7 +2,8 @@
 
 Nothing a job proposes is user data. suggestion.accept writes the Item or Relation through
 the same create and patch a client's Mutation goes through, and copies the evidence into
-evidence Relations; suggestion.dismiss records the decision and nothing else. Each decision
+evidence Relations; that of a carry_ink has handwriting copy layers, which no client Mutation
+does (#17 decision 17). suggestion.dismiss records the decision and nothing else. Each decision
 moves an open Suggestion: a second decision, from another device say, finds it decided and
 lost, as a conflict on state, except that dismissing again is already done.
 """
@@ -19,9 +20,9 @@ from typing import NamedTuple
 
 from campuslife_contracts import SchemaViolation, canonical_json, validate
 
-from . import refs, store
+from . import handwriting, refs, store
 from .artifacts import WEB_SNAPSHOT
-from .db import Tx
+from .db import Snapshot, Tx
 from .devices import DeviceId
 from .outcomes import Applied, Conflict, Outcome, Reason, Rejected
 from .store import Entity, EntityRef
@@ -266,6 +267,10 @@ def _add_relation_key(proposed: dict, evidence: list[dict]) -> list:
     return [proposed["id"]]
 
 
+def _carry_ink_key(proposed: dict, evidence: list[dict]) -> list:
+    return [proposed["from"], proposed["to"]]
+
+
 def fingerprint(action: str, proposed: dict, evidence: list[dict]) -> str:
     """#9 decision 6: proposals with one fingerprint are the same one, so a decision on one holds for the other.
     Changing a key reopens every fingerprint the user decided."""
@@ -322,7 +327,7 @@ def _propose(
         raise InvalidSuggestion(f"conflicts_with names no Suggestion the Hub holds: {unknown}")
     proposed = _with_lf_text(action, proposed)
     if accepted_write(tx, action, proposed, {}, draft["id"]) is None:
-        raise InvalidSuggestion(f"the proposal cannot be accepted as proposed: no client could write it as a {action}")
+        raise InvalidSuggestion(f"the proposal cannot be accepted as proposed, as a {action}")
     suggestion = {**draft, "proposed": proposed, "fingerprint": fingerprint(action, proposed, draft["evidence"])}
     artifact = store.get(tx, EntityRef(Entity.ARTIFACT, artifact_id))
     if artifact is None:
@@ -396,6 +401,8 @@ def _targets(action: str, proposed: dict) -> list[str]:
         return [f"item:{proposed['id']}"]
     if action == "add_relation":
         return [proposed["from"], proposed["to"]]
+    if action == "carry_ink":
+        return [f"blob:{proposed['from']}", f"blob:{proposed['to']}"]
     return []
 
 
@@ -485,13 +492,24 @@ def _add_relation_write(tx: Tx, proposed: dict, edits: dict, mutation_id: str) -
     return {"mutation_id": mutation_id, "op": "create", "entity": "relation", "id": proposed["id"], "data": data}
 
 
-def accepted_write(tx: Tx, action: str, proposed: dict, edits: dict, mutation_id: str) -> dict | None:
-    """The client Mutation accepting with edits writes, or None when it cannot be accepted so: the one "can be accepted"
-    test propose (with no edits) and accept share (#9 decision 12). It must be one a client could send, closed fields
-    included, of an action this Hub accepts. What is judged against rows that can still change (compare-and-set, link
+def _carry_ink_write(tx: Tx, proposed: dict, edits: dict, mutation_id: str) -> handwriting.Carry | None:
+    """A layer copied onto its own PDF would show twice, so the two differ."""
+    if edits or proposed["from"] == proposed["to"]:
+        return None
+    return handwriting.Carry(proposed["from"], proposed["to"])
+
+
+type Write = dict | handwriting.Carry
+"""What accepting writes: a client Mutation, or the one thing no client can send (D28)."""
+
+
+def accepted_write(tx: Tx | Snapshot, action: str, proposed: dict, edits: dict, mutation_id: str) -> Write | None:
+    """What accepting with edits writes, or None when it cannot be accepted so: the one "can be accepted" test propose
+    (with no edits) and accept share (#9 decision 12). It is of an action this Hub accepts, and a Mutation must be one a
+    client could send, closed fields included. What is judged against rows that can still change (compare-and-set, link
     targets, a deleted Item) is left to the write."""
     write = ACTIONS[action].write(tx, proposed, edits, mutation_id) if action in ACTIONS else None
-    if write is None or validate("mutation/mutation", write):
+    if isinstance(write, dict) and validate("mutation/mutation", write):
         return None
     return write
 
@@ -540,19 +558,27 @@ def _accept_add_relation(tx: Tx, suggestion: dict, write: dict, device: DeviceId
     return Accepted(created, {})
 
 
+def _accept_carry_ink(tx: Tx, suggestion: dict, write: handwriting.Carry, device: DeviceId) -> Accepted:
+    if not all(refs.exists(tx, f"blob:{pdf}") for pdf in (write.source, write.target)):
+        return Accepted(Rejected(Reason.LINK_TARGET_MISSING), {})
+    handwriting.carry(tx, write)
+    return Accepted(Applied(), {})
+
+
 class Action(NamedTuple):
     key: Callable[[dict, list[dict]], list]
     """What fingerprint hashes."""
-    write: Callable[[Tx, dict, dict, str], dict | None]
-    """The client Mutation accepting with edits writes, or None when it is not one this action takes."""
-    accept: Callable[[Tx, dict, dict, DeviceId], Accepted]
-    """Writes that Mutation with the Suggestion's evidence."""
+    write: Callable[[Tx, dict, dict, str], Write | None]
+    """What accepting with edits writes, or None when it is not one this action takes."""
+    accept: Callable[[Tx, dict, Write, DeviceId], Accepted]
+    """Writes that, a Mutation with the Suggestion's evidence."""
 
 
 ACTIONS: dict[str, Action] = {
     "create_item": Action(_create_item_key, _create_item_write, _accept_create_item),
     "patch_item": Action(_patch_item_key, _patch_item_write, _accept_patch_item),
     "add_relation": Action(_add_relation_key, _add_relation_write, _accept_add_relation),
+    "carry_ink": Action(_carry_ink_key, _carry_ink_write, _accept_carry_ink),
 }
 """The actions this Hub proposes and accepts: the contract's known ones. A Suggestion of another is shown and dismissed only."""
 

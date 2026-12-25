@@ -172,7 +172,7 @@ private struct HubModel {
     }
 }
 
-private struct Dice: RandomNumberGenerator {
+struct Dice: RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {
