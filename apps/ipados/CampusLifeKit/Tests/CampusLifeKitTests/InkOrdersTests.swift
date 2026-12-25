@@ -60,13 +60,15 @@ private struct HubModel {
     var layers: [String: Layer] = [:]
     var purged: Set<String> = []
     var answers: [String: MutationResult] = [:]
-    /// The files it holds.
+    /// The files it holds. A save of others is asked for them when asksForFiles; only late counts what may follow: a choice kept
+    /// for a restored Hub is taken before the saves it chose between, and the user has to choose again.
     var blobs: Set<String> = []
+    var asksForFiles = false
 
     var refusals: Int { answers.values.filter { $0.result == .rejected }.count }
 
     mutating func take(_ mutation: Mutation, refuses: Bool = false, isMine: Bool = true) -> MutationResult {
-        if case .saveLayer(let save) = mutation, isMine, answers[mutation.mutationID] == nil, !refuses {
+        if asksForFiles, case .saveLayer(let save) = mutation, isMine, answers[mutation.mutationID] == nil, !refuses {
             let missing = InkBlobs(save.layer).payload.subtracting(blobs)
             if !missing.isEmpty { return MutationResult(mutationID: mutation.mutationID, result: .retry, missingBlobs: missing.sorted()) }
         }
@@ -324,6 +326,7 @@ private final class InkOrder: @unchecked Sendable {
 
     init(seed: UInt64, mode: InkOrdersTests.Mode) throws {
         self.mode = mode
+        hub.asksForFiles = mode == .late
         dice = Dice(state: seed &* 0x9E37_79B9 &+ 17)
         store = try StoreFixture(under: Self.isInMemory ? Self.memory : FileManager.default.temporaryDirectory)
         try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
