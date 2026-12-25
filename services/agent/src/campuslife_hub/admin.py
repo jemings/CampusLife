@@ -169,9 +169,9 @@ class _Shown:
     unread: dict[str, lectures.Unread]
     """The pages not read of the files and snapshots, by Blob."""
     written: dict[str, page_views.Written]
+    """The PDF of each Attachment that has handwriting."""
     ink_sent: dict[str, Sent]
     """The sends of the handwriting on each PDF of written."""
-    """The PDF of each Attachment that has handwriting."""
 
 
 def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobStore) -> _Shown:
@@ -437,13 +437,14 @@ def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.
     now = escape(holder.shown)
     waits = "".join(f"; held back: {escape(why)}" for why in each.held)
     if each.change is capture_policy.Change.MADE:
-        went = already_sent(each.sent)
+        went = [already_sent(each.sent)] if each.sent else []
+        went += [f"필기는 {already_sent(each.ink_sent)}"] if each.ink_sent else []
         made = escape(capture_policy.stored_as(to, each.kept))
         if each.kept is not None:
             made += f" ({_kept_why(each.kept, to)}; it stays blocked until you let it go)"
         if way is capture_policy.LOOSEN:
             made += _past_default(holder)
-        return f"<li>{name}: made {made}" + (f" <strong>{went}</strong>" if went else "") + f"{waits}</li>"
+        return f"<li>{name}: made {made}" + "".join(f" <strong>{said}</strong>" for said in went) + f"{waits}</li>"
     if each.change is capture_policy.Change.LOST and each.open_records:
         records = "".join(f' <a href="/conflicts/{escape(record)}">its conflict</a>' for record in each.open_records)
         if each.kept is not None:

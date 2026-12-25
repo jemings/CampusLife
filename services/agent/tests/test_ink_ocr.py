@@ -702,6 +702,73 @@ async def test_a_picture_of_handwriting_is_a_send_of_the_handwriting_alone(tmp_p
         assert "필기는 이미 2회 전송됨(회수 불가)" in (await desk.client.get(f"/blobs/{document}/purge")).text
 
 
+def counts(text):
+    return re.findall(r"필기 \d+쪽 · \d+회 전송됨", re.sub(r"<[^>]+>", "", text))
+
+
+async def changed_policy(desk, way, to):
+    """The page after the Captures page's way, restrict or loosen, sent for its one Capture."""
+    [capture] = set(re.findall(rf"/captures/([0-9a-f-]{{36}})/{way}", (page := await desk.client.get("/")).text))
+    form = form_of(page, f"/captures/{capture}/{way}") | {"to": to}
+    return (await desk.client.post(f"/captures/{capture}/{way}", headers=ORIGIN, data=form, follow_redirects=True)).text
+
+
+@pytest.mark.parametrize("on", ["pdf", "both renditions"])
+async def test_making_a_document_stricter_says_how_often_its_handwriting_went(tmp_path, on):
+    async with desk_on(tmp_path) as desk:
+        if on == "pdf":
+            pdfs = [await desk.pdf()]
+        else:
+            office = await desk.bench.put(b"PK synthetic deck")
+            await desk.attached(office)
+            pdfs = [await rendition(desk.bench, office, name) for name in ("old", "new")]
+        for ink, pdf in enumerate(pdfs, 1):
+            await desk.write(pdf, ink)
+        await desk.read()
+        restricted = await changed_policy(desk, "restrict", "blocked")
+        assert f"필기는 이미 {len(pdfs)}회 전송됨(회수 불가)" in restricted and restricted.count("회 전송됨") == 1
+        assert "회 전송됨" not in await changed_policy(desk, "loosen", "cloud_allowed")
+
+
+async def test_making_a_document_stricter_says_nothing_of_handwriting_that_never_went(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        restricted = await changed_policy(desk, "restrict", "blocked")
+        assert "made blocked" in restricted and "전송됨" not in restricted
+
+
+async def test_the_older_rendition_says_how_often_its_handwriting_went(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        office = await desk.bench.put(b"PK synthetic deck")
+        await desk.attached(office)
+        for ink, name in enumerate(("old", "new"), 1):
+            await desk.write(await rendition(desk.bench, office, name), ink)
+        await desk.read()
+        group = (await desk.page()).text.split("Handwriting its document does not open")[1].split("<h2>")[0]
+        assert counts(group) == ["필기 1쪽 · 1회 전송됨"]
+
+
+async def test_handwriting_without_a_capture_says_how_often_it_went(tmp_path, monkeypatch):
+    """Though later handwriting takes its PDF off the first page of the list below."""
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        await desk.write(pdf, 1)
+        await desk.read()
+        for ink, name in enumerate(("later", "last"), 2):
+            await desk.write(await desk.pdf(name), ink)
+        await desk.set(lambda tx: tx.execute("DELETE FROM attachments WHERE blob_sha256 = ?", (pdf,)))
+        monkeypatch.setattr("campuslife_hub.admin.PAGE_ROWS", 1)
+        group = (await desk.page()).text.split("Handwriting without a Capture")[1].split("<h2>")[0]
+        assert counts(group) == ["필기 1쪽 · 1회 전송됨"]
+
+
+async def test_the_purge_page_of_strokes_counts_their_sends_once(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.read()
+        assert (await desk.client.get(f"/blobs/{strokes}/purge")).text.count("회 전송됨") == 1
+
+
 async def test_a_lecture_note_does_not_read_handwriting(tmp_path):
     async with desk_on(tmp_path) as desk:
         _, strokes = await desk.write(await desk.pdf(), 1)

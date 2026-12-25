@@ -380,6 +380,18 @@ def strokes_on(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, set[str]
     return found
 
 
+def strokes_under(runner: Tx | Snapshot, documents: Mapping[str, Iterable[str]]) -> dict[str, set[str]]:
+    """strokes_on the Blobs of each group and the PDFs rendered from them, together."""
+    found = {}
+    for key, blobs in documents.items():
+        rendered = runner.execute(
+            "SELECT content_blob FROM artifacts WHERE artifact_type = 'rendition' AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))",
+            (_listed([f"blob:{sha256}" for sha256 in blobs]),),
+        )
+        found[key] = set().union(*strokes_on(runner, [*blobs, *(pdf for (pdf,) in rendered)]).values())
+    return found
+
+
 def destroy(tx: Tx, layers: Iterable[str]) -> None:
     """Remove the layers with their history, for a purge, and remember their ids, so that no late op brings them back."""
     for layer_id in sorted(layers):
