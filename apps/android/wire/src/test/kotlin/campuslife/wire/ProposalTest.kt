@@ -36,6 +36,12 @@ class ProposalTest {
         read.forEach { (name, expected, actual) -> assertEquals(name, expected, actual) }
     }
 
+    /** The Hub sends an action only once the apps that know it are out: one it accepts is not to be dismissed alone here. */
+    @Test
+    fun `each action the contract knows can be accepted`() {
+        suggestions("valid").forEach { path -> assertTrue(path.name, suggestion(path).acceptable()) }
+    }
+
     @Test
     fun `an action this build does not know reads as Unknown and keeps what was proposed`() {
         val suggestion = suggestion(fixtures.resolve("forward/suggestion/suggestion/action_unknown.json"))

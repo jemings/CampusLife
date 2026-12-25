@@ -181,6 +181,36 @@ final class CampusLifeUITests: XCTestCase {
         }
     }
 
+    /// #17 PR7b: this iPad's handwriting on one edition of a PDF is carried to another. The card says what goes and what is
+    /// there; once it is accepted this iPad goes on in the copy, with its stroke and one more.
+    func testHandwritingIsCarriedToAnotherEditionAndWrittenOnThere() throws {
+        let app = launch("seeded", trouble: "carries-ink")
+        open(app, section: "inbox")
+        XCTAssertTrue(showing(app, "필기 이월: 옛 판 트리.pdf → 새 판 트리 2판.pdf").waitForExistence(timeout: Self.wait), "no card: \(app.debugDescription)")
+        for said in ["옛 판의 필기 1쪽을 새 판의 같은 쪽에 복사합니다.", "그 가운데 1쪽은 새 판에 이미 필기가 있습니다.", "내용이 밀린 것은 알아차리지 못하므로"] {
+            XCTAssertTrue(showing(app, said).exists, "the card does not say: \(said)")
+        }
+        element(app, "inbox.accept").tap()
+        XCTAssertTrue(eventually { !self.showing(app, "옛 판의 필기 1쪽").exists }, "the card still waits")
+
+        open(app, section: "materials")
+        let file = showing(app, "트리 2판.pdf")
+        XCTAssertTrue(file.waitForExistence(timeout: Self.wait))
+        file.tap()
+        let write = button(app, "ink.write")
+        XCTAssertTrue(write.waitForExistence(timeout: Self.wait), "there is no way to write on the page")
+        write.tap()
+        draw(app, from: CGVector(dx: 0.3, dy: 0.3), to: CGVector(dx: 0.7, dy: 0.3))
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+
+        let took = element(app, "uitest.took")
+        if !eventually({ took.exists && took.label.hasPrefix("p1 2 ") }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Hub took \(took.exists ? took.label : "nothing")")
+        }
+    }
+
     /// The reader scrolled to another page first: "필기" stays on it, and the stroke is of that page.
     func testWritingStartsOnThePageTheReaderScrolledTo() throws {
         let app = launch("seeded")

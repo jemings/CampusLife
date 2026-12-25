@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.R
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
@@ -120,6 +121,31 @@ class InboxScreenTest {
 
         dismiss[0].performClick()
         assertEquals(listOf("dismiss ${action.id}"), pressed.calls)
+    }
+
+    @Test
+    fun `a carry of handwriting says from which file to which, how many pages go and what it does not notice, and is accepted`() {
+        val (old, new) = "0a".repeat(32) to "0b".repeat(32)
+        val rows = listOf(
+            HubRows.attachment(801, 800, old, "file", "week3.pdf"), HubRows.attachment(802, 800, new, "file", "week3 (1).pdf"),
+            HubRows.layer(811, old, page = 2, strokes = "a1".repeat(32)), HubRows.layer(812, old, page = 5, strokes = "a2".repeat(32)),
+            HubRows.layer(813, new, page = 5, strokes = "a3".repeat(32)),
+        )
+        rows.forEach(db.cache()::put)
+        val id = cached(suggestion("""{"from":"$old","to":"$new"}""", action = "carry_ink"), rev = 900)
+        val model = model()
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+
+        waitFor("필기 이월: 옛 판 week3.pdf → 새 판 week3 (1).pdf")
+        compose.onNodeWithText("옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다.").assertExists()
+        compose.onNodeWithText("그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.").assertExists()
+        compose.onNodeWithText("쪽 안에서 내용이 밀린 것은 알아차리지 못하므로", substring = true).assertExists()
+        compose.onNodeWithText(text(R.string.inbox_edit)).assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.inbox_accept)).performClick()
+        waitFor(text(R.string.inbox_sending))
+        assertEquals(listOf("suggestion.accept" to id), sent().map { it.op to it.entityId })
+        assertFalse("edits" in wireJson.parseToJsonElement(sent().single().body).jsonObject)
     }
 
     @Test

@@ -38,6 +38,13 @@ struct ProposalTests {
         #expect(read >= 10)
     }
 
+    /// The Hub sends an action only once the apps that know it are out: one it accepts is not to be dismissed alone here.
+    @Test func eachActionTheContractKnowsCanBeAccepted() throws {
+        for path in try Self.suggestions("valid") {
+            #expect(try Self.suggestion(path).acceptable, "\(path.lastPathComponent)")
+        }
+    }
+
     @Test func anActionThisBuildDoesNotKnowReadsAsUnknownAndKeepsWhatWasProposed() throws {
         let suggestion = try Self.suggestion(Self.fixtures.appending(path: "forward/suggestion/suggestion/action_unknown.json"))
 

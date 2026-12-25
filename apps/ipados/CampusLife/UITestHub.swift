@@ -23,7 +23,9 @@ import Wire
 /// link_target_missing what names an Item it does not hold, as after a restore; "takes-no-uploads" answers every upload
 /// request 404, as before it took any; "conflicts-on-task" adds an open conflict on the task's progress; "full-disk" is this device's: once
 /// paired, nothing more goes into its Outbox; "two-inks" puts another device's handwriting on the PDF's first page and
-/// this one's beside it, each drawn. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
+/// this one's beside it, each drawn; "carries-ink" puts this device's handwriting on that page, a second edition of the PDF
+/// with another device's on its first page, and an open Suggestion that carries the one over to the other, which an accept
+/// does as the Hub does. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
@@ -45,6 +47,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case conflictsOnTask = "conflicts-on-task"
         case fullDisk = "full-disk"
         case twoInks = "two-inks"
+        case carriesInk = "carries-ink"
     }
 
     enum Later: String {
@@ -110,6 +113,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     static let inkOfAnother = "3a03b4d6-8eb0-4c2f-9a6c-8e0a2c4e6a8c"
     static let inkBesideIt = "4b14c5e7-9fc1-4d3a-8b7d-9f1b3d5f7b9d"
+    static let inkToCarry = "5c25d6f8-a0d2-4e4b-9c8e-a0c2e4f6b8d0"
+    static let carriedInk = "6d36e7a9-b1e3-4f5c-8d9f-b1d3f5a7c9e1"
+    static let secondEdition = "7e47f8ba-c2f4-4a6d-9eaa-c2e4a6b8d0f2"
+    static let carrySuggestion = "8f58a9cb-d3a5-4b7e-8fbb-d3f5b7c9e1a3"
 
     private struct Row {
         let entity: String
@@ -468,6 +475,12 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             write("item", made, item)
             row["created_item_id"] = .string(made)
         }
+        if accepting, row["action"] == .string("carry_ink"), case .object(let carried)? = row["proposed"],
+           var layer = rows["annotation_layer/\(Self.inkToCarry)"]?.data {
+            layer["id"] = .string(Self.carriedInk)
+            layer["target_blob_sha256"] = carried["to"]
+            write("annotation_layer", Self.carriedInk, layer)
+        }
         write("suggestion", id, row)
     }
 
@@ -668,6 +681,33 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             handwriting(Self.inkOfAnother, by: Self.recording, on: sha, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
             handwriting(Self.inkBesideIt, by: Self.deviceID, on: sha, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z", beside: Self.inkOfAnother)
         }
+        if trouble == .carriesInk { carry(from: sha) }
+    }
+
+    /// Another edition of the PDF old, of as many pages, in the same course, ink on the first page of each, and the
+    /// Suggestion between them.
+    private func carry(from old: String) {
+        let pdf = Self.pages(3, named: "2판 ")
+        let new = Self.digest(pdf)
+        blobs[new] = pdf
+        write("attachment", Self.secondEdition, [
+            "id": .string(Self.secondEdition), "capture_id": .string(Self.capture), "blob_sha256": .string(new),
+            "role": .string("file"), "original_filename": .string("트리 2판.pdf"), "detected_mime": .string("application/pdf"),
+            "cloud_policy": .string("local_only"),
+        ])
+        let relation = "attachment:\(Self.secondEdition)|about|item:\(Self.course)"
+        write("relation", relation, [
+            "id": .string(relation), "from": .string("attachment:\(Self.secondEdition)"), "type": .string("about"),
+            "to": .string("item:\(Self.course)"),
+        ])
+        handwriting(Self.inkToCarry, by: Self.deviceID, on: old, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
+        handwriting(Self.inkOfAnother, by: Self.recording, on: new, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z")
+        write("suggestion", Self.carrySuggestion, [
+            "id": .string(Self.carrySuggestion), "source_artifact_id": .string(Self.artifact), "action": .string("carry_ink"),
+            "proposed": .object(["from": .string(old), "to": .string(new)]),
+            "evidence": .array([old, new].map { .object(["v": .integer(1), "kind": .string("document"), "blob": .string($0)]) }),
+            "fingerprint": .string(new), "state": .string("open"),
+        ])
     }
 
     /// A layer of one level stroke on the first page of the PDF sha, with the overlay the Hub drew of it.
@@ -882,13 +922,13 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         return digest.hex()
     }
 
-    /// A PDF of count pages, each saying its number.
-    static func pages(_ count: Int) -> Data {
+    /// A PDF of count pages, each saying its number after name.
+    static func pages(_ count: Int, named name: String = "") -> Data {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
         return renderer.pdfData { context in
             for page in 1...count {
                 context.beginPage()
-                ("\(page)쪽" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 48)])
+                ("\(name)\(page)쪽" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 48)])
             }
         }
     }
