@@ -38,7 +38,7 @@ final class MattersScreen: ObservableObject, Identifiable {
     /// The files being fetched, so that a reload does not ask for them again.
     private var fetching: Set<String> = []
 
-    /// adopted: another Device's handwriting is this iPad's now, to be written on.
+    /// adopted: another Device's handwriting is this iPad's now, or the user picked one of its own, to be written on.
     init(page: InkPage, box: PageBox, paper: UIImage?, works: InkWorks, adopted: @escaping () -> Void) {
         (self.page, self.box, self.paper, self.works, self.adopted) = (page, box, paper, works, adopted)
         rejected = works.rejected
@@ -73,7 +73,7 @@ final class MattersScreen: ObservableObject, Identifiable {
 
     private func show(_ matters: InkMatters, again: Bool) {
         self.matters = matters
-        let sides = [matters.conflict?.sibling, matters.conflict?.original].compactMap { $0 } + matters.others
+        let sides = [matters.conflict?.sibling, matters.conflict?.original].compactMap { $0 } + matters.own + matters.others
         for side in sides {
             let strokes = side.layer.strokes
             switch pictures[strokes] {
@@ -155,6 +155,19 @@ final class MattersScreen: ObservableObject, Identifiable {
             case .newer: screen.said = "더 새 버전의 앱으로 쓴 필기입니다. 앱을 업데이트하면 이어 쓸 수 있습니다."
             case .unavailable(let reason): screen.said = "이어 쓰는 데 필요한 파일을 받지 못해 시작하지 않았습니다. \(MaterialViewer.why(reason))"
             }
+        }
+    }
+
+    /// The pen goes on in side, one of this iPad's own. What a canvas has still to save goes on where it was written, and a
+    /// canvas opened before that is saved would too.
+    func pick(_ side: InkSide) {
+        if works.desk.openCanvas(on: page) != nil || works.desk.unsaved(on: page) != nil {
+            said = RejectedScreen.isWrittenOn
+            return
+        }
+        let ink = works.ink
+        wait { try ink.pick(side.layer) } then: { screen, isPicked in
+            if isPicked { screen.adopted() } else { screen.said = Self.changed }
         }
     }
 

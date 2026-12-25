@@ -278,6 +278,128 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1])])
     }
 
+    // MARK: which of this device's own layers the pen goes on in
+
+    /// The copy of what this device wrote comes to a page it had written on. Gives the layer it wrote there.
+    private func carriedOntoOwn(_ new: InkPage) throws -> String {
+        let there = try #require(try write([5], on: new, from: nil))
+        try upload(); try takeAll()
+        try pull([layer(there.layerID, [5], on: new), layer("copy", [1, 2], on: new)])
+        return there.layerID
+    }
+
+    private func pick(_ id: String, on page: InkPage) throws -> Handwriting.Canvas? {
+        let layer = try #require(try ink.shown(on: page).layers.first { $0.id == id })
+        #expect(try ink.pick(layer))
+        return try ink.shown(on: page).canvas
+    }
+
+    /// All of what came is written on and erased, though the page had this device's own before.
+    @Test func thePenGoesOnInTheLayerTheUserPicksAndTheNextTimeToo() throws {
+        let new = try secondEdition()
+        let there = try carriedOntoOwn(new)
+        #expect(try ink.shown(on: new).canvas?.layerID == there, "by default the one written last")
+        let queued = try inkRows()
+
+        let canvas = try #require(try pick("copy", on: new))
+        #expect(canvas == Handwriting.Canvas(layerID: "copy", strokes: strokes([1, 2])))
+        #expect(try inkRows() == queued && store.batch().isEmpty, "a pick sends nothing")
+        #expect(try ink.ink(on: new).own == "copy")
+        let erased = try write([1], on: new, from: canvas)
+        try upload(); try takeAll()
+        try reopen()
+        #expect(try ink.shown(on: new).canvas == erased, "it is the one written last now")
+        _ = try write([], on: new, from: erased)
+        #expect(try rows().last?.layer.id == "copy" && rows().last?.layer.strokesBlob == strokes([]))
+        #expect(try ink.shown(on: new).layers.first { $0.id == there }?.strokes == strokes([5]))
+    }
+
+    @Test func whatIsNotSentYetStaysInTheLayerItWasWrittenOnAsThePickChanges() throws {
+        let new = try secondEdition()
+        let there = try carriedOntoOwn(new)
+        let open = try #require(try write([5, 6], on: new, from: ink.shown(on: new).canvas))
+        let canvas = try pick("copy", on: new)
+        _ = try write([1, 2, 3], on: new, from: canvas)
+        // a stroke of the canvas before, which came late
+        _ = try write([5, 6, 7], on: new, from: open)
+        try upload()
+        var sent: [[String?]] = []
+        while let next = try store.batch().first {
+            let save = try save(next)
+            sent.append([save.layer.id, save.baseStrokes, save.layer.strokesBlob])
+            try take(next)
+            try upload()
+        }
+        #expect(sent == [
+            [there, strokes([5]), strokes([5, 6])], ["copy", strokes([1, 2]), strokes([1, 2, 3])], [there, strokes([5, 6]), strokes([5, 6, 7])],
+        ])
+        #expect(try ink.shown(on: new).conflicts.isEmpty && ink.shown(on: new).layers.count == 2)
+    }
+
+    @Test func afterBothOfTwoWereKeptEitherIsWrittenOnAndErased() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+        try choose(.both, [sibling, first.layerID])
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3])])
+        for (id, had) in [(first.layerID, [1, 2]), (sibling, [1, 3])] {
+            let canvas = try #require(try pick(id, on: page))
+            #expect(canvas == Handwriting.Canvas(layerID: id, strokes: strokes(had)))
+            _ = try write([], from: canvas)
+            try upload(); try takeAll()
+        }
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([]), strokes([])])
+    }
+
+    @Test func onlyALayerOfItsOwnThatIsAsTheUserSawItIsPicked() throws {
+        let new = try secondEdition()
+        _ = try carriedOntoOwn(new)
+        try pull([layer("theirs", [8], by: Self.other, on: new)])
+        let shown = try ink.shown(on: new).layers
+        let (copy, theirs) = (try #require(shown.first { $0.id == "copy" }), try #require(shown.first { $0.id == "theirs" }))
+        #expect(try !ink.pick(theirs))
+        try pull([layer("copy", [1, 9], on: new)])
+        #expect(try !ink.pick(copy))
+        #expect(try ink.shown(on: new).canvas?.layerID != "copy")
+    }
+
+    /// The layer the user made last by such an act is the one to go on in, whatever was picked before.
+    @Test func goingOnInAnotherDevicesLayerOrSavingRefusedHandwritingAgainEndsAPick() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload()
+        try refuse(try #require(try store.batch().first), .schema)
+        try pull([layer("a", [2]), layer("b", [3]), layer("source", [4], by: Self.other)])
+        _ = try pick("b", on: page)
+        guard case .saved(let again) = try ink.saveAgain(refusedFirst()) else { Issue.record("not saved again"); return }
+        #expect(again.layerID != first.layerID)
+        #expect(try ink.shown(on: page).canvas == again)
+        _ = try pick("a", on: page)
+        let files = try written([4])
+        let source = try #require(try ink.shown(on: page).layers.first { $0.id == "source" })
+        let copy = try #require(try ink.adopt(source, drawing: files.0, strokes: files.1).done)
+        #expect(try ink.shown(on: page).canvas == copy)
+    }
+
+    @Test func thePageSaysHowManyMoreOfItsOwnThereAreAndTheMattersShowThem() throws {
+        let new = try secondEdition()
+        let there = try #require(try write([5], on: new, from: nil))
+        #expect(try ink.ink(on: new).pickable == 0 && ink.matters(on: new).own.isEmpty)
+        try upload(); try takeAll()
+        try pull([layer(there.layerID, [5], on: new), layer("copy", [1], on: new), layer("theirs", [8], by: Self.other, on: new)])
+        #expect(try ink.ink(on: new).pickable == 1)
+        var matters = try ink.matters(on: new)
+        #expect(Set(matters.own.map(\.id)) == [there.layerID, "copy"] && matters.goesOnIn == there.layerID)
+        #expect(matters.others.map(\.id) == ["theirs"])
+
+        // erased, it is where the pen is still, and no one to go on in from the other
+        _ = try write([], on: new, from: there)
+        matters = try ink.matters(on: new)
+        #expect(matters.own.first { $0.id == there.layerID }?.look == .some(nil) && matters.own.count == 2)
+        _ = try pick("copy", on: new)
+        #expect(try ink.ink(on: new).pickable == 0 && ink.matters(on: new).own.isEmpty)
+    }
+
     // MARK: the accept of a carry and the handwriting before it
 
     private var review: Review { Review(db: store.db, files: store.files, copies: store.copies) }

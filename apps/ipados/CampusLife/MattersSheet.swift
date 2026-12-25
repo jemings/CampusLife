@@ -30,8 +30,9 @@ struct MattersSheet: View {
                 if screen.isWaiting { Section { ProgressView("처리하는 중…") } }
                 if let conflict = screen.matters?.conflict { choice(conflict) }
                 ForEach(screen.refused(rejected.entries)) { refused($0) }
+                if let matters = screen.matters, !matters.own.isEmpty { picking(matters) }
                 if let others = screen.matters?.others, !others.isEmpty { goingOn(others) }
-                if let matters = screen.matters, matters.conflict == nil, matters.others.isEmpty, screen.refused(rejected.entries).isEmpty {
+                if let matters = screen.matters, matters.conflict == nil, matters.others.isEmpty, matters.own.isEmpty, screen.refused(rejected.entries).isEmpty {
                     Text("이 쪽의 필기에 확인할 것이 없습니다.").foregroundStyle(.secondary)
                 }
             }
@@ -123,6 +124,32 @@ struct MattersSheet: View {
         }
     }
 
+    // MARK: this iPad's own
+
+    private func picking(_ matters: InkMatters) -> some View {
+        Section {
+            ForEach(matters.own) { side in
+                HStack(alignment: .top, spacing: 16) {
+                    picture(side.layer.strokes).frame(width: 160)
+                    VStack(alignment: .leading, spacing: 8) {
+                        told(side)
+                        if side.id == matters.goesOnIn {
+                            Text("지금 이어 쓰는 필기")
+                        } else {
+                            Button("이 필기에 이어 쓰기") { screen.pick(side) }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("matters.pick")
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("이 iPad의 필기")
+        } footer: {
+            Text(MattersWords.picking)
+        }
+    }
+
     // MARK: another Device's
 
     private func goingOn(_ others: [InkSide]) -> some View {
@@ -197,6 +224,11 @@ enum MattersWords {
     }
 
     static let askedAgain = "전에 고르셨지만 그 사이 필기가 달라져 Hub가 아무것도 바꾸지 않았습니다. 지금 모습을 보고 다시 고르세요."
+
+    static let picking = """
+        이 쪽에 이 iPad의 필기가 여럿입니다. 펜과 지우개는 한 번에 한 필기에만 쓰입니다. 여기서 고른 필기에 이어 쓰고, \
+        고르기만 해서는 아무 필기도 바뀌지 않습니다.
+        """
 
     static let goingOn = """
         다른 기기의 필기를 이 iPad의 필기로 복사해 이어 씁니다. 원래 필기는 Hub에 남지만 어느 기기에서도 더는 그리지 않습니다. \

@@ -28,6 +28,8 @@ public struct PageInk: Sendable, Hashable {
     public let conflicts: Int
     /// How many refused saves the page has. They are in no layer.
     public let refused: Int
+    /// How many of layers are this device's and not own: it can go on in one of them instead (Handwriting.pick).
+    public var pickable = 0
 }
 
 /// A layer as the user is asked about it (#17 PR6b).
@@ -60,6 +62,9 @@ public struct InkMatters: Sendable, Hashable {
     /// The layers of other Devices that this one can go on in.
     public let others: [InkSide]
     public let refused: [Handwriting.Refused]
+    /// This device's layers, when there is more than one to go on in, and the id of the one it goes on in now.
+    public let own: [InkSide]
+    public let goesOnIn: String?
 }
 
 /// Where a canvas starts: what it goes on from, and the PencilKit drawing to put in it; nil of both on a page this device
@@ -73,8 +78,8 @@ public enum InkStart: Sendable, Hashable {
 }
 
 extension StoreDatabase {
-    func pageInk(of shown: Handwriting.Shown, on page: InkPage, open: OpenCanvas?, has: (String) -> Bool) throws -> PageInk {
-        let layers = try shown.layers.compactMap { layer in try look(of: layer, has: has).map { PageInk.Layer(id: layer.id, look: $0) } }
+    func pageInk(of shown: Handwriting.Shown, on page: InkPage, open: OpenCanvas?, file: (String) -> URL?) throws -> PageInk {
+        let layers = try shown.layers.compactMap { layer in try look(of: layer, has: { file($0) != nil }).map { PageInk.Layer(id: layer.id, look: $0) } }
         let theirs = Set(shown.layers.filter { !$0.isOwn }.map(\.id))
         var own = shown.own
         if let open {
@@ -82,7 +87,17 @@ extension StoreDatabase {
             own = same.first { $0 == open.at?.layerID } ?? same.first
         }
         let others = layers.filter { theirs.contains($0.id) }.count
-        return PageInk(layers: layers, own: own, others: others, conflicts: shown.conflicts.count, refused: shown.refused.count)
+        let drawn = Set(layers.map(\.id))
+        let pickable = shown.layers.filter { $0.isOwn && $0.id != own && drawn.contains($0.id) && !isErased($0, file: file) }
+        return PageInk(
+            layers: layers, own: own, others: others, conflicts: shown.conflicts.count, refused: shown.refused.count,
+            pickable: pickable.count
+        )
+    }
+
+    /// Whether the strokes here of layer hold none; what the Hub says of it look knows.
+    private func isErased(_ layer: Handwriting.Layer, file: (String) -> URL?) -> Bool {
+        file(layer.strokes).flatMap { try? Data(contentsOf: $0) }.map(Strokes.isErased) == true
     }
 
     /// What is drawn of layer; nil when all of it was erased.
@@ -105,7 +120,7 @@ extension StoreDatabase {
                 if case .string(let at)? = overlay["created_at"] { try? Instant(parsing: at) } else { nil }
             }
             var look = try look(of: layer) { file($0) != nil }
-            if case .drawing? = look, let strokes = file(layer.strokes).flatMap({ try? Data(contentsOf: $0) }), Strokes.isErased(strokes) { look = nil }
+            if case .drawing? = look, isErased(layer, file: file) { look = nil }
             return InkSide(layer: layer, look: look, drawnAt: drawn.min())
         }
         let conflict = try shown.conflicts.first.map { sibling, original in
@@ -115,10 +130,12 @@ extension StoreDatabase {
             }
             return InkConflict(sibling: try side(sibling), original: try side(original), isAskedAgain: isAskedAgain)
         }
+        // One erased is of no use to go on in, but the user is told that the pen is there.
+        let own = try shown.layers.filter(\.isOwn).map(side).filter { $0.look != nil || $0.id == shown.own }
         return InkMatters(
             conflict: conflict, conflicts: shown.conflicts.count, isAhead: shown.isAhead,
             others: try shown.layers.filter { !$0.isOwn }.map(side).filter { $0.look != nil },
-            refused: shown.refused
+            refused: shown.refused, own: own.count > 1 ? own : [], goesOnIn: shown.own
         )
     }
 }
