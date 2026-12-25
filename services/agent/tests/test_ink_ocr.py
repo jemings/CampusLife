@@ -5,12 +5,12 @@ import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx
 import pytest
-from fake_provider import FAKE, KEY, Clock, FakeProvider
+from fake_provider import FAKE, KEY, T0, Clock, FakeProvider
 from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolve, save
 from lecture_harness import VISION, form_of, lecture_hub
 from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
@@ -25,6 +25,7 @@ from campuslife_hub.jobs import JobState, OutcomeCode
 from campuslife_hub.pipelines import build_registry
 from campuslife_hub.providers import Capability, Cut, Reply, Route
 from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.providers.approvals import ApprovalKind, approve
 from campuslife_hub.providers.gateway import ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
 from campuslife_hub.redaction import Redactor
@@ -568,6 +569,45 @@ async def test_a_lecture_note_does_not_read_handwriting(tmp_path):
         assert desk.hub.sent(Capability.GENERATE) == [] and {job.job_type for job in await desk.hub.jobs()} & {lectures.NOTE} == set()
 
 
+class Restored:
+    """The Hub of a backup on another computer, with a provider of its own."""
+
+    def __init__(self, core):
+        self.core, self.provider = core, FakeProvider(text=SAID)
+        self.gateway = ProviderGateway(core.db, providers={FAKE: self.provider}, keys=KeyStore(core.layout.provider_keys), clock=Ticking(T0 + timedelta(days=2)))
+        self.runner = JobRunner(JobContext(core.db, core.blobs, build_registry(), core.layout.work, gateway=self.gateway))
+
+    def key(self):
+        KeyStore(self.core.layout.provider_keys).store(FAKE, KEY)
+
+    async def start(self):
+        await self.runner.catch_up()
+        await self.runner.run_due()
+
+    async def jobs(self):
+        rows = await self.core.db.read(lambda snap: snap.execute("SELECT id FROM processing_jobs WHERE job_type = ? ORDER BY rowid", (ink_ocr.INK_OCR,)).fetchall())
+        return [await self.core.db.read(lambda snap, job_id=job_id: jobs.get(snap, job_id)) for (job_id,) in rows]
+
+    async def approve(self, job, at):
+        """As the Approvals page does with what the job waits for."""
+        kind = {OutcomeCode.CONFIRMATION_REQUIRED: ApprovalKind.CONFIRMATION, OutcomeCode.BUDGET_BLOCKED: ApprovalKind.BUDGET}[job.outcome_code]
+
+        def approved(tx):
+            approve(tx, job.job_key, kind, Decimal(job.estimate["approve_usd"]), at=at)
+            jobs.retry(tx, job.id, now=datetime.now(UTC))
+
+        await self.core.db.write(approved)
+        await self.runner.run_due()
+
+
+@asynccontextmanager
+async def restored(tmp_path):
+    """The backup on the drive restored a day after T0."""
+    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[], clock=lambda: T0 + timedelta(days=1))
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        yield Restored(core)
+
+
 async def test_a_hub_restored_to_before_the_text_was_made_offers_the_page_again_and_sends_nothing_by_itself(tmp_path):
     async with desk_on(tmp_path) as desk:
         await desk.write(await desk.pdf(), 1)
@@ -576,16 +616,63 @@ async def test_a_hub_restored_to_before_the_text_was_made_offers_the_page_again_
         assert len(desk.sent) == 1
     await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[])
 
-    provider = FakeProvider(text=SAID)
-    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
-        KeyStore(core.layout.provider_keys).store(FAKE, KEY)
-        gateway = ProviderGateway(core.db, providers={FAKE: provider}, keys=KeyStore(core.layout.provider_keys), clock=Ticking())
-        registry = build_registry()
-        runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway))
-        await runner.catch_up()
-        await runner.run_due()
-        now = await core.db.read(lambda snap: ink_ocr.reading(snap, gateway))
-    assert provider.calls == [] and {which: offer.pages for which, offer in now.offers.items()} == {UNREAD: 1}
+
+@pytest.mark.parametrize("key", ["before the start", "after the start"])
+async def test_a_press_the_backup_holds_unsent_waits_for_the_user_once_restored(tmp_path, key):
+    """The Hub that was backed up sent it since."""
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await desk.press()
+        await backup.back_up(desk.core, tmp_path / "drive")
+        await desk.hub.settle()
+        assert len(desk.sent) == 1
+    async with restored(tmp_path) as hub:
+        if key == "before the start":
+            hub.key()
+        await hub.start()
+        if key == "after the start":
+            [job] = await hub.jobs()
+            assert job.outcome_code is OutcomeCode.NOT_SET_UP
+            hub.key()
+            await hub.core.db.write(lambda tx: jobs.retry(tx, job.id, now=datetime.now(UTC)))
+            await hub.runner.run_due()
+        [job] = await hub.jobs()
+        assert hub.provider.calls == [] and job.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
+
+        await hub.approve(job, T0 + timedelta(days=2))
+        [job] = await hub.jobs()
+        assert len(hub.provider.calls) == 1 and job.state is JobState.SUCCEEDED
+
+
+async def test_of_several_a_backup_holds_none_is_sent_again_whether_it_had_gone_or_not(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        for number in (1, 2, 3):
+            await desk.write(pdf, number, page=number)
+        await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(0), job_cap_usd=None))
+        await desk.press()
+
+        async def backed_up_during_the_second():
+            if len(desk.sent) == 2:
+                await backup.back_up(desk.core, tmp_path / "drive")
+
+        desk.hub.provider.on_call = backed_up_during_the_second
+        await desk.hub.settle()
+        assert len(desk.sent) == 3
+    async with restored(tmp_path) as hub:
+        hub.key()
+        await hub.start()
+        assert hub.provider.calls == []
+        waits = (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED)
+        assert [(job.state, job.outcome_code) for job in await hub.jobs()] == [(JobState.SUCCEEDED, None), waits, waits]
+
+        # an approval past the budget from before the restore lets nothing go either
+        unsent = (await hub.jobs())[-1]
+        await hub.approve(unsent, T0 + timedelta(days=2))
+        unsent = (await hub.jobs())[-1]
+        assert hub.provider.calls == [] and unsent.outcome_code is OutcomeCode.BUDGET_BLOCKED
+        await hub.approve(unsent, T0 + timedelta(days=2))
+        assert len(hub.provider.calls) == 1
 
 
 async def test_the_words_a_model_read_lead_to_the_page_in_the_search(tmp_path):

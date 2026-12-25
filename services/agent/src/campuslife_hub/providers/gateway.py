@@ -19,7 +19,8 @@ decision 30). The answer appends provider_result with what was used and what it 
 4. Asking first: an external send asks when confirm_each_send is set for the Hub or for a course an input is about,
    or when a price it needs is unknown (the closed side), until the user approves the job's sends up to an amount. A send
    that only a press starts (asked, #17 decision 16) goes under an approval whatever the settings say, and each approval
-   lets one go: an attempt after a failure or a restart asks again.
+   lets one go: an attempt after a failure or a restart asks again. An approval from before a restore lets none go, as
+   the Hub that was backed up may have used it since.
 5. The budget: a send that costs anything and would pass the monthly budget (an unset one is 0) or the cap of its job
    is budget_blocked until the user approves the job past it.
 An approval covers what the job's sends cost in all, so the amount to approve for a call is Estimate.approve_usd, what
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from .. import audit, policy
+from .. import audit, identity, policy
 from ..audit import AuditEvent
 from ..clock import DISPLAY_ZONE, instant
 from ..db import Database, Snapshot, Tx
@@ -226,6 +227,11 @@ def _used(runner: Tx | Snapshot, job_key: str, approved: Approval) -> bool:
     """Whether something went under job_key since it was approved."""
     last = sent_under(runner, job_key)
     return last is not None and last.at >= approved.approved_at
+
+
+def _before_the_restore(runner: Tx | Snapshot, approved: Approval) -> bool:
+    restored = identity.restored_at(runner)
+    return restored is not None and approved.approved_at <= restored
 
 
 def _month_start(now: datetime) -> str:
@@ -437,14 +443,14 @@ class ProviderGateway:
         confirmed = False
         if not local and (asked or cost is None or settings.confirm_each_send or any(course["fields"].get("confirm_each_send") is True for course in policy.courses_of(tx, inputs))):
             approved = approval(tx, job_key, ApprovalKind.CONFIRMATION)
-            if approved is None or not approved.covers(job_total) or asked and _used(tx, job_key, approved):
+            if approved is None or not approved.covers(job_total) or asked and (_used(tx, job_key, approved) or _before_the_restore(tx, approved)):
                 why = "its price is unknown" if cost is None else "sends are confirmed first"
                 return Denied(DenyReason.CONFIRMATION_REQUIRED, estimate, f"a send to {route.provider} {route.model} waits for the user: {why}")
             confirmed = True
         budget_approved = False
         if estimate.passes_month or estimate.passes_cap:
             approved = approval(tx, job_key, ApprovalKind.BUDGET)
-            if approved is None or not approved.covers(job_total):
+            if approved is None or not approved.covers(job_total) or asked and _before_the_restore(tx, approved):
                 return Denied(DenyReason.BUDGET_BLOCKED, estimate, f"a send of {cost} USD would pass the budget")
             budget_approved = True
         return _Allowed(estimate, key, confirmed, budget_approved, traced.blobs)
