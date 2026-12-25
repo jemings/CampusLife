@@ -124,7 +124,8 @@ _SET_UP = ("<p>Hub의 provider 설정에서 see에 쓸 provider를 정하세요.
 
 _READS = {
     ink_ocr.Which.UNREAD: ("읽지 않은 필기 {}쪽 읽기", "모델이 읽은 글은 검색과 질문에 쓰입니다."),
-    ink_ocr.Which.AGAIN: ("읽지 못한 필기 {}쪽 다시 읽기", "전에 보냈지만 글을 받지 못한 필기입니다. 다시 보내면 비용이 또 듭니다."),
+    ink_ocr.Which.AGAIN: ("읽지 못한 필기 {}쪽 다시 읽기", "전에 보냈지만 글을 받지 못한 필기입니다. 다시 보내면 비용이 또 듭니다. "
+                           "글자 없이 그림만 그린 필기는 다시 보내도 글이 없습니다."),
 }
 
 
@@ -162,7 +163,7 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
         said.append(f'<p class="fact">클라우드 전송이 허용되지 않아 읽지 않는 필기 {reading.held}쪽: PDF나 그 문서의 정책이 막습니다.</p>')
     if reading.off_list is not None:
         provider, pages = reading.off_list
-        said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용하면 읽을 수 있습니다.</p>')
+        said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용해야 읽을 수 있습니다.</p>')
     if reading.failed:
         rows = "".join(
             f'<li><a href="{_address(each.page.target_blob_sha256, each.page.number)}">{escape(each.page.target_blob_sha256[:12])}.pdf p.{each.page.number}</a> '
@@ -174,7 +175,7 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
     return f"<h2>필기 읽기</h2>{''.join(said)}" if said else ""
 
 
-CHANGED = ('<p class="warning">이번에 누른 것으로는 아무것도 보내지 않았습니다. 이미 눌렀거나 보여 드린 뒤에 필기나 비용, 정책이 달라졌으니, '
+CHANGED = ('<p class="warning">이번에 누른 것으로는 아무것도 보내지 않았습니다. 이미 눌렀거나 보여 드린 뒤에 필기나 비용, 정책, provider 설정이 달라졌으니, '
            "아래에 보이는 것을 확인해 주세요.</p>")
 
 

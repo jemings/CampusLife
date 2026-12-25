@@ -242,7 +242,7 @@ async def test_a_press_on_what_is_not_so_any_more_sends_nothing_and_shows_it_ane
         await change(desk, pdf, layer)
         pressed = await desk.press(shown=shown)
         await desk.hub.settle()
-        assert pressed.status_code == 409 and "아무것도 보내지 않았습니다" in pressed.text
+        assert pressed.status_code == 409 and "아무것도 보내지 않았습니다" in pressed.text and "정책, provider 설정이 달라졌으니" in pressed.text
         assert desk.sent == [] and await desk.hub.jobs(ink_ocr.INK_OCR) == []
 
 
@@ -474,7 +474,9 @@ async def test_an_answer_cut_before_any_text_fails_and_is_not_sent_again_by_itse
         await desk.read()
         await desk.hub.settle(retries=3)
         assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
-        assert [form["which"] for form in forms(await desk.page())] == ["again"]
+        shown = await desk.page()
+        assert [form["which"] for form in forms(shown)] == ["again"]
+        assert "reached its output limit" in shown.text.split("읽지 못한 까닭")[1]
 
 
 @pytest.mark.parametrize("empty", ["", " \n "])
@@ -486,7 +488,7 @@ async def test_an_answer_without_any_text_is_a_failure_that_says_why_and_is_offe
         await desk.hub.settle(retries=3)
         shown = await desk.page()
         assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
-        assert [form["which"] for form in forms(shown)] == ["again"]
+        assert [form["which"] for form in forms(shown)] == ["again"] and "그림만 그린 필기는 다시 보내도 글이 없습니다" in shown.text
         assert "answered without any text" in shown.text.split("읽지 못한 까닭")[1]
 
 
@@ -498,6 +500,44 @@ async def test_a_provider_off_the_allow_list_is_not_said_to_be_the_documents_pol
         said = (await desk.page()).text.split("필기 읽기</h2>")[1]
         assert f"{FAKE}가 허용 목록에 없어 읽지 않는 필기 1쪽" in said and '<a href="/providers">' in said
         assert "클라우드 전송이 허용되지 않아 읽지 않는 필기 1쪽" in said and forms(await desk.page()) == []
+        KeyStore(desk.core.layout.provider_keys).remove(FAKE)
+        assert "허용해야 읽을 수 있습니다" in (await desk.page()).text
+
+
+async def test_pages_and_not_pictures_are_counted_for_a_provider_off_the_allow_list(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, _ = await desk.write(pdf, 1)
+        assert (await desk.bench.write(await add_device(desk.core.db), layer, pdf, 5, mutation_id=new_id()))["result"] == "applied"
+        await desk.set(lambda tx: provider_settings.allow(tx, FAKE, False))
+        assert "읽지 않는 필기 1쪽" in (await desk.page()).text
+
+
+async def test_the_approvals_page_names_a_page_once_and_escapes_its_name(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await desk.write(pdf, 1)  # another layer of the same strokes on the page
+        await desk.set(lambda tx: tx.execute("UPDATE attachments SET data = json_set(data, '$.original_filename', '<b>x</b>.pdf')"))
+        await failed_once(desk, strokes)
+        await desk.client.post(f"/jobs/{(await desk.last(strokes)).id}/retry", headers=ORIGIN)
+        await desk.hub.settle()
+        asks = (await desk.client.get("/approvals")).text
+        assert asks.count("p.1</a>") == 1 and "&lt;b&gt;x&lt;/b&gt;.pdf p.1" in asks and "<b>x" not in asks
+
+
+async def test_a_job_in_the_place_of_a_skipped_one_starts_from_nothing_spent(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        first = await desk.last(strokes)
+        await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
+        await desk.hub.settle()
+        await desk.client.post(f"/approvals/{first.id}/skip", headers=ORIGIN, data={"approval": "confirmation"})
+        await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal("100"), job_cap_usd=ONE * 3 / 2))
+        assert "누르면 그것도 승인합니다" not in (await desk.page()).text
+        await desk.read(AGAIN)
+        assert len(desk.sent) == 2
 
 
 async def test_siblings_are_read_each_on_their_one_page(tmp_path):
