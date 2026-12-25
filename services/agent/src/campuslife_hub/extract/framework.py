@@ -148,21 +148,24 @@ def identified_sources(runner: Tx | Snapshot, identify_version: str) -> list[Sou
 
 
 async def run_on_blob(
-    job: Job, context: JobContext, request: dict, made: Callable[[str, dict], tuple[bytes | Path, Callable[[Tx, str], object]]],
+    job: Job, context: JobContext, request: dict, made: Callable[[str, dict], tuple[bytes | Path, Callable[[Tx, str], object]] | None],
     limits: Limits, *, whole: bool = True,
 ) -> Finished:
-    """Run the child on the job's Blob under limits and record what made builds from its answer. A child that
-    reads the whole Blob (whole) is not handed one larger than input_max_bytes; identify never holds a whole Blob
-    (sniff)."""
+    """Run the child on the job's first Blob under limits and record what made builds from its answer, or nothing when made
+    gives None. A child that reads the whole of its Blobs (whole) is not handed one larger than input_max_bytes; identify
+    never holds a whole Blob (sniff)."""
+    sizes = dict(await context.db.read(
+        lambda snap: snap.execute("SELECT sha256, size FROM blobs WHERE sha256 IN (SELECT value FROM json_each(?))", (json.dumps(job.inputs),)).fetchall()
+    ))
+    for each in job.inputs:
+        if each not in sizes:
+            raise FileNotFoundError(f"the Hub holds no Blob {each}")
+        if whole and sizes[each] > limits.input_max_bytes:
+            return unsafe(f"the Blob holds {sizes[each]} bytes, more than {limits.input_max_bytes}")
+        if not context.blobs.path_of(each).is_file():
+            raise FileNotFoundError(f"the file of Blob {each} is missing")
     sha256 = job.inputs[0]
-    size = await context.db.read(lambda snap: snap.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha256,)).fetchone())
-    if size is None:
-        raise FileNotFoundError(f"the Hub holds no Blob {sha256}")
-    if whole and size[0] > limits.input_max_bytes:
-        return unsafe(f"the Blob holds {size[0]} bytes, more than {limits.input_max_bytes}")
     path = context.blobs.path_of(sha256)
-    if not path.is_file():
-        raise FileNotFoundError(f"the file of Blob {sha256} is missing")
     work = context.work_dir(job)
     shutil.rmtree(work, ignore_errors=True)
     try:
@@ -170,11 +173,14 @@ async def run_on_blob(
         if not isinstance(judged, Answer):
             return judged
         try:
-            stored, record = await asyncio.to_thread(made, sha256, judged.result)
+            result = await asyncio.to_thread(made, sha256, judged.result)
         except bodies.TooLarge as error:
             return unsafe(str(error))
         except bodies.Rejected as error:
             return Failed(f"the child's result breaks the contract: {error}")
+        if result is None:
+            return Succeeded()
+        stored, record = result
 
         def recorded(tx: Tx, content: str) -> object:
             made_of_it = record(tx, content)
