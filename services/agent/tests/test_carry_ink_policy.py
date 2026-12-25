@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 
 import pytest
-from handwriting_bench import Bench, add_device, adopt, new_id
+from handwriting_bench import Bench, add_device, adopt, new_id, resolve
 from test_admin import hub, log_in
 from test_carry_ink import APPLIED, Editions, copy_of, editions_on, rejected
 from test_carry_ink_admin import desk, purged_and_imported_again, words
@@ -352,6 +352,21 @@ async def test_a_copy_of_ink_that_was_purged_is_held_by_the_policy_it_had(tmp_pa
         assert await of_ink(core, editions, 1, 2) == "blocked"
 
 
+async def test_a_second_purge_of_the_old_edition_loosens_nothing_the_first_left(tmp_path):
+    """It was put in again looser and purged again, all before the copy of its first ink came."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        first = await editions.write(1)
+        await purged(editions.bench, editions.old)
+        await editions.bench.put(editions.bench.stored[editions.old])
+        await attached(editions.bench, core.hub_device, editions.old, "cloud_allowed")
+        second = await editions.write(5, page=2)
+        await purged(editions.bench, editions.old)
+        await editions.write(5, 6, layer=copy_of(second, editions.new), page=2, on=editions.new)
+        assert await of_ink(core, editions, 5, 6) == "cloud_allowed"
+        await editions.write(1, 2, layer=copy_of(first, editions.new), on=editions.new)
+        assert await of_ink(core, editions, 1, 2) == "blocked"
+
+
 async def test_a_copy_of_a_copy_is_held_by_the_first_edition_though_the_one_between_was_purged(tmp_path):
     async with hub_with(tmp_path, "cloud_allowed", "local_only") as (core, editions):
         last = await another(core, editions, "last", "cloud_allowed")
@@ -363,6 +378,31 @@ async def test_a_copy_of_a_copy_is_held_by_the_first_edition_though_the_one_betw
         assert await carries(core) == sorted([(editions.old, last.new, None), (editions.new, last.new, "local_only")])
         await set_policy(core, editions.old, "blocked")
         assert await of_ink(core, last, 1, 2) == "blocked"
+
+
+async def test_the_first_edition_that_comes_after_the_copy_between_was_purged_holds_the_last(tmp_path):
+    """The Hub got the copy of the copy first, and the one it is of went before the layer both came from was there."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        last = await another(core, editions, "last", "cloud_allowed")
+        first = new_id()
+        between = copy_of(first, editions.new)
+        await editions.write(1, layer=between, on=editions.new)
+        await last.write(1, 2, layer=copy_of(between, last.new), on=last.new)
+        await purged(editions.bench, editions.new)
+        assert await of_ink(core, last, 1, 2) == "cloud_allowed"
+        await editions.write(1, layer=first)
+        assert await of_ink(core, last, 1, 2) == "blocked"
+
+
+async def test_a_copy_of_ink_the_user_chose_against_is_held_too(tmp_path):
+    """The copy was made and written on before the choice on the old edition."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        layer, lost = await editions.write(1), new_id()
+        await editions.write(2, layer=layer, base=(9,), mutation_id=lost)
+        rows = await editions.bench.layers()
+        assert await editions.bench.send(editions.user, resolve(rows[lost], rows[layer], "original")) == [APPLIED]
+        await editions.write(2, 3, layer=copy_of(lost, editions.new), on=editions.new)
+        assert await of_ink(core, editions, 2, 3) == "blocked"
 
 
 async def test_ink_that_comes_back_to_its_first_edition_is_held_by_what_a_purge_of_that_one_left(tmp_path):

@@ -253,22 +253,20 @@ _EVER_HELD = (
 
 def _tie_to_its_source(tx: Tx, layer_id: str, pdf: str) -> None:
     """A new layer whose id is that of a copy is one, whether or not an accept made it: a Hub restored from before the accept
-    gets the save on the copy without it. It is tied to the PDF of the layer it is of, and past one that was purged, whose
-    own ties are gone, to that of the layer that one was of."""
+    gets the save on the copy without it. It is tied to the PDF of the layer it is of and, as a purge ended the ties of a
+    copy between, to those of all that one came from."""
     held = tx.execute(_EVER_HELD).fetchall()
     of, on = layer_id, pdf
-    source = None
+    source = pdf
     while True:
-        found = next((row for row in held if row[1] != on and _carried_id(row[0], on) == of), None)
+        found = next((row for row in held if _carried_id(row[0], on) == of), None)
         if found is None:
             return
-        of, on, left, is_purged = found
+        of, on, left, _ = found
         if on != pdf:
             source = on
         # ink that is back on the PDF it was once purged from: what that purge left holds by the tie it came through
         _tie(tx, source, pdf, left)
-        if not is_purged:
-            return
 
 
 def _tie_its_copies(tx: Tx, layers: Collection[str], pdf: str) -> None:
@@ -361,11 +359,9 @@ def carried_from(runner: Tx | Snapshot, pdfs: Collection[str]) -> dict[str, set[
 
 
 def pdfs_ever_inked(runner: Tx | Snapshot, pdfs: Collection[str]) -> set[str]:
-    """Those of the PDFs a layer was ever on, purged ones too, or that ink was carried from."""
-    rows = runner.execute(
-        f"SELECT target_blob_sha256 FROM ({_EVER_HELD}) WHERE target_blob_sha256 IN (SELECT value FROM json_each(:pdfs))"
-        " UNION SELECT source FROM carried_ink WHERE source IN (SELECT value FROM json_each(:pdfs))", {"pdfs": _listed(pdfs)},
-    )
+    """Those of the PDFs a layer was ever on, purged ones too, so every one ink was carried from."""
+    rows = runner.execute(f"SELECT DISTINCT target_blob_sha256 FROM ({_EVER_HELD}) WHERE target_blob_sha256 IN (SELECT value FROM json_each(?))",
+                          (_listed(pdfs),))
     return {pdf for (pdf,) in rows}
 
 
@@ -375,9 +371,7 @@ def end_carries(tx: Tx, purged: Collection[str], left: Mapping[str, str]) -> Non
     through = tx.execute(
         "WITH RECURSIVE behind (source, kept, target) AS ("
         "SELECT source, kept_policy, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(:purged))"
-        " AND target NOT IN (SELECT value FROM json_each(:purged))"
         " UNION SELECT carried_ink.source, kept_policy, behind.target FROM behind JOIN carried_ink ON carried_ink.target = behind.source"
-        " WHERE behind.source IN (SELECT value FROM json_each(:purged))"
         ") SELECT source, target, kept FROM behind WHERE source NOT IN (SELECT value FROM json_each(:purged))", {"purged": _listed(purged)},
     ).fetchall()
     for source, target, kept in through:
