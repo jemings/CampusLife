@@ -1,0 +1,567 @@
+"""Handwriting read by a model (#17 decision 16): nothing goes before a press, a press sends what was shown once, and what may not
+go or is not drawn any more stays. Synthetic strokes and the fake provider only."""
+
+import asyncio
+import json
+import re
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from decimal import Decimal
+
+import httpx
+import pytest
+from fake_provider import FAKE, KEY, Clock, FakeProvider
+from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolve, save
+from lecture_harness import VISION, form_of, lecture_hub
+from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
+from test_handwriting_admin import rendition
+
+from campuslife_hub import backup, handwriting, ink_ocr, jobs, lectures, mutations
+from campuslife_hub.admin import Admin, create_app
+from campuslife_hub.admin_auth import AdminAuth
+from campuslife_hub.core import open_core
+from campuslife_hub.job_runner import JobContext, JobRunner
+from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub.pipelines import build_registry
+from campuslife_hub.providers import Capability, Cut, Reply, Route
+from campuslife_hub.providers import settings as provider_settings
+from campuslife_hub.providers.gateway import ProviderGateway
+from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.redaction import Redactor
+from campuslife_hub.search import scope
+from campuslife_hub.search.index import Query
+
+SAID = "정렬필기"
+UNREAD, AGAIN = ink_ocr.Which.UNREAD, ink_ocr.Which.AGAIN
+ONE = Decimal("0.001") + len(ink_ocr.PROMPT.encode()) * Decimal("0.000001") + ink_ocr.MAX_OUTPUT_TOKENS * Decimal("0.000002")
+"""What one picture costs at most at the harness's prices."""
+
+
+class Ticking(Clock):
+    """A second later each time it is read, for the gateway and the pages alike."""
+
+    def __call__(self):
+        return self.advance(timedelta(seconds=1))
+
+
+class Desk:
+    def __init__(self, hub, client, pad):
+        self.hub, self.core, self.client, self.pad = hub, hub.core, client, pad
+        self.bench = Bench(hub.core.db, hub.core.blobs)
+
+    async def pdf(self, name="week3", policy="cloud_allowed"):
+        sha256 = await self.bench.pdf(name)
+        await self.attached(sha256, policy)
+        return sha256
+
+    async def attached(self, sha256, policy="cloud_allowed"):
+        attachment = {"id": new_id(), "blob_sha256": sha256, "role": "file", "original_filename": "week3.pdf", "cloud_policy": policy}
+        capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": [attachment]}
+        [result] = await mutations.apply(self.core.db, [{"mutation_id": new_id(), "op": "capture.commit", "capture": capture}], self.core.hub_device)
+        assert result["result"] == "applied", result
+        return attachment["id"]
+
+    async def write(self, pdf, *ink, layer=None, base=None, page=1):
+        layer = layer or new_id()
+        assert await self.bench.write(self.pad, layer, pdf, *ink, base=base, page=page) == {"result": "applied"}
+        return layer, (await self.bench.ink(*ink))[0]
+
+    async def write_file(self, pdf, *strokes, page=1):
+        """A layer of the strokes given in full."""
+        data = json.dumps({"v": 1, "page_box": PAGE_BOX, "strokes": list(strokes)}).encode()
+        layer, sha256, drawing = new_id(), await self.bench.put(data), await self.bench.put(b"synthetic drawing " + data)
+        [result] = await self.bench.send(self.pad, save(layer, pdf, sha256, drawing, page=page))
+        assert result == {"result": "applied"}
+        return layer, sha256
+
+    async def page(self):
+        shown = await self.client.get("/handwriting")
+        assert shown.status_code == 200
+        return shown
+
+    async def press(self, which=UNREAD, shown=None):
+        """Send the form of which on the page shown, by default the page now."""
+        shown = shown or await self.page()
+        [form] = [form for form in forms(shown) if form["which"] == which.value]
+        return await self.client.post("/handwriting/read", headers=ORIGIN, data=form)
+
+    async def read(self, which=UNREAD):
+        assert (await self.press(which)).status_code == 303
+        await self.hub.settle()
+
+    async def last(self, strokes):
+        return (await self.core.db.read(lambda snap: jobs.of_subject(snap, f"blob:{strokes}")))[-1]
+
+    async def text(self, strokes):
+        """The body of the ocr Artifact of the strokes, or None."""
+        found = [each for each in await self.hub.artifacts("ocr") if each["subject_ref"] == f"blob:{strokes}"]
+        assert len(found) <= 1
+        return await self.hub.body(found[0]) if found else None
+
+    @property
+    def sent(self):
+        return self.hub.sent(Capability.SEE)
+
+    async def set(self, write):
+        await self.core.db.write(write)
+
+
+def forms(page):
+    return [dict(re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', form))
+            for form in re.findall(r'<form method="post" action="/handwriting/read">(.*?)</form>', page.text, re.S)]
+
+
+@asynccontextmanager
+async def desk_on(tmp_path, *, answer=SAID, **options):
+    said = answer if callable(answer) else lambda capability, payload: answer
+    async with lecture_hub(tmp_path, answer=said, **options) as hub:
+        ink_ocr.register(hub.registry)
+        clock = Ticking()
+        hub.gateway._clock = clock
+        redactor = Redactor()
+        admin = Admin(hub.core, hub.runner, AdminAuth(TOKEN, redactor), redactor, gateway=hub.gateway, clock=clock)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(admin, port=PORT)), base_url=BASE) as client:
+            await log_in(client)
+            yield Desk(hub, client, await add_device(hub.core.db))
+
+
+async def test_handwriting_goes_only_after_a_press_and_then_once(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await desk.write(pdf, 2, page=2)
+        await desk.hub.settle()
+        shown = await desk.page()
+        await desk.hub.settle()
+        assert desk.sent == [] and "읽지 않은 필기 2쪽 읽기" in shown.text
+        for said in ("그림 2장", FAKE, VISION.model, f"많아야 {2 * ONE} USD", "형광펜으로 쓴 것은 읽지 않"):
+            assert said in shown.text
+
+        pressed = await desk.press(shown=shown)
+        assert desk.sent == [] and "기다리거나 읽는 중인 필기 2쪽" in (await desk.page()).text
+        again = await desk.press(shown=shown)
+        await desk.hub.settle()
+        await desk.hub.settle(retries=2)
+
+        assert (pressed.status_code, again.status_code) == (303, 409)
+        assert len(desk.sent) == 2 and all(image.data.startswith(b"\x89PNG") and image.media_type == "image/png" for image in desk.sent)
+        [first, second] = await desk.hub.sends(Capability.SEE)
+        assert {tuple(send["inputs"]) for send in (first, second)} >= {(f"blob:{strokes}",)}
+        assert first["policy"] == "cloud_allowed" and first["confirmed"] is True
+        [block] = (await desk.text(strokes))["blocks"]
+        assert (block["text"], [ref["kind"] for ref in block["refs"]], block["refs"][0]["blob"]) == (SAID, ["annotation"], pdf)
+        assert forms(await desk.page()) == [] and (await desk.press(shown=shown)).status_code == 409
+
+
+async def test_two_presses_at_once_queue_and_send_once(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        shown = await desk.page()
+        answers = await asyncio.gather(*(desk.press(shown=shown) for _ in range(4)))
+        await desk.hub.settle()
+        assert sorted(each.status_code for each in answers) == [303, 409, 409, 409]
+        assert len(desk.sent) == 1 and len(await desk.hub.jobs(ink_ocr.INK_OCR)) == 1
+
+
+async def test_the_same_strokes_on_another_page_are_not_bought_again(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        one, two = await desk.pdf("one"), await desk.pdf("two")
+        layer, strokes = await desk.write(one, 1)
+        await desk.read()
+        await desk.write(two, 1, page=3)
+        await desk.bench.send(desk.pad, adopt(layer, new_id()))
+        assert forms(await desk.page()) == [] and len(desk.sent) == 1
+        places = await desk.core.db.read(lambda snap: handwriting.drawn_at(snap, [strokes]))
+        assert {(place.page.target_blob_sha256, place.page.number) for place in places[strokes]} == {(one, 1), (two, 3)}
+
+
+async def changed_strokes(desk, pdf, layer):
+    await desk.write(pdf, 1, 2, layer=layer, base=(1,))
+
+
+async def more_strokes(desk, pdf, layer):
+    await desk.write(pdf, 7, page=5)
+
+
+async def another_price(desk, pdf, layer):
+    await desk.set(lambda tx: provider_settings.set_price(tx, VISION, "images", Decimal("0.002")))
+
+
+async def another_model(desk, pdf, layer):
+    other = Route(FAKE, "fake-vision-2")
+    for unit in ("images", "input_tokens", "output_tokens"):
+        await desk.set(lambda tx, unit=unit: provider_settings.set_price(tx, other, unit, Decimal("0.000001")))
+    await desk.set(lambda tx: provider_settings.set_route(tx, Capability.SEE, other))
+
+
+async def no_budget(desk, pdf, layer):
+    await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal("0"), job_cap_usd=None))
+
+
+async def blocked_since(desk, pdf, layer):
+    await desk.attached(pdf, "blocked")
+
+
+@pytest.mark.parametrize("change", [changed_strokes, more_strokes, another_price, another_model, no_budget, blocked_since])
+async def test_a_press_on_what_is_not_so_any_more_sends_nothing_and_shows_it_anew(tmp_path, change):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, _ = await desk.write(pdf, 1)
+        shown = await desk.page()
+        await change(desk, pdf, layer)
+        pressed = await desk.press(shown=shown)
+        await desk.hub.settle()
+        assert pressed.status_code == 409 and "아무것도 보내지 않았습니다" in pressed.text
+        assert desk.sent == [] and await desk.hub.jobs(ink_ocr.INK_OCR) == []
+
+
+@pytest.mark.parametrize("policy", ["local_only", "blocked"])
+async def test_a_page_its_policy_keeps_is_counted_and_not_sent(tmp_path, policy):
+    async with desk_on(tmp_path) as desk:
+        _, kept = await desk.write(await desk.pdf("kept", policy), 1)
+        await desk.write(await desk.pdf("free"), 2)
+        shown = await desk.page()
+        await desk.read()
+        assert "읽지 않은 필기 1쪽 읽기" in shown.text and "읽지 않는 필기 1쪽" in shown.text
+        assert len(desk.sent) == 1 and await desk.text(kept) is None and await desk.core.db.read(lambda snap: jobs.of_subject(snap, f"blob:{kept}")) == []
+
+
+async def test_strokes_two_pdfs_share_go_by_the_stricter_of_them(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf("free"), 1)
+        await desk.write(await desk.pdf("kept", "blocked"), 1)
+        shown = await desk.page()
+        assert forms(shown) == [] and "읽지 않는 필기 2쪽" in shown.text
+
+
+async def test_the_policy_of_the_document_behind_a_rendition_holds_too(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        office = await desk.bench.put(b"PK synthetic deck")
+        await desk.attached(office, "local_only")
+        await desk.write(await rendition(desk.bench, office, "slides"), 1)
+        assert forms(await desk.page()) == []
+
+
+@pytest.mark.parametrize("policy", ["local_only", "blocked"])
+async def test_a_policy_tightened_while_the_job_waits_is_the_one_that_counts(tmp_path, policy):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        assert (await desk.press()).status_code == 303
+        await desk.attached(pdf, policy)
+        await desk.hub.settle()
+        job = await desk.last(strokes)
+        assert desk.sent == [] and (job.state, job.outcome_code) == (JobState.BLOCKED, OutcomeCode.POLICY_BLOCKED)
+
+
+async def erased(desk, pdf, layer):
+    await desk.write(pdf, layer=layer, base=(1,))
+
+
+async def chosen_away(desk, pdf, layer):
+    sibling = new_id()
+    other = await add_device(desk.core.db)
+    assert (await desk.bench.write(other, layer, pdf, 5, mutation_id=sibling))["result"] == "applied"
+    rows = await desk.bench.layers()
+    await desk.bench.send(desk.pad, resolve(rows[sibling], rows[layer], "sibling"))
+
+
+@pytest.mark.parametrize("change", [erased, changed_strokes, chosen_away])
+async def test_strokes_no_page_shows_when_their_turn_comes_are_not_sent(tmp_path, change):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, strokes = await desk.write(pdf, 1)
+        assert (await desk.press()).status_code == 303
+        await change(desk, pdf, layer)
+        await desk.hub.settle()
+        job = await desk.last(strokes)
+        assert desk.sent == [] and (job.state, job.error) == (JobState.CANCELLED, ink_ocr.NOT_DRAWN)
+        assert "읽지 못한 까닭" not in (await desk.page()).text
+
+
+async def test_strokes_drawn_again_after_their_job_ended_unsent_are_offered_and_sent_once(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, strokes = await desk.write(pdf, 1)
+        await desk.press()
+        await erased(desk, pdf, layer)
+        await desk.hub.settle()
+        await desk.write(pdf, 1, layer=layer, base=())
+        await desk.read()
+        assert len(desk.sent) == 1 and (await desk.text(strokes))["blocks"][0]["text"] == SAID
+
+
+async def test_an_adopted_layer_is_still_read_on_its_page(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, strokes = await desk.write(pdf, 1)
+        await desk.press()
+        copy = new_id()
+        await desk.bench.send(desk.pad, adopt(layer, copy))
+        await desk.hub.settle()
+        [block] = (await desk.text(strokes))["blocks"]
+        assert [ref["layer"] for ref in block["refs"]] == [copy]
+
+
+PEN = {"ink": "pen", "color": "#ffffffff", "width": 3, "points": [{"x": 0.2, "y": 0.5}, {"x": 0.8, "y": 0.5}]}
+MARKER = {"ink": "marker", "color": "#ffff0080", "width": 20, "points": [{"x": 0.2, "y": 0.8}, {"x": 0.8, "y": 0.8}]}
+OFF_THE_PAGE = {**PEN, "points": [{"x": 3, "y": 3}, {"x": 4, "y": 3}]}
+
+
+@pytest.mark.parametrize("ink", [[MARKER], [MARKER, OFF_THE_PAGE]])
+async def test_a_page_with_nothing_to_read_is_not_sent_and_not_offered_again(tmp_path, ink):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write_file(await desk.pdf(), *ink)
+        await desk.read()
+        assert desk.sent == [] and await desk.text(strokes) == {"v": 1, "blocks": []}
+        assert (await desk.last(strokes)).state is JobState.SUCCEEDED and forms(await desk.page()) == []
+
+
+async def failed_once(desk, strokes):
+    desk.hub.provider.fail = RuntimeError("synthetic")
+    await desk.read()
+    desk.hub.provider.fail = None
+
+
+async def test_a_send_that_failed_is_not_sent_again_by_itself(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        await desk.hub.settle(retries=3)
+        assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED
+        shown = await desk.page()
+        assert [form["which"] for form in forms(shown)] == ["again"]
+        assert "비용이 또 듭니다" in shown.text and "읽지 못한 필기 1쪽 다시 읽기" in shown.text and "읽지 못한 까닭" in shown.text
+
+        await desk.read(AGAIN)
+        await desk.hub.settle(retries=3)
+        assert len(desk.sent) == 2 and len(await desk.hub.jobs(ink_ocr.INK_OCR)) == 1
+        assert (await desk.text(strokes))["blocks"][0]["text"] == SAID and forms(await desk.page()) == []
+
+
+async def test_a_retry_from_the_jobs_page_asks_before_it_sends_again(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        job = await desk.last(strokes)
+        assert (await desk.client.post(f"/jobs/{job.id}/retry", headers=ORIGIN)).status_code == 303
+        await desk.hub.settle()
+        waiting = await desk.last(strokes)
+        assert len(desk.sent) == 1 and waiting.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
+        form = form_of(await desk.client.get("/approvals"), f"/approvals/{job.id}")
+        assert Decimal(form["approve_usd"]) == 2 * ONE
+        await desk.client.post(f"/approvals/{job.id}", headers=ORIGIN, data=form)
+        await desk.hub.settle()
+        assert len(desk.sent) == 2 and (await desk.last(strokes)).state is JobState.SUCCEEDED
+
+
+@pytest.mark.parametrize("price", ["known", "unknown", "free"])
+async def test_a_hub_that_stopped_during_the_send_asks_before_it_sends_again(tmp_path, price):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        if price == "unknown":
+            await desk.set(lambda tx: tx.execute("DELETE FROM provider_prices"))
+            assert "가격을 모릅니다" in (await desk.page()).text
+        elif price == "free":
+            for unit in ("images", "input_tokens", "output_tokens"):
+                await desk.set(lambda tx, unit=unit: provider_settings.set_price(tx, VISION, unit, Decimal(0)))
+        await desk.press()
+
+        async def stopped():
+            raise asyncio.CancelledError
+
+        desk.hub.provider.on_call = stopped
+        await desk.hub.settle()
+        desk.hub.provider.on_call = None
+        await desk.set(lambda tx: tx.execute("UPDATE processing_jobs SET state = 'running', next_attempt_at = NULL WHERE job_type = ?", (ink_ocr.INK_OCR,)))
+        await desk.hub.start()
+        await desk.hub.settle(retries=3)
+        job = await desk.last(strokes)
+        assert len(desk.sent) == 1 and (job.state, job.outcome_code) == (JobState.BLOCKED, OutcomeCode.CONFIRMATION_REQUIRED)
+        assert [form["which"] for form in forms(await desk.page())] == ["again"]
+
+
+async def test_a_skipped_send_is_offered_as_another_job(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        first = await desk.last(strokes)
+        await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
+        await desk.hub.settle()
+        await desk.client.post(f"/approvals/{first.id}/skip", headers=ORIGIN, data={"approval": "confirmation"})
+        assert (await desk.last(strokes)).state is JobState.CANCELLED
+        await desk.read(AGAIN)
+        second = await desk.last(strokes)
+        assert second.id != first.id and second.params["after"] == first.id and len(desk.sent) == 2
+
+
+async def test_a_job_that_waits_gives_way_to_one_for_another_model(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await failed_once(desk, strokes)
+        first = await desk.last(strokes)
+        await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
+        await desk.hub.settle()
+        await another_model(desk, pdf, None)
+        await desk.read(AGAIN)
+        states = {job.id: job.state for job in await desk.hub.jobs(ink_ocr.INK_OCR)}
+        assert states.pop(first.id) is JobState.CANCELLED and list(states.values()) == [JobState.SUCCEEDED]
+        assert len(desk.sent) == 2
+
+
+async def test_a_text_that_was_cut_is_kept_and_marked(tmp_path):
+    async with desk_on(tmp_path, answer=lambda capability, payload: Reply(SAID, payload.units(), Cut.OUTPUT_LIMIT)) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.read()
+        body, job = await desk.text(strokes), await desk.last(strokes)
+        assert body["blocks"][0]["text"] == SAID and body["warnings"][0]["code"] == "output_cut"
+        assert (job.state, job.outcome_code) == (JobState.SUCCEEDED, OutcomeCode.PARTIAL)
+
+
+async def test_an_answer_cut_before_any_text_fails_and_is_not_sent_again_by_itself(tmp_path):
+    async with desk_on(tmp_path, answer=lambda capability, payload: Reply("", payload.units(), Cut.OUTPUT_LIMIT)) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.read()
+        await desk.hub.settle(retries=3)
+        assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
+        assert [form["which"] for form in forms(await desk.page())] == ["again"]
+
+
+async def test_passing_the_budget_is_said_and_approved_with_the_press(tmp_path):
+    async with desk_on(tmp_path, monthly_usd=ONE * 3 / 2) as desk:
+        pdf = await desk.pdf()
+        for page in (1, 2):
+            await desk.write(pdf, page, page=page)
+        shown = await desk.page()
+        await desk.read()
+        assert "누르면 그것도 승인합니다" in shown.text and len(desk.sent) == 2
+
+
+async def test_a_budget_spent_after_the_press_holds_the_rest_back(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        assert "누르면 그것도 승인합니다" not in (await desk.page()).text
+        await desk.press()
+        await no_budget(desk, None, None)
+        await desk.hub.settle()
+        assert desk.sent == [] and (await desk.last(strokes)).outcome_code is OutcomeCode.BUDGET_BLOCKED
+
+
+async def test_a_price_raised_after_the_press_asks_again(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.press()
+        await another_price(desk, None, None)
+        await desk.hub.settle()
+        assert desk.sent == [] and (await desk.last(strokes)).outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
+
+
+async def test_a_provider_on_this_computer_reads_what_may_not_leave_it_and_asks_for_no_approval(tmp_path):
+    local = FakeProvider(name="here", local=True, text=SAID)
+    async with desk_on(tmp_path, others=(local,)) as desk:
+        await desk.set(lambda tx: provider_settings.set_route(tx, Capability.SEE, Route("here", "small")))
+        _, strokes = await desk.write(await desk.pdf(policy="local_only"), 1)
+        shown = await desk.page()
+        await desk.read()
+        assert "이 컴퓨터에서 읽습니다" in shown.text and "많아야" not in shown.text
+        assert desk.sent == [] and len(local.calls) == 1 and (await desk.text(strokes))["blocks"][0]["text"] == SAID
+
+
+@pytest.mark.parametrize("missing", ["route", "key"])
+async def test_without_a_provider_or_its_key_the_page_says_so_and_offers_nothing(tmp_path, missing):
+    async with desk_on(tmp_path, routes=missing != "route", key=missing != "key") as desk:
+        await desk.write(await desk.pdf(), 1)
+        shown = await desk.page()
+        assert forms(shown) == [] and "보낼 수 없습니다" in shown.text
+
+
+async def test_a_purge_while_the_model_reads_leaves_nothing_of_it(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await desk.press()
+
+        task = None
+
+        async def in_the_call():
+            nonlocal task
+            task = asyncio.create_task(desk.client.post(f"/blobs/{pdf}/purge", headers=ORIGIN))
+            await asyncio.sleep(0.2)
+
+        desk.hub.provider.on_call = in_the_call
+        await desk.hub.settle()
+        await task
+        assert len(desk.sent) == 1 and await desk.text(strokes) is None
+        assert not await desk.bench.holds(strokes) and [each for each in (tmp_path / "root" / "blobs").rglob("*") if each.is_file() and SAID.encode() in each.read_bytes()] == []
+
+
+async def test_a_text_paid_for_is_kept_when_its_strokes_are_erased_during_the_send(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, strokes = await desk.write(pdf, 1)
+        await desk.press()
+
+        async def during():
+            desk.hub.provider.on_call = None
+            await erased(desk, pdf, layer)
+
+        desk.hub.provider.on_call = during
+        await desk.hub.settle()
+        await desk.core.search.catch_up(desk.core.db, desk.core.blobs)
+
+        async def found():
+            page = await desk.core.search.query(desk.core.db, Query.parse(SAID, filter=scope.Filter(), limit=5))
+            return [hit.source for hit in page.hits]
+
+        assert (await desk.text(strokes))["blocks"][0]["text"] == SAID and await found() == []
+        await desk.write(pdf, 1, layer=layer, base=())
+        assert await found() == [f"blob:{strokes}"] and forms(await desk.page()) == []
+
+
+async def test_ink_on_the_older_rendition_is_read_too(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        office = await desk.bench.put(b"PK synthetic deck")
+        await desk.attached(office)
+        old, new = [await rendition(desk.bench, office, name) for name in ("old", "new")]
+        for pdf, ink in ((old, 1), (new, 2)):
+            await desk.write(pdf, ink)
+        await desk.read()
+        assert len(desk.sent) == 2 and {each["blocks"][0]["refs"][0]["blob"] for each in [await desk.hub.body(row) for row in await desk.hub.artifacts("ocr")]} == {old, new}
+
+
+async def test_a_lecture_note_does_not_read_handwriting(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.read()
+        assert desk.hub.sent(Capability.GENERATE) == [] and {job.job_type for job in await desk.hub.jobs()} & {lectures.NOTE} == set()
+
+
+async def test_a_hub_restored_to_before_the_text_was_made_offers_the_page_again_and_sends_nothing_by_itself(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await backup.back_up(desk.core, tmp_path / "drive")
+        await desk.read()
+        assert len(desk.sent) == 1
+    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[])
+
+    provider = FakeProvider(text=SAID)
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        KeyStore(core.layout.provider_keys).store(FAKE, KEY)
+        gateway = ProviderGateway(core.db, providers={FAKE: provider}, keys=KeyStore(core.layout.provider_keys), clock=Ticking())
+        registry = build_registry()
+        runner = JobRunner(JobContext(core.db, core.blobs, registry, core.layout.work, gateway=gateway))
+        await runner.catch_up()
+        await runner.run_due()
+        now = await core.db.read(lambda snap: ink_ocr.reading(snap, gateway))
+    assert provider.calls == [] and {which: offer.pages for which, offer in now.offers.items()} == {UNREAD: 1}
+
+
+async def test_the_words_a_model_read_lead_to_the_page_in_the_search(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, _ = await desk.write(pdf, 1, page=6)
+        await desk.read()
+        await desk.core.search.catch_up(desk.core.db, desk.core.blobs)
+        shown = await desk.client.get("/search", params={"q": SAID})
+        assert f"/handwriting/{pdf}/pages/6?layer={layer}" in shown.text and "week3.pdf" in shown.text

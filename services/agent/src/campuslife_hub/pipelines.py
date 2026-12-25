@@ -5,8 +5,8 @@ extractors.ALL, the LibreOffice converter when `--libreoffice` names a soffice t
 and the HWP converter when H2Orestart is installed for every user of it, and its planner, the web snapshot fetch
 with its planner unless `--no-web-snapshots` turns it off, the lecture pipeline (lectures), which decodes
 recordings with the ffmpeg `--ffmpeg` names when it answered its probe (ffmpeg_tool), the Inbox's suggestion producer
-(classify), the joining of renditions apps bring back after a restore (renditions) and the drawing of handwriting
-(overlays). A test builds a registry with
+(classify), the joining of renditions apps bring back after a restore (renditions), and the drawing of handwriting
+(overlays) and its reading when the user asks (ink_ocr). A test builds a registry with
 other extractors (extract.fakes) the same way.
 """
 
@@ -19,7 +19,7 @@ from .extract import extractors
 from .extract.extractors import Extractor
 from .extract.framework import Files
 from .extract.limits import IDENTIFY_LIMITS, Limits
-from . import ffmpeg_tool, office_tool, overlays, renditions
+from . import ffmpeg_tool, ink_ocr, office_tool, overlays, renditions
 from .ffmpeg_tool import Decoder
 from .job_runner import JobRegistry
 from .lectures import Lectures
@@ -42,6 +42,7 @@ def build_registry(
     Classify(files).register(registry)
     renditions.register(registry)
     overlays.register(registry)
+    ink_ocr.register(registry)
     return registry
 
 

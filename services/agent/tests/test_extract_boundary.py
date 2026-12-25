@@ -15,7 +15,7 @@ from campuslife_hub.extract.limits import Limits
 PACKAGE = Path(campuslife_hub.__file__).parent
 CHILD_ROOTS = (
     "campuslife_hub.extract.child", *sorted({extractor.entry.partition(":")[0] for extractor in extractors.ALL}),
-    extractors.LIBREOFFICE_ENTRY.partition(":")[0], fakes.ENTRY, "campuslife_hub.extract.overlay", "campuslife_hub.extract.page_view",
+    extractors.LIBREOFFICE_ENTRY.partition(":")[0], fakes.ENTRY, "campuslife_hub.extract.overlay", "campuslife_hub.extract.ink_picture", "campuslife_hub.extract.page_view",
 )
 """The entry modules the child runs: the converter's is registered only when the Hub has a LibreOffice (#59), and those that
 draw handwriting are no reader's (#17)."""
@@ -203,7 +203,7 @@ def replies_read(member: str) -> set[tuple[str, str]]:
 def test_whoever_reads_a_replys_text_reads_why_it_was_cut():
     """A cut answer must not pass for a whole one (#228): no caller may take the text and leave the cut."""
     reading = replies_read("text")
-    assert reading == {("qa.py", "answered"), ("classify.py", "classify"), ("lectures.py", "_hear"), ("lectures.py", "see"), ("lectures.py", "_send_pages"), ("lectures.py", "note")}
+    assert reading == {("qa.py", "answered"), ("ink_ocr.py", "_read_ink"), ("classify.py", "classify"), ("lectures.py", "_hear"), ("lectures.py", "see"), ("lectures.py", "_send_pages"), ("lectures.py", "note")}
     assert reading <= replies_read("cut")
 
 

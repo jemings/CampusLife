@@ -12,7 +12,8 @@
   approval kind the form names, the job ends cancelled without sending (JobRunner.skip, jobs.skip) and its end hooks
   run, so what waited for it goes on without it; anything else skips nothing and shows what waits now. A skipped
   input is sent later by reprocessing its Capture, a skipped note by regenerating it, each asking again; the unread
-  pages of a PDF by the button beside the file (pages_admin), which the job's own section says (#233 decision 6).
+  pages of a PDF by the button beside the file (pages_admin), which the job's own section says (#233 decision 6), and
+  handwriting by the button on the Handwriting page.
 
 These are approvals of provider sends, kept in the Hub's own provider_approvals table; a device waiting to be paired
 is approved on the Devices page.
@@ -28,7 +29,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import jobs, lectures
+from . import ink_ocr, jobs, lectures
 from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import WAITING_APPROVALS, page
 from .db import Snapshot, Tx
@@ -93,7 +94,12 @@ def _reads_again(job: Job) -> str:
 
 def _approval(admin: Admin, job: Job) -> str:
     kind = KIND_OF[job.outcome_code]
-    why = "it would pass the monthly budget or the cap of one job" if kind is ApprovalKind.BUDGET else "sends to this provider are confirmed first"
+    if kind is ApprovalKind.BUDGET:
+        why = "it would pass the monthly budget or the cap of one job"
+    elif job.job_type == ink_ocr.INK_OCR:
+        why = "each send of handwriting is asked for"
+    else:
+        why = "sends to this provider are confirmed first"
     head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>"
             f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>{_reads_again(job)}")
     shown = job.estimate
@@ -115,7 +121,8 @@ def _page(admin: Admin, waiting: list[Job], *, warning: str = "", status: int = 
             "asks again. The job runs again once approved.</small></p>"
             "<p><small>Skip sends nothing and ends the job: a lecture note or a classification waiting for it goes on "
             'without it. To send a skipped recording, photo or file of a lecture later, reprocess its Capture on the <a href="/">Captures '
-            "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again.</small></p>")
+            "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again. 건너뛴 필기는 "
+            '<a href="/handwriting">Handwriting</a>에서 다시 읽을 수 있습니다.</small></p>')
     return page("Approvals", f"{warning}{listed}{note}", status=status)
 
 
