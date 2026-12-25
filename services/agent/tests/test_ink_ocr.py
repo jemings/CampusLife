@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from fake_provider import FAKE, KEY, T0, Clock, FakeProvider
+from fake_provider import FAKE, KEY, PROMPT, T0, Clock, FakeProvider
 from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolve, save
 from lecture_harness import VISION, VISION_PRICES, form_of, lecture_hub
 from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
@@ -21,12 +21,12 @@ from campuslife_hub.admin import Admin, create_app
 from campuslife_hub.admin_auth import AdminAuth
 from campuslife_hub.core import open_core
 from campuslife_hub.job_runner import JobContext, JobRunner
-from campuslife_hub.jobs import JobState, OutcomeCode
+from campuslife_hub.jobs import JobSpec, JobState, OutcomeCode
 from campuslife_hub.pipelines import build_registry
 from campuslife_hub.providers import Capability, Cut, Reply, Route
 from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.approvals import ApprovalKind, approve
-from campuslife_hub.providers.gateway import ProviderGateway
+from campuslife_hub.providers.gateway import Answered, ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
 from campuslife_hub.redaction import Redactor
 from campuslife_hub.search import scope
@@ -36,6 +36,7 @@ SAID = "정렬필기"
 UNREAD, AGAIN = ink_ocr.Which.UNREAD, ink_ocr.Which.AGAIN
 ONE = Decimal("0.001") + len(ink_ocr.PROMPT.encode()) * Decimal("0.000001") + ink_ocr.MAX_OUTPUT_TOKENS * Decimal("0.000002")
 """The estimate of one picture at the harness's prices."""
+MAYBE_SENT = "복원 전에 이미 보냈을 수 있"
 
 
 class Ticking(Clock):
@@ -380,7 +381,7 @@ async def test_a_retry_from_the_jobs_page_asks_before_it_sends_again(tmp_path):
         waiting = await desk.last(strokes)
         assert len(desk.sent) == 1 and waiting.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
         asks = await desk.client.get("/approvals")
-        assert f'<a href="/handwriting/{pdf}/pages/3">week3.pdf p.3</a>' in asks.text and "each send of handwriting is asked for" in asks.text
+        assert f'<a href="/handwriting/{pdf}/pages/3">week3.pdf p.3</a>' in asks.text and "each send of handwriting is asked for" in asks.text and MAYBE_SENT not in asks.text
         form = form_of(asks, f"/approvals/{job.id}")
         assert Decimal(form["approve_usd"]) == 2 * ONE
         await desk.client.post(f"/approvals/{job.id}", headers=ORIGIN, data=form)
@@ -711,10 +712,8 @@ async def test_a_lecture_note_does_not_read_handwriting(tmp_path):
 class Restored:
     """The Hub of a backup on another computer, with a provider of its own."""
 
-    def __init__(self, core):
-        self.core, self.provider = core, FakeProvider(text=SAID)
-        self.gateway = ProviderGateway(core.db, providers={FAKE: self.provider}, keys=KeyStore(core.layout.provider_keys), clock=Ticking(T0 + timedelta(days=2)))
-        self.runner = JobRunner(JobContext(core.db, core.blobs, build_registry(), core.layout.work, gateway=self.gateway))
+    def __init__(self, core, runner, gateway, provider, client):
+        self.core, self.runner, self.gateway, self.provider, self.client = core, runner, gateway, provider, client
 
     def key(self):
         KeyStore(self.core.layout.provider_keys).store(FAKE, KEY)
@@ -727,24 +726,25 @@ class Restored:
         rows = await self.core.db.read(lambda snap: snap.execute("SELECT id FROM processing_jobs WHERE job_type = ? ORDER BY rowid", (ink_ocr.INK_OCR,)).fetchall())
         return [await self.core.db.read(lambda snap, job_id=job_id: jobs.get(snap, job_id)) for (job_id,) in rows]
 
-    async def approve(self, job, at):
-        """As the Approvals page does with what the job waits for."""
-        kind = {OutcomeCode.CONFIRMATION_REQUIRED: ApprovalKind.CONFIRMATION, OutcomeCode.BUDGET_BLOCKED: ApprovalKind.BUDGET}[job.outcome_code]
-
-        def approved(tx):
-            approve(tx, job.job_key, kind, Decimal(job.estimate["approve_usd"]), at=at)
-            jobs.retry(tx, job.id, now=datetime.now(UTC))
-
-        await self.core.db.write(approved)
+    async def approve(self, job):
+        """On the Approvals page, what the job waits for."""
+        form = form_of(await self.client.get("/approvals"), f"/approvals/{job.id}")
+        assert (await self.client.post(f"/approvals/{job.id}", headers=ORIGIN, data=form)).status_code == 303
         await self.runner.run_due()
 
 
 @asynccontextmanager
-async def restored(tmp_path):
-    """The backup on the drive restored a day after T0."""
-    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[], clock=lambda: T0 + timedelta(days=1))
+async def restored(tmp_path, *, at=timedelta(days=1), now=timedelta(days=2)):
+    """The backup on the drive restored when the clock says T0 + at, and served when it says T0 + now."""
+    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[], clock=lambda: T0 + at)
     async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
-        yield Restored(core)
+        clock, provider, redactor = Ticking(T0 + now), FakeProvider(text=SAID), Redactor()
+        gateway = ProviderGateway(core.db, providers={FAKE: provider}, keys=KeyStore(core.layout.provider_keys), clock=clock)
+        runner = JobRunner(JobContext(core.db, core.blobs, build_registry(), core.layout.work, gateway=gateway))
+        admin = Admin(core, runner, AdminAuth(TOKEN, redactor), redactor, gateway=gateway, clock=clock)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(admin, port=PORT)), base_url=BASE) as client:
+            await log_in(client)
+            yield Restored(core, runner, gateway, provider, client)
 
 
 async def test_a_hub_restored_to_before_the_text_was_made_offers_the_page_again_and_sends_nothing_by_itself(tmp_path):
@@ -782,9 +782,83 @@ async def test_a_press_the_backup_holds_unsent_waits_for_the_user_once_restored(
         [job] = await hub.jobs()
         assert hub.provider.calls == [] and job.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
 
-        await hub.approve(job, T0 + timedelta(days=2))
+        await hub.approve(job)
         [job] = await hub.jobs()
         assert len(hub.provider.calls) == 1 and job.state is JobState.SUCCEEDED
+
+
+@pytest.mark.parametrize(("at", "now"), [
+    pytest.param(timedelta(minutes=-10), timedelta(hours=1), id="behind the press"),
+    pytest.param(timedelta(days=1, hours=9), timedelta(days=1), id="ahead of the time after"),
+])
+async def test_the_clock_of_the_restore_decides_nothing(tmp_path, at, now):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await desk.press()
+        await backup.back_up(desk.core, tmp_path / "drive")
+    async with restored(tmp_path, at=at, now=now) as hub:
+        hub.key()
+        await hub.start()
+        [job] = await hub.jobs()
+        assert hub.provider.calls == [] and job.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
+        await hub.approve(job)
+        [job] = await hub.jobs()
+        assert len(hub.provider.calls) == 1 and job.state is JobState.SUCCEEDED
+
+
+async def test_a_restore_deletes_the_approvals_of_handwriting_and_of_no_other_send(tmp_path):
+    both = {ApprovalKind.CONFIRMATION, ApprovalKind.BUDGET}
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        await desk.write(pdf, 1)
+        await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal(0), job_cap_usd=None))
+        await desk.set(lambda tx: provider_settings.set_confirm_each_send(tx, True))
+        await desk.press()
+        note = await desk.core.db.write(lambda tx: jobs.enqueue(tx, JobSpec(lectures.NOTE, f"blob:{pdf}", (pdf,), {}), lectures.NOTE_PIPELINE))
+        others = {note.job_key, "a request outside the job runner"}
+
+        def approved(tx):
+            for key in others:
+                for kind in both:
+                    approve(tx, key, kind, Decimal(1), at=T0)
+
+        await desk.set(approved)
+        await backup.back_up(desk.core, tmp_path / "drive")
+    async with restored(tmp_path) as hub:
+        left = await hub.core.db.read(lambda snap: snap.execute("SELECT job_key, kind FROM provider_approvals").fetchall())
+        assert {tuple(row) for row in left} == {(key, kind.value) for key in others for kind in both}
+        hub.key()
+        for key in others:
+            assert isinstance(await hub.gateway.call(Capability.GENERATE, [f"blob:{pdf}"], PROMPT, job_key=key), Answered)
+
+
+async def test_what_waits_again_after_a_restore_is_said_to_have_gone_perhaps(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        await desk.write(pdf, 1)
+        await desk.press()
+        await desk.write(pdf, 2, page=2)
+        await backup.back_up(desk.core, tmp_path / "drive")
+    async with restored(tmp_path) as hub:
+        hub.key()
+        await hub.start()
+        shown = await hub.client.get("/handwriting")
+        assert "읽지 않은 필기 2쪽 읽기" in shown.text
+        for page in (shown, await hub.client.get("/approvals")):
+            assert MAYBE_SENT in page.text
+        hub.provider.fail = RuntimeError("synthetic")
+        await hub.approve((await hub.jobs())[-1])
+        shown = await hub.client.get("/handwriting")
+        assert [form["which"] for form in forms(shown)] == ["unread", "again"] and MAYBE_SENT not in shown.text
+
+
+async def test_what_a_provider_on_this_computer_was_to_read_is_not_said_to_have_gone(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        desk.hub.provider.local = True
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        shown = await desk.page()
+        assert [form["which"] for form in forms(shown)] == ["again"] and MAYBE_SENT not in shown.text
 
 
 async def test_of_several_a_backup_holds_none_is_sent_again_whether_it_had_gone_or_not(tmp_path):
@@ -811,10 +885,10 @@ async def test_of_several_a_backup_holds_none_is_sent_again_whether_it_had_gone_
 
         # an approval past the budget from before the restore lets nothing go either
         unsent = (await hub.jobs())[-1]
-        await hub.approve(unsent, T0 + timedelta(days=2))
+        await hub.approve(unsent)
         unsent = (await hub.jobs())[-1]
         assert hub.provider.calls == [] and unsent.outcome_code is OutcomeCode.BUDGET_BLOCKED
-        await hub.approve(unsent, T0 + timedelta(days=2))
+        await hub.approve(unsent)
         assert len(hub.provider.calls) == 1
 
 

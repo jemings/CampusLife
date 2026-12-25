@@ -12,7 +12,6 @@ from fake_provider import FAKE, KEY, LLM, PRICES, PROMPT, PROMPT_COST, SUMMARY, 
 
 from campuslife_hub import artifacts, audit, jobs, purge, store
 from campuslife_hub.audit import AuditEvent
-from campuslife_hub.clock import instant
 from campuslife_hub.core import open_core
 from campuslife_hub.jobs import Blocked, JobSpec, OutcomeCode
 from campuslife_hub.providers import Audio, Capability, Image, Prompt, ProviderFailed, Route
@@ -788,17 +787,3 @@ async def test_an_approval_of_the_same_instant_as_the_send_is_used(tmp_path):
         await core.db.write(lambda tx: approve(tx, "pressed", ApprovalKind.CONFIRMATION, None, at=clock()))
         answers = [await gateway.call(Capability.GENERATE, [handout], PROMPT, job_key="pressed", asked=True) for _ in range(2)]
     assert [type(each) for each in answers] == [Answered, Denied] and len(fake.calls) == 1
-
-
-@pytest.mark.parametrize(("asked", "approved", "goes"), [(True, -1, False), (True, 0, False), (True, 1, True), (False, -1, True)])
-async def test_only_a_send_a_press_starts_needs_an_approval_given_since_the_restore(tmp_path, asked, approved, goes):
-    fake, clock = FakeProvider(), Clock()
-    async with gateway_on(tmp_path, fake, clock=clock) as (core, gateway, _):
-        await core.db.write(lambda tx: set_up(tx, confirm_each_send=True))
-        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
-        await core.db.write(lambda tx: tx.execute("UPDATE hub_state SET restored_at = ?", (instant(clock()),)))
-        await core.db.write(lambda tx: approve(tx, "pressed", ApprovalKind.CONFIRMATION, PROMPT_COST, at=clock() + timedelta(seconds=approved)))
-        clock.advance(timedelta(seconds=5))
-        answer = await gateway.call(Capability.GENERATE, [handout], PROMPT, job_key="pressed", asked=asked)
-    assert isinstance(answer, Answered) is goes and len(fake.calls) == goes
-    assert goes or answer.reason is DenyReason.CONFIRMATION_REQUIRED

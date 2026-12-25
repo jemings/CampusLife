@@ -7,7 +7,8 @@ or nothing when it is no longer what was shown. Nothing else queues a job here.
 - A picture goes for each strokes Blob drawn now that no Artifact and no waiting job is for, and that its policy lets go: one
   send each. Those a job sent before, without a text to show for it, are an offer of their own (AGAIN), as they cost again.
 - The press approves each job up to what it showed for it, and an approval lets one send go (ProviderGateway, asked). So a
-  failure or a restart never sends the same again by itself: the job fails, or waits on the Approvals page.
+  failure or a restart never sends the same again by itself: the job fails, or waits on the Approvals page. A restore deletes
+  the approvals (forget_approvals), as the Hub that was backed up may have used them since, and the pages say so (approval_gone).
 - The child draws the strokes alone, in black, without marker ink (extract/ink_picture.py). A picture with nothing on it is
   not sent, and the result is recorded with no text, so that it is not offered again. An answer that holds no text was paid
   for: the job fails and says so, and the strokes are offered under AGAIN.
@@ -23,6 +24,7 @@ import enum
 import hashlib
 import json
 import shutil
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -42,7 +44,7 @@ from .jobs import UNFINISHED, Failed, Finished, Job, JobSpec, JobState, OutcomeC
 from .lectures import OCR_TEXT
 from .providers import Capability, Image, ProviderFailed, Route
 from .providers import settings as provider_settings
-from .providers.approvals import ApprovalKind, approve
+from .providers.approvals import ApprovalKind, approval, approve
 from .providers.gateway import AlreadyMade, Denied, Estimate, ProviderGateway
 from .providers.spending import sent_under, spent
 from .send_approval import APPROVED_BY
@@ -99,6 +101,8 @@ class Offer:
     sends: tuple[_Send, ...]
     total: Estimate
     """Of all the pictures. An estimate, and no bound on what is billed (providers)."""
+    maybe_sent: bool
+    """Whether a restore took the approval of any of the jobs (approval_gone)."""
 
     @property
     def passes_budget(self) -> bool:
@@ -158,9 +162,24 @@ def _retries(job: Job, route: Route) -> bool:
     return job.state in jobs.TRANSITIONS[JobState.PENDING] and job.pipeline == PIPELINE and lectures._route_of(job) == route
 
 
+def forget_approvals(restored: sqlite3.Connection) -> None:
+    """Delete what a snapshot about to be restored holds of approvals to send handwriting."""
+    restored.execute("DELETE FROM provider_approvals WHERE job_key IN (SELECT job_key FROM processing_jobs WHERE job_type = ?)", (INK_OCR,))
+
+
+def approval_gone(runner: Tx | Snapshot, job: Job) -> bool:
+    """Whether a restore took the approval of a job that sends out of this computer: the press that queues one approves it."""
+    return approval(runner, job.job_key, ApprovalKind.CONFIRMATION) is None
+
+
 def _spec(strokes: str, last: Job | None, route: Route) -> JobSpec:
     after = {} if last is None else {_AFTER: last.id}
     return JobSpec(INK_OCR, f"blob:{strokes}", (strokes,), {"route": lectures._route({Capability.SEE: route}, Capability.SEE)} | after)
+
+
+def _was_local(gateway: ProviderGateway, job: Job) -> bool:
+    route = lectures._route_of(job)
+    return route is not None and gateway.adapter_local(route.provider) is True
 
 
 def _offer(runner: Tx | Snapshot, gateway: ProviderGateway, which: Which, route: Route, found: list[tuple[str, Job | None]], drawn: dict[str, list[Place]]) -> Offer | str:
@@ -175,7 +194,8 @@ def _offer(runner: Tx | Snapshot, gateway: ProviderGateway, which: Which, route:
         before = spent(runner, job_key=last.job_key if last is not None and _retries(last, route) else jobs.job_key(_spec(strokes, last, route), PIPELINE))
         approves = None if cost is None else before + cost
         sends.append(_Send(strokes, last, approves, bool(cost) and total.job_cap_usd is not None and approves > total.job_cap_usd))
-    return Offer(which, route, _pages(place for strokes, _ in found for place in drawn[strokes]), tuple(sends), total)
+    maybe_sent = any(last is not None and not _was_local(gateway, last) and approval_gone(runner, last) for _, last in found)
+    return Offer(which, route, _pages(place for strokes, _ in found for place in drawn[strokes]), tuple(sends), total, maybe_sent)
 
 
 def reading(runner: Tx | Snapshot, gateway: ProviderGateway | None) -> Reading:

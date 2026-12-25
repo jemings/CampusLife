@@ -138,10 +138,11 @@ def _offer_html(offer: ink_ocr.Offer) -> str:
         budget = "정하지 않음" if total.monthly_budget_usd is None else f"{escape(str(total.monthly_budget_usd))} USD"
         spending = f"<tr><th>이번 달에 쓴 금액</th><td>{escape(str(total.month_spent_usd))} USD</td></tr><tr><th>한 달 예산</th><td>{budget}</td></tr>"
     over = '<p class="warning">한 달 예산이나 작업 하나의 한도를 넘습니다. 누르면 그것도 승인합니다.</p>' if offer.passes_budget else ""
+    sent = '<p class="warning">복원 전에 이미 보냈을 수 있는 필기가 있습니다. 보냈다면 비용이 또 듭니다.</p>' if offer.maybe_sent else ""
     return (
         f"<p>{why}</p><table><tr><th>보내는 것</th><td>필기만 그린 그림 {pictures}장, 한 장에 한 번씩</td></tr>"
         f"<tr><th>Provider</th><td>{escape(offer.route.provider)}</td></tr><tr><th>Model</th><td>{escape(offer.route.model)}</td></tr>"
-        f"<tr><th>비용</th><td>{cost}</td></tr>{spending}</table>{over}"
+        f"<tr><th>비용</th><td>{cost}</td></tr>{spending}</table>{over}{sent}"
         f'<form method="post" action="/handwriting/read">{hidden("which", offer.which.value)}{hidden("stamp", offer.stamp)}'
         f"<button>{button.format(offer.pages)}</button></form>"
     )
