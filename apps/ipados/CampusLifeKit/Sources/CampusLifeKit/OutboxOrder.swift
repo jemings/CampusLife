@@ -52,7 +52,7 @@ extension StoreDatabase {
         // waiting or not, by the PDF
         var saves: [String: Set<Int64>] = [:]
         let rows = try outboxRows(
-            "WHERE (entity = 'annotation_layer' OR op = 'suggestion.accept') AND state IN (\(placeholders(unsentStates.count))) ORDER BY seq",
+            "WHERE entity IN ('annotation_layer', 'suggestion') AND state IN (\(placeholders(unsentStates.count))) ORDER BY seq",
             unsentStates.map { .text($0.column) }
         )
         for row in rows {
