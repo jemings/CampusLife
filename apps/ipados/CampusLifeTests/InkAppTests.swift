@@ -639,11 +639,11 @@ final class InkAppTests {
     /// told of it.
     @Test func aChoiceWaitsForTheHubWithTheSheetOpen() async throws {
         try pull(layer("a", at: 100) + layer("b", at: 300, by: Self.device, beside: "a"))
-        let before = try #require(try ink.shown(on: page(1)).layers.first { $0.id == "b" })
+        let canvas = try #require(try ink.shown(on: page(1)).canvas)
+        #expect(canvas.layerID == "b")
         let drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
         _ = try ink.save(
-            PencilInk.strokes(of: drawing, on: Self.box), drawing: drawing.dataRepresentation(), on: page(1),
-            from: Handwriting.Canvas(layerID: "b", strokes: before.strokes)
+            PencilInk.strokes(of: drawing, on: Self.box), drawing: drawing.dataRepresentation(), on: page(1), from: canvas
         )
         let (screen, window) = try await openMatters()
         defer { window.isHidden = true }
