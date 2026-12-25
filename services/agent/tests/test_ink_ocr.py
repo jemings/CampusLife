@@ -35,7 +35,7 @@ from campuslife_hub.search.index import Query
 SAID = "정렬필기"
 UNREAD, AGAIN = ink_ocr.Which.UNREAD, ink_ocr.Which.AGAIN
 ONE = Decimal("0.001") + len(ink_ocr.PROMPT.encode()) * Decimal("0.000001") + ink_ocr.MAX_OUTPUT_TOKENS * Decimal("0.000002")
-"""What one picture costs at most at the harness's prices."""
+"""The estimate of one picture at the harness's prices."""
 
 
 class Ticking(Clock):
@@ -135,7 +135,7 @@ async def test_handwriting_goes_only_after_a_press_and_then_once(tmp_path):
         shown = await desk.page()
         await desk.hub.settle()
         assert desk.sent == [] and "읽지 않은 필기 2쪽 읽기" in shown.text
-        for said in ("그림 2장", FAKE, VISION.model, f"많아야 {2 * ONE} USD", "형광펜으로 쓴 것은 읽지 않"):
+        for said in ("그림 2장", FAKE, VISION.model, f"추정 {2 * ONE} USD", "실제 청구는 이보다 많을 수 있습니다", "형광펜으로 쓴 것은 읽지 않"):
             assert said in shown.text
 
         pressed = await desk.press(shown=shown)
@@ -162,6 +162,8 @@ async def test_two_presses_at_once_queue_and_send_once(tmp_path):
         await desk.hub.settle()
         assert sorted(each.status_code for each in answers) == [303, 409, 409, 409]
         assert len(desk.sent) == 1 and len(await desk.hub.jobs(ink_ocr.INK_OCR)) == 1
+        for turned_down in (each.text for each in answers if each.status_code == 409):
+            assert "이번에 누른 것으로는 아무것도 보내지 않았습니다" in turned_down and "이미 눌렀거나" in turned_down
 
 
 async def test_what_waits_or_is_being_read_is_not_offered_again(tmp_path):
@@ -499,7 +501,7 @@ async def test_a_provider_on_this_computer_reads_what_may_not_leave_it_and_asks_
         _, strokes = await desk.write(await desk.pdf(policy="local_only"), 1)
         shown = await desk.page()
         await desk.read()
-        assert "이 컴퓨터에서 읽습니다" in shown.text and "많아야" not in shown.text
+        assert "이 컴퓨터에서 읽습니다" in shown.text and "추정" not in shown.text
         assert desk.sent == [] and len(local.calls) == 1 and (await desk.text(strokes))["blocks"][0]["text"] == SAID
 
 

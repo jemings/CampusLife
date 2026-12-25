@@ -11,7 +11,7 @@ PDF's Capture, the app that wrote on it brings the PDF back for its layer.save, 
 download, to see what it is, and to purge with the handwriting on it. Adding the PDF again takes it out of the group. So is
 the older of two renditions of a document that both have ink, as the apps open the newer.
 
-It also says how much of the handwriting no model has read, and what reading it would send and cost at most. POST
+It also says how much of the handwriting no model has read, what reading it would send, and an estimate of the cost. POST
 /handwriting/read queues that and approves it, when it is still what the page showed; otherwise it sends nothing and shows
 what there is now (ink_ocr).
 """
@@ -134,7 +134,7 @@ def _offer_html(offer: ink_ocr.Offer) -> str:
     if total.local:
         cost, spending = "없음 (이 컴퓨터에서 읽습니다)", ""
     else:
-        cost = f"많아야 {escape(str(total.cost_usd))} USD" if total.cost_usd is not None else "가격을 모릅니다"
+        cost = f"추정 {escape(str(total.cost_usd))} USD. 실제 청구는 이보다 많을 수 있습니다" if total.cost_usd is not None else "가격을 모릅니다"
         budget = "정하지 않음" if total.monthly_budget_usd is None else f"{escape(str(total.monthly_budget_usd))} USD"
         spending = f"<tr><th>이번 달에 쓴 금액</th><td>{escape(str(total.month_spent_usd))} USD</td></tr><tr><th>한 달 예산</th><td>{budget}</td></tr>"
     over = '<p class="warning">한 달 예산이나 작업 하나의 한도를 넘습니다. 누르면 그것도 승인합니다.</p>' if offer.passes_budget else ""
@@ -170,7 +170,8 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
     return f"<h2>필기 읽기</h2>{''.join(said)}" if said else ""
 
 
-CHANGED = '<p class="warning">보여 드린 뒤에 필기나 비용, 정책이 달라졌습니다. 아무것도 보내지 않았습니다. 다시 확인해 주세요.</p>'
+CHANGED = ('<p class="warning">이번에 누른 것으로는 아무것도 보내지 않았습니다. 이미 눌렀거나 보여 드린 뒤에 필기나 비용, 정책이 달라졌으니, '
+           "아래에 보이는 것을 확인해 주세요.</p>")
 
 
 @router.post("/handwriting/read")
