@@ -117,6 +117,35 @@ final class InboxScreenTests {
         #expect(screen.state.decides(try card(screen, first)))
     }
 
+    /// #17 decision 17: what the card promises is what the Hub does with the ink it has, and it says so only until decided.
+    @Test func aCarrySaysWhatGoesWhatIsThereAndWhatItDoesNotNotice() throws {
+        let (old, new) = (String(repeating: "0a", count: 32), String(repeating: "0b", count: 32))
+        let id = try suggestion(["from": .string(old), "to": .string(new)], action: "carry_ink")
+        let screen = screen()
+        screen.reload()
+        #expect(CardRow.title(try card(screen, id)) == "필기 이월: 옛 판 이름 없는 파일 → 새 판 이름 없는 파일")
+        let none = CardRow.carryLines(try card(screen, id))
+        #expect(none.count == 1 && none.first?.hasPrefix("Hub에서 받은 옛 판의 필기가 없습니다.") == true)
+
+        for (pdf, page) in [(old, Int64(1)), (old, 2), (new, 2)] {
+            _ = try pull(.annotationLayer, [
+                "id": .string(UUID().uuidString.lowercased()), "target_blob_sha256": .string(pdf), "page_number": .integer(page),
+                "author_device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"), "rev": .integer(1), "drawing_blob": .string(Self.sha),
+                "strokes_blob": .string(Self.sha), "has_ink": .bool(true),
+            ])
+        }
+        screen.reload()
+
+        let lines = CardRow.carryLines(try card(screen, id))
+        #expect(lines.count == 3)
+        #expect(lines.first == "옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다.")
+        #expect(lines.dropFirst().first == "그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.")
+        #expect(lines.last?.hasPrefix("쪽 번호만 맞춥니다.") == true)
+
+        screen.accept(try card(screen, id))
+        #expect(CardRow.carryLines(try card(screen, id)).isEmpty)
+    }
+
     /// #16 PR8c review: a card with no pair says nothing of one.
     @Test func aCardWithoutAPairSaysNothingOfOne() throws {
         let id = try suggestion(Self.note("메모"))

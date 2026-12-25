@@ -134,7 +134,7 @@ public struct AcceptForm: Sendable {
                 cells: cells, proposals: present(cells) { entry($0, "to") }, befores: present(cells) { entry($0, "from") },
                 outside: outside, zone: zone
             )
-        case .newRelation:
+        case .newRelation, .inkCarry:
             return AcceptForm(cells: [], proposals: [:], befores: [:], outside: [:], zone: zone)
         case .unknown:
             return nil

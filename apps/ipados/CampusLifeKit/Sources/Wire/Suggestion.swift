@@ -89,6 +89,8 @@ public enum Proposal: Sendable, Hashable {
     case itemPatch(id: String, set: [String: SetEntry])
     /// add_relation: the Relation accepting creates.
     case newRelation(Relation)
+    /// carry_ink: the Hub copies the handwriting drawn on the PDF Blob from to the same pages of the PDF Blob to (#17).
+    case inkCarry(from: String, to: String)
     case unknown(action: String, json: [String: JSONValue])
 
     public static func read(action: String, proposed: [String: JSONValue]) -> Proposal {
@@ -102,6 +104,8 @@ public enum Proposal: Sendable, Hashable {
             }
         case "add_relation":
             if let relation = try? json.decoded(as: Relation.self) { return .newRelation(relation) }
+        case "carry_ink":
+            if case .string(let from)? = proposed["from"], case .string(let to)? = proposed["to"] { return .inkCarry(from: from, to: to) }
         default:
             break
         }

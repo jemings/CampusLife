@@ -229,6 +229,68 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).canvas?.layerID == sent)
     }
 
+    // MARK: handwriting carried to another edition (decision 17)
+
+    private func secondEdition() throws -> InkPage {
+        try fetch("%PDF-1.7 synthetic slides, second edition")
+        return InkPage(target: Self.sha("%PDF-1.7 synthetic slides, second edition"), number: 1)
+    }
+
+    /// The copy has the strokes and the author of the layer it was made of, on another PDF. It is written on as it comes,
+    /// while a save on the old edition still waits: each save is of its own layer and goes from its own strokes.
+    @Test func aCarriedCopyIsGoneOnInAtOnceBesideWhatWaitsOnTheOldEdition() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1])])
+        _ = try write([1, 2], from: first)
+        try pull([layer("copy", [1], on: new)])
+
+        let shown = try ink.shown(on: new)
+        #expect(shown.layers.map(\.id) == ["copy"] && shown.layers.first?.isOwn == true)
+        #expect(shown.canvas == Handwriting.Canvas(layerID: "copy", strokes: strokes([1])))
+        let onCopy = try write([1, 3], on: new, from: shown.canvas)
+        try upload()
+        _ = try write([1, 3, 4], on: new, from: onCopy)
+        try upload()
+
+        let sent = try rows().suffix(3)
+        #expect(sent.map(\.layer.id) == [first.layerID, "copy", "copy"])
+        #expect(sent.map(\.layer.targetBlobSHA256) == [page.target, new.target, new.target])
+        #expect(sent.map(\.baseStrokes) == [strokes([1]), strokes([1]), strokes([1, 3])])
+        #expect(try sendAll() == [strokes([1, 2]), strokes([1, 3]), strokes([1, 3, 4])])
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 2])])
+        #expect(try ink.shown(on: new).layers.map(\.strokes) == [strokes([1, 3, 4])])
+    }
+
+    @Test func aCarriedCopyAndWhatWasWrittenThereAreBothDrawnAndOneIsGoneOnIn() throws {
+        let new = try secondEdition()
+        try pull([layer("mine", [1]), layer("there", [5], on: new), layer("copy", [1], on: new)])
+
+        let shown = try ink.shown(on: new)
+        #expect(Set(shown.layers.map(\.id)) == ["there", "copy"])
+        let canvas = try #require(shown.canvas)
+        let had = canvas.layerID == "copy" ? [1] : [5]
+        _ = try write(had + [2], on: new, from: canvas)
+
+        #expect(try only().layer.id == canvas.layerID)
+        #expect(Set(try ink.shown(on: new).layers.map(\.strokes)) == [strokes(had + [2]), strokes(had == [1] ? [5] : [1])])
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1])])
+    }
+
+    @Test func theFilesOfACarriedCopyStayWhenTheOldEditionGoes() throws {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1]), layer("copy", [1], on: new)])
+        try pull([gone(first.layerID)])
+
+        try clean()
+
+        #expect(try stored().isSuperset(of: [drawing([1]), strokes([1])]))
+        #expect(try ink.shown(on: new).canvas?.layerID == "copy")
+    }
+
     @Test func aLayerOfTheFormerDeviceOrOfAnotherIsNotGoneOnWith() throws {
         try pull([layer("a", [1], by: Self.other)])
         #expect(try ink.shown(on: page).canvas == nil)
@@ -2245,10 +2307,12 @@ final class HandwritingTests {
     }
 
     private func layer(
-        _ id: String, _ strokes: [Int], by device: String = device, conflictOf: String? = nil, adoptedBy: String? = nil
+        _ id: String, _ strokes: [Int], by device: String = device, on other: InkPage? = nil, conflictOf: String? = nil,
+        adoptedBy: String? = nil
     ) -> Change {
+        let page = other ?? page
         var data: [String: JSONValue] = [
-            "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(1),
+            "id": .string(id), "rev": .integer(1), "target_blob_sha256": .string(page.target), "page_number": .integer(page.number),
             "author_device_id": .string(device), "drawing_blob": .string(drawing(strokes)),
             "strokes_blob": .string(self.strokes(strokes)), "has_ink": .bool(!strokes.isEmpty),
         ]

@@ -264,6 +264,68 @@ final class ReviewTests {
         #expect(try sent().map(\.op) == ["suggestion.dismiss", "suggestion.dismiss"])
     }
 
+    // MARK: carry_ink (#17)
+
+    static let old = String(repeating: "0a", count: 32)
+    static let new = String(repeating: "0b", count: 32)
+
+    static func file(_ blob: String, _ name: String) -> String {
+        #"{"id":"\#(UUID().uuidString.lowercased())","capture_id":"\#(item)","blob_sha256":"\#(blob)","role":"file","original_filename":"\#(name)","cloud_policy":"local_only"}"#
+    }
+
+    static func layer(_ pdf: String, _ page: Int, ink: Bool = true, adoptedBy: String? = nil) -> String {
+        let id = UUID().uuidString.lowercased()
+        let went = adoptedBy.map { #","adopted_by":"\#($0)""# } ?? ""
+        return #"{"id":"\#(id)","target_blob_sha256":"\#(pdf)","page_number":\#(page),"author_device_id":"\#(device)","rev":1,"drawing_blob":"\#(sha)","strokes_blob":"\#(sha)","has_ink":\#(ink)\#(went)}"#
+    }
+
+    @Test func aCarrySaysHowManyPagesGoAndHowManyHaveHandwritingThereByTheLayersDrawnNow() throws {
+        let id = try hubHas(Self.suggestion(#"{"from":"\#(Self.old)","to":"\#(Self.new)"}"#, action: "carry_ink"))
+        #expect(try review.shown().card(id)?.carry == InkCarry(from: nil, to: nil, pages: 0, met: 0, isUnsent: false))
+        try pull(.attachment, Self.file(Self.old, "week3.pdf"), Self.file(Self.new, "week3 (1).pdf"))
+        try pull(
+            .annotationLayer, Self.layer(Self.old, 1), Self.layer(Self.old, 1), Self.layer(Self.old, 2), Self.layer(Self.old, 3, ink: false),
+            Self.layer(Self.old, 4, adoptedBy: Self.item), Self.layer(Self.old, 5),
+            Self.layer(Self.new, 2), Self.layer(Self.new, 5, ink: false), Self.layer(Self.new, 9)
+        )
+
+        let card = try #require(try review.shown().card(id))
+        #expect(card.carry == InkCarry(from: "week3.pdf", to: "week3 (1).pdf", pages: 3, met: 1, isUnsent: false))
+        #expect(card.acceptsAsProposed && card.form?.cells.isEmpty == true)
+        #expect(try review.accept(id))
+        #expect(try !review.accept(id))
+        guard case .acceptSuggestion(let accept)? = try mutations().first else {
+            Issue.record("queued no accept")
+            return
+        }
+        #expect(accept.suggestionID == id && accept.edits == nil)
+
+        try answerAll(.applied)
+        try pull(.suggestion, Self.suggestion(#"{"from":"\#(Self.old)","to":"\#(Self.new)"}"#, action: "carry_ink", id: id, state: "accepted"))
+        let decided = try #require(try review.shown().decided.first)
+        #expect(decided.decision == .accepted(nil) && decided.acceptedItemID == nil && decided.carry?.to == "week3 (1).pdf")
+    }
+
+    @Test func aCarryToARenditionIsNamedAfterItsFile() throws {
+        let slides = String(repeating: "0c", count: 32)
+        let id = try hubHas(Self.suggestion(#"{"from":"\#(Self.old)","to":"\#(Self.new)"}"#, action: "carry_ink"))
+        try pull(.attachment, Self.file(slides, "week3.pptx"))
+        try pull(.artifact, #"{"id":"\#(Self.artifact)","artifact_type":"rendition","subject_ref":"blob:\#(slides)","job_key":"k","pipeline_version":"1","input_hashes":[],"content_blob":"\#(Self.new)","created_at":"2026-03-02T00:00:00.000Z"}"#)
+
+        #expect(try review.shown().card(id)?.carry?.to == "week3.pptx")
+    }
+
+    /// The accept may reach the Hub before a save whose files are not up: that one's ink would stay in the old edition alone.
+    @Test func aCarrySaysThatHandwritingOfTheOldEditionIsStillOnItsWay() throws {
+        let ink = LayerRevision(id: UUID().uuidString.lowercased(), targetBlobSHA256: Self.old, pageNumber: 1, drawingBlob: Self.sha, strokesBlob: Self.sha)
+        try store.db.enqueue(.saveLayer(SaveLayer(mutationID: UUID().uuidString.lowercased(), layer: ink, baseStrokes: nil)), state: .held)
+        let id = try hubHas(Self.suggestion(#"{"from":"\#(Self.old)","to":"\#(Self.new)"}"#, action: "carry_ink"))
+        let back = try hubHas(Self.suggestion(#"{"from":"\#(Self.new)","to":"\#(Self.old)"}"#, action: "carry_ink"))
+
+        #expect(try review.shown().card(id)?.carry?.isUnsent == true)
+        #expect(try review.shown().card(back)?.carry?.isUnsent == false)
+    }
+
     @Test func anAcceptOfAPatchThatWouldLeaveItsItemEndingBeforeItStartsIsNotQueued() throws {
         try pull(.item, #"{"id":"\#(Self.item)","kind":"event","schema_version":1,"title":"박람회","starts_at":"2026-03-09T01:00:00.000Z","ends_at":"2026-03-09T03:00:00.000Z","fields":{},"rev":1}"#)
         let id = try hubHas(Self.suggestion(

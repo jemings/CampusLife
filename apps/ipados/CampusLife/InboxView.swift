@@ -195,6 +195,9 @@ struct CardRow: View {
                     Text(line).font(.caption).foregroundStyle(.orange)
                 }
             }
+            ForEach(Self.carryLines(card), id: \.self) { said in
+                Text(said).font(.caption).foregroundStyle(.secondary)
+            }
             if let pair = Self.pairLine(card) {
                 Text(pair).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("inbox.pair")
@@ -231,8 +234,26 @@ struct CardRow: View {
         case .newItem(let item): "새 항목: \(item.title)"
         case .itemPatch: "고치기: \(card.patchedTitle ?? "이 기기에 없는 항목")"
         case .newRelation(let relation): "연결: \(relation.from) → \(relation.to)"
+        case .inkCarry: "필기 이월: 옛 판 \(card.carry?.from ?? unnamed) → 새 판 \(card.carry?.to ?? unnamed)"
         case .unknown: "이 앱이 볼 수 없는 종류의 제안입니다"
         }
+    }
+
+    private static let unnamed = "이름 없는 파일"
+
+    /// What accepting a carry_ink does, as the Hub's Inbox says it, while the card is to be decided (HARNESS "필기 이월").
+    static func carryLines(_ card: Review.Card) -> [String] {
+        guard let carry = card.carry, card.decision.isOpen else { return [] }
+        let unsent = carry.isUnsent
+            ? ["이 iPad에서 옛 판에 쓴 필기 가운데 아직 Hub에 가지 않은 것이 있습니다. 보낸 뒤에 수락해야 함께 복사됩니다."] : []
+        guard carry.pages > 0 else {
+            return ["Hub에서 받은 옛 판의 필기가 없습니다. 이대로 수락하면 옮기는 것이 없을 수 있고, 이 제안은 다시 나오지 않습니다."] + unsent
+        }
+        let met = carry.met > 0
+            ? ["그 가운데 \(carry.met)쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다."] : []
+        return ["옛 판의 필기 \(carry.pages)쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다."] + met + unsent + [
+            "쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. 수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.",
+        ]
     }
 
     /// What a card with a conflicting pair says (#16 PR8 decision 12, Android's SuggestionCard): that the pair was

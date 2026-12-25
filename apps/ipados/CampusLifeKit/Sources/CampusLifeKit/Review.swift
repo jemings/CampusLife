@@ -42,7 +42,8 @@ public final class Review: @unchecked Sendable {
     /// accepted, by the Hub or by a decision of this device on its way. snapshots holds, by sha256, what each web page
     /// Blob its web_snapshot and doc_path Locators rest on was fetched as, of those whose snapshot Artifact is cached;
     /// extractions the current extraction of each such Blob that has one. patchedTitle is the title of the Item a
-    /// patch_item changes, as cached; nil for another action, or when that Item is not cached.
+    /// patch_item changes, as cached; nil for another action, or when that Item is not cached. carry is what a
+    /// carry_ink would copy; nil for another action.
     public struct Card: Sendable, Identifiable {
         public let suggestion: Suggestion
         public let decision: Decision
@@ -51,6 +52,7 @@ public final class Review: @unchecked Sendable {
         public let snapshots: [String: Snapshot]
         public let extractions: [String: Excerpts.Extraction]
         public let patchedTitle: String?
+        public let carry: InkCarry?
 
         public var id: String { suggestion.id }
 
@@ -180,6 +182,11 @@ public final class Review: @unchecked Sendable {
             items[row.id] = try? jsonValue([String: JSONValue].self, from: row.data)
         }
 
+        var carries: [String: InkCarry] = [:]
+        for shown in open + decided + others where carries[shown.id] == nil {
+            if case .inkCarry(let from, let to) = shown.proposal() { carries[shown.id] = try db.inkCarry(from: from, to: to) }
+        }
+
         func sending(_ id: String) -> Bool {
             layers.last[id].map { overlaidStates.map(\.column).contains($0.state) } ?? false
         }
@@ -203,7 +210,8 @@ public final class Review: @unchecked Sendable {
                 decision: decision(suggestion, last: layers.last[suggestion.id]) { items[$0].flatMap(Self.madeItem) },
                 pairAccepted: suggestion.conflictsWith.contains(where: accepted),
                 form: AcceptForm.of(suggestion, zone: zone, item: patched),
-                snapshots: snapshots, extractions: extractions, patchedTitle: title
+                snapshots: snapshots, extractions: extractions, patchedTitle: title,
+                carry: carries[suggestion.id]
             )
         }
         var seqs = layers.captureSeqs
