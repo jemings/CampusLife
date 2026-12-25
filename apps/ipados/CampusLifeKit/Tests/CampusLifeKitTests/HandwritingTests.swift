@@ -530,6 +530,68 @@ final class HandwritingTests {
         #expect(try save(try #require(try store.batch().first)).isCopyAsSeen)
     }
 
+    /// The other Device wrote [5, 6], and the restored Hub copied the [5] it had and lost that answer. The stroke the user wrote
+    /// on is not up yet, and is taken back.
+    @Test(arguments: [true, false]) func anUndoOnACopyLeavesWhatTheUserSawSomewhere(wasTaken: Bool) throws {
+        let (canvas, adopt) = try adopted([5, 6])
+        if wasTaken {
+            try take(adopt)
+            try pull([layer(canvas.layerID, [5, 6])])
+        }
+        try store.sync.epochChanged(F.epoch2)
+        let next = try #require(try write([5, 6, 7], from: canvas))
+        try remember(adopt)
+        _ = try write([5, 6], from: next)
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([5, 6])])
+        try upload()
+
+        #expect(try sendAll() == [strokes([5, 6])], "stroke 6 is on no Hub, and on no page once the feed came")
+    }
+
+    /// The files were up and the save not sent yet as the Hub was restored. The restored Hub has none of them and asks for
+    /// them, and the user takes the stroke back meanwhile.
+    @Test func anUndoOfASaveWhoseFilesARestoredHubAsksForLeavesWhatTheUserSaw() throws {
+        let (canvas, adopt) = try adopted([5, 6])
+        try take(adopt)
+        try pull([layer(canvas.layerID, [5, 6])])
+        let next = try #require(try write([5, 6, 7], from: canvas))
+        try upload()
+        let later = try #require(try store.batch().first)
+        try store.sync.epochChanged(F.epoch2)
+        try remember(adopt)
+        var sent: [String] = []
+        while let mutation = try store.batch().first, mutation != later {
+            sent.append(try save(mutation).layer.strokesBlob)
+            try take(mutation)
+        }
+        try store.retry(later, missing: [strokes([5, 6, 7])])
+
+        _ = try write([5, 6], from: next)
+        try upload()
+
+        #expect(try (sent + sendAll()).contains(strokes([5, 6])))
+    }
+
+    /// The same, and what the user wrote on is refused and dropped.
+    @Test func whatIsDroppedOnACopyTakesNothingAnotherDeviceWrote() throws {
+        let (canvas, adopt) = try adopted([5, 6])
+        try take(adopt)
+        try pull([layer(canvas.layerID, [5, 6])])
+        try store.sync.epochChanged(F.epoch2)
+        _ = try write([5, 6, 7], from: canvas)
+        try upload()
+        try remember(adopt)
+
+        let copy = try #require(try store.batch().first)
+        #expect(try save(copy).isCopyAsSeen)
+        try take(copy)
+        while let mutation = try store.batch().first { try refuse(mutation, .schema) }
+        try pull([layer(canvas.layerID, [5]), layer(copy, [5, 6], conflictOf: canvas.layerID)])
+        #expect(try ink.discard(try #require(try ink.refused().first)) == .dropped)
+
+        #expect(try ink.shown(on: page).layers.map(\.strokes).contains(strokes([5, 6])))
+    }
+
     @Test func theCopyAsSeenIsForgottenWithItsAdopt() throws {
         let (canvas, adopt) = try adopted([5])
         try store.clock.advance(days: SyncStore.sentRetentionDays + 1)
@@ -2092,6 +2154,16 @@ final class HandwritingTests {
 
     private func takeAll() throws {
         for mutation in try store.batch() { try take(mutation) }
+    }
+
+    /// The Hub takes all there is to send, one by one. Gives the strokes of the saves.
+    private func sendAll() throws -> [String] {
+        var sent: [String] = []
+        while let mutation = try store.batch().first {
+            if let save = try store.db.outbox(mutationID: mutation)?.savedLayer { sent.append(save.layer.strokesBlob) }
+            try take(mutation)
+        }
+        return sent
     }
 
     private func refuse(_ mutationID: String, _ reason: RejectReason) throws {
