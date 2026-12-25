@@ -1,7 +1,7 @@
 """Handwriting read by a model (#17 decision 16): the strokes of a layer, once, and only when the user presses for it.
 
 What was read is an ocr Artifact about the strokes, so the search and questions find it wherever they are drawn
-(handwriting.drawn_at). offer says what a press would send, for the Handwriting page to show, and press queues exactly that,
+(handwriting.drawn_at). reading says what a press would send, for the Handwriting page to show, and press queues exactly that,
 or nothing when it is no longer what was shown. Nothing else queues a job here.
 
 - A picture goes for each strokes Blob drawn now that no Artifact and no waiting job is for, and that its policy lets go: one
