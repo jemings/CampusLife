@@ -394,6 +394,21 @@ async def test_the_first_edition_that_comes_after_the_copy_between_was_purged_ho
         assert await of_ink(core, last, 1, 2) == "blocked"
 
 
+async def test_the_first_edition_holds_what_was_gone_on_in_and_carried_on_before_it_came(tmp_path):
+    """As above, but the user went on in the copy between: the id of that layer says nothing of where it came from."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        last = await another(core, editions, "last", "cloud_allowed")
+        first, own = new_id(), new_id()
+        between = copy_of(first, editions.new)
+        await editions.write(1, layer=between, on=editions.new)
+        assert await editions.bench.send(editions.user, adopt(between, own)) == [APPLIED]
+        await last.accept()
+        await purged(editions.bench, editions.new)
+        assert await of_ink(core, last, 1) == "cloud_allowed"
+        await editions.write(8, layer=first)
+        assert await of_ink(core, last, 1) == "blocked"
+
+
 async def test_a_copy_of_ink_the_user_chose_against_is_held_too(tmp_path):
     """The copy was made and written on before the choice on the old edition."""
     async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):

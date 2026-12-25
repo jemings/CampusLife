@@ -270,18 +270,15 @@ def _tie_to_its_source(tx: Tx, layer_id: str, pdf: str) -> None:
 
 
 def _tie_its_copies(tx: Tx, layers: Collection[str], pdf: str) -> None:
-    """The other order: the copies of new layers of the PDF that are here already, of a purged copy of one too."""
+    """The other order: the copies of new layers of the PDF that are here already. Where one was purged, what its PDF was
+    carried on to is tied, as the purge would have done."""
     held = {layer_id: (on, bool(is_purged)) for layer_id, on, _, is_purged in tx.execute(_EVER_HELD)}
     pdfs = {on for on, _ in held.values()}
-    copies = list(layers)
-    while copies:
-        of = copies.pop()
-        for target in pdfs:
-            on, is_purged = held.get(copy_id := _carried_id(of, target), (None, False))
-            if is_purged:
-                copies.append(copy_id)
-            elif on is not None:
-                _tie(tx, pdf, target)
+    copies = {held[copy_id] for of in layers for target in pdfs if (copy_id := _carried_id(of, target)) in held}
+    for target, is_purged in copies:
+        onto = tx.execute("SELECT target FROM carried_ink WHERE source = ?", (target,)).fetchall() if is_purged else [(target,)]
+        for (each,) in onto:
+            _tie(tx, pdf, each)
 
 
 def _drawn_with_ink(runner: Tx | Snapshot, pdf: str) -> list[dict]:
@@ -370,9 +367,9 @@ def end_carries(tx: Tx, purged: Collection[str], left: Mapping[str, str]) -> Non
     each source leaves, and what came through it holds what it went on to straight."""
     through = tx.execute(
         "WITH RECURSIVE behind (source, kept, target) AS ("
-        "SELECT source, kept_policy, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(:purged))"
+        "SELECT source, kept_policy, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(?))"
         " UNION SELECT carried_ink.source, kept_policy, behind.target FROM behind JOIN carried_ink ON carried_ink.target = behind.source"
-        ") SELECT source, target, kept FROM behind WHERE source NOT IN (SELECT value FROM json_each(:purged))", {"purged": _listed(purged)},
+        ") SELECT source, target, kept FROM behind", (_listed(purged),),
     ).fetchall()
     for source, target, kept in through:
         _tie(tx, source, target, kept)
