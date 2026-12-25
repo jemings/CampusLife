@@ -410,6 +410,21 @@ async def test_a_job_that_waits_gives_way_to_one_for_another_model(tmp_path):
         assert len(desk.sent) == 2
 
 
+async def test_a_failed_job_retried_after_another_model_read_the_same_does_not_even_ask(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await failed_once(desk, strokes)
+        first = await desk.last(strokes)
+        await another_model(desk, pdf, None)
+        await desk.read(AGAIN)
+        await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
+        await desk.hub.settle()
+        states = {job.id: (job.state, job.error) for job in await desk.hub.jobs(ink_ocr.INK_OCR)}
+        assert states[first.id] == (JobState.CANCELLED, jobs.OUTDATED)
+        assert len(desk.sent) == 2
+
+
 async def test_a_text_that_was_cut_is_kept_and_marked(tmp_path):
     async with desk_on(tmp_path, answer=lambda capability, payload: Reply(SAID, payload.units(), Cut.OUTPUT_LIMIT)) as desk:
         _, strokes = await desk.write(await desk.pdf(), 1)
