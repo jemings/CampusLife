@@ -10,10 +10,15 @@ leads to those of its files too. Above the list stand the PDFs to look after (de
 PDF's Capture, the app that wrote on it brings the PDF back for its layer.save, and no Capture: each of these is there to
 download, to see what it is, and to purge with the handwriting on it. Adding the PDF again takes it out of the group. So is
 the older of two renditions of a document that both have ink, as the apps open the newer.
+
+It also says how much of the handwriting no model has read, what reading it would send, and an estimate of the cost. POST
+/handwriting/read queues that and approves it, when it is still what the page showed; otherwise it sends nothing and shows
+what there is now (ink_ocr).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from html import escape
 from typing import TYPE_CHECKING, Annotated
@@ -23,12 +28,14 @@ from fastapi import APIRouter, Request
 from fastapi import Path as InPath
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from . import handwriting, overlays, page_views
+from . import handwriting, ink_ocr, overlays, page_views
 from .admin_page import page
 from .db import Snapshot
 from .item_form import hidden, in_display_zone
 from .jobs import UNFINISHED, JobState
 from .page_views import Layer, NoPicture, Picture, Written
+from .providers.sent import Sent, of_groups
+from .review_admin import refused
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -50,9 +57,30 @@ async def notice(admin: Admin) -> str:
     return f'<p class="fact">{", ".join(said)}가 있습니다. <a href="/handwriting">보기</a></p>' if said else ""
 
 
-def link(written: Written | None) -> str:
-    """The Captures page's way to the handwriting on a file, or nothing. Escaped."""
-    return "" if written is None else f' <small><a href="{_address(written.pdf, written.pages[0])}">필기 {len(written.pages)}쪽</a></small>'
+def link(written: Written | None, sent: Mapping[str, Sent]) -> str:
+    """The Captures page's way to the handwriting on a file, with how often it went out, or nothing. Escaped."""
+    return "" if written is None else _pages_link(written.pdf, written.pages[0], len(written.pages), sent, small=True)
+
+
+def _pages_link(pdf: str, first: int, pages: int, sent: Mapping[str, Sent], *, small: bool = False) -> str:
+    from .admin import sent_times
+
+    shown = f'<a href="{_address(pdf, first)}">필기 {pages}쪽</a>{sent_times(sent.get(pdf))}'
+    return f" <small>{shown}</small>" if small else shown
+
+
+def pages_of(snap: Snapshot, strokes: Iterable[str]) -> dict[str, str]:
+    """Where each strokes Blob is drawn now, a link for each page; one drawn nowhere is left out. Escaped."""
+    places = handwriting.drawn_at(snap, strokes)
+    names = page_views.names_of(snap, {place.page.target_blob_sha256 for each in places.values() for place in each})
+    return {
+        held: ", ".join(_page_link(page, names) for page in dict.fromkeys(place.page for place in each))
+        for held, each in places.items()
+    }
+
+
+def _page_link(page: handwriting.Page, names: Mapping[str, str]) -> str:
+    return f'<a href="{_address(page.target_blob_sha256, page.number)}">{escape(names[page.target_blob_sha256])} p.{page.number}</a>'
 
 
 def _url(pdf: str, number: int, layer: str | None = None) -> str:
@@ -64,49 +92,130 @@ def _address(pdf: str, number: int, layer: str | None = None) -> str:
     return escape(_url(pdf, number, layer))
 
 
-def _table(listed: list[handwriting.Written]) -> str:
+def _table(listed: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
     rows = "".join(
         f'<tr><td><a href="/handwriting/{escape(each.pdf)}/original">{escape(each.pdf[:12])}.pdf</a></td>'
-        f'<td><a href="{_address(each.pdf, each.first_page)}">필기 {each.pages}쪽</a></td>'
+        f'<td>{_pages_link(each.pdf, each.first_page, each.pages, sent)}</td>'
         f'<td>{escape(in_display_zone(each.last_saved_at))}</td><td><a href="/blobs/{escape(each.pdf)}/purge">purge</a></td></tr>'
         for each in listed
     )
     return f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>"
 
 
-def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written]) -> str:
+def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
     without_capture = (
         "<h2>Handwriting without a Capture</h2>"
         "<p>An app brought these PDFs back with its handwriting after a restore; the backup was from before their Captures. "
         "No provider gets them. Import the PDF again to have it among the Captures with its handwriting, or purge it.</p>"
-        f"{_table(left)}" if left else ""
+        f"{_table(left, sent)}" if left else ""
     )
     not_opened = (
         "<h2>Handwriting its document does not open</h2>"
         "<p>Two PDFs the Hub made of one document have handwriting, and the apps open the newer. These are the older ones. "
         "Once every stroke on the newer is erased, the apps open the older again.</p>"
-        f"{_table(unopened)}" if unopened else ""
+        f"{_table(unopened, sent)}" if unopened else ""
     )
     return without_capture + not_opened
+
+
+NOT_READ_ROWS = 10
+_SET_UP = ("<p>Hub의 provider 설정에서 see에 쓸 provider를 정하세요. 이 컴퓨터 밖의 provider면 "
+           "<code>campuslife-hub provider-key set &lt;provider&gt;</code>로 키도 넣어야 합니다.</p>")
+
+_READS = {
+    ink_ocr.Which.UNREAD: ("읽지 않은 필기 {}쪽 읽기", "모델이 읽은 글은 검색과 질문에 쓰입니다."),
+    ink_ocr.Which.AGAIN: ("읽지 못한 필기 {}쪽 다시 읽기", "전에 보냈지만 글을 받지 못한 필기입니다. 다시 보내면 비용이 또 듭니다. "
+                           "글자 없이 그림만 그린 필기는 다시 보내도 글이 없습니다."),
+}
+
+
+def _offer_html(offer: ink_ocr.Offer) -> str:
+    button, why = _READS[offer.which]
+    total, pictures = offer.total, len(offer.sends)
+    if total.local:
+        cost, spending = "없음 (이 컴퓨터에서 읽습니다)", ""
+    else:
+        cost = f"추정 {escape(str(total.cost_usd))} USD. 실제 청구는 이보다 많을 수 있습니다" if total.cost_usd is not None else "가격을 모릅니다"
+        budget = "정하지 않음" if total.monthly_budget_usd is None else f"{escape(str(total.monthly_budget_usd))} USD"
+        spending = f"<tr><th>이번 달에 쓴 금액</th><td>{escape(str(total.month_spent_usd))} USD</td></tr><tr><th>한 달 예산</th><td>{budget}</td></tr>"
+    over = '<p class="warning">한 달 예산이나 작업 하나의 한도를 넘습니다. 누르면 그것도 승인합니다.</p>' if offer.passes_budget else ""
+    sent = '<p class="warning">복원 전에 이미 보냈을 수 있는 필기가 있습니다. 보냈다면 비용이 또 듭니다.</p>' if offer.maybe_sent else ""
+    return (
+        f"<p>{why}</p><table><tr><th>보내는 것</th><td>필기만 그린 그림 {pictures}장, 한 장에 한 번씩</td></tr>"
+        f"<tr><th>Provider</th><td>{escape(offer.route.provider)}</td></tr><tr><th>Model</th><td>{escape(offer.route.model)}</td></tr>"
+        f"<tr><th>비용</th><td>{cost}</td></tr>{spending}</table>{over}{sent}"
+        f'<form method="post" action="/handwriting/read">{hidden("which", offer.which.value)}{hidden("stamp", offer.stamp)}'
+        f"<button>{button.format(offer.pages)}</button></form>"
+    )
+
+
+def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
+    """What of the handwriting no model has read, or nothing when there is nothing to say. Escaped."""
+    said = [_offer_html(reading.offers[which]) for which in ink_ocr.Which if which in reading.offers]
+    if said:
+        said.append("<p><small>필기한 쪽의 내용은 보내지 않습니다. 형광펜으로 쓴 것은 읽지 않고, 형광펜뿐인 쪽은 보내지 않습니다. "
+                    "보낼 차례가 왔을 때 지웠거나 고쳐 쓴 필기도 보내지 않습니다.</small></p>")
+    if reading.refused is not None:
+        said.append(f'<p class="fact">읽지 않은 필기가 있지만 보낼 수 없습니다: {escape(reading.refused)}.</p>{_SET_UP}')
+    if reading.waiting:
+        said.append(f'<p>읽을 차례를 기다리거나 읽는 중인 필기 {reading.waiting}쪽 <small><a href="/jobs">Jobs</a></small></p>')
+    if reading.held:
+        said.append(f'<p class="fact">클라우드 전송이 허용되지 않아 읽지 않는 필기 {reading.held}쪽: PDF나 그 문서의 정책이 막습니다.</p>')
+    if reading.off_list is not None:
+        provider, pages = reading.off_list
+        said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용해야 읽을 수 있습니다.</p>')
+    if reading.failed:
+        rows = "".join(
+            f'<li><a href="{_address(each.page.target_blob_sha256, each.page.number)}">{escape(each.page.target_blob_sha256[:12])}.pdf p.{each.page.number}</a> '
+            f"<small>{escape(admin.redactor.redact(each.job.error or '')[:ERROR_CHARS])}</small></li>"
+            for each in reading.failed[:NOT_READ_ROWS]
+        )
+        more = f"<p><small>그 밖에 {len(reading.failed) - NOT_READ_ROWS}개</small></p>" if len(reading.failed) > NOT_READ_ROWS else ""
+        said.append(f"<h3>읽지 못한 까닭</h3><ul>{rows}</ul>{more}")
+    return f"<h2>필기 읽기</h2>{''.join(said)}" if said else ""
+
+
+CHANGED = ('<p class="warning">이번에 누른 것으로는 아무것도 보내지 않았습니다. 이미 눌렀거나 보여 드린 뒤에 필기나 비용, 정책, provider 설정이 달라졌으니, '
+           "아래에 보이는 것을 확인해 주세요.</p>")
+
+
+@router.post("/handwriting/read")
+async def read_sent(request: Request) -> Response:
+    admin, form = _admin(request), await request.form()
+    try:
+        which = ink_ocr.Which(str(form.get("which") or ""))
+    except ValueError:
+        return refused("Read from the Handwriting page: it shows what would be sent.")
+    gateway, registry, stamp = admin.gateway, admin.runner.context.registry, str(form.get("stamp") or "")
+    if gateway is None or not await admin.core.db.write(lambda tx: ink_ocr.press(tx, gateway, registry, which, stamp, now=admin.clock())):
+        return await _handwriting(request, None, warning=CHANGED, status=409)
+    admin.runner.wake()
+    return RedirectResponse("/handwriting", status_code=303)
 
 
 @router.get("/handwriting")
 async def handwriting_page(request: Request, saved: str | None = None, pdf: str | None = None) -> Response:
     """The PDFs with handwriting, a page of them; saved and pdf name the last one of the page before."""
-    from .admin import PAGE_ROWS
+    return await _handwriting(request, None if saved is None or pdf is None else (saved, pdf))
 
-    after = None if saved is None or pdf is None else (saved, pdf)
+
+async def _handwriting(request: Request, after: tuple[str, str] | None, *, warning: str = "", status: int = 200) -> Response:
+    from .admin import PAGE_ROWS, sent_times
+
+    admin = _admin(request)
 
     def read(snap: Snapshot):
         found = handwriting.with_ink(snap, PAGE_ROWS + 1, after)
         groups = [handwriting.summaries(snap, pdfs) for pdfs in (handwriting.unkept_pdfs(snap), handwriting.hidden_pdfs(snap))]
-        return found, page_views.names_of(snap, [each.pdf for each in found]), *groups
+        sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for listed in (found, *groups) for each in listed}))
+        reading = ink_ocr.reading(snap, admin.gateway) if after is None else None
+        return found, page_views.names_of(snap, [each.pdf for each in found]), *groups, reading, sent
 
-    found, names, left, unopened = await _admin(request).core.db.read(read)
+    found, names, left, unopened, reading, sent = await admin.core.db.read(read)
     said = {each.pdf: "No Capture" for each in left} | {each.pdf: "Its document opens a newer PDF" for each in unopened}
     listed = found[:PAGE_ROWS]
     rows = "".join(
-        f'<tr><td><a href="{_address(each.pdf, each.first_page)}">{escape(names[each.pdf])}</a></td><td>필기 {each.pages}쪽</td>'
+        f'<tr><td><a href="{_address(each.pdf, each.first_page)}">{escape(names[each.pdf])}</a></td><td>필기 {each.pages}쪽{sent_times(sent.get(each.pdf))}</td>'
         f"<td>{escape(in_display_zone(each.last_saved_at))}</td>"
         f"<td>{said.get(each.pdf, '')}</td></tr>"
         for each in listed
@@ -114,7 +223,8 @@ async def handwriting_page(request: Request, saved: str | None = None, pdf: str 
     table = f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>" if listed else (
         "<p>No PDF has handwriting yet.</p>" if after is None else "<p>No more.</p>")
     rest = f'<p><a rel="next" href="/handwriting?saved={quote(listed[-1].last_saved_at)}&amp;pdf={listed[-1].pdf}">Saved earlier</a></p>' if len(found) > PAGE_ROWS else ""
-    return page("Handwriting", f"{_to_look_after(left, unopened) if after is None else ''}<h2>Every PDF with handwriting</h2>{table}{rest}")
+    first = "" if reading is None else _to_look_after(left, unopened, sent) + _reading_html(admin, reading)
+    return page("Handwriting", f"{warning}{first}<h2>Every PDF with handwriting</h2>{table}{rest}", status=status)
 
 
 @router.get("/handwriting/{blob}/original")

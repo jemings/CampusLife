@@ -4,7 +4,7 @@ import Wire
 
 @testable import CampusLifeKit
 
-/// Where evidence opens (#16 decision 12): pdf_page the cited Blob at its page, slide its rendition's page only when the
+/// Where evidence opens (#16 decision 12): pdf_page and annotation the cited Blob at its page, slide its rendition's page only when the
 /// rendition has as many pages as the deck has slides, media_time the segment of the recording as the Hub places it
 /// (#16 PR8d decision 4), image_region the photo, the rest the document.
 struct JumpTests {
@@ -31,6 +31,14 @@ struct JumpTests {
     @Test func aPdfPageOpensTheCitedBlobItselfAtThatPageCountedFromZero() {
         #expect(Jump.of(.pdfPage(blob: Self.blob, page: 3, box: nil), recording: Self.none) == .page(blob: Self.blob, page: 2))
         #expect(Jump.of(.pdfPage(blob: Self.blob, page: 1, box: nil), recording: Self.none) == .page(blob: Self.blob, page: 0))
+    }
+
+    @Test func handwritingOpensThePdfItIsOnAtItsPage() {
+        func jump(_ page: Int64) -> Jump? {
+            Jump.of(.annotation(blob: Self.blob, page: page, layer: "l", strokes: Self.segment0, box: nil), recording: Self.none)
+        }
+        #expect(jump(2) == .page(blob: Self.blob, page: 1))
+        #expect(jump(0) == .page(blob: Self.blob, page: 0))
     }
 
     @Test func aSlideIsTheSlideOfItsDeck() {

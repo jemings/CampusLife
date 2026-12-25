@@ -12,7 +12,8 @@
   approval kind the form names, the job ends cancelled without sending (JobRunner.skip, jobs.skip) and its end hooks
   run, so what waited for it goes on without it; anything else skips nothing and shows what waits now. A skipped
   input is sent later by reprocessing its Capture, a skipped note by regenerating it, each asking again; the unread
-  pages of a PDF by the button beside the file (pages_admin), which the job's own section says (#233 decision 6).
+  pages of a PDF by the button beside the file (pages_admin), which the job's own section says (#233 decision 6), and
+  handwriting by the button on the Handwriting page.
 
 These are approvals of provider sends, kept in the Hub's own provider_approvals table; a device waiting to be paired
 is approved on the Devices page.
@@ -20,6 +21,7 @@ is approved on the Devices page.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 from html import escape
 from typing import TYPE_CHECKING
@@ -28,7 +30,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import jobs, lectures
+from . import handwriting_admin, ink_ocr, jobs, lectures
 from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import WAITING_APPROVALS, page
 from .db import Snapshot, Tx
@@ -59,8 +61,19 @@ def waiting_count(runner: Tx | Snapshot) -> int:
     return jobs.count_blocked_for(runner, jobs.AWAITING_APPROVAL)
 
 
-def _waiting(snap: Snapshot) -> list[Job]:
-    return [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, jobs.AWAITING_APPROVAL, limit=APPROVAL_ROWS)]
+@dataclass(frozen=True)
+class _Waiting:
+    jobs: list[Job]
+    pages: dict[str, str]
+    """Where the handwriting is that they would send (handwriting_admin.pages_of)."""
+    maybe_sent: set[str]
+    """The jobs whose handwriting may have gone before a restore (ink_ocr.approval_gone), by id."""
+
+
+def _waiting(snap: Snapshot) -> _Waiting:
+    waiting = [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, jobs.AWAITING_APPROVAL, limit=APPROVAL_ROWS)]
+    ink = [job for job in waiting if job.job_type == ink_ocr.INK_OCR]
+    return _Waiting(waiting, handwriting_admin.pages_of(snap, [strokes for job in ink for strokes in job.inputs]), {job.id for job in ink if ink_ocr.approval_gone(snap, job)})
 
 
 def counting(app: ASGIApp, admin: Admin) -> ASGIApp:
@@ -91,11 +104,18 @@ def _reads_again(job: Job) -> str:
             "못 읽은 쪽만 다시 읽기 beside the file sends them again; a Reprocess does not: it sends every page of a lecture's file, and none of an Inbox file's.</small></p>")
 
 
-def _approval(admin: Admin, job: Job) -> str:
+def _approval(admin: Admin, job: Job, waiting: _Waiting) -> str:
     kind = KIND_OF[job.outcome_code]
-    why = "it would pass the monthly budget or the cap of one job" if kind is ApprovalKind.BUDGET else "sends to this provider are confirmed first"
-    head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>"
-            f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>{_reads_again(job)}")
+    if kind is ApprovalKind.BUDGET:
+        why = "it would pass the monthly budget or the cap of one job"
+    elif job.job_type == ink_ocr.INK_OCR:
+        why = "each send of handwriting is asked for"
+    else:
+        why = "sends to this provider are confirmed first"
+    where = waiting.pages.get(job.subject_ref.removeprefix("blob:"))
+    sent = '<p class="warning">이 필기는 복원 전에 이미 보냈을 수 있습니다. 보냈다면 비용이 또 듭니다.</p>' if job.id in waiting.maybe_sent else ""
+    head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>{f'<p>필기한 쪽: {where}</p>' if where else ''}"
+            f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>{sent}{_reads_again(job)}")
     shown = job.estimate
     if shown is None:
         return (f"<section>{head}<p>The Hub did not keep what this send costs: retry the job on the "
@@ -109,13 +129,14 @@ def _approval(admin: Admin, job: Job) -> str:
     )
 
 
-def _page(admin: Admin, waiting: list[Job], *, warning: str = "", status: int = 200) -> Response:
-    listed = "".join(_approval(admin, job) for job in waiting) or "<p>No send waits for your approval.</p>"
+def _page(admin: Admin, waiting: _Waiting, *, warning: str = "", status: int = 200) -> Response:
+    listed = "".join(_approval(admin, job, waiting) for job in waiting.jobs) or "<p>No send waits for your approval.</p>"
     note = ("<p><small>Approving lets the job's sends go up to the amount shown, its sends so far included; a send past it "
             "asks again. The job runs again once approved.</small></p>"
             "<p><small>Skip sends nothing and ends the job: a lecture note or a classification waiting for it goes on "
             'without it. To send a skipped recording, photo or file of a lecture later, reprocess its Capture on the <a href="/">Captures '
-            "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again.</small></p>")
+            "page</a>; to send a skipped note, regenerate it on its session's page. Either asks again. 건너뛴 필기는 "
+            '<a href="/handwriting">Handwriting</a>에서 다시 읽을 수 있습니다.</small></p>')
     return page("Approvals", f"{warning}{listed}{note}", status=status)
 
 

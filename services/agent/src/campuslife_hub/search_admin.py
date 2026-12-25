@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from . import answers, artifacts, store
+from . import answers, artifacts, evidence, handwriting, store
 from .admin_page import page
 from .db import Snapshot
 from .evidence import locator_text
@@ -130,8 +130,8 @@ def _written(pieces: tuple[Piece, ...]) -> str:
 
 
 def files_of(snap: Snapshot, sha256: str) -> str:
-    """The files and pages that hold the Blob, linked. Escaped."""
-    attachments = [json.loads(data) for (data,) in snap.execute("SELECT data FROM attachments WHERE blob_sha256 = ? ORDER BY id", (sha256,))]
+    """The files and pages that open the Blob, linked. Escaped."""
+    attachments = evidence.attachments_opening(snap, sha256)
     links = [
         f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or sha256[:12])}</a>'
         for attachment in attachments
@@ -154,6 +154,9 @@ def _holder(snap: Snapshot, hit: Hit) -> str:
         attachment = store.get(snap, EntityRef(Entity.ATTACHMENT, identifier))
         name = (attachment or {}).get("original_filename") or identifier
         return f'<a href="/attachments/{escape(identifier)}/original">{escape(name)}</a>'
+    written = [place.locator for place in handwriting.drawn_at(snap, [identifier]).get(identifier, ())]
+    if written:
+        return "; ".join(f"{files_of(snap, locator['blob'])} <small>{escape(locator_text(locator))}</small>{evidence.player(evidence.place(snap, locator))}" for locator in written)
     places = "; ".join(escape(locator_text(locator)) for locator in hit.refs or [])
     return files_of(snap, identifier) + (f" <small>{places}</small>" if places else "")
 

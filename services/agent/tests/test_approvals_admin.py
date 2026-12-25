@@ -48,7 +48,7 @@ async def test_a_send_waiting_for_confirmation_is_approved_for_what_the_page_sho
     assert blocked.estimate is not None and blocked.estimate["approve_usd"] is not None
     assert blocked.estimate["provider"] == STT.provider and blocked.estimate["model"] == STT.model
     assert form == {"approval": "confirmation", "approve_usd": blocked.estimate["approve_usd"]}
-    assert f"Approve {blocked.estimate['approve_usd']} USD for this job" in shown.text and "Approvals (1)" in shown.text
+    assert f"Approve {blocked.estimate['approve_usd']} USD for this job" in shown.text and "Approvals (1)" in shown.text and "복원 전에" not in shown.text
     assert sent.status_code == 303
     assert rows == [(blocked.job_key, "confirmation", blocked.estimate["approve_usd"])]
     assert (retried.state, retried.estimate) == (JobState.PENDING, None)

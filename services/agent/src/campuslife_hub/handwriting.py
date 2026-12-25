@@ -8,7 +8,7 @@ is drawn when its row has no adopted_by; a root is a drawn layer without conflic
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from . import store
@@ -19,6 +19,10 @@ from .devices import DeviceId
 from .outcomes import Applied, Outcome, Reason, Rejected, Retry
 from .store import Entity, EntityRef
 from .strokes import Ink, NoInk
+
+
+ANNOTATION = "annotation"
+"""The kind of a Locator that names strokes (#17 decision 11)."""
 
 
 @dataclass(frozen=True)
@@ -226,6 +230,62 @@ def pages_holding(runner: Tx | Snapshot, sha256: str) -> set[Page]:
     return {Page(*row) for row in rows}
 
 
+def documents_of(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """The Blobs whose Attachments open each PDF: itself, and the documents it is a rendition of."""
+    found = {pdf: [pdf] for pdf in pdfs}
+    rows = runner.execute(
+        "SELECT DISTINCT content_blob, substr(json_extract(data, '$.subject_ref'), 6) AS document FROM artifacts"
+        " WHERE artifact_type = 'rendition' AND content_blob IN (SELECT value FROM json_each(?)) ORDER BY document", (_listed(found),),
+    )
+    for pdf, document in rows:
+        found[pdf].append(document)
+    return {pdf: tuple(documents) for pdf, documents in found.items()}
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where strokes are drawn."""
+
+    strokes: str
+    page: Page
+    layer: str
+    documents: tuple[str, ...]
+    """documents_of the PDF."""
+
+    @property
+    def locator(self) -> dict:
+        return {"v": 1, "kind": ANNOTATION, "blob": self.page.target_blob_sha256, "page": self.page.number, "layer": self.layer, "strokes": self.strokes}
+
+
+def drawn_at(runner: Tx | Snapshot, strokes: Iterable[str] | None = None) -> dict[str, list[Place]]:
+    """Where each of the strokes Blobs is drawn, or every one that is: the pages of the drawn layers with ink that hold it now.
+    One that was erased, written on, chosen against or is no strokes is left out. What was read of strokes belongs to these
+    pages and to no others: the search, evidence and questions go by this alone."""
+    named = "" if strokes is None else (
+        " AND id IN (SELECT id FROM annotation_layer_revisions WHERE strokes_blob IN (SELECT value FROM json_each(:strokes)))"
+        " AND strokes IN (SELECT value FROM json_each(:strokes))"
+    )
+    rows = runner.execute(
+        "SELECT json_extract(data, '$.strokes_blob') AS strokes, target_blob_sha256, page_number, id FROM annotation_layers"
+        f" WHERE json_extract(data, '$.has_ink') AND json_extract(data, '$.adopted_by') IS NULL{named} ORDER BY strokes, target_blob_sha256, page_number, id",
+        {} if strokes is None else {"strokes": _listed(set(strokes))},
+    ).fetchall()
+    documents = documents_of(runner, {pdf for _, pdf, _, _ in rows})
+    found: dict[str, list[Place]] = {}
+    for held, pdf, number, layer in rows:
+        found.setdefault(held, []).append(Place(held, Page(pdf, number), layer, documents[pdf]))
+    return found
+
+
+def refs_now(runner: Tx | Snapshot, refs: Iterable[Mapping]) -> list[dict]:
+    """The Locators with each that names strokes given for every page they are drawn on now: an adopted layer has another id,
+    and a page more may show the same strokes. Strokes drawn nowhere keep the Locator they had."""
+    refs = [dict(ref) for ref in refs]
+    places = drawn_at(runner, {ref["strokes"] for ref in refs if ref.get("kind") == ANNOTATION})
+    now = [each for ref in refs for each in ([place.locator for place in places.get(ref.get("strokes"), ())] or [ref])]
+    return [each for index, each in enumerate(now) if each not in now[:index]]
+
+
 @dataclass(frozen=True)
 class Written:
     """A PDF with handwriting, for a list of them."""
@@ -305,6 +365,31 @@ def payloads_of(runner: Tx | Snapshot, layers: Iterable[str]) -> set[str]:
     """The strokes and drawing Blobs of every revision of the layers."""
     rows = runner.execute("SELECT strokes_blob, drawing_blob FROM annotation_layer_revisions WHERE id IN (SELECT value FROM json_each(?))", (_listed(layers),))
     return {sha256 for row in rows for sha256 in row}
+
+
+def strokes_on(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, set[str]]:
+    """The strokes Blobs of every revision of every layer ever kept on each PDF."""
+    found: dict[str, set[str]] = {pdf: set() for pdf in pdfs}
+    for pdf, strokes in runner.execute(
+        " UNION ".join(
+            f"SELECT target_blob_sha256, strokes_blob FROM {table} JOIN annotation_layer_revisions AS revisions ON revisions.id = {table}.id"
+            " WHERE target_blob_sha256 IN (SELECT value FROM json_each(:pdfs))" for table in ("annotation_layers", "lost_annotation_layers")
+        ), {"pdfs": _listed(found)},
+    ):
+        found[pdf].add(strokes)
+    return found
+
+
+def strokes_under(runner: Tx | Snapshot, documents: Mapping[str, Iterable[str]]) -> dict[str, set[str]]:
+    """strokes_on the Blobs of each group and the PDFs rendered from them, together."""
+    found = {}
+    for key, blobs in documents.items():
+        rendered = runner.execute(
+            "SELECT content_blob FROM artifacts WHERE artifact_type = 'rendition' AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))",
+            (_listed([f"blob:{sha256}" for sha256 in blobs]),),
+        )
+        found[key] = set().union(*strokes_on(runner, [*blobs, *(pdf for (pdf,) in rendered)]).values())
+    return found
 
 
 def destroy(tx: Tx, layers: Iterable[str]) -> None:

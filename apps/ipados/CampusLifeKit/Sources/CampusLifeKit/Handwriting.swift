@@ -60,7 +60,7 @@ public final class Handwriting: @unchecked Sendable {
         public var warning: String {
             var lines = [
                 "이 iPad에만 있는 필기입니다. 버리면 되찾을 수 없습니다.",
-                "거절되기 전부터 쓰고 있던 쪽이면 열린 필기에 그 획이 남아 있고, 더 쓰면 다시 저장됩니다.",
+                "열린 필기에 그 획이 보이면, 더 쓸 때 다시 저장됩니다.",
             ]
             if let behind = refusalID?.behind.count, behind > 0 {
                 lines.append("이어 쓰기 전에 저장했다가 함께 거절된 필기 \(behind)개도 지워집니다.")

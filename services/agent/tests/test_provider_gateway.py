@@ -745,3 +745,45 @@ async def test_what_a_provider_takes_is_read_in_the_transaction_a_planner_runs_i
 
     assert unset == frozenset({"cloud_allowed"}) and cloud == frozenset({"cloud_allowed"})
     assert local == also == frozenset({"local_only", "cloud_allowed"})
+
+
+@pytest.mark.parametrize("price", ["known", "unknown"])
+async def test_a_send_only_a_press_starts_goes_once_for_each_approval(tmp_path, price):
+    """#17 decision 16: whatever the settings say about asking first, and after a failure too."""
+    fake, clock = FakeProvider(), Clock()
+    async with gateway_on(tmp_path, fake, clock=clock) as (core, gateway, _):
+        await core.db.write(lambda tx: set_up(tx, prices=PRICES if price == "known" else {}))
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+
+        async def sent():
+            answer = await gateway.call(Capability.GENERATE, [handout], PROMPT, job_key="pressed", asked=True)
+            return answer.reason if isinstance(answer, Denied) else type(answer)
+
+        def approved(times):
+            cost = None if price == "unknown" else PROMPT_COST * times
+            return core.db.write(lambda tx: approve(tx, "pressed", ApprovalKind.CONFIRMATION, cost, at=clock.advance(timedelta(seconds=1))))
+
+        before = await sent()
+        await approved(5)
+        clock.advance(timedelta(seconds=1))
+        fake.fail = RuntimeError("synthetic")
+        with pytest.raises(ProviderFailed):
+            await sent()
+        fake.fail = None
+        after_a_failure = await sent()
+        await approved(5)
+        clock.advance(timedelta(seconds=1))
+        again = await sent()
+
+    assert before is after_a_failure is DenyReason.CONFIRMATION_REQUIRED and again is Answered
+    assert len(fake.calls) == 2
+
+
+async def test_an_approval_of_the_same_instant_as_the_send_is_used(tmp_path):
+    fake, clock = FakeProvider(), Clock()
+    async with gateway_on(tmp_path, fake, clock=clock) as (core, gateway, _):
+        await core.db.write(lambda tx: set_up(tx, prices={}))
+        handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
+        await core.db.write(lambda tx: approve(tx, "pressed", ApprovalKind.CONFIRMATION, None, at=clock()))
+        answers = [await gateway.call(Capability.GENERATE, [handout], PROMPT, job_key="pressed", asked=True) for _ in range(2)]
+    assert [type(each) for each in answers] == [Answered, Denied] and len(fake.calls) == 1

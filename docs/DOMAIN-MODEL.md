@@ -95,6 +95,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 - **상충 짝:** 같은 정체인데 날짜가 다른 제안들. 서로를 `conflicts_with`로 가리키고, 이미 수락한 Item이 있으면 짝 대신 그 Item의 `patch_item` 제안이 됩니다(#8 결정 10).
 - **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9).
 - **쪽 OCR:** 텍스트 층 없는 PDF 쪽을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<pdf>`, 쪽마다 `pdf_page` ref). 세션 노트와 Inbox 제안의 입력인 PDF만 읽습니다(#8 결정 6).
+- **필기 OCR:** 필기 strokes 하나를 그린 그림을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<strokes>`, 그려진 자리마다 `annotation` ref). 사용자가 Hub 화면에서 누를 때만 읽고, 검색과 질문만 씁니다(D42).
 - **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.

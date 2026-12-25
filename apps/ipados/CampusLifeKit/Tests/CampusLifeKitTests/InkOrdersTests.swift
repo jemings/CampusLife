@@ -19,6 +19,10 @@ struct InkOrdersTests {
         case choosing
         /// The same with another Device on the page: the user goes on in its layers too, and the PDF is purged and put in again.
         case withAnother
+        /// The same, and the files of the handwriting go up late, or not before the Hub is restored: most passes find it so, the
+        /// answers get lost more often, and the user takes back what was just written. The copy as the user saw it may then go up
+        /// beside what was written on in it, or a save go on in a later copy of the same strokes, so only strokes are counted.
+        case late
     }
 
     @Test(arguments: Mode.allCases) func thePageShowsWhatTheHubEndsWithInAnyOrder(mode: Mode) throws {
@@ -34,7 +38,8 @@ struct InkOrdersTests {
             }
         }
         #expect(mode == .alone || tally.effects > 0, "no order chose, so nothing is said of choices")
-        #expect(mode != .withAnother || tally.adopts > 0)
+        #expect(mode == .alone || mode == .choosing || tally.adopts > 0)
+        #expect(mode != .late || tally.late > 0 && tally.asked > 0, "no save waited for its files")
     }
 }
 
@@ -55,10 +60,18 @@ private struct HubModel {
     var layers: [String: Layer] = [:]
     var purged: Set<String> = []
     var answers: [String: MutationResult] = [:]
+    /// The files it holds. A save of others is asked for them when asksForFiles; only late counts what may follow: a choice kept
+    /// for a restored Hub is taken before the saves it chose between, and the user has to choose again.
+    var blobs: Set<String> = []
+    var asksForFiles = false
 
     var refusals: Int { answers.values.filter { $0.result == .rejected }.count }
 
     mutating func take(_ mutation: Mutation, refuses: Bool = false, isMine: Bool = true) -> MutationResult {
+        if asksForFiles, case .saveLayer(let save) = mutation, isMine, answers[mutation.mutationID] == nil, !refuses {
+            let missing = InkBlobs(save.layer).payload.subtracting(blobs)
+            if !missing.isEmpty { return MutationResult(mutationID: mutation.mutationID, result: .retry, missingBlobs: missing.sorted()) }
+        }
         if let first = answers[mutation.mutationID] {
             return MutationResult(
                 mutationID: first.mutationID, result: .duplicate,
@@ -107,6 +120,8 @@ private struct HubModel {
         if let id = holding.contains(sent.id) ? sent.id : holding.min() {
             layers[id]?.strokes = sent.strokesBlob
             layers[id]?.drawing = sent.drawingBlob
+        } else if layers[save.mutationID] != nil || purged.contains(save.mutationID) {
+            return .idReuse
         } else {
             layers[save.mutationID] = Layer(strokes: sent.strokesBlob, drawing: sent.drawingBlob, isMine: isMine, conflictOf: root)
         }
@@ -249,11 +264,15 @@ private final class InkOrder: @unchecked Sendable {
         var choices = 0, adopts = 0
         /// The choices that changed something on the Hub.
         var effects = 0
+        /// The passes in which no file went up though some waited, and the saves the Hub asked for the files of.
+        var late = 0, asked = 0
 
         mutating func add(_ other: Tally) {
             choices += other.choices
             adopts += other.adopts
             effects += other.effects
+            late += other.late
+            asked += other.asked
         }
     }
 
@@ -264,7 +283,10 @@ private final class InkOrder: @unchecked Sendable {
     var wasRestored = false
 
     // With another Device on the page.
-    var withAnother: Bool { mode == .withAnother }
+    var withAnother: Bool { mode == .withAnother || mode == .late }
+    /// No file goes up in this pass.
+    var isSlow = false
+    private var ahead: [LateStep] = []
     /// Every layer it wrote with what it held there, as it may write on from an old look.
     var theirs: [(id: String, strokes: String)] = []
     /// What the Hub had and has no more. An undo here that comes back to such strokes sends nothing, as the feed still has them.
@@ -280,6 +302,9 @@ private final class InkOrder: @unchecked Sendable {
     var copied: [[Int]] = []
     /// The looks of those copies, once this device heard of them.
     var heard: [Look] = []
+    /// The strokes someone erased, chose another over, dropped or purged, and those of the other Device that a restored Hub
+    /// does not have and this one did not go on in: they may be nowhere.
+    var away: Set<Int> = []
     /// Copies the Hub made otherwise than this device can tell.
     var surprises = 0
     /// The other Device chose another over a layer of this one's, or over its copy of one. The feed does not tell which, so not
@@ -301,6 +326,7 @@ private final class InkOrder: @unchecked Sendable {
 
     init(seed: UInt64, mode: InkOrdersTests.Mode) throws {
         self.mode = mode
+        hub.asksForFiles = mode == .late
         dice = Dice(state: seed &* 0x9E37_79B9 &+ 17)
         store = try StoreFixture(under: Self.isInMemory ? Self.memory : FileManager.default.temporaryDirectory)
         try store.sync.knowHub(hubID: F.hubID, epoch: F.epoch)
@@ -314,7 +340,7 @@ private final class InkOrder: @unchecked Sendable {
 
     func run() throws {
         for _ in 0..<(mode == .alone ? 40 : 70) where wrong.isEmpty {
-            try step()
+            try mode == .late && roll(8) > 0 ? stepLate() : step()
             if work.isEmpty && !fails && desk.troubles().isEmpty { try check() }
         }
         try end()
@@ -323,7 +349,7 @@ private final class InkOrder: @unchecked Sendable {
     private func roll(_ count: Int) -> Int { Int.random(in: 0..<count, using: &dice) }
 
     private func step() throws {
-        switch roll([.alone: 30, .choosing: 58, .withAnother: 64][mode] ?? 0) {
+        switch roll([.alone: 30, .choosing: 58, .withAnother: 64, .late: 64][mode] ?? 0) {
         case 0..<7: write(canvases.count - 1)
         case 7..<10: write(roll(max(canvases.count, 1)))
         case 10..<14:
@@ -359,13 +385,63 @@ private final class InkOrder: @unchecked Sendable {
         }
     }
 
+    private enum LateStep: CaseIterable {
+        case theyWrite, backup, restore, goOn, writeOn, takeBack, save, pass, passWhole, pushWithoutFiles, losePass
+    }
+
+    /// The user goes on in a layer the other Device wrote on since the backup, the Hub is restored and its answer to that is lost,
+    /// and what the user writes on waits for its files until it is taken back. Any other step may come between two of these.
+    private static let plot: [LateStep] = [
+        .theyWrite, .passWhole, .backup, .theyWrite, .passWhole, .goOn, .passWhole, .restore, .losePass, .writeOn, .save, .pushWithoutFiles, .takeBack, .save, .passWhole,
+    ]
+
+    private func stepLate() throws {
+        if ahead.isEmpty { ahead = Self.plot }
+        switch roll(8) > 0 ? ahead.removeFirst() : LateStep.allCases[roll(LateStep.allCases.count)] {
+        case .theyWrite: theyWrite(onTheLast: roll(4) > 0)
+        case .backup:
+            backups.append(hub)
+            trace.append("backup")
+        case .restore: try restore()
+        case .goOn:
+            leave()
+            let last = theirs.last?.id
+            if try !isPassing && ink.shown(on: page).conflicts.isEmpty { try press(ink.shown(on: page), last) }
+        case .writeOn:
+            if canvases.last?.isPutAway != false { begin() }
+            if reading != nil { try open() }
+            write(canvases.count - 1, more: true)
+        case .takeBack: takeBack()
+        case .save: while !work.isEmpty { work.removeFirst()() }
+        case .pass: try pass()
+        case .passWhole: try passWhole()
+        case .pushWithoutFiles:
+            if !isPassing { try pass() }
+            isSlow = true
+            _ = try push()
+        case .losePass:
+            guard isPassing else { return }
+            _ = try push(isLost: true)
+            isPassing = false
+        }
+    }
+
     // MARK: the user
 
+    /// The last stroke of the open canvas goes again.
+    private func takeBack() {
+        guard let canvas = canvases.last, !canvas.isPutAway, let from = canvas.look.from, canvas.look.ids.dropLast() == from.ids[...] else { return }
+        let next = look(from.ids, from: canvas.look)
+        canvases[canvases.count - 1].look = next
+        desk.keep(from.ids, by: canvas.turn)
+        trace.append("c\(canvas.name) takes \(canvas.look.ids.suffix(1)) back")
+    }
+
     /// What a canvas put away hands over still is a stroke more.
-    private func write(_ index: Int) {
+    private func write(_ index: Int, more: Bool = false) {
         guard canvases.indices.contains(index) else { return }
         var ids = canvases[index].look.ids
-        if !canvases[index].isPutAway, !ids.isEmpty, roll(3) == 0 {
+        if !more, !canvases[index].isPutAway, !ids.isEmpty, roll(3) == 0 {
             ids.remove(at: roll(2) == 0 ? ids.count - 1 : roll(ids.count))
         } else {
             stroke += 1
@@ -380,6 +456,7 @@ private final class InkOrder: @unchecked Sendable {
     @discardableResult
     private func look(_ ids: [Int], from: Look?) -> Look {
         looks.append(Look(ids, from: from))
+        away.formUnion(Set(from?.ids ?? []).subtracting(ids))
         names[Self.sha(ids)] = ids
         return looks[looks.count - 1]
     }
@@ -488,6 +565,7 @@ private final class InkOrder: @unchecked Sendable {
         var look: Look? = look
         while let now = look {
             set.insert(now.ids)
+            away.formUnion(now.ids)
             look = now.from
         }
     }
@@ -516,7 +594,7 @@ private final class InkOrder: @unchecked Sendable {
 
     /// Goes on in a layer of the other Device's, or chooses between two, as the window showed them. A choice waits for the
     /// pass to end.
-    private func press(_ seen: Handwriting.Shown) throws {
+    private func press(_ seen: Handwriting.Shown, _ wanted: String? = nil) throws {
         func ids(_ layer: Handwriting.Layer) -> [Int] { names[layer.strokes] ?? [] }
         let conflicts = seen.conflicts.sorted { Self.isBefore(ids($0.sibling) + [0] + ids($0.original), ids($1.sibling) + [0] + ids($1.original)) }
         let others = seen.layers.filter { !$0.isOwn }.sorted { Self.isBefore(ids($0), ids($1)) }
@@ -537,15 +615,16 @@ private final class InkOrder: @unchecked Sendable {
             if keep != .both {
                 let lost = names[(keep == .sibling ? original : sibling).strokes] ?? []
                 left.remove(at: left.firstIndex(of: lost) ?? 0)
+                away.formUnion(lost)
                 for look in looks where look.ids == lost { look.mayBeGone = true }
             } else {
                 mayRepeat = true
                 parted += 1
             }
             let after = try shown()
-            if after.map(\.ids).sorted(by: Self.isBefore) != left.sorted(by: Self.isBefore) { wrong.append("\(before) became \(after)") }
+            if mode != .late, after.map(\.ids).sorted(by: Self.isBefore) != left.sorted(by: Self.isBefore) { wrong.append("\(before) became \(after)") }
         } else if !others.isEmpty {
-            let source = others[roll(others.count)], ids = names[source.strokes] ?? []
+            let source = others.first { $0.id == wanted } ?? others[roll(others.count)], ids = names[source.strokes] ?? []
             let isThere = try ink.shown(on: page).layers.contains(source)
             let isTaken = try goOn(in: source, ids)
             trace.append("goes on in \(ids)\(isStale ? " as shown before" : ""): \(isTaken)")
@@ -554,7 +633,7 @@ private final class InkOrder: @unchecked Sendable {
             look(ids, from: looks.last { $0.ids == ids && $0.isTheirs }).isSaved = true
             if let copy = try ink.shown(on: page).canvas?.layerID { adopts[copy] = ids }
             let after = try shown()
-            if after.map(\.ids).sorted(by: Self.isBefore) != before.map(\.ids).sorted(by: Self.isBefore) || after.contains(where: { $0.id == source.id }) {
+            if mode != .late && after.map(\.ids).sorted(by: Self.isBefore) != before.map(\.ids).sorted(by: Self.isBefore) || after.contains(where: { $0.id == source.id }) {
                 wrong.append("\(before) became \(after)")
             }
         }
@@ -571,7 +650,7 @@ private final class InkOrder: @unchecked Sendable {
         if isTaken && isBusy { wrong.append("taken while the page was written on") }
         if isTaken && !isThere { wrong.append("taken though the page shows other handwriting now, or before the Hub knew it") }
         if !isTaken && isThere && !isBusy && work.isEmpty { wrong.append("not taken, with nothing open or unsaved") }
-        if !isTaken, case let after = try shown(), after != before { wrong.append("not taken, and \(before) became \(after)") }
+        if !isTaken, mode != .late, case let after = try shown(), after != before { wrong.append("not taken, and \(before) became \(after)") }
         return isTaken
     }
 
@@ -589,11 +668,11 @@ private final class InkOrder: @unchecked Sendable {
     // MARK: the other Device
 
     /// It writes at the Hub at once, but maybe from what it saw a while ago.
-    private func theyWrite() {
-        let base = theirs.isEmpty || roll(4) == 0 ? nil : theirs[roll(2) == 0 ? theirs.count - 1 : roll(theirs.count)]
+    private func theyWrite(onTheLast isNext: Bool = false) {
+        let base = isNext ? theirs.last : theirs.isEmpty || roll(4) == 0 ? nil : theirs[roll(2) == 0 ? theirs.count - 1 : roll(theirs.count)]
         let from = base.flatMap { names[$0.strokes] }
         var ids = from ?? []
-        if ids.count > 1 && roll(4) == 0 {
+        if !isNext && ids.count > 1 && roll(4) == 0 {
             ids.remove(at: roll(ids.count))
         } else {
             stroke += 1
@@ -625,7 +704,10 @@ private final class InkOrder: @unchecked Sendable {
             let goneID = keep == .sibling ? id : sibling.key
             if gone != nil, hub.layers.contains(where: { $0.value.isMine && hub.copy(of: $0.key) == goneID }) { tookMine = true }
             // an undo here that comes back to them sends nothing
-            if let lost { over.insert(lost) }
+            if let lost {
+                over.insert(lost)
+                away.formUnion(lost)
+            }
             _ = hub.take(.resolveLayer(ResolveLayer(
                 mutationID: newID(), siblingID: sibling.key, siblingStrokes: sibling.value.strokes, originalID: id,
                 originalStrokes: original?.strokes ?? "", keep: keep
@@ -652,6 +734,7 @@ private final class InkOrder: @unchecked Sendable {
         for ids in hub.layers.values.compactMap({ names[$0.strokes] }) {
             mayShow.insert(ids)
             over.insert(ids)
+            away.formUnion(ids)
             for look in looks where look.ids == ids { look.mayBeGone = true }
         }
         hub.purge()
@@ -667,10 +750,11 @@ private final class InkOrder: @unchecked Sendable {
         if !isPassing {
             try store.sync.queueWrittenInk()
             isPassing = true
-            trace.append("a pass starts")
+            isSlow = mode == .late && roll(3) > 0
+            trace.append(isSlow ? "a pass starts, and no file goes up" : "a pass starts")
             return
         }
-        let how = roll(8)
+        let how = roll(mode == .late ? 4 : 8)
         if try push(isLost: how == 0, refuses: how == 1) {
             if how == 0 { isPassing = false }
             return
@@ -686,7 +770,12 @@ private final class InkOrder: @unchecked Sendable {
     }
 
     private func push(isLost: Bool = false, refuses: Bool = false) throws -> Bool {
-        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        let waiting = try store.sync.uploads()
+        if isSlow { tally.late += waiting.isEmpty ? 0 : 1 }
+        for blob in isSlow ? [] : waiting {
+            try store.storeBlob(blob.sha256)
+            hub.blobs.insert(blob.sha256)
+        }
         let sent = try store.batch().compactMap { try store.db.outbox(mutationID: $0).map { try jsonValue(Mutation.self, from: $0.body) } }
         for mutation in sent {
             var ids: [Int] = [], refuses = refuses
@@ -712,6 +801,12 @@ private final class InkOrder: @unchecked Sendable {
                 } else if !withAnother && !wasRestored && hub.refusals == 0 {
                     wrong.append("what the user chose has no effect")
                 }
+            }
+            if answer.result == .retry {
+                tally.asked += 1
+                trace.append("the Hub asks for the files of \(ids)\(isLost ? ", and that is lost" : "")")
+                if !isLost { try store.sync.onResults([answer]) }
+                continue
             }
             let isRefused = (answer.original?.result ?? answer.result) == .rejected
             trace.append("the Hub \(isRefused ? "refuses" : "takes") \(Self.what(mutation)) \(ids)\(isLost ? ", and its answer is lost" : "")")
@@ -794,13 +889,14 @@ private final class InkOrder: @unchecked Sendable {
 
     /// The pass that learns of a restored Hub sends all that is kept, and reads the feed anew.
     private func restore() throws {
-        guard !isPassing, let backup = backups.randomElement(using: &dice) else { return }
+        guard !isPassing, let backup = mode == .late && roll(4) > 0 ? backups.last : backups.randomElement(using: &dice) else { return }
         try store.sync.queueWrittenInk()
         if withAnother {
             mayShow.formUnion(backup.layers.values.compactMap { names[$0.strokes] })
             let kept = Set(backup.layers.values.filter { $0.isDrawn && !$0.isMine }.compactMap { names[$0.strokes] })
             // nobody here keeps what the other wrote for a restored Hub
             for look in looks where look.isTheirs && !kept.contains(look.ids) { look.mayBeGone = true }
+            away.formUnion(strokes(of: \.isTheirs).subtracting(kept.joined()).subtracting(strokes(of: { !$0.isTheirs })))
             mayRepeat = true
             isBehind = true
         }
@@ -808,6 +904,7 @@ private final class InkOrder: @unchecked Sendable {
         wasRestored = true
         epochs += 1
         isPassing = true
+        isSlow = mode == .late && roll(3) > 0
         try store.sync.epochChanged(String(format: "1e2d3c4b-5a69-4788-9a0b-%012d", epochs))
         trace.append("a restored Hub is met")
     }
@@ -829,9 +926,18 @@ private final class InkOrder: @unchecked Sendable {
         try ink.shown(on: page).layers.map { Shown(ids: names[$0.strokes] ?? [], id: $0.id, conflictOf: $0.conflictOf) }
     }
 
+    private func strokes(of which: (Look) -> Bool) -> Set<Int> { Set(looks.filter(which).flatMap(\.ids)) }
+
     private func check() throws {
         let shown = try shown()
         let refusals = try ink.refused().compactMap { names[$0.strokes] }
+        if mode == .late {
+            // a save that waits for its files may hide what the Hub holds of its layer until it goes
+            let held = hub.layers.values.filter(\.isDrawn).compactMap { names[$0.strokes] }
+            let lost = strokes(of: { !$0.isTheirs }).subtracting(away).subtracting((shown.map(\.ids) + refusals + held).joined())
+            if !lost.isEmpty { wrong += ["the strokes \(lost.sorted()) are nowhere", "the page: \(shown)"] }
+            return
+        }
         let there = Set(shown.map(\.ids)).union(refusals)
         for look in looks where !look.wentOn && !look.mayBeGone && !look.ids.isEmpty && !dropped.contains(look.ids) {
             if !there.contains(look.ids) && !look.isTheirs && !over.contains(look.ids) { wrong.append("\(look.ids) is not there") }
@@ -865,6 +971,7 @@ private final class InkOrder: @unchecked Sendable {
         try check()
         let before = try shown(), isBehind = isBehind, refusals = hub.refusals, surprises = surprises
         isPassing = false
+        isSlow = false
         try store.sync.queueWrittenInk()
         let isLate = try isSavedInALostLayer()
         while try push() {}
@@ -878,9 +985,12 @@ private final class InkOrder: @unchecked Sendable {
             before.contains { $0.ids == layer.ids || !refused.isEmpty && Set(layer.ids).isSubset(of: $0.ids) } || refused.contains(layer.ids)
         }
         // What is refused is told of, and on the page no more. A copy is shown as the user saw the layer until the Hub made it.
-        let isForeseen = !isBehind && !tookMine && !isLate && refusals == hub.refusals && surprises == self.surprises
+        let isForeseen = mode != .late && !isBehind && !tookMine && !isLate && refusals == hub.refusals && surprises == self.surprises
         if isForeseen, before.count + (isTold ? 0 : late.count) != after.count || isTold && !late.isEmpty { wrong.append("shown before the Hub answered: \(before)") }
-        for look in looks where !look.wentOn && !look.mayBeGone && !look.ids.isEmpty && look.isTheirs {
+        if mode == .late, case let lost = strokes(of: \.isTheirs).subtracting(away).subtracting(held.flatMap(\.ids)), !lost.isEmpty {
+            wrong.append("the strokes \(lost.sorted()) of the other Device's are nowhere: \(held)")
+        }
+        for look in looks where mode != .late && !look.wentOn && !look.mayBeGone && !look.ids.isEmpty && look.isTheirs {
             if !held.contains(where: { $0.ids == look.ids }) { wrong.append("\(look.ids) of the other Device's is not there") }
         }
         if Set(after) != Set(held) { wrong.append("shown \(after), and the Hub has \(held)") }

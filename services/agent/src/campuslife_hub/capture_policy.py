@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING
 
 from campuslife_contracts.policy import CLOUD_POLICIES
 
-from . import artifacts, conflict_records, jobs, lectures, mutations, policy, purge, store
+from . import artifacts, conflict_records, handwriting, jobs, lectures, mutations, policy, purge, store
 from .artifacts import WEB_SNAPSHOT
 from .db import Snapshot, Tx
 from .item_form import derived
@@ -230,6 +230,8 @@ class FileOutcome:
     """After a loosen, why each job its policy held back still waits, read now; none when nothing does."""
     kept: Kept | None = None
     """Why its patch asks for blocked in place of the choice (kept_default); None when it asks for the choice."""
+    ink_sent: Sent | None = None
+    """N of the handwriting on it, for a file made stricter whose handwriting went out at least once."""
 
 
 @dataclass(frozen=True)
@@ -518,8 +520,8 @@ def outcome(runner: Tx | Snapshot, capture_id: str, seed: str, to: str, gone: tu
     """What the change by way of the page that drew seed to `to` did to each file of the Capture, read back from what
     the applier recorded for its patches and from the files as they are. A file with no record is read from what it is
     now. gone names files the change found purged; each one whose patch the applier refused as deleted, and that a
-    purge removed, is listed after the others as gone. After a restrict, a file made stricter carries N; after a
-    loosen, each file carries why the jobs its policy holds back still wait (why_held)."""
+    purge removed, is listed after the others as gone. After a restrict, a file made stricter carries N and
+    that of its handwriting; after a loosen, each file carries why the jobs its policy holds back still wait (why_held)."""
     found = []
     for holder in holders_of(runner, capture_id):
         kept, result = _recorded(runner, seed, holder.ref.id, to, way) or (None, None)
@@ -528,10 +530,11 @@ def outcome(runner: Tx | Snapshot, capture_id: str, seed: str, to: str, gone: tu
         found.append((holder, change, result, records, kept))
     made = {holder.ref.id: holder.blobs for holder, change, *_ in found if change is Change.MADE}
     sent = of_groups(runner, made) if way is RESTRICT else {}
+    ink_sent = of_groups(runner, handwriting.strokes_under(runner, made)) if way is RESTRICT else {}
     outcomes = []
     for holder, change, result, records, kept in found:
         held = () if way is not LOOSEN else _why_held(runner, gateway, holder.current, capture_id, to)
-        outcomes.append(FileOutcome(holder.ref, holder, change, result, sent.get(holder.ref.id), records, held, kept))
+        outcomes.append(FileOutcome(holder.ref, holder, change, result, sent.get(holder.ref.id), records, held, kept, ink_sent.get(holder.ref.id)))
     held_ids = {holder.ref.id for holder, *_ in found}
     for attachment_id in sorted(set(gone) - held_ids):
         ref = EntityRef(Entity.ATTACHMENT, attachment_id)

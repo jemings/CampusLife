@@ -6,7 +6,8 @@ gives the sources it lets through, and the query keeps to them.
 
 Two things can be members. An Item, through its own columns and Relations. A holder of a Blob: an Attachment, or the
 Capture a web_snapshot Artifact is about, as a link snapshot (#63) has no Attachment. A holder makes members of its
-own file name (an Attachment's) and of the blocks extracted from its Blob. A holder is `about` what its own Relations
+own file name (an Attachment's), of the blocks extracted from its Blob, and of what was read of the handwriting drawn on
+it or on its rendition (handwriting.drawn_at, #17 decision 16). A holder is `about` what its own Relations
 lead to, and a Capture also what those of its Attachments lead to: commit puts a Capture's links on its Attachments
 when it has any (A5), so a shared link with a screenshot carries them on the screenshot. A filter lets a member through when every
 rule it sets holds for that member, so a Blob two holders share belongs wherever one of its holders does (D2).
@@ -22,7 +23,7 @@ rule it sets holds for that member, so a Blob two holders share belongs wherever
   each counted as local dates in DISPLAY_ZONE (D11).
 
 `live` is the result filter: what the index found but the database no longer holds (an Item in the trash, a Capture
-gone, a Blob nothing holds any more) is not shown, whether or not the follower has caught up with it.
+gone, a Blob nothing holds any more, strokes no page shows) is not shown, whether or not the follower has caught up with it.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, fields
 from datetime import date
 
+from .. import handwriting
 from ..agenda import DateRange, days_of
 from ..clock import display_day
 from ..db import Snapshot, Tx
@@ -66,8 +68,10 @@ def _holder_rows(runner: Tx | Snapshot, sha256: str) -> list[tuple[str, str, str
 def holders(runner: Tx | Snapshot, sha256: str) -> set[EntityRef]:
     """What holds the Blob, through which the blocks extracted from it belong to a course or tag: every Attachment
     naming it, and the Capture a web_snapshot Artifact holding it is about; of either, only those whose Capture the
-    database holds."""
-    return {ref for (name, *_) in _holder_rows(runner, sha256) if (ref := EntityRef.parse(name)) is not None}
+    database holds. Strokes are held by what holds the documents they are drawn on."""
+    documents = {document for place in handwriting.drawn_at(runner, [sha256]).get(sha256, ()) for document in place.documents}
+    rows = [row for each in (sha256, *sorted(documents)) for row in _holder_rows(runner, each)]
+    return {ref for (name, *_) in rows if (ref := EntityRef.parse(name)) is not None}
 
 
 @dataclass(frozen=True)
@@ -102,7 +106,7 @@ class _Item:
 class _Holder:
     ref: str
     sources: tuple[str, ...]
-    """The sources it makes members: an Attachment's file name, and the Blob."""
+    """The sources it makes members: an Attachment's file name, the Blob, and the strokes drawn on it."""
     day: date | None
     ends: frozenset[str]
     """The refs whose `about` Relations say what it is about: its own, and a Capture's Attachments'."""
@@ -124,8 +128,12 @@ def _item(data: dict) -> _Item:
     return _Item(f"item:{data['id']}", data["id"], data["kind"], data["fields"], tuple(days_of(data)))
 
 
-def _holders(rows: Iterable[tuple[str, str, str | None, str]]) -> list[_Holder]:
+def _holders(rows: Iterable[tuple[str, str, str | None, str]], places: Iterable[handwriting.Place]) -> list[_Holder]:
     rows = list(rows)
+    drawn_on: dict[str, set[str]] = {}
+    for place in places:
+        for document in place.documents:
+            drawn_on.setdefault(document, set()).add(f"blob:{place.strokes}")
     files_of: dict[str, set[str]] = {}
     for name, _, _, capture_id in rows:
         if name.startswith(f"{Entity.ATTACHMENT}:"):
@@ -135,14 +143,15 @@ def _holders(rows: Iterable[tuple[str, str, str | None, str]]) -> list[_Holder]:
         is_file = name.startswith(f"{Entity.ATTACHMENT}:")
         own = (name,) if is_file else ()
         ends = frozenset({name}) if is_file else frozenset({name, *files_of.get(capture_id, ())})
-        made.append(_Holder(name, (*own, f"blob:{sha256}"), display_day(taken) if taken is not None else None, ends))
+        sources = (*own, f"blob:{sha256}", *sorted(drawn_on.get(sha256, ())))
+        made.append(_Holder(name, sources, display_day(taken) if taken is not None else None, ends))
     return made
 
 
 def _graph(snap: Snapshot) -> _Graph:
     graph = _Graph(
         [_item(json.loads(data)) for (data,) in snap.execute("SELECT data FROM items")],
-        _holders(snap.execute(_HOLDERS_OF_ALL)),
+        _holders(snap.execute(_HOLDERS_OF_ALL), [place for places in handwriting.drawn_at(snap).values() for place in places]),
     )
     ends = snap.execute("SELECT json_extract(data, '$.from'), json_extract(data, '$.type'), json_extract(data, '$.to') FROM relations")
     for source, kind, target in ends:
@@ -214,7 +223,7 @@ def members(snap: Snapshot, filter: Filter) -> set[str]:
 
 def live(snap: Snapshot, sources: Iterable[str]) -> set[str]:
     """Of sources, those the database holds: an Item not in the trash, an Attachment whose Capture is there, and a Blob
-    one of whose holders is."""
+    one of whose holders is (holders)."""
     kept = set()
     for source in set(sources):
         kind, _, identifier = source.partition(":")
@@ -223,7 +232,7 @@ def live(snap: Snapshot, sources: Iterable[str]) -> set[str]:
         elif kind == Entity.ATTACHMENT:
             there = snap.execute("SELECT 1 FROM attachments JOIN captures ON captures.id = attachments.capture_id WHERE attachments.id = ?", (identifier,)).fetchone()
         else:
-            there = _holder_rows(snap, identifier)
+            there = holders(snap, identifier)
         if there:
             kept.add(source)
     return kept

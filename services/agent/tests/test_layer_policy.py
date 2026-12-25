@@ -97,15 +97,28 @@ async def test_handwriting_on_a_blocked_pdf_never_reaches_a_provider(tmp_path, p
     assert fake.calls == []
 
 
-async def test_a_send_of_handwriting_is_recorded_as_a_send_of_its_pdf_too(tmp_path):
+async def test_a_send_counts_for_what_went_and_what_it_was_made_of_and_the_policy_looks_at_the_pdf_too(tmp_path):
+    """What is read of handwriting was made of the strokes, not of the page under them; the PDF counts when it went itself."""
     async with gateway_on(tmp_path, FakeProvider()) as (core, gateway, _):
         await core.db.write(set_up)
-        pdf = await imported(core, tmp_path, PDF, "cloud_allowed")
-        _, _, strokes, _ = await written(core, pdf, 1)
-        answered = await gateway.call(Capability.GENERATE, [strokes], PROMPT)
-        assert isinstance(answered, Answered) and answered.route == LLM
-        reached = await core.db.read(lambda snap: {sha for (sha,) in snap.execute("SELECT sha256 FROM provider_send_blobs")})
-        assert reached == {each.removeprefix("blob:") for each in (pdf, strokes)}
+        office = await imported(core, tmp_path, b"synthetic slides, no pdf", "cloud_allowed")
+        pdf = f"blob:{(await made(core, tmp_path, 'rendition', (office.removeprefix('blob:'),), PDF))['content_blob']}"
+        _, _, strokes, drawing = await written(core, pdf, 1)
+        read = await made(core, tmp_path, "ocr", (strokes.removeprefix("blob:"),), b"what was read of the strokes")
+        said = await made(core, tmp_path, "transcript", (office.removeprefix("blob:"),), b"what was read of the document")
+
+        async def counted(*inputs):
+            answered = await gateway.call(Capability.GENERATE, list(inputs), PROMPT)
+            assert isinstance(answered, Answered) and answered.route == LLM
+            rows = await core.db.read(lambda snap: snap.execute("SELECT sha256 FROM provider_send_blobs WHERE call_id = ?", (answered.call_id,)).fetchall())
+            return {f"blob:{sha}" for (sha,) in rows}
+
+        ink, text = f"artifact:{read['id']}", f"artifact:{said['id']}"
+        assert [await counted(*each) for each in ([strokes], [drawing], [ink])] == [{strokes}, {drawing}, {strokes}]
+        assert await counted(ink, text) == {strokes, office}
+        assert await counted(strokes, pdf) == {strokes, pdf, office}
+        # no send of handwriting: everything on the way counts, as before, and the strokes on the page do not
+        assert [await counted(*each) for each in ([pdf], [office], [text], [text, pdf])] == [{pdf, office}, {office}, {office}, {pdf, office}]
 
 
 async def test_handwriting_a_client_put_on_strokes_that_name_each_other_is_blocked_too(tmp_path):

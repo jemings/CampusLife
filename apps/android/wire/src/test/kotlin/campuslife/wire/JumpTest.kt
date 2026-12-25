@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * Where evidence opens (#16 decision 12): pdf_page the cited Blob at its page, slide its rendition's page only when the
+ * Where evidence opens (#16 decision 12): pdf_page and annotation the cited Blob at its page, slide its rendition's page only when the
  * rendition has as many pages as the deck has slides, media_time the segment of the recording as the Hub places it,
  * image_region the photo, the rest the document.
  */
@@ -34,6 +34,12 @@ class JumpTest {
     fun `a pdf_page opens the cited Blob itself at that page counted from zero`() {
         assertEquals(Jump.Page(BLOB, 2), jump(Locator.PdfPage(1, BLOB, 3)))
         assertEquals(Jump.Page(BLOB, 0), jump(Locator.PdfPage(1, BLOB, 1)))
+    }
+
+    @Test
+    fun `handwriting opens the PDF it is on at its page, an original or a rendition alike`() {
+        assertEquals(Jump.Page(BLOB, 1), jump(Locator.Annotation(1, BLOB, page = 2, layer = "l", strokes = SEGMENT0)))
+        assertEquals(Jump.Page(BLOB, 0), jump(Locator.Annotation(1, BLOB, page = 0, layer = "l", strokes = SEGMENT0)))
     }
 
     @Test
@@ -110,7 +116,6 @@ class JumpTest {
             Locator.LineRange(1, BLOB, 1, 2),
             Locator.ArchiveMember(1, BLOB, listOf("a.txt")),
             Locator.Document(1, BLOB),
-            Locator.Annotation(1, BLOB, page = 2, layer = "l", strokes = SEGMENT0),
             Locator.Unknown("hologram", JsonObject(mapOf("kind" to JsonPrimitive("hologram"), "blob" to JsonPrimitive(BLOB)))),
         )
 

@@ -45,7 +45,7 @@ from pathlib import Path
 
 from campuslife_contracts import SENT_RETENTION_DAYS
 
-from . import audit, store
+from . import audit, ink_ocr, store
 from .audit import AuditEvent
 from .blobs import BLOB_REFERENCES, READ_ONLY, BlobStore, copy_hashing, fsync_directory, with_lock_retry
 from .clock import instant
@@ -400,12 +400,14 @@ def _restore_blob(source: Path, layout: Layout, sha256: str) -> None:
 def _reissue(database: Path, epoch: str, restored_at: str) -> list[str]:
     """Give the snapshot its new epoch, with the time of the restore, and make its client devices dormant before it
     takes the database's place, so a crash after that never serves the backup's epoch (D3), a restored Hub that does
-    not know it was restored (D24) or a device revoked since the backup (D6); the devices it made dormant. A snapshot
-    of an older schema is migrated first, as opening it would."""
+    not know it was restored (D24), a device revoked since the backup (D6) or an approval the Hub that was backed up may
+    have used since (ink_ocr.forget_approvals); the devices it made dormant. A snapshot of an older schema is migrated
+    first, as opening it would."""
     with closing(sqlite3.connect(database, isolation_level=None)) as older:
         migrate(older)
     with closing(sqlite3.connect(database)) as copy, copy:
         copy.execute("UPDATE hub_state SET epoch = ?, restored_at = ?", (epoch, restored_at))
+        ink_ocr.forget_approvals(copy)
         made_dormant = copy.execute("UPDATE devices SET state = 'dormant' WHERE platform != 'windows_hub' AND state = 'active' RETURNING id")
         return sorted(device for (device,) in made_dormant)
 

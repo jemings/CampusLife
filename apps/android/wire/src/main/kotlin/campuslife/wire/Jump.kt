@@ -5,7 +5,7 @@ sealed interface Jump {
     /** The Blob that opens. */
     val blob: String
 
-    /** The PDF Blob a pdf_page cites, itself, at [page] counted from 0: an original PDF or a rendition alike. */
+    /** The PDF Blob a pdf_page or an annotation cites, itself, at [page] counted from 0: an original PDF or a rendition alike. */
     data class Page(override val blob: String, val page: Int) : Jump
 
     /**
@@ -34,6 +34,7 @@ sealed interface Jump {
          */
         fun of(locator: Locator, recording: (capture: String) -> Recording?): Jump? = when (locator) {
             is Locator.PdfPage -> Page(locator.blob, pageFromZero(locator.page))
+            is Locator.Annotation -> Page(locator.blob, pageFromZero(locator.page))
             is Locator.Slide -> Slide(locator.blob, locator.slide)
             is Locator.MediaTime -> when (val anchor = locator.anchor) {
                 is MediaAnchor.Blob -> Media(anchor.sha256, maxOf(0, locator.startMs))

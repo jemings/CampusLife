@@ -8,6 +8,7 @@
 - Each block's Artifact is traced to its policy (policy.effective_policy) and a block whose policy the provider set
   for generate does not take (ProviderGateway.takes) is left out and counted: an external provider takes
   cloud_allowed, one inside the Hub local_only too, and blocked goes to none. The gateway judges the call again.
+- A block read of handwriting cites every page its strokes are drawn on now (handwriting.refs_now).
 - With no block left, nothing is asked and the answer is NOT_FOUND: no provider call and no provider_send.
 - The prompt names each block by its alias (citations.allowed), and what the answer cites is checked against those
   blocks only (citations.resolve). A mark the prompt did not name, or of another shape, is taken out of the answer and
@@ -40,7 +41,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from . import answers, artifacts, citations, policy
+from . import answers, artifacts, citations, handwriting, policy
 from .agenda import DateRange
 from .core import Core
 from .db import Snapshot
@@ -220,7 +221,8 @@ async def gather(core: Core, hits: Sequence[Hit], takes: frozenset[str]) -> tupl
             excluded += 1
         elif len(chosen) < EVIDENCE:
             chosen.append((artifact, hit.block_id))
-    return await asyncio.to_thread(_blocks, core, chosen), excluded
+    evidence = await asyncio.to_thread(_blocks, core, chosen)
+    return await core.db.read(lambda snap: [replace(each, block={**each.block, "refs": handwriting.refs_now(snap, each.block.get("refs", ()))}) for each in evidence]), excluded
 
 
 def prompt_of(question: str, evidence: Sequence[Evidence], held: citations.Allowed) -> Prompt:
