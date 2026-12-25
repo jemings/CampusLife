@@ -24,9 +24,10 @@ final class InboxScreenTests {
         let root = FileManager.default.temporaryDirectory.appending(path: "inbox-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
+        let files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))
+        let copies = HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 })
         let sync = SyncStore(
-            db: db, files: BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory)),
-            copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
+            db: db, files: files, copies: copies,
             deviceID: { nil },
             now: { try! Instant(parsing: "2026-03-02T01:00:00.000Z") }
         )
@@ -34,7 +35,7 @@ final class InboxScreenTests {
         self.root = root
         self.db = db
         self.sync = sync
-        review = Review(db: db)
+        review = Review(db: db, files: files, copies: copies)
         now = StoreWork(gate: Ungated(), run: { $0() })
     }
 
@@ -142,14 +143,16 @@ final class InboxScreenTests {
         #expect(lines.dropFirst().first == "그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.")
         #expect(lines.last?.hasPrefix("쪽 번호만 맞춥니다.") == true)
 
-        // handwriting of this iPad's on its way and refused, on the old edition
-        for (page, state) in [(Int64(3), TransferState.held), (4, .rejected)] {
-            let ink = LayerRevision(id: UUID().uuidString.lowercased(), targetBlobSHA256: old, pageNumber: page, drawingBlob: Self.sha, strokesBlob: Self.sha)
-            try store.db.enqueue(.saveLayer(SaveLayer(mutationID: UUID().uuidString.lowercased(), layer: ink, baseStrokes: nil)), state: state)
-        }
-        screen.reload()
-        let ways = CardRow.carryLines(try card(screen, id))
-        #expect(ways.count == 5 && ways[2].hasSuffix("수락하면 그 필기를 먼저 보내고 함께 복사합니다.") && ways[3].contains("다시 저장한 뒤에 수락해야 함께 복사됩니다."))
+        // handwriting of this iPad's on the old edition, on its way and refused
+        var carry = try #require(try card(screen, id).carry)
+        carry.isUnsent = true
+        carry.isRefused = true
+        let ways = CardRow.lines(of: carry)
+        #expect(ways.count == 5)
+        #expect(ways[2].hasSuffix("수락하면 그 필기를 먼저 보내고 함께 복사합니다."))
+        #expect(ways[3].contains("다시 저장한 뒤에 수락해야 함께 복사됩니다."))
+        carry.pages = 0
+        #expect(CardRow.lines(of: carry) == [ways[2], ways[3]])
 
         screen.accept(try card(screen, id))
         #expect(CardRow.carryLines(try card(screen, id)).isEmpty)

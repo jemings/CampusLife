@@ -244,6 +244,10 @@ struct CardRow: View {
     /// What accepting a carry_ink does, as the Hub's Inbox says it, while the card is to be decided (HARNESS "필기 이월").
     static func carryLines(_ card: Review.Card) -> [String] {
         guard let carry = card.carry, card.decision.isOpen else { return [] }
+        return lines(of: carry)
+    }
+
+    static func lines(of carry: InkCarry) -> [String] {
         let unsent = carry.isUnsent
             ? ["이 iPad에서 옛 판에 쓴 필기 가운데 아직 Hub에 가지 않은 것이 있습니다. 수락하면 그 필기를 먼저 보내고 함께 복사합니다."] : []
         let refused = carry.isRefused

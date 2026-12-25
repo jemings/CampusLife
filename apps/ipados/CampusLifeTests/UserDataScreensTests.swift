@@ -36,6 +36,7 @@ final class UserDataScreensTests {
     let root: URL
     let db: StoreDatabase
     let files: BlobFiles
+    let copies: HubCopies
     let sync: SyncStore
     let gate: Gate
     let work: StoreWork
@@ -49,9 +50,9 @@ final class UserDataScreensTests {
         let db = try StoreDatabase(path: root.appending(path: "store.db").path)
         let clock = try AgendaAppTests.SetClock("2026-03-02T01:00:00.000Z")
         let files = BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory))
+        let copies = HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 })
         let sync = SyncStore(
-            db: db, files: files,
-            copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }),
+            db: db, files: files, copies: copies,
             deviceID: { nil },
             now: { clock.now }
         )
@@ -60,6 +61,7 @@ final class UserDataScreensTests {
         self.root = root
         self.db = db
         self.files = files
+        self.copies = copies
         self.sync = sync
         self.gate = gate
         self.clock = clock
@@ -372,7 +374,7 @@ final class UserDataScreensTests {
             "id": .string(capture), "device_id": .string("6f1e2d3c-4b5a-4968-8776-5e4d3c2b1a09"),
             "created_at": .string("2026-03-02T00:30:00.000Z"), "origin": .object(["type": .string("manual")]),
         ]))
-        let item = try #require(try Review(db: db).makeItem(captureID: capture, title: "스터디룸", kind: .note))
+        let item = try #require(try Review(db: db, files: files, copies: copies).makeItem(captureID: capture, title: "스터디룸", kind: .note))
         let sent = try sync.nextBatch()
         try #require(sent.count == 2)
         try sync.onResults([
