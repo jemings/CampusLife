@@ -275,10 +275,11 @@ extension StoreDatabase {
         }
     }
 
-    /// Whether a save made from the strokes of the copy as seen is here, and not refused.
+    /// Whether a save made from the strokes of the copy as seen is here that a Hub took. One without an answer may never have
+    /// gone, or come back for its files, and the user may take it back then: nothing would hold those strokes.
     private func isWrittenOn(_ copy: OutboxRow) throws -> Bool {
         try inkRows(of: copy.entityID).contains { row in
-            guard let save = row.savedLayer, !save.isCopyAsSeen, !row.isIn([.rejected]) else { return false }
+            guard let save = row.savedLayer, !save.isCopyAsSeen, !row.isIn([.rejected]), row.answeredAtMs != nil else { return false }
             return save.baseStrokes == copy.savedLayer?.layer.strokesBlob
         }
     }
