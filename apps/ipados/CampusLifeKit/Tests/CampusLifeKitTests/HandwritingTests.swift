@@ -585,6 +585,16 @@ final class HandwritingTests {
         #expect(try store.batch().count == 3)
     }
 
+    @Test func aChoiceIsSentAtOnceAndAPressThatDoesNothingSendsNothing() throws {
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a")])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        let before = wrote.times
+        #expect(try choose(.original, conflict) == .done)
+        #expect(wrote.times == before + 1)
+        #expect(try choose(.original, conflict) != .done)
+        #expect(wrote.times == before + 1)
+    }
+
     private func gone(on source: Handwriting.Layer, hasLeft: Bool = false, _ open: (String) -> MaterialFiles.Opened) throws -> Handwriting.Adopted {
         try ink.adopt(source, hasLeft: { hasLeft }, open: open)
     }
@@ -716,6 +726,13 @@ final class HandwritingTests {
         #expect(conflicts.map(\.sibling.strokes) == [strokes([1, 2])] && conflicts.map(\.original.id) == [root ?? "copy of it"])
     }
 
+    @Test func aLayerOfThisDevicesOwnIsNotAdopted() throws {
+        try pull([layer("a", [1])])
+        let files = try written([1])
+        #expect(try ink.adopt(try #require(try ink.shown(on: page).layers.first), drawing: files.0, strokes: files.1) == .changed)
+        #expect(try inkRows() == 0)
+    }
+
     /// The other device went on in the layer first, while the adopt was on its way.
     @Test func aCopyOfWhatAnotherDeviceWentOnInStandsBesideItsCopy() throws {
         let (copy, _) = try adopted([1])
@@ -772,6 +789,23 @@ final class HandwritingTests {
         try pull([layer("a", [1]), layer("b", [2, 3], conflictOf: "a")])
 
         #expect(try ink.matters(on: page).conflict?.isAskedAgain == true)
+    }
+
+    /// The Hub has not judged the choice yet, so nothing says that it changed nothing.
+    @Test func aConflictIsNotSaidToBeAskedAgainWhileItsChoiceIsOnItsWay() throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        #expect(try choose(.original, try #require(try ink.shown(on: page).conflicts.first)) == .done)
+        try pull([layer("a", [1]), layer("b", [2, 3], conflictOf: "a")])
+        #expect(try ink.matters(on: page).conflict?.isAskedAgain == false)
+    }
+
+    @Test func anotherSiblingOfTheSameOriginalIsNotSaidToBeAskedAgain() throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a"), layer("c", [3], conflictOf: "a")])
+        #expect(try choose(.both, try #require(try ink.shown(on: page).conflicts.first { $0.sibling.id == "b" })) == .done)
+        try takeAll()
+        try pull([layer("a", [1]), layer("b", [2]), layer("c", [3], conflictOf: "a")])
+        let next = try #require(try ink.matters(on: page).conflict)
+        #expect(next.sibling.layer.id == "c" && !next.isAskedAgain)
     }
 
     // MARK: written while a pass runs, and not queued yet
