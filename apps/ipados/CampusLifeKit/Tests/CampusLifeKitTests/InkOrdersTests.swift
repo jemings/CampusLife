@@ -702,11 +702,13 @@ private final class InkOrder: @unchecked Sendable {
                 noteCopy(of: source, by: adopt)
             }
             let isNew = hub.answers[mutation.mutationID] == nil, layers = hub.layers
-            if wasRestored, case .saveLayer(let save) = mutation, isNew { noteOlderLook(under: save) }
             let answer = hub.take(mutation, refuses: refuses)
-            if case .resolveLayer = mutation, isNew {
+            if case .resolveLayer(let resolve) = mutation, isNew {
                 if hub.layers != layers {
                     tally.effects += 1
+                    // the other may have come back since to the strokes the user saw
+                    let lost = [LayerKept.sibling: resolve.originalStrokes, .original: resolve.siblingStrokes][resolve.keep].flatMap { names[$0] }
+                    for look in looks where look.ids == lost { look.mayBeGone = true }
                 } else if !withAnother && !wasRestored && hub.refusals == 0 {
                     wrong.append("what the user chose has no effect")
                 }
@@ -726,11 +728,12 @@ private final class InkOrder: @unchecked Sendable {
 
     /// README, "Hub를 복원한 뒤": the save that made a sibling went on in the original this time, as the restored Hub has no
     /// other look of it. What was written on in that sibling makes a layer of its own there, and the look before stays.
-    private func noteOlderLook(under save: SaveLayer) {
-        guard hub.layers[save.layer.id] == nil, let base = save.baseStrokes, let ids = names[base],
-              hub.layers.values.contains(where: { $0.isMine && $0.isDrawn && $0.strokes == base })
-        else { return }
-        mayShow.insert(ids)
+    private func noteOlderLooks(_ shown: [Shown]) throws {
+        let written = try store.files.written.entries().map(\.note)
+        for save in try store.db.inkSteps(on: page, device: F.deviceID, written: written).compactMap(\.save) {
+            guard let ids = save.baseStrokes.flatMap({ names[$0] }), shown.contains(where: { $0.id == save.layer.id }) else { continue }
+            if shown.contains(where: { $0.id != save.layer.id && $0.ids == ids }) { mayShow.insert(ids) }
+        }
     }
 
     /// README, "Hub를 복원한 뒤": the page was opened before the restored Hub told that another was chosen over its layer. Not
@@ -794,8 +797,8 @@ private final class InkOrder: @unchecked Sendable {
         guard !isPassing, let backup = backups.randomElement(using: &dice) else { return }
         try store.sync.queueWrittenInk()
         if withAnother {
-            let kept = Set(backup.layers.values.compactMap { names[$0.strokes] })
-            mayShow.formUnion(kept)
+            mayShow.formUnion(backup.layers.values.compactMap { names[$0.strokes] })
+            let kept = Set(backup.layers.values.filter { $0.isDrawn && !$0.isMine }.compactMap { names[$0.strokes] })
             // nobody here keeps what the other wrote for a restored Hub
             for look in looks where look.isTheirs && !kept.contains(look.ids) { look.mayBeGone = true }
             mayRepeat = true
@@ -833,6 +836,7 @@ private final class InkOrder: @unchecked Sendable {
         for look in looks where !look.wentOn && !look.mayBeGone && !look.ids.isEmpty && !dropped.contains(look.ids) {
             if !there.contains(look.ids) && !look.isTheirs && !over.contains(look.ids) { wrong.append("\(look.ids) is not there") }
         }
+        if wasRestored { try noteOlderLooks(shown) }
         let last = Set(looks.filter { !$0.wentOn }.map(\.ids)).union(mayShow)
         for layer in shown where !last.contains(layer.ids) && !refused.contains(layer.ids) && !dropped.contains(layer.ids) {
             wrong.append("\(layer.ids) was written over and is on the page")
