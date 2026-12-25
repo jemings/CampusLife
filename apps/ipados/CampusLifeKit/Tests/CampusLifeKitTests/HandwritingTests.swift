@@ -569,20 +569,135 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).conflicts.count == 1)
     }
 
-    /// The choice names the strokes the page showed, those of a save still on its way too, and an adopt of what was chosen
-    /// comes after the choice.
-    @Test func aChoiceWaitsForWhatWasWrittenInItsOriginalAndAnAdoptForTheChoice() throws {
+    /// What is written in the original waits for the answer to the choice, and an adopt of what was chosen comes after it.
+    @Test func whatIsWrittenInAChosenLayerAndAnAdoptOfOneComeAfterTheChoice() throws {
         try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a")])
-        _ = try write([1, 3], from: Handwriting.Canvas(layerID: "a", strokes: strokes([1])))
         let conflict = try #require(try ink.shown(on: page).conflicts.first)
         #expect(try choose(.both, conflict) == .done)
+        _ = try write([1, 3], from: Handwriting.Canvas(layerID: "a", strokes: strokes([1])))
         let files = try written([2])
         _ = try ink.adopt(try #require(try ink.shown(on: page).layers.first { $0.id == "b" }), drawing: files.0, strokes: files.1)
 
-        #expect(try store.batch().isEmpty, "the save's Blobs are not up")
         try upload()
-        #expect(try store.batch() == store.db.inkRows().filter { $0.isIn(unsentStates) }.map(\.mutationID))
-        #expect(try store.batch().count == 3)
+        #expect(try store.db.inkRows().filter { $0.isIn(unsentStates) }.map(\.op) == [layerResolve, layerSave, layerAdopt])
+        #expect(try store.batch().map { try store.db.outbox(mutationID: $0)?.op } == [layerResolve, layerAdopt])
+        try takeAll()
+        #expect(try store.batch().map { try store.db.outbox(mutationID: $0)?.op } == [layerSave])
+    }
+
+    // A choice names its two by their strokes (#17 PR6b decision 7).
+
+    enum Ahead: CaseIterable { case held, pending, answered, pulling }
+
+    /// A save on its way may be joined with what is written next: the Hub never has its strokes then, and the choice is void.
+    @Test(arguments: Ahead.allCases) func aChoiceWaitsUntilTheHubToldOfWhatWasWritten(save: Ahead) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1]), layer("b", [2], by: Self.other, conflictOf: first.layerID)])
+        let canvas = try #require(try write([1, 3], from: first))
+        if save != .held { try upload() }
+        if save == .answered || save == .pulling { try takeAll() }
+        if save == .pulling { try store.sync.beginPull() }
+        let state = try #require(try store.db.inkRows().last).state
+        #expect(state == [.held: "held", .pending: "pending", .answered: "acked", .pulling: "pulling"][save])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        let rows = try inkRows()
+
+        for keep in LayerKept.allCases { #expect(try choose(keep, conflict) != .done) }
+        #expect(try inkRows() == rows && ink.shown(on: page).layers.count == 2)
+
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1, 3]), layer("b", [2], by: Self.other, conflictOf: first.layerID)])
+        #expect(try choose(.original, conflict) == .done, "asked on the same screen")
+        _ = try write([1, 3, 9], from: canvas)
+        #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 3, 9])])
+    }
+
+    /// The press waits for a pass to end, and the user writes in the meantime.
+    @Test func whatIsWrittenWhileAChoiceWaitsForAPassKeepsItBack() throws {
+        struct Waits: StoreGate, @unchecked Sendable {
+            let meanwhile: () -> Void
+            func betweenPasses<T>(_ body: () throws -> T) throws -> T { meanwhile(); return try body() }
+        }
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        let asked = Handwriting(
+            db: store.db, files: store.files, copies: store.copies,
+            gate: Waits { _ = try? self.write([1, 3], from: Handwriting.Canvas(layerID: "a", strokes: self.strokes([1]))) }, deviceID: { Self.device }
+        )
+        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) != .done)
+        #expect(try store.db.inkRows().map(\.op) == [layerSave])
+    }
+
+    /// What is written once the choice took the Outbox waits in its folder still.
+    @Test func whatWaitsInItsFolderKeepsAChoiceBackToo() throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        let inAPass = Handwriting(db: store.db, files: store.files, copies: store.copies, gate: PassRuns(), deviceID: { Self.device })
+        let from = Handwriting.Canvas(layerID: "b", strokes: strokes([2])), next = file([2, 3]), drawing = drawingFile([2, 3]), page = page
+        let asked = Handwriting(db: store.db, files: store.files, copies: store.copies, deviceID: {
+            _ = try? inAPass.save(next, drawing: drawing, on: page, from: from)
+            return Self.device
+        })
+        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) != .done)
+        #expect(try inkRows() == 0 && folders().count == 1)
+    }
+
+    /// The Hub gave the sibling an id of its own, and no pull has told of it.
+    @Test(arguments: [LayerKept.sibling, .both]) func aSiblingIsChosenOnceTheFeedToldOfItAndWrittenOnAsItself(keep: LayerKept) throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1])])
+        for ink in [[1, 2], [1, 3]] { _ = try write(ink, from: first) }
+        for _ in 0..<2 { try upload(); try takeAll() }
+        let untold = try #require(try ink.shown(on: page).conflicts.first)
+        #expect(try choose(keep, untold) != .done)
+        let sibling = try #require(try store.db.inkRows().last).mutationID
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+
+        #expect(try choose(keep, try #require(try ink.shown(on: page).conflicts.first)) == .done)
+        _ = try write([1, 3, 9], from: Handwriting.Canvas(layerID: sibling, strokes: strokes([1, 3])))
+
+        #expect(try rows().last?.layer.id == sibling)
+        #expect(try Set(ink.shown(on: page).layers.map(\.strokes)) == Set([[1, 3, 9]].map(strokes) + (keep == .both ? [strokes([1, 2])] : [])))
+        #expect(try ink.shown(on: page).conflicts.isEmpty)
+    }
+
+    /// The choice is on its way still.
+    @Test(arguments: LayerKept.allCases) func whatIsWrittenOnAfterAChoiceNeitherUndoesItNorIsAskedAbout(keep: LayerKept) throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a")])
+        #expect(try choose(keep, try #require(try ink.shown(on: page).conflicts.first)) == .done)
+        let kept = try ink.shown(on: page)
+        let canvas = try #require(kept.canvas), base = canvas.layerID == "a" ? [1] : [2]
+
+        let next = try write(base + [9], from: canvas)
+        #expect(try ink.shown(on: page).layers.map(\.id) == kept.layers.map(\.id) && ink.shown(on: page).conflicts.isEmpty)
+        #expect(try rows().map(\.layer.id) == [canvas.layerID])
+        _ = try write(base, from: next)
+
+        #expect(try ink.shown(on: page).layers == kept.layers)
+        #expect(try store.db.inkRows().map(\.op) == [layerResolve])
+    }
+
+    /// Neither is a save: what the user chose between is on the Hub, or will be once it took the adopt.
+    @Test func aChoiceMayFollowAChoiceOrAnAdoptOnItsWay() throws {
+        try pull([layer("a", [1]), layer("b", [2], conflictOf: "a"), layer("c", [3], by: Self.other, conflictOf: "a")])
+        #expect(try choose(.sibling, try #require(try ink.shown(on: page).conflicts.first { $0.sibling.id == "b" })) == .done)
+        #expect(try choose(.sibling, try #require(try ink.shown(on: page).conflicts.first)) == .done)
+        #expect(try ink.shown(on: page).layers.map(\.id) == ["c"])
+        let files = try written([3])
+        let left = try #require(try ink.shown(on: page).layers.first)
+        let copy = try #require(try ink.adopt(left, drawing: files.0, strokes: files.1).done)
+        #expect(try ink.shown(on: page).layers.map(\.id) == [copy.layerID])
+
+        try pull([layer("d", [4], by: Self.other), layer("e", [5], conflictOf: "d")])
+        let more = try written([4])
+        let source = try #require(try ink.shown(on: page).layers.first { $0.id == "d" })
+        let next = try #require(try ink.adopt(source, drawing: more.0, strokes: more.1).done)
+        let conflict = try #require(try ink.shown(on: page).conflicts.first { $0.sibling.id == "e" })
+        #expect(try choose(.original, conflict) == .done)
+        guard case .resolveLayer(let sent)? = try store.db.inkRows().last.map({ try jsonValue(Mutation.self, from: $0.body) }) else { throw StoreError.corrupt("no choice") }
+        #expect(sent.originalID == next.layerID && sent.siblingID == "e")
     }
 
     @Test func aChoiceIsSentAtOnceAndAPressThatDoesNothingSendsNothing() throws {
@@ -989,18 +1104,6 @@ final class HandwritingTests {
         try store.files.dropParts()
 
         #expect(try folders() == whole)
-    }
-
-    @Test func aChoiceComesAfterWhatWasWrittenBeforeIt() throws {
-        try pull([layer("root", [1]), layer("sibling", [2], conflictOf: "root")])
-        try whileAPassRuns { _ = try write([1, 3], from: Handwriting.Canvas(layerID: "root", strokes: strokes([1]))) }
-        let shown = try ink.shown(on: page).layers
-        let original = try #require(shown.first { $0.id == "root" }), sibling = try #require(shown.first { $0.id == "sibling" })
-        #expect(original.strokes == strokes([1, 3]))
-
-        _ = try ink.resolve(sibling, original, keep: .both, seen: [])
-
-        #expect(try store.db.inkRows().map(\.op) == [layerSave, layerResolve])
     }
 
     /// Two layers of this Device's on a page, neither a sibling of the other, hold the same strokes for a while.

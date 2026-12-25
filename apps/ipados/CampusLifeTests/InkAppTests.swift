@@ -675,8 +675,8 @@ final class InkAppTests {
         withExtendedLifetime(writing) {}
     }
 
-    /// The same row, words and answers as "확인 필요".
-    @Test func refusedHandwritingIsSavedAgainFromItsPage() async throws {
+    /// Handwriting on page 1 that the Hub does not take.
+    private func refuseInk() throws {
         let drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
         _ = try ink.save(PencilInk.strokes(of: drawing, on: Self.box), drawing: drawing.dataRepresentation(), on: page(1), from: nil)
         for blob in try sync.uploads() {
@@ -684,6 +684,11 @@ final class InkAppTests {
             try sync.onUpload(sha256: blob.sha256, event: .hubHasBlob)
         }
         try sync.onResults(sync.nextBatch().map { MutationResult(mutationID: $0.mutationID, result: .rejected, reason: .schema) })
+    }
+
+    /// The same row, words and answers as "확인 필요".
+    @Test func refusedHandwritingIsSavedAgainFromItsPage() async throws {
+        try refuseInk()
         let (screen, window) = try await openMatters()
         defer { window.isHidden = true }
         let entry = try #require(screen.refused(rejected.entries).first)
@@ -695,6 +700,22 @@ final class InkAppTests {
 
         #expect(try await eventually { screen.refused(rejected.entries).isEmpty && screen.matters?.refused.isEmpty == true })
         #expect(try ink.shown(on: page(1)).layers.map(\.strokes) == [strokes])
+    }
+
+    /// The sheet and "확인 필요" answer by one RejectedScreen, and no pass comes to have the page read again.
+    @Test(arguments: ["버리기", "다시 저장"]) func thePageTellsOfRefusedHandwritingNoMoreOnceItIsAnswered(by answer: String) async throws {
+        try refuseInk()
+        let (screen, _, window) = try open()
+        defer { window.isHidden = true }
+        rejected.reload()
+        #expect(try await eventually { screen.pages[1]?.refused == 1 })
+        let entry = try #require(rejected.entries.first)
+
+        if answer == "버리기" { rejected.discard(entry) } else { rejected.saveAgain(entry) }
+
+        #expect(try await eventually { screen.pages[1]?.refused == 0 }, "the page still counts it")
+        #expect(rejected.entries.isEmpty)
+        screen.close()
     }
 
     // MARK: words
