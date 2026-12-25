@@ -183,7 +183,7 @@ final class InboxScreenTests {
 
         let sent = try card(screen, id)
         #expect(CardRow.line(sent.decision) == "보내는 중")
-        #expect(CardRow.carryLines(sent) == ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다."])
+        #expect(CardRow.carryLines(sent) == ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다. 그동안 두 판에 쓰는 필기는 이 iPad에 두었다가 수락 다음에 보냅니다."])
     }
 
     /// #16 PR8c review: a card with no pair says nothing of one.
