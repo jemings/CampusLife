@@ -134,6 +134,8 @@ class Reading:
     """Pages a job waits or runs for."""
     held: int
     """Pages the policy keeps from the provider."""
+    held_carried: bool
+    """Whether ink was carried onto a PDF among them, so that the policy of another edition holds there too."""
     off_list: tuple[str, int] | None
     """The provider set, when it is not on the allow-list, and the pages whose policy would let them go to it."""
     refused: str | None
@@ -210,7 +212,7 @@ def reading(runner: Tx | Snapshot, gateway: ProviderGateway | None) -> Reading:
     left = [strokes for strokes in unread if strokes not in waiting]
     waiting_pages = _pages(place for strokes in waiting for place in drawn[strokes])
     if gateway is None or route is None:
-        return Reading({}, waiting_pages, 0, None, f"no provider is set for {Capability.SEE}" if left and gateway is not None else None, failed)
+        return Reading({}, waiting_pages, 0, False, None, f"no provider is set for {Capability.SEE}" if left and gateway is not None else None, failed)
     groups: dict[Which, list[tuple[str, Job | None]]] = {Which.UNREAD: [], Which.AGAIN: []}
     held, off_list = [], []
     for strokes in left:
@@ -225,6 +227,7 @@ def reading(runner: Tx | Snapshot, gateway: ProviderGateway | None) -> Reading:
     refused = next((each for each in made.values() if isinstance(each, str)), None)
     return Reading({which: each for which, each in made.items() if isinstance(each, Offer)}, waiting_pages,
                    _pages(place for strokes in held for place in drawn[strokes]),
+                   bool(handwriting.carried_onto(runner, {place.page.target_blob_sha256 for strokes in held for place in drawn[strokes]})),
                    (route.provider, _pages(place for strokes in off_list for place in drawn[strokes])) if off_list else None, refused, failed)
 
 

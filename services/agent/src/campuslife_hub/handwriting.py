@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
+from campuslife_contracts import effective_cloud_policy
+
 from . import store
 from .blobs import has_blob, was_purged
 from .clock import now_instant
@@ -44,7 +46,7 @@ def _get(tx: Tx, layer_id: str) -> dict | None:
     return store.get(tx, EntityRef(Entity.ANNOTATION_LAYER, layer_id))
 
 
-def _was_purged(tx: Tx, layer_id: str) -> bool:
+def _was_purged(tx: Tx | Snapshot, layer_id: str) -> bool:
     return tx.execute("SELECT 1 FROM purged_annotation_layers WHERE id = ?", (layer_id,)).fetchone() is not None
 
 
@@ -57,7 +59,7 @@ def _page_of(tx: Tx, layer_id: str) -> Page | None:
     return None if row is None else Page(*row)
 
 
-def _was_held(tx: Tx, layer_id: str) -> bool:
+def _was_held(tx: Tx | Snapshot, layer_id: str) -> bool:
     return _page_of(tx, layer_id) is not None or _was_purged(tx, layer_id)
 
 
@@ -225,23 +227,63 @@ def _carried_id(layer_id: str, target: str) -> str:
     return str(uuid.UUID(bytes=digest[:16], version=4))
 
 
+def _drawn_with_ink(runner: Tx | Snapshot, pdf: str) -> list[dict]:
+    """The layers a carry from the PDF copies, erased ones left out: the roots first, as a sibling's copy names its root's."""
+    rows = runner.execute(
+        "SELECT data FROM annotation_layers WHERE target_blob_sha256 = ? AND json_extract(data, '$.has_ink')"
+        " AND json_extract(data, '$.adopted_by') IS NULL ORDER BY conflict_of IS NOT NULL, page_number, id", (pdf,)
+    )
+    return [json.loads(data) for (data,) in rows.fetchall()]
+
+
 def carry(tx: Tx, asked: Carry) -> None:
-    """Copy each layer drawn on the source to its page of the target, as its author's own. A copy the Hub ever held is
-    left as it is now, gone included. Roots go first, as a sibling's copy names its root's."""
-    rows = tx.execute(
-        "SELECT data FROM annotation_layers WHERE target_blob_sha256 = ? AND json_extract(data, '$.adopted_by') IS NULL"
-        " ORDER BY conflict_of IS NOT NULL, page_number, id", (asked.source,)
-    ).fetchall()
-    for (data,) in rows:
-        layer = json.loads(data)
+    """Copy each layer drawn with ink on the source to its page of the target, as its author's own, and tie the ink on the
+    target to the source's policy (carried_onto), whatever was copied. A copy the Hub ever held is left as it is now, gone
+    included."""
+    layers = _drawn_with_ink(tx, asked.source)
+    if layers:
+        tx.execute("INSERT INTO carried_ink (source, target) VALUES (?, ?) ON CONFLICT DO NOTHING", (asked.source, asked.target))
+    for layer in layers:
         copy_id = _carried_id(layer["id"], asked.target)
         if _was_held(tx, copy_id):
             continue
         links = {}
         if "conflict_of" in layer:
             root = _carried_id(layer["conflict_of"], asked.target)
-            links = {} if _was_purged(tx, root) else {"conflict_of": _root_of(tx, root)}
+            links = {"conflict_of": _root_of(tx, root)} if _was_held(tx, root) and not _was_purged(tx, root) else {}
         _write_revision(tx, {**_without(layer, "conflict_of"), "id": copy_id, "target_blob_sha256": asked.target, **links})
+
+
+def carried_onto(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[tuple[str, str | None]]:
+    """The PDFs ink was carried from onto any of the PDFs, theirs too and so on to the first, each with the policy a purge of
+    it left."""
+    return runner.execute(
+        "WITH RECURSIVE behind (source, kept) AS ("
+        "SELECT source, kept_policy FROM carried_ink WHERE target IN (SELECT value FROM json_each(?))"
+        " UNION SELECT carried_ink.source, kept_policy FROM behind JOIN carried_ink ON target = behind.source"
+        ") SELECT source, kept FROM behind ORDER BY source, kept", (_listed(pdfs),),
+    ).fetchall()
+
+
+def carried_from(runner: Tx | Snapshot, pdfs: Collection[str]) -> dict[str, set[str]]:
+    """Which other PDFs ink was carried to straight from each of the PDFs, those carried nowhere left out."""
+    found: dict[str, set[str]] = {}
+    rows = runner.execute("SELECT source, target FROM carried_ink WHERE source IN (SELECT value FROM json_each(:pdfs))"
+                          " AND target NOT IN (SELECT value FROM json_each(:pdfs))", {"pdfs": _listed(pdfs)})
+    for source, target in rows:
+        found.setdefault(source, set()).add(target)
+    return found
+
+
+def end_carries(tx: Tx, purged: Collection[str], left: Mapping[str, str]) -> None:
+    """For a purge: the carries onto a purged PDF are over, and those from one hold by left, the policy each source leaves,
+    made no looser by the one an earlier purge of it left."""
+    tx.execute("DELETE FROM carried_ink WHERE target IN (SELECT value FROM json_each(?))", (_listed(purged),))
+    for source, policy in left.items():
+        rows = tx.execute("SELECT target, kept_policy FROM carried_ink WHERE source = ?", (source,)).fetchall()
+        for target, kept in rows:
+            strictest = effective_cloud_policy([each for each in (policy, kept) if each is not None])
+            tx.execute("UPDATE carried_ink SET kept_policy = ? WHERE source = ? AND target = ?", (strictest, source, target))
 
 
 _ON_PAGES = "SELECT id, target_blob_sha256, page_number FROM annotation_layers UNION ALL SELECT id, target_blob_sha256, page_number FROM lost_annotation_layers"

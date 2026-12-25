@@ -21,7 +21,7 @@ from campuslife_hub.migrations import MIGRATIONS, migrate
 
 __all__ = ["blob_store"]
 
-LAYER_TABLES = ("annotation_layers", "annotation_layer_revisions", "lost_annotation_layers", "purged_annotation_layers")
+LAYER_TABLES = ("annotation_layers", "annotation_layer_revisions", "lost_annotation_layers", "purged_annotation_layers", "carried_ink")
 BEFORE_LAYERS = 19
 
 
@@ -149,7 +149,24 @@ def test_migration_0020_that_died_after_any_of_its_statements_runs_again_from_th
         assert conn.execute("PRAGMA user_version").fetchone() == (BEFORE_LAYERS,) and every_row(conn) == held
         migrate(conn)
         assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),) and every_row(conn) == held
-        assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone() for table in LAYER_TABLES] == [(0,)] * 4
+        assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone() for table in LAYER_TABLES] == [(0,)] * 5
+
+
+@pytest.mark.parametrize("done", [1, 2])
+def test_migration_0021_that_died_after_any_of_its_statements_runs_again_from_the_start(tmp_path, done):
+    before = BEFORE_LAYERS + 1
+    statements = [each for each in MIGRATIONS[before].sql.split(";") if each.strip()]
+    assert len(statements) == 2
+    with closing(sqlite3.connect(tmp_path / "hub.sqlite3", isolation_level=None)) as conn:
+        migrate(conn, MIGRATIONS[:before])
+        conn.execute("BEGIN IMMEDIATE")
+        for statement in statements[:done]:
+            conn.execute(statement)
+    with closing(sqlite3.connect(tmp_path / "hub.sqlite3", isolation_level=None)) as conn:
+        migrate(conn)
+        assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),)
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO carried_ink (source, target) VALUES ('a', 'a')")
 
 
 async def test_a_resend_the_hub_has_forgotten_loses_no_ink_though_the_app_may_be_refused(bench):

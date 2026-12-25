@@ -7,7 +7,9 @@ at the call, so a policy made stricter stops the next call:
 - a Blob takes those of the Attachments that hold it, and when it is an Artifact's content, that Artifact's;
 - the strokes and the drawing of a layer, of any revision and of one a layer.resolve removed too, take those of the PDF it
   is on. A PDF only handwriting names is blocked (#17 decision 14): an app brought it back after a restore, and how
-  private its Capture was is not known;
+  private its Capture was is not known. Where the user accepted a carry of handwriting onto that PDF, whatever is written
+  on it takes those of the PDF it came from too, and so on back (#17 decision 17). A purge of one leaves on the carry what
+  it gave then (of_ink_on), which holds even once the PDF is back;
 - an Artifact takes those of its inputs (D8's derived rule); a web_snapshot reads no Blob and takes its Capture's;
 - a Capture takes its Attachments' and its own value, the user's (#187 decision 2); a link Capture without an Attachment
   takes D8's resolution: its own value, else the default of the courses it is about, else GLOBAL_DEFAULT_CLOUD_POLICY
@@ -17,7 +19,7 @@ at the call, so a policy made stricter stops the next call:
   an open ConflictRecord of the course asks for counts (course_default, #228 decision 2).
 The effective policy is the strictest of everything reached. No input is a ValueError and an input that reaches no
 policy is Untraced, one too: the closed side. traced also names the Blobs a send of the inputs counts for (#8 decision 30):
-those on the way, but not a PDF that only its handwriting led to, as nothing of the page goes with the strokes (#17
+those on the way, but not a PDF that only its handwriting or a carry led to, as nothing of the page goes with the strokes (#17
 decision 16). held_stricter says, in one place for every page that lets a policy go, what still holds a Blob back (#195
 decision 2).
 """
@@ -150,6 +152,8 @@ class _Reached:
         self.captures: dict[str, dict] = {}
         self.bare_captures: set[str] = set()
         self.unkept_pdf = False
+        self.left_by_purges: set[str] = set()
+        """The policies purged PDFs left for the ink carried from them."""
         self.traced: dict[str, bool] = {}
 
 
@@ -190,7 +194,9 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
         onward = [f"{Entity.ARTIFACT}:{artifact['id']}" for artifact in made]
         under = sorted(handwriting.pdfs_under(runner, identifier))
         reached.met_ink |= bool(under)
-        onward += [f"blob:{sha}" for sha in under if reached.under_ink]
+        if reached.under_ink:
+            onward += [f"blob:{sha}" for sha in under]
+            _trace_carried(runner, under, reached)
         return bool(holders or onward or only_handwriting) and all([_trace(runner, each, reached) for each in onward])
     entity = Entity(kind)
     data = store.get(runner, EntityRef(entity, identifier))
@@ -218,6 +224,16 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
     if not attachments:
         reached.bare_captures.add(identifier)
     return True
+
+
+def _trace_carried(runner: Tx | Snapshot, pdfs: Iterable[str], reached: _Reached) -> None:
+    """Add what the PDFs ink was carried from onto these trace back to, and what those purged since left. One that is gone
+    without either leaves how private it was unknown."""
+    for source, left in handwriting.carried_onto(runner, pdfs):
+        if left is not None:
+            reached.left_by_purges.add(left)
+        if not _trace(runner, f"blob:{source}", reached) and left is None:
+            reached.unkept_pdf = True
 
 
 def _reach(runner: Tx | Snapshot, inputs: Iterable[str]) -> _Reached:
@@ -260,6 +276,15 @@ def traced(runner: Tx | Snapshot, inputs: Iterable[str]) -> Traced:
 def effective_policy(runner: Tx | Snapshot, inputs: Iterable[str]) -> str:
     """The strictest cloud_policy over everything the inputs trace back to, read now."""
     return traced(runner, inputs).policy
+
+
+def of_ink_on(runner: Tx | Snapshot, pdf: str) -> str:
+    """What the PDF gives the handwriting on it, and on every PDF that was carried to."""
+    reached = _Reached()
+    if not _trace(runner, f"blob:{pdf}", reached):
+        reached.unkept_pdf = True
+    _trace_carried(runner, [pdf], reached)
+    return _strictest(runner, reached)
 
 
 def default_policies(runner: Tx | Snapshot, capture_ids: Iterable[str]) -> dict[str, Default]:
@@ -306,8 +331,8 @@ def asked_cloud_policy(runner: Tx | Snapshot, holder: EntityRef) -> str | None:
 def _strictest(runner: Tx | Snapshot, reached: _Reached) -> str:
     """min over every Attachment reached and every Capture reached or holding one of them (#187 decision 2): a Capture
     with files adds its own value, a link without one its default; over every course named, its default;
-    and blocked for a PDF only handwriting names."""
-    policies = ["blocked"] if reached.unkept_pdf else []
+    what purged PDFs left for the ink carried from them; and blocked for a PDF only handwriting names."""
+    policies = [*reached.left_by_purges, *(["blocked"] if reached.unkept_pdf else [])]
     policies += [course_default(runner, [f"{Entity.ITEM}:{course_id}"]).policy for course_id in reached.courses]
     captures = dict(reached.captures)
     for attachment_id, attachment in reached.attachments.items():

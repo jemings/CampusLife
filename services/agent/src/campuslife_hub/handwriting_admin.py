@@ -119,6 +119,7 @@ def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.W
 
 
 NOT_READ_ROWS = 10
+_OLD_EDITION = (" 이 가운데 이월을 받은 PDF가 있습니다. 이월된 필기는 옛 판의 정책도 따릅니다. 그 PDF에 새로 쓴 필기도 같고, 옛 판을 지웠으면 지울 때의 정책을 따릅니다.")
 _SET_UP = ("<p>Hub의 provider 설정에서 see에 쓸 provider를 정하세요. 이 컴퓨터 밖의 provider면 "
            "<code>campuslife-hub provider-key set &lt;provider&gt;</code>로 키도 넣어야 합니다.</p>")
 
@@ -160,7 +161,8 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
     if reading.waiting:
         said.append(f'<p>읽을 차례를 기다리거나 읽는 중인 필기 {reading.waiting}쪽 <small><a href="/jobs">Jobs</a></small></p>')
     if reading.held:
-        said.append(f'<p class="fact">클라우드 전송이 허용되지 않아 읽지 않는 필기 {reading.held}쪽: PDF나 그 문서의 정책이 막습니다.</p>')
+        said.append(f'<p class="fact">클라우드 전송이 허용되지 않아 읽지 않는 필기 {reading.held}쪽: PDF나 그 문서의 정책이 막습니다.'
+                    f"{_OLD_EDITION if reading.held_carried else ''}</p>")
     if reading.off_list is not None:
         provider, pages = reading.off_list
         said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용해야 읽을 수 있습니다.</p>')
