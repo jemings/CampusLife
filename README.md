@@ -88,9 +88,11 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 
 강의 녹음·촬영은 학교 및 교수자의 정책과 참여자 동의를 먼저 확인해야 합니다. 강의 자료, 학생 정보, 성적, 행정 문서는 민감할 수 있으므로 기본값은 로컬 보관이며 외부 AI API 전송은 자료별 `cloud_policy`로 제어합니다. 실제 사용자 데이터나 API 키를 Git에 커밋하지 않습니다.
 
-Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문, 녹음 전사, AI 노트의 블록과 질문만 AI provider로 보냅니다. 외부 provider에는 `cloud_allowed` 블록만, Hub 안 provider에는 `local_only` 블록도 보내고 `blocked` 블록은 보내지 않습니다. 보낼 블록이 없으면 provider를 부르지 않습니다. 답은 저장하지 않으며, 사용자가 Note로 저장할 때만 남습니다(Hub가 확인한 근거가 없는 답은 저장하지 않음). 전송 확인의 승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다. 검색 색인은 `<root>/cache/search.sqlite3`의 cache라 백업하지 않고, Hub를 멈추고 지우면 다음 시작 때 다시 만듭니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "검색"과 "질문"입니다.
+Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문, 녹음 전사, 읽은 필기의 글, AI 노트의 블록과 질문만 AI provider로 보냅니다. 외부 provider에는 `cloud_allowed` 블록만, Hub 안 provider에는 `local_only` 블록도 보내고 `blocked` 블록은 보내지 않습니다. 보낼 블록이 없으면 provider를 부르지 않습니다. 답은 저장하지 않으며, 사용자가 Note로 저장할 때만 남습니다(Hub가 확인한 근거가 없는 답은 저장하지 않음). 전송 확인의 승인은 그 질문 하나와 화면에 보인 금액에만 걸립니다. 검색 색인은 `<root>/cache/search.sqlite3`의 cache라 백업하지 않고, Hub를 멈추고 지우면 다음 시작 때 다시 만듭니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "검색"과 "질문"입니다.
 
 강의 노트(D36)는 세션에 이어진 녹음 조각과 사진(APP1의 EXIF·XMP·GPS만 지운 JPEG), 그 전사·설명 텍스트를 provider로 보냅니다. 이 Hub의 provider는 Hub 밖 OpenAI 하나이고 로컬 STT가 없으므로, `cloud_allowed`인 녹음·사진만 처리되고 `local_only`·`blocked`는 보내지 않습니다. 키는 DPAPI로 봉인해 data root에 두고 백업하지 않습니다. 월 예산을 정하지 않으면 금액이 드는 전송은 모두 승인을 기다립니다. 실패한 전사를 다시 시도하거나 강의 Capture를 재처리하면 녹음 조각을 다시 보내고 비용을 다시 냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "강의 노트와 AI provider"입니다.
+
+필기는 사용자가 로컬 UI **Handwriting**에서 누를 때만 provider로 보냅니다(D42). 필기만 검정으로 그린 그림이 가고 쪽의 내용은 가지 않습니다. 누르기 전에 보낼 쪽 수, provider, 모델, 비용의 상한을 보이고, `cloud_allowed`인 문서의 필기만 Hub 밖으로 보냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "필기 읽기"입니다.
 
 링크를 공유하면 Hub가 그 페이지를 한 번 가져와 보관합니다(D30). 일회용 로그인·구독 해지 링크는 GET만으로 소비될 수 있으므로 공유하지 않거나 Hub를 `serve --no-web-snapshots`로 실행해 끕니다([Windows Hub](services/agent/README.md)의 "웹 스냅샷").
 
