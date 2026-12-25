@@ -137,6 +137,8 @@ final class MattersScreen: ObservableObject, Identifiable {
             case .changed: screen.said = Self.changed
             case .isWrittenOn: screen.said = RejectedScreen.isWrittenOn
             case .unseen: screen.said = Self.unseen
+            // the sheet says it for as long as it is so (InkMatters.isAhead)
+            case .isAhead: break
             }
         }
     }
@@ -176,5 +178,6 @@ final class MattersScreen: ObservableObject, Identifiable {
     }
 
     static let changed = "그 사이 이 쪽의 필기가 달라져 아무것도 바꾸지 않았습니다. 지금 모습을 보고 다시 고르세요."
+    static let isAhead = "이 iPad에서 이 쪽에 쓴 필기를 아직 Hub와 맞추지 못했습니다. 동기화한 뒤 고르세요. 그때까지 두 필기는 모두 남아 있습니다."
     static let unseen = "둘 다 이 화면에 보인 뒤에만 하나를 고를 수 있습니다. \"둘 다 두기\"는 지금도 할 수 있고, 아무 필기도 잃지 않습니다."
 }

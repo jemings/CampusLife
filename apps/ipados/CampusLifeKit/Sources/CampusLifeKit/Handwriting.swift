@@ -92,6 +92,9 @@ public final class Handwriting: @unchecked Sendable {
         let own: String?
         /// The refused handwriting of the page, the latest first. It is in no layer.
         public let refused: [Refused]
+        /// A save of this device's is laid over what the Hub last told of. One still here may be joined with what is written
+        /// next, and the Hub gives a sibling an id of its own, so neither is to be named to it yet.
+        public let isAhead: Bool
 
         /// The layers that wait for the user to choose, each beside the one it conflicts with.
         public var conflicts: [(sibling: Layer, original: Layer)] {
@@ -124,6 +127,8 @@ public final class Handwriting: @unchecked Sendable {
         case isWrittenOn
         /// Only one was to stay, and the user has not seen both.
         case unseen
+        /// The Hub has yet to take, or to tell of, what this device wrote on the page (Shown.isAhead).
+        case isAhead
     }
 
     /// The layer holds what this app does not know, as a newer one wrote it: it is drawn, and not written on.
@@ -210,7 +215,10 @@ public final class Handwriting: @unchecked Sendable {
         let device = deviceID()
         return try db.snapshot { store in
             let shown = try store.shownInk(on: page, device: device, written: written)
-            return Shown(layers: shown.layers, canvas: shown.canvas, own: shown.own, refused: try shown.refused.map { try withFiles($0, store, written) })
+            return Shown(
+                layers: shown.layers, canvas: shown.canvas, own: shown.own,
+                refused: try shown.refused.map { try withFiles($0, store, written) }, isAhead: shown.isAhead
+            )
         }
     }
 
@@ -400,22 +408,27 @@ public final class Handwriting: @unchecked Sendable {
 
     /// The user's choice between a sibling and the layer it was written beside, both as the page showed them. Nothing is
     /// queued when either changed since, and the Hub, which may know of more, changes nothing then: the user is asked again.
+    /// Nor is it before the Hub knows both, as a choice names them by their strokes.
     /// seen: the strokes of the layers that were drawn before the user, as one is not given up for another unseen.
     public func resolve(_ sibling: Layer, _ original: Layer, keep: LayerKept, seen: Set<String>) throws -> Chosen {
         if keep != .both && !seen.isSuperset(of: [sibling.strokes, original.strokes]) { return .unseen }
         let chosen = try gate.betweenPasses {
             try queue.take()
-            return try files.written.locked { try db.inTransaction { () -> Chosen in
+            return try files.written.locked { () -> Chosen in
                 if files.written.isWritten(on: sibling.page) { return .isWrittenOn }
-                let conflicts = try db.shownInk(on: sibling.page, device: deviceID()).conflicts
-                guard conflicts.contains(where: { $0 == (sibling, original) }) else { return .changed }
-                let resolve = ResolveLayer(
-                    mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
-                    originalID: original.id, originalStrokes: original.strokes, keep: keep
-                )
-                try db.enqueue(.resolveLayer(resolve), state: .pending)
-                return .done
-            } }
+                let device = deviceID(), written = try files.written.entries().map(\.note)
+                return try db.inTransaction {
+                    let shown = try db.shownInk(on: sibling.page, device: device, written: written)
+                    if shown.isAhead { return .isAhead }
+                    guard shown.conflicts.contains(where: { $0 == (sibling, original) }) else { return .changed }
+                    let resolve = ResolveLayer(
+                        mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
+                        originalID: original.id, originalStrokes: original.strokes, keep: keep
+                    )
+                    try db.enqueue(.resolveLayer(resolve), state: .pending)
+                    return .done
+                }
+            }
         }
         if chosen == .done { wrote() }
         return chosen

@@ -55,6 +55,8 @@ public struct InkMatters: Sendable, Hashable {
     /// The one to be asked about now: a choice may change the others.
     public let conflict: InkConflict?
     public let conflicts: Int
+    /// The user may not choose yet (Handwriting.Chosen.isAhead).
+    public let isAhead: Bool
     /// The layers of other Devices that this one can go on in.
     public let others: [InkSide]
     public let refused: [Handwriting.Refused]
@@ -114,7 +116,8 @@ extension StoreDatabase {
             return InkConflict(sibling: try side(sibling), original: try side(original), isAskedAgain: isAskedAgain)
         }
         return InkMatters(
-            conflict: conflict, conflicts: shown.conflicts.count, others: try shown.layers.filter { !$0.isOwn }.map(side).filter { $0.look != nil },
+            conflict: conflict, conflicts: shown.conflicts.count, isAhead: shown.isAhead,
+            others: try shown.layers.filter { !$0.isOwn }.map(side).filter { $0.look != nil },
             refused: shown.refused
         )
     }

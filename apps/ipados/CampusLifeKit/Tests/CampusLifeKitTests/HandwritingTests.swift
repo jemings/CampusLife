@@ -603,11 +603,13 @@ final class HandwritingTests {
         let conflict = try #require(try ink.shown(on: page).conflicts.first)
         let rows = try inkRows()
 
-        for keep in LayerKept.allCases { #expect(try choose(keep, conflict) != .done) }
+        for keep in LayerKept.allCases { #expect(try choose(keep, conflict) == .isAhead) }
+        #expect(try ink.shown(on: page).isAhead && ink.matters(on: page).isAhead)
         #expect(try inkRows() == rows && ink.shown(on: page).layers.count == 2)
 
         try upload(); try takeAll()
         try pull([layer(first.layerID, [1, 3]), layer("b", [2], by: Self.other, conflictOf: first.layerID)])
+        #expect(try !ink.matters(on: page).isAhead)
         #expect(try choose(.original, conflict) == .done, "asked on the same screen")
         _ = try write([1, 3, 9], from: canvas)
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1, 3, 9])])
@@ -625,7 +627,7 @@ final class HandwritingTests {
             db: store.db, files: store.files, copies: store.copies,
             gate: Waits { _ = try? self.write([1, 3], from: Handwriting.Canvas(layerID: "a", strokes: self.strokes([1]))) }, deviceID: { Self.device }
         )
-        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) != .done)
+        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) == .isAhead)
         #expect(try store.db.inkRows().map(\.op) == [layerSave])
     }
 
@@ -639,7 +641,7 @@ final class HandwritingTests {
             _ = try? inAPass.save(next, drawing: drawing, on: page, from: from)
             return Self.device
         })
-        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) != .done)
+        #expect(try asked.resolve(conflict.sibling, conflict.original, keep: .both, seen: []) == .isAhead)
         #expect(try inkRows() == 0 && folders().count == 1)
     }
 
@@ -651,7 +653,7 @@ final class HandwritingTests {
         for ink in [[1, 2], [1, 3]] { _ = try write(ink, from: first) }
         for _ in 0..<2 { try upload(); try takeAll() }
         let untold = try #require(try ink.shown(on: page).conflicts.first)
-        #expect(try choose(keep, untold) != .done)
+        #expect(try choose(keep, untold) == .isAhead)
         let sibling = try #require(try store.db.inkRows().last).mutationID
         try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
 
@@ -684,7 +686,7 @@ final class HandwritingTests {
         try pull([layer("a", [1]), layer("b", [2], conflictOf: "a"), layer("c", [3], by: Self.other, conflictOf: "a")])
         #expect(try choose(.sibling, try #require(try ink.shown(on: page).conflicts.first { $0.sibling.id == "b" })) == .done)
         #expect(try choose(.sibling, try #require(try ink.shown(on: page).conflicts.first)) == .done)
-        #expect(try ink.shown(on: page).layers.map(\.id) == ["c"])
+        #expect(try ink.shown(on: page).layers.map(\.id) == ["c"] && !ink.matters(on: page).isAhead)
         let files = try written([3])
         let left = try #require(try ink.shown(on: page).layers.first)
         let copy = try #require(try ink.adopt(left, drawing: files.0, strokes: files.1).done)

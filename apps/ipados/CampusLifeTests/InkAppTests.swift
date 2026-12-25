@@ -635,6 +635,37 @@ final class InkAppTests {
         #expect(try ink.shown(on: page(1)).layers.count == 2)
     }
 
+    /// Nothing is chosen between while a save of the page is on its way, and the open sheet lets the user choose once the pass
+    /// told of it.
+    @Test func aChoiceWaitsForTheHubWithTheSheetOpen() async throws {
+        try pull(layer("a", at: 100) + layer("b", at: 300, by: Self.device, beside: "a"))
+        let before = try #require(try ink.shown(on: page(1)).layers.first { $0.id == "b" })
+        let drawing = PKDrawing(strokes: [Self.stroke(Self.bend)])
+        _ = try ink.save(
+            PencilInk.strokes(of: drawing, on: Self.box), drawing: drawing.dataRepresentation(), on: page(1),
+            from: Handwriting.Canvas(layerID: "b", strokes: before.strokes)
+        )
+        let (screen, window) = try await openMatters()
+        defer { window.isHidden = true }
+        #expect(screen.matters?.isAhead == true)
+        screen.choose(.both, of: try #require(screen.matters?.conflict))
+        #expect(try await eventually { !screen.isWaiting })
+        #expect(try ink.shown(on: page(1)).conflicts.count == 1 && screen.said == nil)
+
+        for blob in try sync.uploads() {
+            try sync.onUpload(sha256: blob.sha256, event: .sessionOpened)
+            try sync.onUpload(sha256: blob.sha256, event: .hubHasBlob)
+        }
+        try sync.onResults(sync.nextBatch().map { MutationResult(mutationID: $0.mutationID, result: .applied) })
+        try pull(layer("a", at: 100) + layer("b", at: 500, by: Self.device, beside: "a"))
+        screen.reload(again: true)
+
+        #expect(try await eventually { screen.matters?.isAhead == false })
+        screen.choose(.both, of: try #require(screen.matters?.conflict))
+        #expect(try await eventually { screen.matters?.conflict == nil })
+        #expect(try ink.shown(on: page(1)).layers.count == 2)
+    }
+
     @Test func theHandwritingOfAnotherDeviceIsThisOnesOnceItsFilesAreHere() async throws {
         try pull(layer("a", at: 100))
         var adopted = 0

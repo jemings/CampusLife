@@ -67,9 +67,10 @@ struct MattersSheet: View {
     // MARK: the choice
 
     private func choice(_ conflict: InkConflict) -> some View {
-        let isSeen = screen.hasSeenBoth(conflict)
+        let isSeen = screen.hasSeenBoth(conflict), isAhead = screen.matters?.isAhead == true
         return Section {
             if conflict.isAskedAgain { Text(MattersWords.askedAgain) }
+            if isAhead { Text(MattersScreen.isAhead).accessibilityIdentifier("matters.ahead") }
             // Side by side, so that both are before the user at once.
             HStack(alignment: .top, spacing: 16) {
                 ForEach([LayerKept.original, .sibling], id: \.self) { keep in
@@ -78,15 +79,15 @@ struct MattersSheet: View {
                         told(side)
                         picture(side.layer.strokes)
                         Button("이것만 두기") { asked = .keep(keep, conflict) }
-                            .disabled(!isSeen)
+                            .disabled(!isSeen || isAhead)
                             .accessibilityIdentifier("matters.keep.\(keep.rawValue)")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .buttonStyle(.bordered)
-            if !isSeen { Text(MattersScreen.unseen).font(.caption).foregroundStyle(.secondary) }
-            Button("둘 다 두기") { screen.choose(.both, of: conflict) }.accessibilityIdentifier("matters.keep.both")
+            if !isSeen && !isAhead { Text(MattersScreen.unseen).font(.caption).foregroundStyle(.secondary) }
+            Button("둘 다 두기") { screen.choose(.both, of: conflict) }.disabled(isAhead).accessibilityIdentifier("matters.keep.both")
         } header: {
             Text("어긋난 필기")
         } footer: {

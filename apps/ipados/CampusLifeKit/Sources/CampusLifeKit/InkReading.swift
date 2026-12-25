@@ -17,13 +17,14 @@ enum InkStep {
 extension StoreDatabase {
     /// What a page shows: the Hub's layers with this device's unanswered Mutations laid over them.
     func shownInk(on page: InkPage, device: String?, written: [WrittenInk.Note] = []) throws -> Handwriting.Shown {
-        let (drawn, last, beside) = try laid(inkSteps(on: page, device: device, written: written), on: page, device: device)
+        let steps = try inkSteps(on: page, device: device, written: written)
+        let (drawn, last, beside) = try laid(steps, on: page, device: device)
         let own = drawn.filter(\.isOwn)
         let goesOn = own.first { $0.id == last } ?? own.first { $0.conflictOf == nil } ?? own.first
         return Handwriting.Shown(
             layers: drawn, canvas: goesOn.map { Handwriting.Canvas(layerID: beside[$0.id] ?? $0.id, strokes: $0.strokes) },
             own: goesOn?.id,
-            refused: try refusedInk(written: written).filter { $0.page == page }
+            refused: try refusedInk(written: written).filter { $0.page == page }, isAhead: steps.contains { $0.save != nil }
         )
     }
 
