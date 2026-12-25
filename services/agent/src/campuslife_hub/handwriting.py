@@ -254,6 +254,29 @@ def carry(tx: Tx, asked: Carry) -> None:
         _write_revision(tx, {**_without(layer, "conflict_of"), "id": copy_id, "target_blob_sha256": asked.target, **links})
 
 
+@dataclass(frozen=True)
+class ToCarry:
+    """What a carry would do now, by page number."""
+
+    copies: tuple[int, ...]
+    skips: tuple[int, ...]
+    """The pages with ink none of which it copies: the Hub held each copy before."""
+
+
+def to_carry(runner: Tx | Snapshot, asked: Carry) -> ToCarry:
+    drawn = [(layer["page_number"], _was_held(runner, _carried_id(layer["id"], asked.target))) for layer in _drawn_with_ink(runner, asked.source)]
+    copies = {page for page, held in drawn if not held}
+    return ToCarry(tuple(sorted(copies)), tuple(sorted({page for page, _ in drawn} - copies)))
+
+
+def carried_pages(runner: Tx | Snapshot, asked: Carry) -> set[int]:
+    """The pages of the target that got a copy from the source and still have a layer, whatever became of the copy."""
+    sources = runner.execute("SELECT id FROM annotation_layers WHERE target_blob_sha256 = ?", (asked.source,)).fetchall()
+    rows = runner.execute("SELECT DISTINCT page_number FROM annotation_layers WHERE id IN (SELECT value FROM json_each(?))",
+                          (_listed(_carried_id(layer_id, asked.target) for (layer_id,) in sources),))
+    return {page for (page,) in rows}
+
+
 def carried_onto(runner: Tx | Snapshot, pdfs: Iterable[str]) -> list[tuple[str, str | None]]:
     """The PDFs ink was carried from onto any of the PDFs, theirs too and so on to the first, each with the policy a purge of
     it left."""

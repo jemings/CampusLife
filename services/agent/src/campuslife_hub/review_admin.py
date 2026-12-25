@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
@@ -36,7 +36,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from . import artifacts, course_policy, evidence, inbox, item_form, mutations, page_views, purge, store
+from . import artifacts, course_policy, evidence, handwriting, inbox, item_form, mutations, page_views, purge, store
 from .admin_page import page
 from .clock import instant
 from .db import Snapshot
@@ -130,20 +130,22 @@ def label(snap: Snapshot, suggestion: dict) -> str:
 
 def _carry_html(snap: Snapshot, proposed: dict) -> str:
     """What accepting a carry_ink does, by the ink drawn now (HARNESS "필기 이월")."""
-    pages, there = (page_views.pages_with_ink(snap, proposed[each]) for each in ("from", "to"))
-    if not pages:
-        return "<p>지금 옛 판에는 옮길 필기가 없습니다. 수락해도 옮기는 것이 없고, 이 제안은 다시 나오지 않습니다.</p>"
-    met = len(set(pages) & set(there))
-    said = (f'<p>옛 판의 <a href="{_drawn_at(proposed["from"], pages)}">필기 {len(pages)}쪽</a>을 새 판의 같은 쪽에 복사합니다. '
-            "옛 판의 필기는 그대로 남습니다.</p>")
+    will = handwriting.to_carry(snap, handwriting.Carry(proposed["from"], proposed["to"]))
+    skipped = f"<p>전에 새 판에 복사했거나 새 판과 함께 지운 필기 {len(will.skips)}쪽은 건너뜁니다.</p>" if will.skips else ""
+    if not will.copies:
+        none = "지금 새로 옮길 필기가 없습니다" if will.skips else "지금 옛 판에는 옮길 필기가 없습니다"
+        return f"<p>{none}. 수락해도 옮기는 것이 없고, 이 제안은 다시 나오지 않습니다.</p>{skipped}"
+    met = [page for page in page_views.pages_with_ink(snap, proposed["to"]) if page in will.copies]
+    said = (f'<p>옛 판의 <a href="{_drawn_at(proposed["from"], will.copies)}">필기 {len(will.copies)}쪽</a>을 새 판의 같은 쪽에 복사합니다. '
+            f"옛 판의 필기는 그대로 남습니다.</p>{skipped}")
     if met:
-        said += (f'<p class="warning">그 가운데 {met}쪽은 <a href="{_drawn_at(proposed["to"], there)}">새 판에 이미 필기가 있습니다</a>. '
+        said += (f'<p class="warning">그 가운데 {len(met)}쪽은 <a href="{_drawn_at(proposed["to"], met)}">새 판에 이미 필기가 있습니다</a>. '
                  "그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.</p>")
     return said + ("<p><small>쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. "
                    "수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.</small></p>")
 
 
-def _drawn_at(pdf: str, pages: list[int]) -> str:
+def _drawn_at(pdf: str, pages: Sequence[int]) -> str:
     return f"/handwriting/{escape(pdf)}/pages/{pages[0]}"
 
 
@@ -304,7 +306,8 @@ def _where_it_went(snap: Snapshot, suggestion_id: str) -> Went | None:
         return None
     if suggestion["action"] == "carry_ink":
         pdf = suggestion["proposed"]["to"]
-        pages = page_views.pages_with_ink(snap, pdf)
+        carried = handwriting.carried_pages(snap, handwriting.Carry(suggestion["proposed"]["from"], pdf))
+        pages = [page for page in page_views.pages_with_ink(snap, pdf) if page in carried]
         return Went(_drawn_at(pdf, pages), "새 판의 필기 보기") if pages else None
     item = suggestion.get("created_item_id") or (suggestion["proposed"]["id"] if suggestion["action"] == "patch_item" else None)
     return None if item is None else Went(f"/items/{item}", item=item)
