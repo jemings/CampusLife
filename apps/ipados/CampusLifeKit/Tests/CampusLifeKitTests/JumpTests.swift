@@ -33,6 +33,14 @@ struct JumpTests {
         #expect(Jump.of(.pdfPage(blob: Self.blob, page: 1, box: nil), recording: Self.none) == .page(blob: Self.blob, page: 0))
     }
 
+    @Test func handwritingOpensThePdfItIsOnAtItsPage() {
+        func jump(_ page: Int64) -> Jump? {
+            Jump.of(.annotation(blob: Self.blob, page: page, layer: "l", strokes: Self.segment0, box: nil), recording: Self.none)
+        }
+        #expect(jump(2) == .page(blob: Self.blob, page: 1))
+        #expect(jump(0) == .page(blob: Self.blob, page: 0))
+    }
+
     @Test func aSlideIsTheSlideOfItsDeck() {
         #expect(Jump.of(.slide(blob: Self.blob, slide: 4, shape: 2), recording: Self.none) == .slide(blob: Self.blob, slide: 4))
     }
