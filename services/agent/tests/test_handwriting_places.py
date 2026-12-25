@@ -48,6 +48,7 @@ class Desk:
 
     async def places(self, strokes):
         places = await self.core.db.read(lambda snap: handwriting.drawn_at(snap, [strokes]))
+        assert set(places) <= {strokes}, "asked of these strokes alone"
         return [(place.page, place.layer) for place in places.get(strokes, ())]
 
 

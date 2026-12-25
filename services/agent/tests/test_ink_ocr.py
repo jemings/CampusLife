@@ -163,6 +163,22 @@ async def test_two_presses_at_once_queue_and_send_once(tmp_path):
         assert len(desk.sent) == 1 and len(await desk.hub.jobs(ink_ocr.INK_OCR)) == 1
 
 
+async def test_what_waits_or_is_being_read_is_not_offered_again(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await desk.press()
+        pages = [await desk.page()]
+
+        async def reading():
+            pages.append(await desk.page())
+
+        desk.hub.provider.on_call = reading
+        await desk.hub.settle()
+        assert len(desk.sent) == 1 and len(pages) == 2
+        for page in pages:
+            assert forms(page) == [] and "읽을 차례를 기다리거나 읽는 중인 필기 1쪽" in page.text
+
+
 async def test_the_same_strokes_on_another_page_are_not_bought_again(tmp_path):
     async with desk_on(tmp_path) as desk:
         one, two = await desk.pdf("one"), await desk.pdf("two")
