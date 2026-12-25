@@ -367,6 +367,19 @@ async def test_a_second_purge_of_the_old_edition_loosens_nothing_the_first_left(
         assert await of_ink(core, editions, 1, 2) == "blocked"
 
 
+async def test_a_second_purge_of_the_old_edition_tightens_what_the_first_left(tmp_path):
+    """The PDF was put in again stricter: a copy of its first ink follows the stricter of the two, as one of its second does."""
+    async with hub_with(tmp_path, "cloud_allowed", "cloud_allowed") as (core, editions):
+        first = await editions.write(1)
+        await purged(editions.bench, editions.old)
+        await editions.bench.put(editions.bench.stored[editions.old])
+        await attached(editions.bench, core.hub_device, editions.old, "blocked")
+        await editions.write(5)
+        await purged(editions.bench, editions.old)
+        await editions.write(1, 2, layer=copy_of(first, editions.new), on=editions.new)
+        assert await of_ink(core, editions, 1, 2) == "blocked"
+
+
 async def test_a_copy_of_a_copy_is_held_by_the_first_edition_though_the_one_between_was_purged(tmp_path):
     async with hub_with(tmp_path, "cloud_allowed", "local_only") as (core, editions):
         last = await another(core, editions, "last", "cloud_allowed")
@@ -420,6 +433,30 @@ async def test_a_copy_of_ink_the_user_chose_against_is_held_too(tmp_path):
         assert await of_ink(core, editions, 2, 3) == "blocked"
 
 
+async def test_a_new_edition_whose_copy_the_user_chose_against_is_held_once_its_source_comes(tmp_path):
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        first, beside = new_id(), new_id()
+        copy = await editions.write(1, layer=copy_of(first, editions.new), on=editions.new)
+        await editions.write(2, layer=copy, base=(9,), on=editions.new, mutation_id=beside)
+        rows = await editions.bench.layers()
+        assert await editions.bench.send(editions.user, resolve(rows[beside], rows[copy], "sibling")) == [APPLIED]
+        assert await of_ink(core, editions, 2) == "cloud_allowed"
+        await editions.write(1, layer=first)
+        assert await of_ink(core, editions, 2) == "blocked"
+
+
+async def test_every_copy_an_accept_makes_holds_what_was_carried_on_before_it(tmp_path):
+    """The copies of the copies came first: whichever of the layers they are of, the accept ties their PDF."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        last = await another(core, editions, "last", "cloud_allowed")
+        layers = [await editions.write(page, page=page) for page in range(1, 7)]
+        between = copy_of(layers[-1], editions.new)
+        await last.write(6, 9, layer=copy_of(between, last.new), page=6, on=last.new)
+        assert await of_ink(core, last, 6, 9) == "cloud_allowed"
+        assert await editions.accept() == APPLIED
+        assert await of_ink(core, last, 6, 9) == "blocked"
+
+
 async def test_ink_that_comes_back_to_its_first_edition_is_held_by_what_a_purge_of_that_one_left(tmp_path):
     """It went to the new edition and back, both were purged, and the first was put in again looser than it was. Its own
     purge left the policy, and no row ties a PDF to itself."""
@@ -444,6 +481,15 @@ async def test_the_copy_an_adopt_would_have_made_of_purged_ink_is_as_that_ink(tm
         assert await editions.bench.send(editions.user, adopt(layer, own)) == [rejected("deleted")]
         await editions.write(1, 2, layer=copy_of(own, editions.new), on=editions.new)
         assert await of_ink(core, editions, 1, 2) == "blocked"
+
+
+async def test_it_is_held_by_the_policy_that_ink_had_and_not_as_if_nothing_were_known(tmp_path):
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        layer, own = await editions.write(1), new_id()
+        await purged(editions.bench, editions.old)
+        await editions.bench.send(editions.user, adopt(layer, own))
+        await editions.write(1, 2, layer=copy_of(own, editions.new), on=editions.new)
+        assert await carries(core) == [(editions.old, editions.new, "blocked")]
 
 
 async def test_a_layer_that_is_no_copy_ties_nothing(tmp_path):
