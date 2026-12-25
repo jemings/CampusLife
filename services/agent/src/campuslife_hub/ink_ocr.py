@@ -105,9 +105,10 @@ class Offer:
 
     @property
     def stamp(self) -> str:
-        """Another whenever the page would show another sum, provider, number of pictures or approval, or other strokes go."""
+        """Another whenever the page would show another sum, provider, number of pictures or approval, or other strokes go.
+        The sum shown is that of the approvals less what was spent before, so they stand for it."""
         sends = [[each.strokes, None if each.last is None else each.last.id, None if each.approves is None else str(each.approves)] for each in self.sends]
-        shown = [self.which.value, self.route.provider, self.route.model, self.pages, None if self.total.cost_usd is None else str(self.total.cost_usd), self.passes_budget]
+        shown = [self.which.value, self.route.provider, self.route.model, self.pages, self.passes_budget]
         return hashlib.sha256(canonical_json([shown, sends])).hexdigest()
 
 
