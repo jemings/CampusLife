@@ -2,7 +2,7 @@
 
 import re
 
-from handwriting_bench import Bench, add_device
+from handwriting_bench import Bench, add_device, adopt, new_id
 from test_admin import ORIGIN, hub, log_in, submitted
 from test_carry_ink import Editions, copy_of
 from test_layer_purge import purged
@@ -134,6 +134,39 @@ async def test_the_card_counts_what_the_accept_copies_and_says_how_many_pages_it
     assert answer.headers["location"] == "/inbox"
     assert "옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다" in after and skips in after
     assert sorted(page for page, *_ in copied.values()) == [5, 7]
+
+
+HELD = "수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다"
+
+
+async def test_the_card_says_that_the_new_edition_is_held_by_the_old_one_wherever_an_accept_ties_them(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        editions = await desk(admin, tmp_path)
+        bare = await editions.propose()
+        on_page = f"/suggestions/{bare['id']}"
+        said = [words(await client.get(on_page))]
+        await editions.write(1)
+        said += [words(await client.get(on_page)), words(await client.get("/inbox"))]
+        await editions.accept(bare)
+        await purged_and_imported_again(admin, tmp_path, editions)
+        again = await editions.propose(pipeline="2")
+        said.append(words(await client.get(f"/suggestions/{again['id']}")))
+    assert "지금 새로 옮길 필기가 없습니다" in said[-1]
+    assert [HELD in each for each in said] == [False, True, True, True]
+
+
+async def test_the_link_leads_to_a_copy_another_device_went_on_in(tmp_path):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        editions = await desk(admin, tmp_path)
+        layer = await editions.write(1, page=3)
+        await editions.write(9, page=1, on=editions.new)
+        address = f"/suggestions/{(await editions.propose())['id']}"
+        await accepted(client, address)
+        assert (await editions.bench.send(editions.user, adopt(copy_of(layer, editions.new), new_id())))[0]["result"] == "applied"
+        decided = (await client.get(address)).text
+    assert f'<a href="/handwriting/{editions.new}/pages/3">새 판의 필기 보기</a>' in decided
 
 
 async def test_with_no_ink_left_the_page_says_that_an_accept_copies_nothing_and_ends_the_proposal(tmp_path):

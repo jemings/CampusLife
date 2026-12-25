@@ -260,7 +260,7 @@ def as_before_restored_at(target, name):
     without the restored_at 0013 added, the provider tables and audit_log indexes 0014 added, the record of the
     Blobs each send reached and its audit_log index 0017 added, the record of course default saves 0018 added, the recalls
     0019 added, the handwriting tables 0020 added
-    and the record of carries 0021 added.
+    and the records of carries 0021 added.
     processing_jobs keeps the CHECK 0014 widened, which 0014 makes again as it is."""
     manifest = manifest_of(target, name)
     snapshot = target / "generations" / name / manifest["database"]["file"]

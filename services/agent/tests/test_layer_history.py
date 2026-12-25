@@ -152,11 +152,11 @@ def test_migration_0020_that_died_after_any_of_its_statements_runs_again_from_th
         assert [conn.execute(f"SELECT count(*) FROM {table}").fetchone() for table in LAYER_TABLES] == [(0,)] * 5
 
 
-@pytest.mark.parametrize("done", [1, 2])
+@pytest.mark.parametrize("done", [1, 2, 3, 4])
 def test_migration_0021_that_died_after_any_of_its_statements_runs_again_from_the_start(tmp_path, done):
     before = BEFORE_LAYERS + 1
     statements = [each for each in MIGRATIONS[before].sql.split(";") if each.strip()]
-    assert len(statements) == 2
+    assert len(statements) == 4
     with closing(sqlite3.connect(tmp_path / "hub.sqlite3", isolation_level=None)) as conn:
         migrate(conn, MIGRATIONS[:before])
         conn.execute("BEGIN IMMEDIATE")
