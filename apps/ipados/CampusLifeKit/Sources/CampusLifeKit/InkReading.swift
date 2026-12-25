@@ -110,7 +110,10 @@ extension StoreDatabase {
                 guard let sibling = layers[resolve.siblingID], let original = layers[resolve.originalID],
                       sibling.conflictOf == original.id, sibling.strokes == resolve.siblingStrokes, original.strokes == resolve.originalStrokes
                 else { continue }
-                if resolve.keep != .original { layers[sibling.id] = sibling.beside(nil) }
+                if resolve.keep != .original {
+                    layers[sibling.id] = sibling.beside(nil)
+                    beside[sibling.id] = nil
+                }
                 if resolve.keep == .both { continue }
                 let (stays, lost) = resolve.keep == .original ? (original, sibling) : (sibling, original)
                 layers[lost.id] = nil
