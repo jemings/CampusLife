@@ -92,7 +92,7 @@ Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문,
 
 강의 노트(D36)는 세션에 이어진 녹음 조각과 사진(APP1의 EXIF·XMP·GPS만 지운 JPEG), 그 전사·설명 텍스트를 provider로 보냅니다. 이 Hub의 provider는 Hub 밖 OpenAI 하나이고 로컬 STT가 없으므로, `cloud_allowed`인 녹음·사진만 처리되고 `local_only`·`blocked`는 보내지 않습니다. 키는 DPAPI로 봉인해 data root에 두고 백업하지 않습니다. 월 예산을 정하지 않으면 금액이 드는 전송은 모두 승인을 기다립니다. 실패한 전사를 다시 시도하거나 강의 Capture를 재처리하면 녹음 조각을 다시 보내고 비용을 다시 냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "강의 노트와 AI provider"입니다.
 
-필기는 사용자가 로컬 UI **Handwriting**에서 누를 때만 provider로 보냅니다(D42). 필기만 검정으로 그린 그림이 가고 쪽의 내용은 가지 않습니다. 누르기 전에 보낼 쪽 수, provider, 모델, 비용의 상한을 보이고, `cloud_allowed`인 문서의 필기만 Hub 밖으로 보냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "필기 읽기"입니다.
+필기는 사용자가 로컬 UI **Handwriting**에서 누를 때만 provider로 보냅니다(D42). 필기만 검정으로 그린 그림이 가고 쪽의 내용은 가지 않습니다. 누르기 전에 보낼 쪽 수, provider, 모델, 추정 비용을 보이고(실제 청구는 이보다 많을 수 있음), `cloud_allowed`인 문서의 필기만 Hub 밖으로 보냅니다. 자세한 것은 [`services/agent/README.md`](services/agent/README.md)의 "필기 읽기"입니다.
 
 링크를 공유하면 Hub가 그 페이지를 한 번 가져와 보관합니다(D30). 일회용 로그인·구독 해지 링크는 GET만으로 소비될 수 있으므로 공유하지 않거나 Hub를 `serve --no-web-snapshots`로 실행해 끕니다([Windows Hub](services/agent/README.md)의 "웹 스냅샷").
 
