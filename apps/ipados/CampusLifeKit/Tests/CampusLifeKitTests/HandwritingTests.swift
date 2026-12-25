@@ -493,8 +493,9 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).conflicts.count == 1 && store.batch().isEmpty)
     }
 
-    /// The strokes go with the save that was made from them. The copy would come back beside it on a Hub that has both.
-    @Test func aCopyAsSeenThatWasWrittenOnDoesNotGoToAHubThatRemembersTheAdopt() throws {
+    /// The strokes go with the save that was made from them. The copy would come back beside it on a Hub that has both. One
+    /// that made the copy anew has neither, and gets both in their order.
+    @Test(arguments: [true, false]) func aCopyAsSeenThatWasWrittenOnGoesOnlyToAHubThatMadeTheCopyAnew(isRemembered: Bool) throws {
         let (canvas, adopt) = try adopted([5])
         try take(adopt)
         _ = try write([5, 6], from: canvas)
@@ -503,7 +504,12 @@ final class HandwritingTests {
         try take(next)
         try pull([layer(canvas.layerID, [5, 6])])
         try store.sync.epochChanged(F.epoch2)
-        try remember(adopt)
+
+        if isRemembered { try remember(adopt) } else { try take(adopt) }
+
+        let first = try #require(try store.batch().first)
+        #expect(try save(first).isCopyAsSeen != isRemembered)
+        if !isRemembered { try take(first) }
         #expect(try store.batch() == [next])
     }
 
