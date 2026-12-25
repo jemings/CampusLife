@@ -55,7 +55,7 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
 
 | Entity | 주요 필드 |
 |---|---|
-| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note\|comparison\|classification, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note·ocr·comparison·classification은 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
+| Artifact | id, artifact_type(transcript\|ocr\|summary\|rendition\|overlay\|identify\|extraction\|web_snapshot\|image_description\|lecture_note\|comparison\|classification\|page_match, 열린 값), subject_ref, job_key, provider?, model?, prompt_version?, pipeline_version, input_hashes[](입력 Blob이 없는 job은 빈 배열, extraction·rendition·identify·transcript·lecture_note·ocr·comparison·classification·page_match는 1개 이상), content_blob, created_at, fetched?{final_url, media_type}(web_snapshot에 필수) |
 | Suggestion | id, source_artifact_id, action: create_item\|patch_item\|add_relation\|carry_ink(열린 값), proposed{…}, evidence[](Locator), fingerprint, state, conflicts_with[]?(자기 id 제외), created_item_id?(accepted만) |
 | ProcessingJob | id, job_key, job_type, subject_ref, state, outcome_code?, attempts, next_attempt_at, error, estimate?(막힌 job이 승인을 기다리는 Estimate, D36) (상세는 동기화하지 않고 `processing_summary`만 노출) |
 
@@ -93,7 +93,8 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
   - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 지금 만드는 쪽은 없습니다. #8은 스냅샷 extraction의 `doc_path` ref를 그대로 인용합니다(#8 결정 12, D36).
 - **정체(identity):** 같은 항목을 가리키는 create_item 제안의 키: kind, `course_id`, 정규화한 제목(D36, #8 결정 5). 같은 정체·같은 날짜는 한 제안이고, 다시 만든 노트가 같은 정체를 내면 다른 Artifact가 낸 열린 행을 superseded로 바꿉니다.
 - **상충 짝:** 같은 정체인데 날짜가 다른 제안들. 서로를 `conflicts_with`로 가리키고, 이미 수락한 Item이 있으면 짝 대신 그 Item의 `patch_item` 제안이 됩니다(#8 결정 10).
-- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9). 두 판의 _쪽 맞춤_(쪽 수와 쪽 크기가 같은지)은 보지 않습니다. 그것은 필기 이월을 제안하는 쪽이 따로 봅니다(#17 PR7c).
+- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9). 두 판의 _쪽 맞춤_(쪽 수와 쪽 크기가 같은지)은 보지 않습니다. 그것은 아래 쪽 맞춤이 봅니다.
+- **쪽 맞춤:** 두 판에서 열리는 PDF의 쪽 수와 모든 쪽의 표시 크기가 같은지 견주는 결정적 job. 같으면 `page_match` Artifact를 남기고 필기 이월을 제안합니다. 쪽의 내용은 보지 않고 provider를 부르지 않습니다(D42).
 - **쪽 OCR:** 텍스트 층 없는 PDF 쪽을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<pdf>`, 쪽마다 `pdf_page` ref). 세션 노트와 Inbox 제안의 입력인 PDF만 읽습니다(#8 결정 6).
 - **필기 OCR:** 필기 strokes 하나를 그린 그림을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<strokes>`, 그려진 자리마다 `annotation` ref). 사용자가 Hub 화면에서 누를 때만 읽고, 검색과 질문만 씁니다(D42).
 - **그리는 레이어:** 화면에 보이는 필기 레이어. adopt된 원본, `layer.resolve`에서 진 레이어, purge한 레이어를 뺀 나머지이고, 충돌한 형제는 들어갑니다. 획을 모두 지운 레이어도 그리는 레이어이며 `has_ink`가 거짓입니다(D42).
