@@ -20,6 +20,7 @@ final class InkWorks: ObservableObject {
     private let screens = NSHashTable<InkScreen>.weakObjects()
     /// The canvases put away just now, of closed documents too: PencilKit may still finish a stroke on one.
     private var retired: [PageCanvas] = []
+    private var answers: AnyCancellable?
     /// How long one is kept for that. Chosen, not measured.
     private static let finishing: TimeInterval = 10
 
@@ -44,6 +45,10 @@ final class InkWorks: ObservableObject {
             writing: { ink.write(on: $0) }
         )
         desk.changed = { [weak self] in Task { @MainActor in self?.refresh() } }
+        // dropped or saved again, wherever the user did it
+        answers = rejected.$entries.map { $0.compactMap(\.ink) }.removeDuplicates().dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
     }
 
     /// The handwriting of the PDF target for a window that is about to read it: the PDF stays while the screen lives.
