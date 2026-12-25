@@ -4,6 +4,8 @@ go or is not drawn any more stays. Synthetic strokes and the fake provider only.
 import asyncio
 import json
 import re
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -14,6 +16,7 @@ from fake_provider import FAKE, KEY, PROMPT, T0, Clock, FakeProvider
 from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolve, save
 from lecture_harness import VISION, VISION_PRICES, form_of, lecture_hub
 from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
+from test_backup import CRASH, CRASHING_RESTORE
 from test_handwriting_admin import rendition
 
 from campuslife_hub import backup, handwriting, ink_ocr, jobs, lectures, mutations
@@ -28,6 +31,7 @@ from campuslife_hub.providers import settings as provider_settings
 from campuslife_hub.providers.approvals import ApprovalKind, approve
 from campuslife_hub.providers.gateway import Answered, ProviderGateway
 from campuslife_hub.providers.keys import KeyStore
+from campuslife_hub.providers.sent import record
 from campuslife_hub.redaction import Redactor
 from campuslife_hub.search import scope
 from campuslife_hub.search.index import Query
@@ -56,12 +60,14 @@ class Desk:
         await self.attached(sha256, policy)
         return sha256
 
-    async def attached(self, sha256, policy="cloud_allowed"):
-        attachment = {"id": new_id(), "blob_sha256": sha256, "role": "file", "original_filename": "week3.pdf", "cloud_policy": policy}
-        capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": [attachment]}
+    async def attached(self, sha256, policy="cloud_allowed", *more):
+        """A Capture of the file, and of more beside it."""
+        attachments = [{"id": new_id(), "blob_sha256": sha256, "role": "file", "original_filename": f"week{number}.pdf", "cloud_policy": policy}
+                       for number, sha256 in enumerate((sha256, *more), 3)]
+        capture = {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "import"}, "links": [], "attachments": attachments}
         [result] = await mutations.apply(self.core.db, [{"mutation_id": new_id(), "op": "capture.commit", "capture": capture}], self.core.hub_device)
         assert result["result"] == "applied", result
-        return attachment["id"]
+        return attachments[0]["id"]
 
     async def write(self, pdf, *ink, layer=None, base=None, page=1):
         layer = layer or new_id()
@@ -777,6 +783,36 @@ async def test_making_a_document_stricter_says_nothing_of_handwriting_that_never
         assert "made blocked" in restricted and "전송됨" not in restricted
 
 
+async def test_each_file_made_stricter_says_how_often_its_own_handwriting_went(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        written, bare = [await desk.bench.pdf(name) for name in ("written", "bare")]
+        await desk.attached(written, "cloud_allowed", bare)
+        await desk.write(written, 1)
+        await desk.read()
+        rows = re.findall(r"<li>.*?</li>", await changed_policy(desk, "restrict", "blocked"))
+        assert ["필기는 이미 1회 전송됨(회수 불가)" in row for row in rows] == [True, False] and "week3.pdf" in rows[0]
+
+
+async def test_making_a_document_stricter_counts_handwriting_erased_since_it_went(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, _ = await desk.write(pdf, 1)
+        await desk.read()
+        await erased(desk, pdf, layer)
+        assert "필기는 이미 1회 전송됨(회수 불가)" in await changed_policy(desk, "restrict", "blocked")
+
+
+async def test_a_document_that_went_itself_still_says_how_often_its_handwriting_did(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        await desk.write(pdf, 1)
+        await desk.read()
+        [call] = await desk.core.db.read(lambda snap: snap.execute("SELECT call_id FROM provider_send_blobs").fetchone())
+        await desk.set(lambda tx: record(tx, call, [pdf]))
+        restricted = await changed_policy(desk, "restrict", "blocked")
+        assert "<strong>이미 1회 전송됨(회수 불가)</strong> <strong>필기는 이미 1회 전송됨(회수 불가)</strong>" in restricted
+
+
 async def test_the_older_rendition_says_how_often_its_handwriting_went(tmp_path):
     async with desk_on(tmp_path) as desk:
         office = await desk.bench.put(b"PK synthetic deck")
@@ -937,6 +973,18 @@ async def test_a_restore_deletes_the_approvals_of_handwriting_and_of_no_other_se
         hub.key()
         for key in others:
             assert isinstance(await hub.gateway.call(Capability.GENERATE, [f"blob:{pdf}"], PROMPT, job_key=key), Answered)
+
+
+async def test_a_restore_that_crashed_as_it_placed_the_database_left_no_approval_of_handwriting(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await desk.press()
+        await backup.back_up(desk.core, tmp_path / "drive")
+    restore = [sys.executable, "-c", CRASHING_RESTORE, str(tmp_path / "drive"), str(tmp_path / "restored")]
+    crashed = await asyncio.to_thread(subprocess.run, restore, capture_output=True, timeout=120)
+    assert crashed.returncode == CRASH, crashed.stderr.decode()
+    async with open_core(tmp_path / "restored", create=False, sync_roots=[]) as core:
+        assert await core.db.read(lambda snap: snap.execute("SELECT count(*) FROM provider_approvals").fetchone()) == (0,)
 
 
 async def test_what_waits_again_after_a_restore_is_said_to_have_gone_perhaps(tmp_path):
