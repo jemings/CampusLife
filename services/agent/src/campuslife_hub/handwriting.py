@@ -129,7 +129,7 @@ def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk, no_file: Co
     if _page_of(tx, sent["id"]) is None:
         _write_revision(tx, {**sent, **revision, "author_device_id": device})
         _tie_to_its_source(tx, sent["id"], sent["target_blob_sha256"])
-        _tie_its_copies(tx, sent["id"], sent["target_blob_sha256"])
+        _tie_its_copies(tx, [sent["id"]], sent["target_blob_sha256"])
         return Applied()
     root = _root_of(tx, sent["id"])
     layer = _continued(tx, sent["id"], root, device, mutation["base_strokes"])
@@ -140,7 +140,7 @@ def save(tx: Tx, mutation: dict, device: DeviceId, ink: Ink | NoInk, no_file: Co
     if _was_held(tx, sibling):
         return Rejected(Reason.ID_REUSE)
     _write_revision(tx, {**sent, **revision, "id": sibling, "author_device_id": device, "conflict_of": root})
-    _tie_its_copies(tx, sibling, sent["target_blob_sha256"])
+    _tie_its_copies(tx, [sibling], sent["target_blob_sha256"])
     return Applied()
 
 
@@ -194,7 +194,7 @@ def adopt(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
         _write_revision(tx, {**source, **own})
         _put(tx, {**_without(source, "conflict_of"), "adopted_by": copy_id})
         _move_siblings(tx, source_id, copy_id)
-    _tie_its_copies(tx, copy_id, _page_of(tx, copy_id).target_blob_sha256)
+    _tie_its_copies(tx, [copy_id], _page_of(tx, copy_id).target_blob_sha256)
     return Applied()
 
 
@@ -267,18 +267,19 @@ def _tie_to_its_source(tx: Tx, layer_id: str, pdf: str) -> None:
             return
 
 
-def _tie_its_copies(tx: Tx, layer_id: str, pdf: str) -> None:
-    """The other order: the copies of a new layer that are here already, of a purged copy of it too."""
-    pdfs = [each for (each,) in tx.execute(f"SELECT DISTINCT target_blob_sha256 FROM ({_EVER_HELD})")]
-    copies = [layer_id]
+def _tie_its_copies(tx: Tx, layers: Collection[str], pdf: str) -> None:
+    """The other order: the copies of new layers of the PDF that are here already, of a purged copy of one too."""
+    held = {layer_id: (on, bool(is_purged)) for layer_id, on, _, is_purged in tx.execute(_EVER_HELD)}
+    pdfs = {on for on, _ in held.values()}
+    copies = list(layers)
     while copies:
         of = copies.pop()
         for target in pdfs:
-            copy_id = _carried_id(of, target)
-            if _page_of(tx, copy_id) is not None:
-                _tie(tx, pdf, target)
-            elif _was_purged(tx, copy_id):
+            on, is_purged = held.get(copy_id := _carried_id(of, target), (None, False))
+            if is_purged:
                 copies.append(copy_id)
+            elif on is not None:
+                _tie(tx, pdf, target)
 
 
 def _drawn_with_ink(runner: Tx | Snapshot, pdf: str) -> list[dict]:
@@ -297,6 +298,7 @@ def carry(tx: Tx, asked: Carry) -> None:
     layers = _drawn_with_ink(tx, asked.source)
     if layers:
         _tie(tx, asked.source, asked.target)
+    copies: list[str] = []
     for layer in layers:
         copy_id = _carried_id(layer["id"], asked.target)
         if _was_held(tx, copy_id):
@@ -306,7 +308,8 @@ def carry(tx: Tx, asked: Carry) -> None:
             root = _carried_id(layer["conflict_of"], asked.target)
             links = {"conflict_of": _root_of(tx, root)} if _was_held(tx, root) and not _was_purged(tx, root) else {}
         _write_revision(tx, {**_without(layer, "conflict_of"), "id": copy_id, "target_blob_sha256": asked.target, **links})
-        _tie_its_copies(tx, copy_id, asked.target)
+        copies.append(copy_id)
+    _tie_its_copies(tx, copies, asked.target)
 
 
 @dataclass(frozen=True)
