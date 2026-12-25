@@ -11,7 +11,7 @@ from test_ink_ocr import desk_on, forms
 from test_layer_purge import attached, purged
 from test_policy import effective
 
-from campuslife_hub import backup, handwriting, policy
+from campuslife_hub import backup, handwriting, policy, purge
 from campuslife_hub.core import open_core
 from campuslife_hub.mutations import apply
 
@@ -50,6 +50,10 @@ async def set_policy(core, pdf, to):
 
 async def carries(core):
     return await core.db.read(lambda snap: snap.execute("SELECT source, target, kept_policy FROM carried_ink ORDER BY source, target").fetchall())
+
+
+async def planned(core, pdf):
+    return await core.db.read(lambda snap: purge.plan(snap, pdf))
 
 
 @pytest.mark.parametrize(("old", "new", "held"), [
@@ -188,8 +192,10 @@ async def test_a_carry_that_copied_nothing_again_holds_all_the_same_and_one_of_n
         await attached(editions.bench, core.hub_device, editions.new, "cloud_allowed")
         await editions.accept(await editions.propose(pipeline="2"))
         assert await editions.on(editions.new) == {}
+        assert (await planned(core, editions.old)).carried_policy is None, "the purge page would speak of copies that are not there"
         await editions.write(5, on=editions.new)
         assert await of_ink(core, editions, 5) == "local_only"
+        assert (await planned(core, editions.old)).carried_policy == "local_only"
 
         bare = await another(core, editions, "bare", "cloud_allowed")
         await editions.write(layer=layer, base=(1,))

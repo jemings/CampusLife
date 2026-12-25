@@ -302,7 +302,7 @@ public final class Handwriting: @unchecked Sendable {
     /// sent. A canvas that has not handed over all goes on where it was. False when the page does not show the layer as the
     /// user saw it any more.
     public func pick(_ layer: Layer) throws -> Bool {
-        guard layer.isOwn, try shown(on: layer.page).layers.contains(where: { $0.id == layer.id && $0.isOwn && $0.strokes == layer.strokes })
+        guard try shown(on: layer.page).layers.contains(where: { $0.id == layer.id && $0.isOwn && $0.strokes == layer.strokes })
         else { return false }
         picks[layer.page] = layer
         return true

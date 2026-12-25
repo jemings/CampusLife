@@ -322,6 +322,7 @@ final class HandwritingTests {
         _ = try write([1, 2, 3], on: new, from: canvas)
         // a stroke of the canvas before, which came late
         _ = try write([5, 6, 7], on: new, from: open)
+        #expect(try ink.shown(on: new).canvas?.layerID == there, "the pick was over once it was written on")
         try upload()
         var sent: [[String?]] = []
         while let next = try store.batch().first {
