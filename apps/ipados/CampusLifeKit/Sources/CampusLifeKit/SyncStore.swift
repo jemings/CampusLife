@@ -91,8 +91,6 @@ public final class SyncStore {
             guard try db.restart(epoch: epoch) == 1 else {
                 throw StoreError.notNow("the epoch changed before the Hub is known")
             }
-            let carries = try db.outboxRows(in: unsentStates + keptAsSentStates, entity: EntityName.suggestion.rawValue)
-                .compactMap { row in try db.carrySource(of: row).map { (row.mutationID, $0) } }
             try db.clearCache()
             var unsent = try db.outboxRows(in: unsentStates)
             let unsentAdopts = Set(unsent.filter { $0.op == layerAdopt }.map(\.entityID))
@@ -111,9 +109,6 @@ public final class SyncStore {
                     mutationID: row.mutationID, op: row.op, entity: row.entity, entityID: row.entityID, body: row.body,
                     state: try TransferState.of(row.state), result: row.result, answeredAtMs: row.answeredAtMs
                 )
-            }
-            for (mutationID, from) in carries {
-                if let row = try db.outbox(mutationID: mutationID) { try db.noteCarry(from: from, seq: row.seq) }
             }
             // a copy as seen whose adopt gave way to it has no answer to wait for
             try db.settleHeld()
@@ -266,13 +261,13 @@ public final class SyncStore {
         return true
     }
 
-    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made, but handwriting of an op in
-    /// withheld, or behind some of its page that waits, and the accept of a carry_ink that waits for handwriting. A batch ends with a layer.adopt, as its answer decides whether the
-    /// copy as seen goes right behind it.
+    /// The next batch of POST /v1/mutations: pending Mutations in the order they were made, but those that wait
+    /// (rowsThatWait), as handwriting of an op in withheld does. A batch ends with a layer.adopt, as its answer decides
+    /// whether the copy as seen goes right behind it.
     public func nextBatch(max: Int = SyncStore.maxBatch, withholding withheld: Set<String> = []) throws -> [Outgoing] {
-        let waits = try db.inkThatWaits(withholding: withheld).union(db.carriesThatWait())
+        let waits = try db.rowsThatWait(withholding: withheld)
         var batch: [Outgoing] = []
-        for row in try db.pending(max: max + waits.count) where !waits.contains(row.seq) && batch.count < max {
+        for row in try db.pending(max: max + waits.count) where waits[row.seq] == nil && batch.count < max {
             batch.append(Outgoing(mutationID: row.mutationID, body: row.body))
             if row.op == layerAdopt { break }
         }
@@ -464,8 +459,7 @@ public final class SyncStore {
                 try db.decided(seq: row.seq, to: to, result: kept, nowMs: now().millisecondsSinceEpoch)
             }
         }
-        // the Hub may be restored again before the feed told what was accepted
-        if let from = row.notedCarry { try db.noteCarry(from: from, seq: row.seq) }
+        if let editions = row.editions { try db.note(editions, seq: row.seq) }
         if row.op == layerAdopt {
             try db.adoptAnswered(row, refused: to == .rejected, remembered: result.result == .duplicate)
         }

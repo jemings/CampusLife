@@ -452,7 +452,7 @@ public final class Handwriting: @unchecked Sendable {
                         mutationID: newID(), siblingID: sibling.id, siblingStrokes: sibling.strokes,
                         originalID: original.id, originalStrokes: original.strokes, keep: keep
                     )
-                    try db.enqueue(.resolveLayer(resolve), state: .pending)
+                    try db.enqueue(.resolveLayer(resolve), state: .pending, editions: .on(sibling.page.target))
                     return .done
                 }
             }

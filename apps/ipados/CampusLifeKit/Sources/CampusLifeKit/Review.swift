@@ -109,7 +109,7 @@ public final class Review: @unchecked Sendable {
     /// judges invalid: the screen shows the form's judgement before an accept.
     @discardableResult
     public func accept(_ suggestionID: String, changes: [Cell: CellValue] = [:]) throws -> Bool {
-        // so that what was written before stands before it in the Outbox (carriesThatWait)
+        // so that what was written before stands before it in the Outbox (rowsThatWait)
         if try isCarry(suggestionID) { try ink.take() }
         return try decide(suggestionID) { suggestion in
             var item: [String: JSONValue]?
@@ -296,7 +296,10 @@ public final class Review: @unchecked Sendable {
             let suggestion = try Suggestion.read(try jsonValue([String: JSONValue].self, from: cached.data))
             let last = try db.lastOutbox(entity: EntityName.suggestion.rawValue, entityID: suggestionID)
             guard decision(suggestion, last: last, item: { _ in nil }).isOpen else { return false }
-            try db.enqueue(try mutation(suggestion), state: .pending)
+            let decided = try mutation(suggestion)
+            var editions: Editions?
+            if case .acceptSuggestion = decided, case .inkCarry(let from, let to) = suggestion.proposal() { editions = .carry(from: from, to: to) }
+            try db.enqueue(decided, state: .pending, editions: editions)
             return true
         }
         if queued { wrote() }

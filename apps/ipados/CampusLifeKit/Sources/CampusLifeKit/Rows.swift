@@ -376,7 +376,7 @@ extension StoreDatabase {
     /// Sends a Mutation again as if never answered.
     func requeue(seq: Int64, to state: TransferState) throws {
         try connection.run(
-            "UPDATE mutation_outbox SET state = ?, result = NULL, retries = 0 WHERE seq = ?",
+            "UPDATE mutation_outbox SET state = ?, result = \(resultWithoutAnswer), retries = 0 WHERE seq = ?",
             [.text(state.column), .integer(seq)]
         )
     }

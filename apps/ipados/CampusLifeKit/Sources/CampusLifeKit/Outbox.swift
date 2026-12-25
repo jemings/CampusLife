@@ -2,15 +2,16 @@ import Wire
 
 extension StoreDatabase {
     /// Queues mutation behind every Mutation made before it.
-    func enqueue(_ mutation: Mutation, state: TransferState) throws {
+    func enqueue(_ mutation: Mutation, state: TransferState, editions: Editions? = nil) throws {
         guard case .object(let members) = try JSONValue(encoding: mutation), case .string(let op)? = members["op"] else {
             throw StoreError.corrupt("a Mutation encodes with no op")
         }
         let (entity, id) = target(of: mutation)
-        try addOutbox(
+        let seq = try addOutbox(
             mutationID: mutation.mutationID, op: op, entity: entity, entityID: id, body: try jsonText(mutation),
             state: state
         )
+        if let editions { try note(editions, seq: seq) }
     }
 
     /// Puts a new capture.commit, without the Attachments of the Blobs in gone, in the place of the one in row, and has

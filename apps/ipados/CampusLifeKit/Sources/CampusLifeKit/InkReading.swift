@@ -147,7 +147,8 @@ extension StoreDatabase {
     /// back to what the last was made from, and a layer still holds that. at: where in steps the one save stands.
     func joined(_ save: SaveLayer, to steps: [InkStep], device: String?) throws -> (Joined, at: Int) {
         guard let index = steps.lastIndex(where: { $0.save != nil }), case .save(let last, .held, _) = steps[index],
-              last.layer.id == save.layer.id, last.layer.strokesBlob == save.baseStrokes, !last.isCopyAsSeen
+              last.layer.id == save.layer.id, last.layer.strokesBlob == save.baseStrokes, !last.isCopyAsSeen,
+              try !isCarried(last.layer.targetBlobSHA256, behind: last.mutationID)
         else { return (.apart, steps.count) }
         guard last.baseStrokes == save.layer.strokesBlob else {
             return (.one(SaveLayer(mutationID: save.mutationID, layer: save.layer, baseStrokes: last.baseStrokes), insteadOf: last), index)
