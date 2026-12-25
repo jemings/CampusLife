@@ -66,6 +66,17 @@ def slides(*pages, mark="1"):
     return papers(*pages, mark=mark).hex().encode()
 
 
+FAILED = "looking for handwriting to carry failed"
+
+
+@pytest.fixture(autouse=True)
+def no_failure_is_swallowed(request, caplog):
+    """plan logs what goes wrong in it and goes on."""
+    yield
+    if request.node.name != test_a_failure_to_plan_undoes_no_mutation_and_no_purge.__name__:
+        assert FAILED not in [record.getMessage() for record in caplog.get_records("call")]
+
+
 class Shelf:
     """A Hub, its runner, and a tablet that writes on what was imported."""
 
@@ -208,6 +219,7 @@ async def test_what_was_suggested_by_an_earlier_way_to_compare_goes_once_this_on
         monkeypatch.setattr(page_matches, "PIPELINE", now)
         assert await one.open() == [(old, new)]
         assert await page_matches.plan(one.core.db) == 1
+        assert len(await one.suggestions("open")) == 1, "it stays until the two were compared anew"
         assert await one.open() == []
 
 
@@ -327,7 +339,7 @@ async def test_a_failure_to_plan_undoes_no_mutation_and_no_purge(tmp_path, monke
         monkeypatch.setattr(page_matches, "_due", broken)
         await one.write(old, 5)
         await purged(one.bench, new)
-        assert "looking for handwriting to carry failed" in caplog.text
+        assert FAILED in caplog.text
 
 
 # Decided
@@ -340,8 +352,12 @@ async def test_what_the_user_decided_is_not_suggested_again(tmp_path, decision):
         await one.write(old, 5)
         await one.part(new, old)
         await one.relate(new, old)
-        await page_matches.plan(one.core.db)
-        assert await one.open() == [] and len(await one.suggestions()) == 1
+        await one.part(new, old)
+        await one.hub.settle()
+        assert [row["state"] for row in await one.suggestions()] == [{"accept": "accepted", "dismiss": "dismissed"}[decision]]
+        assert not await one.core.db.read(page_matches._due), "nothing is left to do at each Mutation"
+        await one.relate(new, old)
+        assert not await one.core.db.read(page_matches._due)
 
 
 async def test_a_suggestion_taken_back_cannot_be_accepted(tmp_path):
@@ -456,6 +472,16 @@ async def test_two_decks_are_suggested_by_the_pdfs_made_of_them(tmp_path):
         assert {row["target_blob_sha256"] for row in (await one.bench.layers()).values()} == {old, new}
 
 
+async def test_a_deck_and_its_own_rendition_put_in_as_a_file_open_one_pdf_and_nothing_is_suggested(tmp_path):
+    async with decks(tmp_path) as (one, old, new):
+        exported = await one.import_(one.core.blobs.path_of(old).read_bytes(), "week3.pdf")
+        assert exported == old
+        await one.write(old, 1)
+        await one.dismiss()
+        await one.relate(await self_of(one, old), exported)
+        assert await one.open() == [] and len(await one.compared()) == 1
+
+
 async def test_a_rendition_that_comes_late_suggests_it_as_it_comes(tmp_path):
     """Nothing but the end of its job tells of it."""
     async with shelf(tmp_path) as one:
@@ -550,6 +576,20 @@ async def test_a_purge_of_the_edition_between_lets_the_one_before_it_be_suggeste
         assert await one.open() == [(first, second)]
         await purge.purge_blob(one.core.db, one.core.blobs, second, hooks=purge.PurgeHooks())
         assert await one.open() == [(first, third)]
+
+
+async def test_ink_carried_through_a_purged_edition_is_not_suggested_where_nothing_supersedes(tmp_path):
+    """The purge ties the first edition to the third, for the policy alone."""
+    async with shelf(tmp_path) as one:
+        first, second, third, other, another = await one.editions("1", "2", "3", "4", "5")
+        await one.relate(another, other)
+        await one.write(first, 1)
+        for newer, older in ((second, first), (third, second)):
+            await one.relate(newer, older)
+            assert await one.accept() == APPLIED
+        await purged(one.bench, second)
+        assert (first, third) in await one.core.db.read(lambda snap: snap.execute("SELECT source, target FROM carried_ink").fetchall())
+        assert await one.open() == [] and {first, third} not in [set(job.inputs) for job in await one.compared()]
 
 
 async def test_a_restored_hub_is_led_to_the_same_and_copies_nothing_twice(tmp_path):
