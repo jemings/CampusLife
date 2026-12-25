@@ -17,6 +17,7 @@ from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolv
 from lecture_harness import VISION, VISION_PRICES, form_of, lecture_hub
 from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
 from test_backup import CRASH, CRASHING_RESTORE
+from test_carry_ink import Editions, copy_of
 from test_handwriting_admin import rendition
 
 from campuslife_hub import backup, handwriting, ink_ocr, jobs, lectures, mutations
@@ -1055,3 +1056,38 @@ async def test_the_words_a_model_read_lead_to_the_page_in_the_search(tmp_path):
         await desk.core.search.catch_up(desk.core.db, desk.core.blobs)
         shown = await desk.client.get("/search", params={"q": SAID})
         assert f"/handwriting/{pdf}/pages/6?layer={layer}" in shown.text and "week3.pdf" in shown.text
+
+
+async def test_what_was_read_of_handwriting_is_found_on_the_edition_it_was_carried_to_and_is_not_bought_again(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        old, new = await desk.pdf("one"), await desk.pdf("two")
+        layer, _ = await desk.write(old, 1, page=6)
+        await desk.read()
+        jobs_before = await desk.core.db.read(lambda snap: snap.execute("SELECT id, state FROM processing_jobs ORDER BY id").fetchall())
+        editions = Editions(desk.bench, old, new, desk.pad, desk.pad)
+        suggestion = await editions.propose()
+
+        assert await editions.accept(suggestion) == {"result": "applied"}
+
+        await desk.hub.settle()
+        await desk.core.search.catch_up(desk.core.db, desk.core.blobs)
+        shown = await desk.client.get("/search", params={"q": SAID})
+        for pdf, drawn in ((old, layer), (new, copy_of(layer, new))):
+            assert f"/handwriting/{pdf}/pages/6?layer={drawn}" in shown.text
+        assert forms(await desk.page()) == [] and len(desk.sent) == 1
+        after = await desk.core.db.read(lambda snap: snap.execute("SELECT id, state FROM processing_jobs ORDER BY id").fetchall())
+        assert len(after) == len(jobs_before) + 1 and set(jobs_before) <= set(after), "the one more is the bench's own page match"
+
+
+async def test_handwriting_carried_to_an_edition_with_a_stricter_policy_is_no_longer_offered(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        old, new = await desk.pdf("one"), await desk.pdf("two", "local_only")
+        await desk.write(old, 1)
+        [shown] = [page for page in [await desk.page()] if forms(page)]
+        editions = Editions(desk.bench, old, new, desk.pad, desk.pad)
+
+        assert await editions.accept() == {"result": "applied"}
+
+        await desk.press(shown=shown)
+        await desk.hub.settle()
+        assert forms(await desk.page()) == [] and desk.sent == []

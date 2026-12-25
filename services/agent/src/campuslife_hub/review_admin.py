@@ -428,9 +428,9 @@ async def accept_form(request: Request, suggestion_id: str) -> Response:
 
 def _course_save(snap: Snapshot, suggestion: dict, edits: dict, mutation_id: str, confirmed: bool, at: str) -> course_policy.Save | None:
     """What accepting the Suggestion with edits saves of a course's default (course_policy.judged), from the write the
-    accept makes."""
+    accept makes; None for one that is no Mutation."""
     write = accepted_write(snap, suggestion["action"], suggestion["proposed"], edits, mutation_id)
-    return None if write is None else course_policy.judged(snap, write, mutation_id, confirmed, at)
+    return course_policy.judged(snap, write, mutation_id, confirmed, at) if isinstance(write, dict) else None
 
 
 def _saved_course(snap: Snapshot, mutation_id: str, went: str | None) -> dict | None:

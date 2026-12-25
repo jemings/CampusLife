@@ -12,6 +12,7 @@ from extract_harness import hub_with
 from fake_provider import imported
 from handwriting_bench import Bench, add_device, adopt, new_id, resolve, save
 from sync_client import syncing
+from test_carry_ink import Editions
 from test_host import serving, until
 from test_layer_history import long_after
 from test_policy import effective
@@ -93,6 +94,19 @@ async def test_only_drawn_layers_with_ink_get_one_and_each_revision_once_it_is_t
         after = await one.write(copy, 6, base=(1, 2, 5))
         assert await one.draw() == 1
         assert set(await one.drawn()) == {*current, after}
+
+
+async def test_handwriting_carried_to_another_edition_needs_no_other_overlay(tmp_path):
+    async with writing(tmp_path) as one:
+        await one.write(new_id(), 1)
+        await one.write(new_id(), 2, page=2)
+        assert await one.draw() == 2
+        editions = Editions(one.bench, one.pdf, (await imported(one.core, tmp_path, PDF + b" 2", "local_only")).removeprefix("blob:"), one.pad, one.pad)
+
+        assert await editions.accept() == {"result": "applied"}
+
+        assert len(await editions.on(editions.new)) == 2
+        assert await one.draw() == 0 and len(await one.drawn()) == 2
 
 
 async def test_a_hub_that_gains_the_renderer_or_a_new_one_draws_the_layers_it_has_when_the_runner_starts(tmp_path, monkeypatch):

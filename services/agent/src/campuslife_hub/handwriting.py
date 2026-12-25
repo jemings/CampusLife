@@ -1,13 +1,16 @@
-"""layer.save, layer.adopt and layer.resolve (#17 decisions 1, 13 and 14, D42): the one place that writes annotation layers.
+"""layer.save, layer.adopt, layer.resolve and the carry of carry_ink (#17 decisions 1, 13, 14 and 17, D42): the one place
+that writes annotation layers.
 
-The rules, their table and what must hold in any order are HARNESS.md "레이어 op의 적용 규칙". Handwriting cannot be made
+The rules, their table and what must hold in any order are HARNESS.md "레이어 op의 적용 규칙" and "필기 이월". Handwriting cannot be made
 again, so no answer here drops a stroke: a save that fits no layer of its Device is kept as a sibling of the root. A layer
 is drawn when its row has no adopted_by; a root is a drawn layer without conflict_of, and conflict_of only names roots.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
@@ -205,6 +208,40 @@ def resolve(tx: Tx, mutation: dict, device: DeviceId) -> Outcome:
         )
         store.write(tx, EntityRef(Entity.ANNOTATION_LAYER, lost["id"]), None)
     return Applied()
+
+
+@dataclass(frozen=True)
+class Carry:
+    """The PDF whose handwriting is copied and the other edition it is copied to: two different Blobs."""
+
+    source: str
+    target: str
+
+
+def _carried_id(layer_id: str, target: str) -> str:
+    """The UUIDv4 of the copy of a layer on target. It comes from nothing the accept brings, so that every accept, of
+    another Suggestion or by a Hub restored from before the first, makes the same one."""
+    digest = hashlib.sha256(f"carry_ink {layer_id} {target}".encode()).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+def carry(tx: Tx, asked: Carry) -> None:
+    """Copy each layer drawn on the source to its page of the target, as its author's own. A copy the Hub ever held is
+    left as it is now, gone included. Roots go first, as a sibling's copy names its root's."""
+    rows = tx.execute(
+        "SELECT data FROM annotation_layers WHERE target_blob_sha256 = ? AND json_extract(data, '$.adopted_by') IS NULL"
+        " ORDER BY conflict_of IS NOT NULL, page_number, id", (asked.source,)
+    ).fetchall()
+    for (data,) in rows:
+        layer = json.loads(data)
+        copy_id = _carried_id(layer["id"], asked.target)
+        if _was_held(tx, copy_id):
+            continue
+        links = {}
+        if "conflict_of" in layer:
+            root = _carried_id(layer["conflict_of"], asked.target)
+            links = {} if _was_purged(tx, root) else {"conflict_of": _root_of(tx, root)}
+        _write_revision(tx, {**_without(layer, "conflict_of"), "id": copy_id, "target_blob_sha256": asked.target, **links})
 
 
 _ON_PAGES = "SELECT id, target_blob_sha256, page_number FROM annotation_layers UNION ALL SELECT id, target_blob_sha256, page_number FROM lost_annotation_layers"

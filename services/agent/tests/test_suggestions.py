@@ -102,9 +102,10 @@ PINNED_FINGERPRINTS = {
                    "d4f54be5a9fa13adf47e212fea5a12cece9f748ae1ff99322cb3ce093a33ff00"),
     "add_relation": ({"id": f"item:{COURSE}|about|capture:{CAPTURE}", "from": f"item:{COURSE}", "type": "about", "to": f"capture:{CAPTURE}"},
                      [], "d03f9463544c13c57180e7284dced0f4776a133e5030991488935ad655b25452"),
+    "carry_ink": ({"from": PDF, "to": "e" * 64}, [], "2f0f5e7ce53b9b46ba762214c42fc421d279c8c774f28537430bbf66a2b001a2"),
 }
 """#9 decision 6, worked by hand: sha256 of the compact JSON of [action, kind, sorted anchors, due_at or starts_at, title
-NFC casefolded without spaces or punctuation], [action, item id, sorted [key, to]] or [action, relation id]. A Hub
+NFC casefolded without spaces or punctuation], [action, item id, sorted [key, to]], [action, relation id] or [action, from, to]. A Hub
 that computed another value would reopen every fingerprint the user decided."""
 
 
