@@ -702,6 +702,7 @@ private final class InkOrder: @unchecked Sendable {
                 noteCopy(of: source, by: adopt)
             }
             let isNew = hub.answers[mutation.mutationID] == nil, layers = hub.layers
+            if wasRestored, case .saveLayer(let save) = mutation, isNew { noteOlderLook(under: save) }
             let answer = hub.take(mutation, refuses: refuses)
             if case .resolveLayer = mutation, isNew {
                 if hub.layers != layers {
@@ -721,6 +722,23 @@ private final class InkOrder: @unchecked Sendable {
             if isLost && withAnother { isBehind = true }
         }
         return !sent.isEmpty
+    }
+
+    /// README, "Hub를 복원한 뒤": the save that made a sibling went on in the original this time, as the restored Hub has no
+    /// other look of it. What was written on in that sibling makes a layer of its own there, and the look before stays.
+    private func noteOlderLook(under save: SaveLayer) {
+        guard hub.layers[save.layer.id] == nil, let base = save.baseStrokes, let ids = names[base],
+              hub.layers.values.contains(where: { $0.isMine && $0.isDrawn && $0.strokes == base })
+        else { return }
+        mayShow.insert(ids)
+    }
+
+    /// README, "Hub를 복원한 뒤": the page was opened before the restored Hub told that another was chosen over its layer. Not
+    /// told as a conflict until the Hub answers the save.
+    private func isSavedInALostLayer() throws -> Bool {
+        try wasRestored && store.db.inkRows(in: unsentStates).contains { row in
+            row.savedLayer.map { hub.layers[$0.layer.id]?.lostTo != nil } == true
+        }
     }
 
     /// The Hub copies the layer as it is by then, not as the user saw it: the other wrote on, and the feed tells of it.
@@ -844,6 +862,7 @@ private final class InkOrder: @unchecked Sendable {
         let before = try shown(), isBehind = isBehind, refusals = hub.refusals, surprises = surprises
         isPassing = false
         try store.sync.queueWrittenInk()
+        let isLate = try isSavedInALostLayer()
         while try push() {}
         try pull()
         let after = try shown()
@@ -855,7 +874,7 @@ private final class InkOrder: @unchecked Sendable {
             before.contains { $0.ids == layer.ids || !refused.isEmpty && Set(layer.ids).isSubset(of: $0.ids) } || refused.contains(layer.ids)
         }
         // What is refused is told of, and on the page no more. A copy is shown as the user saw the layer until the Hub made it.
-        let isForeseen = !isBehind && !tookMine && refusals == hub.refusals && surprises == self.surprises
+        let isForeseen = !isBehind && !tookMine && !isLate && refusals == hub.refusals && surprises == self.surprises
         if isForeseen, before.count + (isTold ? 0 : late.count) != after.count || isTold && !late.isEmpty { wrong.append("shown before the Hub answered: \(before)") }
         for look in looks where !look.wentOn && !look.mayBeGone && !look.ids.isEmpty && look.isTheirs {
             if !held.contains(where: { $0.ids == look.ids }) { wrong.append("\(look.ids) of the other Device's is not there") }
