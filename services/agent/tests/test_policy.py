@@ -229,7 +229,7 @@ async def test_a_course_is_judged_with_the_files_a_call_names_and_asks_first_whe
         handout = await imported(core, tmp_path, b"handout", "cloud_allowed")
         assert await effective(core, [handout, f"item:{COURSE}"]) == "local_only"
         reached = await core.db.read(lambda snap: policy.traced(snap, [handout, f"item:{COURSE}"]))
-        assert reached.blobs == {handout.removeprefix("blob:")}
+        assert reached.went == {handout.removeprefix("blob:")}
         assert [each["id"] for each in await core.db.read(lambda snap: policy.courses_of(snap, [handout, f"item:{COURSE}"]))] == [COURSE]
         assert await effective(core, [handout, f"item:{SESSION}"]) == "local_only"
         shut = {**course("blocked"), "id": str(uuid.uuid4())}
