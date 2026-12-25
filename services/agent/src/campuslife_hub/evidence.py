@@ -8,11 +8,14 @@ it, so a place where a segment starts plays in that segment. The Capture's segme
 of those the Hub still holds, plus one; with a segment purged the timeline no longer places the others, or the place
 falls in the one gone, and the place cannot be played.
 
+A place on handwriting (annotation) is shown on its page of the Handwriting pages: the layer that draws its strokes there now
+(handwriting.drawn_at), whatever layer held them when they were read. Once none does, the page is shown as it is now.
+
 quotes() finds, for each Locator, the blocks of the current extraction, page reading (ocr), transcript and photo
 description of its file that rest on it. An extraction or page reading block rests on the very place it names (#10
 decision 7; #8 decision 6). A transcript or photo
 description block rests on a place it meets (#8 decision 22): the same place, a span of the same recording that
-overlaps it, or a part of the same picture that overlaps it.
+overlaps it, or a part of the same picture that overlaps it. What was read of strokes rests on every place that names them.
 """
 
 from __future__ import annotations
@@ -24,11 +27,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 from html import escape
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from campuslife_contracts import canonical_json
 from campuslife_contracts.timeline import segment_at, segment_starts
 
-from . import answers, artifacts, media, store
+from . import answers, artifacts, handwriting, media, store
 from .db import Snapshot
 from .store import Entity, EntityRef
 
@@ -71,11 +75,21 @@ class FileOnly:
 
 
 @dataclass(frozen=True)
+class Handwriting:
+    """A page of a PDF with the handwriting the place is on."""
+
+    pdf: str
+    page: int
+    layer: str | None
+    """None: the strokes were erased or written on since, and the page shows what is there now."""
+
+
+@dataclass(frozen=True)
 class Unplaceable:
     reason: str
 
 
-Placement = Playable | Picture | FileOnly | Unplaceable
+Placement = Playable | Picture | FileOnly | Handwriting | Unplaceable
 
 
 @dataclass(frozen=True)
@@ -89,6 +103,12 @@ class _Span:
 
 def _attachments(snap: Snapshot, column: str, value: str) -> list[dict]:
     return [json.loads(data) for (data,) in snap.execute(f"SELECT data FROM attachments WHERE {column} = ? ORDER BY id", (value,))]
+
+
+def attachments_opening(snap: Snapshot, sha256: str) -> list[dict]:
+    """The Attachments that open the Blob: those holding it, and for a rendition those holding what it renders."""
+    [documents] = handwriting.documents_of(snap, [sha256]).values()
+    return [attachment for document in documents for attachment in _attachments(snap, "blob_sha256", document)]
 
 
 def _on_segment(snap: Snapshot, locator: Mapping) -> _Span | Unplaceable:
@@ -118,8 +138,20 @@ def _seconds(milliseconds: int) -> Decimal:
     return Decimal(milliseconds) / 1000
 
 
+def _on_handwriting(snap: Snapshot, locator: Mapping) -> Handwriting | Unplaceable:
+    cited = handwriting.Page(locator["blob"], locator["page"])
+    if cited not in handwriting.pages_on(snap, [cited.target_blob_sha256]):
+        return Unplaceable("the Hub no longer holds the handwriting")
+    layers = [place.layer for place in handwriting.drawn_at(snap, [locator["strokes"]]).get(locator["strokes"], ()) if place.page == cited]
+    layer = locator["layer"] if locator["layer"] in layers else next(iter(layers), None)
+    return Handwriting(cited.target_blob_sha256, cited.number, layer)
+
+
 def place(snap: Snapshot, locator: Mapping) -> Placement:
-    """Where the page shows a Locator: a span to play, a picture, a file with the place named, or why it cannot."""
+    """Where the page shows a Locator: a span to play, a picture, a page with handwriting, a file with the place named, or why
+    it cannot."""
+    if locator.get("kind") == handwriting.ANNOTATION:
+        return _on_handwriting(snap, locator)
     if "capture" in locator:
         if locator.get("kind") != "media_time":
             return Unplaceable("this Hub knows no such place on a recording")
@@ -150,7 +182,7 @@ def _ms(milliseconds: int) -> str:
 def locator_text(locator: dict) -> str:
     """Where a Locator points, as a person reads it (#9 decision 10). Not escaped."""
     match locator.get("kind"):
-        case "pdf_page" | "annotation":
+        case "pdf_page" | handwriting.ANNOTATION:
             return f"p.{locator['page']}" + (", part of the page" if "box" in locator else "")
         case "slide":
             return f"slide {locator['slide']}" + (f", shape {locator['shape']}" if "shape" in locator else "")
@@ -196,7 +228,7 @@ def originals(snap: Snapshot, anchor: str | None) -> str:
     kind, _, identifier = (anchor or "").partition(":")
     if kind not in ("blob", "capture"):
         return ""
-    attachments = _attachments(snap, "blob_sha256" if kind == "blob" else "capture_id", identifier)
+    attachments = attachments_opening(snap, identifier) if kind == "blob" else _attachments(snap, "capture_id", identifier)
     if not attachments:
         return " <small>(the Hub no longer holds the file)</small>"
     return " " + ", ".join(link(attachment) for attachment in attachments)
@@ -210,6 +242,10 @@ def player(placed: Placement) -> str:
             return f'<details><summary>Play</summary><audio controls preload="none" src="{source}"></audio></details>'
         case Picture():
             return f'<details><summary>Show</summary><img src="/attachments/{escape(placed.attachment_id)}/media" alt="the photo"></details>'
+        case Handwriting(layer=layer):
+            address = f"/handwriting/{quote(placed.pdf, safe='')}/pages/{placed.page}" + (f"?layer={quote(layer, safe='')}" if layer is not None else "")
+            changed = "" if layer is not None else " <small>(그 뒤에 지웠거나 고쳐 쓴 필기입니다)</small>"
+            return f' <a href="{escape(address)}">필기 보기</a>{changed}'
         case _:
             return ""
 
@@ -236,8 +272,8 @@ def html(snap: Snapshot, locators: Sequence[dict], quotes: Mapping[str, list[Quo
     lines = []
     for locator in locators:
         placed = place(snap, locator)
-        quoted = "".join(f"<blockquote>{escape(quote.text)}</blockquote>" + (f'<small class="fact">{answers.CUT_SOURCE}</small>' if quote.cut else "")
-                         for quote in (quotes or {}).get(said(locator), ()))
+        quoted = "".join(f"<blockquote>{escape(each.text)}</blockquote>" + (f'<small class="fact">{answers.CUT_SOURCE}</small>' if each.cut else "")
+                         for each in (quotes or {}).get(said(locator), ()))
         lines.append(f"<li>{escape(locator_text(locator))}{_files(snap, locator, placed)}{player(placed)}{quoted}</li>")
     return f'<ul class="evidence">{"".join(lines)}</ul>'
 
@@ -272,6 +308,18 @@ def _boxes_meet(box: Sequence[float], other: Sequence[float]) -> bool:
     return x < ox + ow and ox < x + w and y < oy + oh and oy < y + h
 
 
+def _names(ref: Mapping, place: Mapping) -> bool:
+    """Whether an extraction's or page reading's ref is the very place (decision 7), or names the strokes it does."""
+    if ref.get("kind") == place.get("kind") == handwriting.ANNOTATION:
+        return (ref["strokes"], ref.get("box")) == (place["strokes"], place.get("box"))
+    return said(ref) == said(place)
+
+
+def _read_as(on_blob: Mapping) -> str:
+    """The subject what was read at the place is about: its Blob, or the strokes."""
+    return f"blob:{on_blob['strokes' if on_blob.get('kind') == handwriting.ANNOTATION else 'blob']}"
+
+
 def _meets(ref: Mapping, place: Mapping) -> bool:
     """Whether a transcript's or photo description's ref meets the place (decision 22)."""
     if ref.get("blob") != place.get("blob") or ref.get("kind") != place.get("kind"):
@@ -298,7 +346,7 @@ async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[Quote]]
     shows where it points and the file."""
     def found(snap: Snapshot) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
         places = [(said(locator), on_blob) for locator in locators if (on_blob := _on_blob(snap, locator)) is not None]
-        subjects = sorted({f"blob:{on_blob['blob']}" for _, on_blob in places if isinstance(on_blob.get("blob"), str)})
+        subjects = sorted({_read_as(on_blob) for _, on_blob in places if isinstance(on_blob.get("blob"), str)})
         bodies = [(artifact_type, made["content_blob"]) for artifact_type in QUOTED_TYPES
                   for made in artifacts.current_of(snap, subjects, artifact_type).values()]
         return places, bodies
@@ -306,7 +354,7 @@ async def quotes(core: Core, locators: Sequence[dict]) -> dict[str, list[Quote]]
     places, bodies = await core.db.read(found)
     quoted: dict[str, list[Quote]] = {}
     for artifact_type, content in bodies:
-        rests = _meets if artifact_type in MET else lambda ref, place: said(ref) == said(place)
+        rests = _meets if artifact_type in MET else _names
         try:
             body = json.loads(await asyncio.to_thread(core.blobs.path_of(content).read_bytes))
         except (OSError, ValueError):
