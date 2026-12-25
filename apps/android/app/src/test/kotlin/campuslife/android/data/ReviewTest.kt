@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.data.SyncStoreTest.MovingClock
 import campuslife.android.sync.FakeHub
 import campuslife.android.sync.HubClient
 import campuslife.android.sync.SyncEngine
 import campuslife.android.sync.SyncOutcome
+import campuslife.wire.AcceptSuggestion
 import campuslife.wire.Cell
 import campuslife.wire.CellValue
 import campuslife.wire.CreateItem
@@ -33,9 +35,11 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -582,6 +586,37 @@ class ReviewTest {
         assertEquals(TransferState.SETTLED.column, outboxRows().single { it.entityId == id }.state)
         assertEquals(Review.Decision.Sending, shown().card(id)!!.decision)
         assertFalse(review.dismiss(id))
+    }
+
+    @Test
+    fun `a carry of handwriting says how many pages go and how many have some there, again as the layers change`() {
+        val (old, new, slides) = Triple("0a".repeat(32), "0b".repeat(32), "0c".repeat(32))
+        val proposed = """{"from":"$old","to":"$new"}"""
+        val id = UUID.randomUUID().toString()
+        cache("suggestion", id, suggestion(proposed, action = "carry_ink", id = id))
+        assertEquals(Review.Carry(null, null, pages = 0, met = 0), shown().card(id)!!.carry)
+
+        val rows = listOf(
+            HubRows.attachment(801, 800, old, "file", "week3.pdf"), HubRows.attachment(802, 800, slides, "file", "week3.pptx"),
+            HubRows.artifact(803, "rendition", "blob:$slides", new, "2026-03-02T05:00:00.000Z"),
+            HubRows.layer(811, old, 1, BODY), HubRows.layer(812, old, 1, BODY), HubRows.layer(813, old, 2, BODY),
+            HubRows.layer(814, old, 3, BODY, ink = false), HubRows.layer(815, old, 4, BODY, adoptedBy = 811),
+            HubRows.layer(816, old, 5, BODY), HubRows.layer(817, new, 2, BODY), HubRows.layer(818, new, 5, BODY, ink = false),
+            HubRows.layer(819, new, 9, BODY),
+        )
+        runBlocking {
+            val seen = async(Dispatchers.IO) {
+                review.observe().first { it.card(id)!!.carry == Review.Carry("week3.pdf", "week3.pptx", pages = 3, met = 1) }
+            }
+            rows.forEach(db.cache()::put)
+            withTimeout(10_000) { seen.await() }
+        }
+
+        assertTrue(review.accept(id))
+        assertNull((wireJson.decodeFromString(MutationSerializer, sent().single().body) as AcceptSuggestion).edits)
+        val card = shown().card(id)!!
+        assertEquals(Review.Decision.Sending, card.decision)
+        assertNull(card.acceptedItemId)
     }
 
     @Test

@@ -88,7 +88,7 @@ class Review(
      * is cached (decision 1, #76 PR3 decision 2). [extractions] holds, by sha256, the current extraction of each such
      * Blob that has one: its excerpt's text (#76 PR3).
      * [patchedTitle] is the title of the Item a patch_item changes, as cached; null for another action, or when that
-     * Item is not cached.
+     * Item is not cached. [carry] is what a carry_ink would copy; null for another action.
      */
     data class Card(
         val suggestion: Suggestion,
@@ -98,6 +98,7 @@ class Review(
         val snapshots: Map<String, Snapshot>,
         val patchedTitle: String? = null,
         val extractions: Map<String, Excerpts.Extraction> = emptyMap(),
+        val carry: Carry? = null,
     ) {
         /**
          * The Item an accepted card leads to: the one accepting made, or the one its patch changed, whether or not this
@@ -106,6 +107,13 @@ class Review(
         val acceptedItemId: String?
             get() = if (decision is Decision.Accepted) suggestion.createdItemId ?: (suggestion.proposal() as? Proposal.ItemPatch)?.id else null
     }
+
+    /**
+     * What a carry_ink would copy (#17), by the layers this device was told of: the names of the two files, null for one
+     * without a name here, the [pages] of the old edition with handwriting, and how many of them have handwriting in the
+     * new edition too ([met]).
+     */
+    data class Carry(val from: String?, val to: String?, val pages: Int, val met: Int)
 
     /**
      * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written
@@ -136,7 +144,8 @@ class Review(
         /**
          * The card of any cached Suggestion, a decided one too. The Item an accept made, and the Item a patch changes,
          * are known for the cards shown and the Suggestions this device decided; another card's [Card.form] is judged
-         * within the patch's set, its [Card.patchedTitle] and [Decision.Accepted.item] are null.
+         * within the patch's set, its [Card.patchedTitle], [Card.carry] and
+         * [Decision.Accepted.item] are null.
          */
         fun card(suggestionId: String): Card? = synchronized(lock) { cardOf(suggestionId) }
 
@@ -280,6 +289,10 @@ class Review(
             .flatMap { ids -> db.cache().rowsIn(ITEM, ids) }
             .associate { it.id to wireJson.parseToJsonElement(it.data).jsonObject }
 
+        val carries = (read.inbox.suggestions + decided).mapNotNull { suggestion ->
+            (suggestion.proposal() as? Proposal.InkCarry)?.let { suggestion.id to carryOf(it) }
+        }.toMap()
+
         fun sending(id: String): Boolean = read.last[id]?.state in SENDING
 
         fun accepted(id: String): Boolean =
@@ -300,6 +313,7 @@ class Review(
                     .mapNotNull { blob -> read.extractions[blob]?.let { blob to it } }
                     .toMap(),
                 patchedTitle = patch?.let { items[it.id] }?.get("title")?.jsonPrimitive?.content,
+                carry = carries[suggestion.id],
             )
         }
 
@@ -314,6 +328,15 @@ class Review(
             whole = whole,
             cardOf = { id -> cards.getOrPut(id) { suggestion(id)?.let(::card) } },
         )
+    }
+
+    private fun carryOf(proposed: Proposal.InkCarry): Carry {
+        val shelf = MaterialShelf(db)
+        val drawn = Handwriting.layersIn(db.cache().layersOn(listOf(proposed.from, proposed.to)))
+            .filter { it.adoptedBy == null && it.hasInk }
+            .groupBy({ it.targetBlobSha256 }, { it.pageNumber })
+        val (old, new) = listOf(proposed.from, proposed.to).map { drawn[it].orEmpty().toSet() }
+        return Carry(shelf.named(proposed.from).name, shelf.named(proposed.to).name, old.size, (old intersect new).size)
     }
 
     /** [body] is the last Mutation of the Suggestion, [state] and [result] where it stands. */

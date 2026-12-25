@@ -3,11 +3,14 @@ package campuslife.wire
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.time.ZoneOffset
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.reflect.KClass
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +26,7 @@ class ProposalTest {
         "create_item" to Proposal.NewItem::class,
         "patch_item" to Proposal.ItemPatch::class,
         "add_relation" to Proposal.NewRelation::class,
+        "carry_ink" to Proposal.InkCarry::class,
     )
 
     @Test
@@ -47,6 +51,17 @@ class ProposalTest {
         val suggestion = suggestion(fixtures.resolve("forward/suggestion/suggestion/action_unknown.json"))
 
         assertEquals(Proposal.Unknown(SuggestionAction("merge_items"), suggestion.proposed), suggestion.proposal())
+    }
+
+    @Test
+    fun `a carry reads both PDFs and has nothing to change`() {
+        val carry = suggestion(fixtures.resolve("valid/suggestion/suggestion/carry_ink.json"))
+        val (from, to) = listOf("from", "to").map { carry.proposed.getValue(it).jsonPrimitive.content }
+
+        assertNotEquals(from, to)
+        assertEquals(Proposal.InkCarry(from, to), carry.proposal())
+        assertEquals(carry.proposed, carry.proposal().toJson())
+        assertEquals(emptyList<Cell>(), AcceptForm.of(carry, ZoneOffset.UTC)!!.cells)
     }
 
     @Test

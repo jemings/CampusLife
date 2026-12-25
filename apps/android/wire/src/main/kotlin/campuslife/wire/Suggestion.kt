@@ -56,6 +56,9 @@ sealed interface Proposal {
     /** add_relation: the Relation accepting creates. */
     data class NewRelation(val relation: Relation) : Proposal
 
+    /** carry_ink: the Hub copies the handwriting drawn on the PDF Blob [from] to the same pages of the PDF Blob [to] (#17). */
+    data class InkCarry(val from: String, val to: String) : Proposal
+
     /** Shown, and decided only by dismissing it. */
     data class Unknown(val action: SuggestionAction, val json: JsonObject) : Proposal
 
@@ -69,6 +72,7 @@ sealed interface Proposal {
             ),
         )
         is NewRelation -> wireJson.encodeToJsonElement(Relation.serializer(), relation).jsonObject
+        is InkCarry -> JsonObject(mapOf("from" to JsonPrimitive(from), "to" to JsonPrimitive(to)))
         is Unknown -> json
     }
 
@@ -80,6 +84,10 @@ sealed interface Proposal {
                 wireJson.decodeFromJsonElement(patchSet, proposed.getValue("set")),
             )
             SuggestionAction.ADD_RELATION -> NewRelation(wireJson.decodeFromJsonElement(Relation.serializer(), proposed))
+            SuggestionAction.CARRY_INK -> InkCarry(
+                proposed.getValue("from").jsonPrimitive.content,
+                proposed.getValue("to").jsonPrimitive.content,
+            )
             else -> Unknown(action, proposed)
         }
     }

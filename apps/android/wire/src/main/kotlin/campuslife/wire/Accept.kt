@@ -294,7 +294,7 @@ class AcceptForm private constructor(
                     val outside = item?.let { row -> present(DATES.filter { it !in cells }) { row[it.key] } }
                     AcceptForm(cells, present(cells) { entry(it, "to") }, present(cells) { entry(it, "from") }, outside, zone)
                 }
-                is Proposal.NewRelation -> AcceptForm(emptyList(), emptyMap(), emptyMap(), emptyMap(), zone)
+                is Proposal.NewRelation, is Proposal.InkCarry -> AcceptForm(emptyList(), emptyMap(), emptyMap(), emptyMap(), zone)
                 is Proposal.Unknown -> null
             }
         }
