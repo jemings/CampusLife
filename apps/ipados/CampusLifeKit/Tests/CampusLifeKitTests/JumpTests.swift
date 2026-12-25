@@ -4,7 +4,7 @@ import Wire
 
 @testable import CampusLifeKit
 
-/// Where evidence opens (#16 decision 12): pdf_page the cited Blob at its page, slide its rendition's page only when the
+/// Where evidence opens (#16 decision 12): pdf_page and annotation the cited Blob at its page, slide its rendition's page only when the
 /// rendition has as many pages as the deck has slides, media_time the segment of the recording as the Hub places it
 /// (#16 PR8d decision 4), image_region the photo, the rest the document.
 struct JumpTests {

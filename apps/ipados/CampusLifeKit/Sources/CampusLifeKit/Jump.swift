@@ -14,7 +14,7 @@ public struct Recording: Sendable, Hashable {
 
 /// Where evidence opens (#16 decision 12). The entry point the evidence cards of PR8 call.
 public enum Jump: Sendable, Hashable {
-    /// The PDF Blob a pdf_page cites, itself, at page counted from 0 (#76 PR3 decision 3): an original PDF or a
+    /// The PDF Blob a pdf_page or an annotation cites, itself, at page counted from 0 (#76 PR3 decision 3): an original PDF or a
     /// rendition alike, since the page is that Blob's.
     case page(blob: String, page: Int)
     /// A slide of the presentation blob: what that Attachment opens, at the slide's page only when slidePage says the
@@ -38,7 +38,7 @@ public enum Jump: Sendable, Hashable {
     /// kind it does not know without a Blob, or a Capture whose recording it does not hold.
     public static func of(_ locator: Locator, recording: (String) -> Recording?) -> Jump? {
         switch locator {
-        case .pdfPage(let blob, let page, _):
+        case .pdfPage(let blob, let page, _), .annotation(let blob, let page, _, _, _):
             return .page(blob: blob, page: page <= 1 ? 0 : Int(clamping: page - 1))
         case .slide(let blob, let slide, _):
             return .slide(blob: blob, slide: slide)

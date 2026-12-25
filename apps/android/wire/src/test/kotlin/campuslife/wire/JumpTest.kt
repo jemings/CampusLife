@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * Where evidence opens (#16 decision 12): pdf_page the cited Blob at its page, slide its rendition's page only when the
+ * Where evidence opens (#16 decision 12): pdf_page and annotation the cited Blob at its page, slide its rendition's page only when the
  * rendition has as many pages as the deck has slides, media_time the segment of the recording as the Hub places it,
  * image_region the photo, the rest the document.
  */
