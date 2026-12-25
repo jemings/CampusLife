@@ -365,6 +365,23 @@ async def test_a_copy_of_a_copy_is_held_by_the_first_edition_though_the_one_betw
         assert await of_ink(core, last, 1, 2) == "blocked"
 
 
+async def test_ink_that_comes_back_to_its_first_edition_is_held_by_what_a_purge_of_that_one_left(tmp_path):
+    """It went to the new edition and back, both were purged, and the first was put in again looser than it was. Its own
+    purge left the policy, and no row ties a PDF to itself."""
+    async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
+        first = new_id()
+        between = copy_of(first, editions.new)
+        await editions.write(1, layer=between, on=editions.new)
+        await purged(editions.bench, editions.new)
+        await editions.write(1, layer=first)
+        await purged(editions.bench, editions.old)
+        await editions.bench.put(editions.bench.stored[editions.old])
+        await attached(editions.bench, core.hub_device, editions.old, "cloud_allowed")
+        await editions.write(1, layer=copy_of(between, editions.old))
+        assert await of_ink(core, editions, 1) == "blocked"
+        assert await carries(core) == [(editions.new, editions.old, "blocked")]
+
+
 async def test_the_copy_an_adopt_would_have_made_of_purged_ink_is_as_that_ink(tmp_path):
     async with hub_with(tmp_path, "blocked", "cloud_allowed") as (core, editions):
         layer, own = await editions.write(1), new_id()

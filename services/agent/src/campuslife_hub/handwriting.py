@@ -257,12 +257,16 @@ def _tie_to_its_source(tx: Tx, layer_id: str, pdf: str) -> None:
     own ties are gone, to that of the layer that one was of."""
     held = tx.execute(_EVER_HELD).fetchall()
     of, on = layer_id, pdf
+    source = None
     while True:
         found = next((row for row in held if row[1] != on and _carried_id(row[0], on) == of), None)
         if found is None:
             return
         of, on, left, is_purged = found
-        _tie(tx, on, pdf, left)
+        if on != pdf:
+            source = on
+        # ink that is back on the PDF it was once purged from: what that purge left holds by the tie it came through
+        _tie(tx, source, pdf, left)
         if not is_purged:
             return
 
