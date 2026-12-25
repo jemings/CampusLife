@@ -21,6 +21,7 @@ is approved on the Devices page.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 from html import escape
 from typing import TYPE_CHECKING
@@ -29,7 +30,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import ink_ocr, jobs, lectures
+from . import handwriting_admin, ink_ocr, jobs, lectures
 from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import WAITING_APPROVALS, page
 from .db import Snapshot, Tx
@@ -60,8 +61,10 @@ def waiting_count(runner: Tx | Snapshot) -> int:
     return jobs.count_blocked_for(runner, jobs.AWAITING_APPROVAL)
 
 
-def _waiting(snap: Snapshot) -> list[Job]:
-    return [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, jobs.AWAITING_APPROVAL, limit=APPROVAL_ROWS)]
+def _waiting(snap: Snapshot) -> tuple[list[Job], dict[str, str]]:
+    """The jobs, and for those that would send handwriting the pages it is on (handwriting_admin.pages_of)."""
+    waiting = [jobs.get(snap, job_id) for job_id in jobs.blocked_for(snap, jobs.AWAITING_APPROVAL, limit=APPROVAL_ROWS)]
+    return waiting, handwriting_admin.pages_of(snap, [strokes for job in waiting if job.job_type == ink_ocr.INK_OCR for strokes in job.inputs])
 
 
 def counting(app: ASGIApp, admin: Admin) -> ASGIApp:
@@ -92,7 +95,7 @@ def _reads_again(job: Job) -> str:
             "못 읽은 쪽만 다시 읽기 beside the file sends them again; a Reprocess does not: it sends every page of a lecture's file, and none of an Inbox file's.</small></p>")
 
 
-def _approval(admin: Admin, job: Job) -> str:
+def _approval(admin: Admin, job: Job, pages: Mapping[str, str]) -> str:
     kind = KIND_OF[job.outcome_code]
     if kind is ApprovalKind.BUDGET:
         why = "it would pass the monthly budget or the cap of one job"
@@ -100,7 +103,8 @@ def _approval(admin: Admin, job: Job) -> str:
         why = "each send of handwriting is asked for"
     else:
         why = "sends to this provider are confirmed first"
-    head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>"
+    where = pages.get(job.subject_ref.removeprefix("blob:")) if job.job_type == ink_ocr.INK_OCR else None
+    head = (f"<h2>{escape(job.job_type)}</h2><p><small>{escape(job.subject_ref)}</small></p>{f'<p>필기한 쪽: {where}</p>' if where else ''}"
             f"<p>{escape(admin.redactor.redact(job.error or '')[:ERROR_CHARS])}: {why}.</p>{_reads_again(job)}")
     shown = job.estimate
     if shown is None:
@@ -115,8 +119,9 @@ def _approval(admin: Admin, job: Job) -> str:
     )
 
 
-def _page(admin: Admin, waiting: list[Job], *, warning: str = "", status: int = 200) -> Response:
-    listed = "".join(_approval(admin, job) for job in waiting) or "<p>No send waits for your approval.</p>"
+def _page(admin: Admin, shown: tuple[list[Job], dict[str, str]], *, warning: str = "", status: int = 200) -> Response:
+    waiting, pages = shown
+    listed = "".join(_approval(admin, job, pages) for job in waiting) or "<p>No send waits for your approval.</p>"
     note = ("<p><small>Approving lets the job's sends go up to the amount shown, its sends so far included; a send past it "
             "asks again. The job runs again once approved.</small></p>"
             "<p><small>Skip sends nothing and ends the job: a lecture note or a classification waiting for it goes on "

@@ -358,14 +358,17 @@ async def test_a_send_that_failed_is_not_sent_again_by_itself(tmp_path):
 
 async def test_a_retry_from_the_jobs_page_asks_before_it_sends_again(tmp_path):
     async with desk_on(tmp_path) as desk:
-        _, strokes = await desk.write(await desk.pdf(), 1)
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1, page=3)
         await failed_once(desk, strokes)
         job = await desk.last(strokes)
         assert (await desk.client.post(f"/jobs/{job.id}/retry", headers=ORIGIN)).status_code == 303
         await desk.hub.settle()
         waiting = await desk.last(strokes)
         assert len(desk.sent) == 1 and waiting.outcome_code is OutcomeCode.CONFIRMATION_REQUIRED
-        form = form_of(await desk.client.get("/approvals"), f"/approvals/{job.id}")
+        asks = await desk.client.get("/approvals")
+        assert f'<a href="/handwriting/{pdf}/pages/3">week3.pdf p.3</a>' in asks.text and "each send of handwriting is asked for" in asks.text
+        form = form_of(asks, f"/approvals/{job.id}")
         assert Decimal(form["approve_usd"]) == 2 * ONE
         await desk.client.post(f"/approvals/{job.id}", headers=ORIGIN, data=form)
         await desk.hub.settle()
