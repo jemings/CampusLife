@@ -733,7 +733,7 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None, ink_sent: Se
         )
     if plan.carried_policy is not None:
         notes += (
-            f'<p class="warning">이 파일에서 다른 판으로 복사한 필기는 남고, 지울 때의 정책({plan.carried_policy})을 계속 따릅니다. 그 판에 새로 쓰는 필기도 그렇습니다. '
+            f'<p class="warning">이 파일의 필기를 이월받은 다른 판의 필기는 남고, 지울 때의 정책({plan.carried_policy})을 계속 따릅니다. 그 판에 새로 쓰는 필기도 그렇습니다. '
             "지운 뒤에는 이 정책을 나중에 느슨하게 할 수 없습니다.</p>"
         )
     if plan.accepted_kept:

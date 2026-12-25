@@ -132,16 +132,18 @@ def _carry_html(snap: Snapshot, proposed: dict) -> str:
     """What accepting a carry_ink does, by the ink drawn now (HARNESS "필기 이월")."""
     will = handwriting.to_carry(snap, handwriting.Carry(proposed["from"], proposed["to"]))
     skipped = f"<p>전에 새 판에 복사했거나 새 판과 함께 지운 필기 {len(will.skips)}쪽은 건너뜁니다.</p>" if will.skips else ""
+    held = ("<p>수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다.</p>"
+            if will.copies or will.skips else "")
     if not will.copies:
         none = "지금 새로 옮길 필기가 없습니다" if will.skips else "지금 옛 판에는 옮길 필기가 없습니다"
-        return f"<p>{none}. 수락해도 옮기는 것이 없고, 이 제안은 다시 나오지 않습니다.</p>{skipped}"
+        return f"<p>{none}. 수락해도 옮기는 것이 없고, 이 제안은 다시 나오지 않습니다.</p>{skipped}{held}"
     met = [page for page in page_views.pages_with_ink(snap, proposed["to"]) if page in will.copies]
     said = (f'<p>옛 판의 <a href="{_drawn_at(proposed["from"], will.copies)}">필기 {len(will.copies)}쪽</a>을 새 판의 같은 쪽에 복사합니다. '
             f"옛 판의 필기는 그대로 남습니다.</p>{skipped}")
     if met:
         said += (f'<p class="warning">그 가운데 {len(met)}쪽은 <a href="{_drawn_at(proposed["to"], met)}">새 판에 이미 필기가 있습니다</a>. '
                  "그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.</p>")
-    return said + ("<p><small>쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. "
+    return said + held + ("<p><small>쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. "
                    "수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.</small></p>")
 
 
