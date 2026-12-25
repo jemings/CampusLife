@@ -150,7 +150,7 @@ class PurgePlan:
     handwritten_pages: int
     """The pages whose handwriting goes, erased and earlier strokes counted: 필기 N쪽 (#17 decision 5)."""
     carried_policy: str | None
-    """The policy that stays on the handwriting carried from what goes to other editions; None when there is none."""
+    """The policy that stays on the handwriting of the other editions that what goes was carried to; None when there is none."""
     accepted_kept: int
     """The Items accepted from a Suggestion that goes or losing an evidence Relation, each once, that are no dependents: they
     stay unmarked (E16)."""
@@ -476,8 +476,7 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
         " OR id IN (SELECT json_extract(data, '$.created_item_id') FROM suggestions WHERE id IN (SELECT value FROM json_each(:suggestions)))",
         {"relations": _listed(target.relations), "suggestions": _listed(target.suggestions)},
     ) - {each.id for each in dependents}
-    carried = {pdf for pdf, onto in handwriting.carried_from(runner, target.blobs).items() if handwriting.pages_on(runner, onto)}
-    left = [each for pdf, each in _left_for_carried(runner, target.blobs).items() if pdf in carried]
+    left = [policy.of_ink_on(runner, pdf) for pdf, onto in handwriting.carried_from(runner, target.blobs).items() if handwriting.pages_on(runner, onto)]
     return PurgePlan(
         sha256, target, dependents, tuple(filenames), by_citation_only, reached_by_it.handwritten_pages,
         effective_cloud_policy(left) if left else None, len(accepted),
@@ -557,11 +556,6 @@ def _waited_for(tx: Tx, target: PurgeTarget) -> list[str]:
             if job.state in jobs.UNFINISHED or jobs.awaiting_approval(job) or job.subject_ref.startswith(f"{Entity.ITEM}:") and not jobs.is_released(job)]
 
 
-def _left_for_carried(runner: Tx | Snapshot, blobs: Collection[str]) -> dict[str, str]:
-    """What each PDF among the Blobs that ink was carried from to one that stays gives that ink now."""
-    return {pdf: policy.of_ink_on(runner, pdf) for pdf in handwriting.carried_from(runner, blobs)}
-
-
 def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]:
     from .lectures import _sessions_of
 
@@ -572,7 +566,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     if not_reached:
         raise PurgeRefused(f"purging {sha256} does not reach the Items {sorted(not_reached)}; only what was written from what goes can go with it")
     now = now_instant()
-    handwriting.end_carries(tx, target.blobs, _left_for_carried(tx, target.blobs))
+    left_for_ink = {pdf: policy.of_ink_on(tx, pdf) for pdf in handwriting.pdfs_ever_inked(tx, target.blobs)}
     waited_for, was_about = _waited_for(tx, target), _sessions_of(tx, target.blobs)
     _forget_approvals(tx, target)
     target = replace(target, jobs=_jobs_on(tx, target))
@@ -584,6 +578,7 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
         for identifier in ids:
             store.write(tx, EntityRef(entity, identifier), None)
     handwriting.destroy(tx, target.layers)
+    handwriting.end_carries(tx, target.blobs, left_for_ink)
     conflict_records.purge_with(
         tx, [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), *(EntityRef(Entity.ITEM, identifier) for identifier in target.items)]
     )
