@@ -49,11 +49,15 @@ type Point = tuple[float, float, float, float]
 def _closed(pairs: list[tuple[str, object]]) -> object:
     """A point as a tuple, a third of the memory of a dict; everything else as it is."""
     members = dict(pairs)
-    return _read(members) if {"x", "y"} <= members.keys() <= {"x", "y", "width", "opacity"} else members
+    return read_point(members) if {"x", "y"} <= members.keys() <= {"x", "y", "width", "opacity"} else members
 
 
-def _read(point: dict | tuple) -> tuple[float, float, float | None, float]:
+def read_point(point: dict | tuple) -> tuple[float, float, float | None, float]:
     return point if type(point) is tuple else (point["x"], point["y"], point.get("width"), point.get("opacity", 1))
+
+
+def read_strokes(path: Path) -> dict:
+    return json.loads(path.read_bytes(), object_pairs_hook=_closed)
 
 
 class _Bounded:
@@ -238,7 +242,7 @@ class _Strokes:
             red, green, blue, alpha = bytes.fromhex(stroke["color"][1:])
             points = [
                 (x * self.w, (1 - y) * self.h, max(stroke["width"] if width is None else width, SMALLEST_PT), opacity)
-                for x, y, width, opacity in map(_read, stroke["points"])
+                for x, y, width, opacity in map(read_point, stroke["points"])
             ]
             yield f"{red / 255:.4f} {green / 255:.4f} {blue / 255:.4f}", alpha / 255, points
 
@@ -318,6 +322,6 @@ def write(document: dict, file: BinaryIO, max_bytes: int) -> None:
 
 
 def render(path: Path, params: Mapping[str, object], limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
-    document = json.loads(path.read_bytes(), object_pairs_hook=_closed)
+    document = read_strokes(path)
     with out.open("wb") as file:
         write(document, file, limits.rendition_max_bytes)
