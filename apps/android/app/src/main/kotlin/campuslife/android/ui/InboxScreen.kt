@@ -397,6 +397,7 @@ private fun CarryOf(carry: Review.Carry) {
     if (carry.pages == 0) return Text(stringResource(R.string.inbox_carry_none), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.inbox_carry_pages, carry.pages), style = MaterialTheme.typography.bodySmall)
     if (carry.met > 0) Text(stringResource(R.string.inbox_carry_met, carry.met), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.inbox_carry_policy), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.inbox_carry_limits), style = MaterialTheme.typography.bodySmall)
 }
 

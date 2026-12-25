@@ -241,24 +241,29 @@ struct CardRow: View {
 
     private static let unnamed = "이름 없는 파일"
 
-    /// What accepting a carry_ink does, as the Hub's Inbox says it, while the card is to be decided (HARNESS "필기 이월").
+    /// What accepting a carry_ink does, as the Hub's Inbox says it, while the card is to be decided, and what an accept
+    /// that is not sent yet waits for (HARNESS "필기 이월").
     static func carryLines(_ card: Review.Card) -> [String] {
-        guard let carry = card.carry, card.decision.isOpen else { return [] }
-        return lines(of: carry)
+        guard let carry = card.carry else { return [] }
+        if carry.isWaiting { return ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다."] }
+        return card.decision.isOpen ? lines(of: carry) : []
     }
 
     static func lines(of carry: InkCarry) -> [String] {
         let unsent = carry.isUnsent
-            ? ["이 iPad에서 옛 판에 쓴 필기 가운데 아직 Hub에 가지 않은 것이 있습니다. 수락하면 그 필기를 먼저 보내고 함께 복사합니다."] : []
+            ? ["이 iPad에서 옛 판에 쓴 필기 가운데 아직 Hub에 가지 않은 것이 있습니다. 수락하면 그 필기를 먼저 보내고, Hub가 받은 것은 함께 복사합니다."] : []
         let refused = carry.isRefused
             ? ["이 iPad에서 옛 판에 쓴 필기 가운데 Hub가 받지 않은 것이 있습니다. 옛 판의 \"이 쪽의 필기\"나 \"확인 필요\"에서 다시 저장한 뒤에 수락해야 함께 복사됩니다."] : []
+        let policy = carry.pages > 0 || carry.isUnsent
+            ? ["수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다."] : []
+        let ways = unsent + refused + policy
         guard carry.pages > 0 else {
             let none = "Hub에서 받은 옛 판의 필기가 없습니다. 이대로 수락하면 옮기는 것이 없을 수 있고, 이 제안은 다시 나오지 않습니다."
-            return (carry.isUnsent ? [] : [none]) + unsent + refused
+            return (carry.isUnsent ? [] : [none]) + ways
         }
         let met = carry.met > 0
             ? ["그 가운데 \(carry.met)쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다."] : []
-        return ["옛 판의 필기 \(carry.pages)쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다."] + met + unsent + refused + [
+        return ["옛 판의 필기 \(carry.pages)쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다."] + met + ways + [
             "쪽 번호만 맞춥니다. 쪽 안에서 내용이 밀린 것은 알아차리지 못하므로, 수락한 뒤 새 판에서 자리가 맞는지 보세요. 수락한 뒤 옛 판에 쓰는 필기는 새 판으로 가지 않습니다.",
         ]
     }

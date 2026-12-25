@@ -187,12 +187,19 @@ public final class Review: @unchecked Sendable {
         }
 
         var written: [WrittenInk.Note]?
+        var waits: [Int64: Set<Int64>]?
         var carries: [String: InkCarry] = [:]
         for shown in open + decided + others where carries[shown.id] == nil {
             guard case .inkCarry(let from, let to) = shown.proposal() else { continue }
             let notes = try written ?? ink.files.written.entries().map(\.note)
             written = notes
-            carries[shown.id] = try db.inkCarry(from: from, to: to, written: notes)
+            var carry = try db.inkCarry(from: from, to: to, written: notes)
+            if let last = layers.last[shown.id], last.isIn(unsentStates) {
+                let waiting = try waits ?? db.rowsThatWait()
+                waits = waiting
+                carry.isWaiting = waiting[last.seq] != nil
+            }
+            carries[shown.id] = carry
         }
 
         func sending(_ id: String) -> Bool {

@@ -13,6 +13,8 @@ public struct InkCarry: Sendable, Hashable {
     public var isUnsent: Bool
     /// The Hub refused handwriting of this device's on the old edition: it copies none of that.
     public var isRefused = false
+    /// The user accepted, and the accept waits for that handwriting, or for an earlier carry onto the old edition.
+    public var isWaiting = false
 }
 
 extension StoreDatabase {

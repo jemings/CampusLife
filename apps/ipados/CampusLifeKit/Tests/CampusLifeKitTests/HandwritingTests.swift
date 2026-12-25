@@ -662,6 +662,26 @@ final class HandwritingTests {
         #expect(try store.batch() == [accept])
     }
 
+    /// The card says so, for each accept of a chain, and no more once the accept may go.
+    @Test func theCardOfAnAcceptThatWaitsTellsIt() throws {
+        let (ink, first, second) = try chain()
+        func waiting() throws -> [Bool] {
+            let shown = try review.shown()
+            return try [first, second].map { id in
+                let row = try #require(try store.db.outbox(mutationID: id))
+                let card = try #require(shown.card(row.entityID))
+                return try #require(card.carry).isWaiting
+            }
+        }
+        #expect(try waiting() == [true, true])
+        try upload()
+        #expect(try waiting() == [true, true], "it is not answered yet")
+        try take(ink)
+        #expect(try waiting() == [false, false])
+        try takeAll()
+        #expect(try waiting() == [false, false])
+    }
+
     @Test func aDismissOfACarryWaitsForNothing() throws {
         let new = try secondEdition()
         _ = try write([1], from: nil)
