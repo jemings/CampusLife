@@ -139,6 +139,9 @@ class InboxScreenTest {
         waitFor("필기 이월: 옛 판 week3.pdf → 새 판 week3 (1).pdf")
         compose.onNodeWithText("옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다.").assertExists()
         compose.onNodeWithText("그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.").assertExists()
+        compose.onNodeWithText(
+            "수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다.",
+        ).assertExists()
         compose.onNodeWithText("쪽 안에서 내용이 밀린 것은 알아차리지 못하므로", substring = true).assertExists()
         compose.onNodeWithText(text(R.string.inbox_edit)).assertDoesNotExist()
 

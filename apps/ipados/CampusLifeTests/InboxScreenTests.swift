@@ -138,9 +138,10 @@ final class InboxScreenTests {
         screen.reload()
 
         let lines = CardRow.carryLines(try card(screen, id))
-        #expect(lines.count == 3)
+        #expect(lines.count == 4)
         #expect(lines.first == "옛 판의 필기 2쪽을 새 판의 같은 쪽에 복사합니다. 옛 판의 필기는 그대로 남습니다.")
         #expect(lines.dropFirst().first == "그 가운데 1쪽은 새 판에 이미 필기가 있습니다. 그 필기는 바뀌지 않고, 두 필기가 함께 보입니다.")
+        #expect(lines[2] == Self.policy)
         #expect(lines.last?.hasPrefix("쪽 번호만 맞춥니다.") == true)
 
         // handwriting of this iPad's on the old edition, on its way and refused
@@ -148,14 +149,41 @@ final class InboxScreenTests {
         carry.isUnsent = true
         carry.isRefused = true
         let ways = CardRow.lines(of: carry)
-        #expect(ways.count == 5)
-        #expect(ways[2].hasSuffix("수락하면 그 필기를 먼저 보내고 함께 복사합니다."))
+        #expect(ways.count == 6)
+        #expect(ways[2].hasSuffix("수락하면 그 필기를 먼저 보내고, Hub가 받은 것은 함께 복사합니다."))
         #expect(ways[3].contains("다시 저장한 뒤에 수락해야 함께 복사됩니다."))
         carry.pages = 0
-        #expect(CardRow.lines(of: carry) == [ways[2], ways[3]])
+        #expect(CardRow.lines(of: carry) == [ways[2], ways[3], Self.policy])
+        carry.isUnsent = false
+        #expect(!CardRow.lines(of: carry).contains(Self.policy), "nothing goes")
 
         screen.accept(try card(screen, id))
         #expect(CardRow.carryLines(try card(screen, id)).isEmpty)
+    }
+
+    private static let policy = "수락하면 새 판의 필기는 전부터 있던 것까지 옛 판의 정책도 따릅니다. 옛 판을 완전히 지워도 그때의 정책이 남고, 나중에 느슨하게 할 수 없습니다."
+
+    /// "보내는 중" alone does not say why the accept stays while other changes go.
+    @Test func anAcceptedCarryThatWaitsForHandwritingSaysSo() throws {
+        let (old, new) = (String(repeating: "0a", count: 32), String(repeating: "0b", count: 32))
+        let id = try suggestion(["from": .string(old), "to": .string(new)], action: "carry_ink")
+        let ink = Handwriting(
+            db: db, files: BlobFiles(directory: root.appending(path: "blobs", directoryHint: .isDirectory)),
+            copies: HubCopies(directory: root.appending(path: "copies", directoryHint: .isDirectory), now: { 0 }), deviceID: { nil }
+        )
+        let points = [StrokePoint(x: 0.1, y: 0.1), StrokePoint(x: 0.2, y: 0.2)]
+        let strokes = Strokes(
+            pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: [Stroke(ink: .pen, color: "#000000ff", width: 2, points: points)]
+        )
+        _ = try ink.save(strokes, drawing: Data("synthetic drawing".utf8), on: InkPage(target: old, number: 1), from: nil)
+        let screen = screen()
+        screen.reload()
+
+        screen.accept(try card(screen, id))
+
+        let sent = try card(screen, id)
+        #expect(CardRow.line(sent.decision) == "보내는 중")
+        #expect(CardRow.carryLines(sent) == ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다."])
     }
 
     /// #16 PR8c review: a card with no pair says nothing of one.
