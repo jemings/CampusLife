@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 import pytest
 from handwriting_bench import Bench, add_device, adopt, new_id, resolve
 from test_admin import hub, log_in
-from test_carry_ink import APPLIED, Editions, copy_of, editions_on, rejected
+from test_carry_ink import APPLIED, Editions, copy_of, editions_on, rejected, suggestions_made_by_hand
 from test_carry_ink_admin import desk, purged_and_imported_again, words
 from test_handwriting_admin import rendition
 from test_ink_ocr import desk_on, forms
@@ -15,6 +15,8 @@ from test_policy import effective
 from campuslife_hub import backup, handwriting, policy, purge
 from campuslife_hub.core import open_core
 from campuslife_hub.mutations import apply
+
+__all__ = ["suggestions_made_by_hand"]
 
 
 @asynccontextmanager

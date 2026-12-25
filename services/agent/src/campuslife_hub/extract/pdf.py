@@ -101,6 +101,12 @@ class Pdf:
     def page_count(self) -> int:
         return len(self._document)
 
+    def sizes(self) -> Iterator[tuple[float, float]]:
+        """The width and height each page is shown at, in points, its CropBox and /Rotate applied."""
+        for number in range(1, self.page_count + 1):
+            with _refused_on_error(f"measuring page {number}"):
+                yield self._document.get_page_size(number - 1)
+
     def pages(self) -> Iterator[Page]:
         for number in range(1, self.page_count + 1):
             with _refused_on_error(f"reading page {number}"):
