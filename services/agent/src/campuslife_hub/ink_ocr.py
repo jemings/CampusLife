@@ -9,7 +9,8 @@ or nothing when it is no longer what was shown. Nothing else queues a job here.
 - The press approves each job up to what it showed for it, and an approval lets one send go (ProviderGateway, asked). So a
   failure or a restart never sends the same again by itself: the job fails, or waits on the Approvals page.
 - The child draws the strokes alone, in black, without marker ink (extract/ink_picture.py). A picture with nothing on it is
-  not sent, and the result is recorded with no text, so that it is not offered again.
+  not sent, and the result is recorded with no text, so that it is not offered again. An answer that holds no text was paid
+  for: the job fails and says so, and the strokes are offered under AGAIN.
 - Right before it goes, the job looks once more whether a page shows the strokes and nobody read them meanwhile; else it ends
   without sending. The policy, the budget and the approval are the gateway's to judge there. What was paid for is kept even when the
   strokes were erased meanwhile: the search leaves it out until they are drawn again.
@@ -97,7 +98,7 @@ class Offer:
     pages: int
     sends: tuple[_Send, ...]
     total: Estimate
-    """Of all the pictures. An upper bound: one with nothing to read on it is not sent."""
+    """Of all the pictures. An estimate, and no bound on what is billed (providers)."""
 
     @property
     def passes_budget(self) -> bool:
@@ -129,6 +130,8 @@ class Reading:
     """Pages a job waits or runs for."""
     held: int
     """Pages the policy keeps from the provider."""
+    off_list: tuple[str, int] | None
+    """The provider set, when it is not on the allow-list, and the pages whose policy would let them go to it."""
     refused: str | None
     """Why nothing can be sent at all: no provider or key. None too on a Hub that runs without a gateway."""
     failed: tuple[NotRead, ...]
@@ -155,6 +158,11 @@ def _retries(job: Job, route: Route) -> bool:
     return job.state in jobs.TRANSITIONS[JobState.PENDING] and job.pipeline == PIPELINE and lectures._route_of(job) == route
 
 
+def _spec(strokes: str, last: Job | None, route: Route) -> JobSpec:
+    after = {} if last is None else {_AFTER: last.id}
+    return JobSpec(INK_OCR, f"blob:{strokes}", (strokes,), {"route": lectures._route({Capability.SEE: route}, Capability.SEE)} | after)
+
+
 def _offer(runner: Tx | Snapshot, gateway: ProviderGateway, which: Which, route: Route, found: list[tuple[str, Job | None]], drawn: dict[str, list[Place]]) -> Offer | str:
     inputs, one = [f"blob:{strokes}" for strokes, _ in found], _picture_of(b"")
     judged = gateway.judge_in(runner, Capability.SEE, inputs, [one] * len(found), route=route)
@@ -164,7 +172,7 @@ def _offer(runner: Tx | Snapshot, gateway: ProviderGateway, which: Which, route:
     cost = None if total.cost_usd is None else total.cost_usd / len(found)
     sends = []
     for strokes, last in found:
-        before = spent(runner, job_key=last.job_key) if last is not None and _retries(last, route) else Decimal(0)
+        before = spent(runner, job_key=last.job_key if last is not None and _retries(last, route) else jobs.job_key(_spec(strokes, last, route), PIPELINE))
         approves = None if cost is None else before + cost
         sends.append(_Send(strokes, last, approves, bool(cost) and total.job_cap_usd is not None and approves > total.job_cap_usd))
     return Offer(which, route, _pages(place for strokes, _ in found for place in drawn[strokes]), tuple(sends), total)
@@ -175,19 +183,20 @@ def reading(runner: Tx | Snapshot, gateway: ProviderGateway | None) -> Reading:
     drawn = handwriting.drawn_at(runner)
     read = _read(runner, drawn)
     unread = {strokes: _jobs_of(runner, strokes) for strokes in drawn if strokes not in read}
-    waiting = {strokes for strokes, tried in unread.items() if tried and tried[-1].state in UNFINISHED}
+    waiting = {strokes for strokes, tried in unread.items() if any(job.state in UNFINISHED for job in tried)}
     failed = tuple(NotRead(drawn[strokes][0].page, tried[-1]) for strokes, tried in unread.items()
                    if tried and strokes not in waiting and tried[-1].error and not jobs.was_cancelled(tried[-1]))
     route = provider_settings.read(runner).routes.get(Capability.SEE)
     left = [strokes for strokes in unread if strokes not in waiting]
     waiting_pages = _pages(place for strokes in waiting for place in drawn[strokes])
     if gateway is None or route is None:
-        return Reading({}, waiting_pages, 0, f"no provider is set for {Capability.SEE}" if left and gateway is not None else None, failed)
+        return Reading({}, waiting_pages, 0, None, f"no provider is set for {Capability.SEE}" if left and gateway is not None else None, failed)
     groups: dict[Which, list[tuple[str, Job | None]]] = {Which.UNREAD: [], Which.AGAIN: []}
-    held = []
+    held, off_list = [], []
     for strokes in left:
-        if not gateway.route_takes(runner, policy.effective_policy(runner, [f"blob:{strokes}"]), route):
-            held.append(strokes)
+        refusal = gateway.route_refusal(runner, policy.effective_policy(runner, [f"blob:{strokes}"]), route)
+        if refusal is not None:
+            (off_list if refusal.off_list else held).append(strokes)
             continue
         tried = unread[strokes]
         which = Which.AGAIN if any(sent_under(runner, job.job_key) is not None for job in tried) else Which.UNREAD
@@ -195,7 +204,8 @@ def reading(runner: Tx | Snapshot, gateway: ProviderGateway | None) -> Reading:
     made = {which: _offer(runner, gateway, which, route, found, drawn) for which, found in groups.items() if found}
     refused = next((each for each in made.values() if isinstance(each, str)), None)
     return Reading({which: each for which, each in made.items() if isinstance(each, Offer)}, waiting_pages,
-                   _pages(place for strokes in held for place in drawn[strokes]), refused, failed)
+                   _pages(place for strokes in held for place in drawn[strokes]),
+                   (route.provider, _pages(place for strokes in off_list for place in drawn[strokes])) if off_list else None, refused, failed)
 
 
 def press(tx: Tx, gateway: ProviderGateway, registry: JobRegistry, which: Which, stamp: str, *, now: datetime) -> bool:
@@ -204,14 +214,13 @@ def press(tx: Tx, gateway: ProviderGateway, registry: JobRegistry, which: Which,
     if offer is None or offer.stamp != stamp:
         return False
     for each in offer.sends:
-        last, route = each.last, {"route": lectures._route(provider_settings.read(tx).routes, Capability.SEE)}
+        last = each.last
         if last is not None and _retries(last, offer.route):
             job = jobs.retry(tx, last.id, now=now)
         else:
             if last is not None:
                 jobs.supersede(tx, last.id, now=now)
-            after = {} if last is None else {_AFTER: last.id}
-            job = registry.enqueue(tx, JobSpec(INK_OCR, f"blob:{each.strokes}", (each.strokes,), route | after), now=now)
+            job = registry.enqueue(tx, _spec(each.strokes, last, offer.route), now=now)
         if offer.total.local:
             continue
         approve(tx, job.job_key, ApprovalKind.CONFIRMATION, each.approves, at=now)
@@ -276,8 +285,9 @@ async def _read_ink(job: Job, context: JobContext) -> Finished:
         if isinstance(answered, AlreadyMade):
             return await lectures._recorded_before(context, job, OCR_TEXT) or Failed("another Artifact stands under the job's key")
         text, cut, route = lectures._text(answered.reply.text), answered.reply.cut, answered.route
-        if cut is not None and not text:
-            return Failed(f"{answers.why_cut(cut, MAX_OUTPUT_TOKENS)} without any text")
+        if not text:
+            why = "the model answered" if cut is None else answers.why_cut(cut, MAX_OUTPUT_TOKENS)
+            return Failed(f"{why} without any text")
     blocks = [{"id": lectures.block_id(job.job_key, 0), "block_type": "paragraph", "text": text, "refs": [place.locator for place in places]}] if text else []
     body = lectures._marked({"v": 1, "blocks": blocks}, answers.cut_warnings([blocks[0]["id"]] if cut is not None else []))
     made = await lectures._recorded(context, job, OCR_TEXT, body, "artifact/body", route=route)

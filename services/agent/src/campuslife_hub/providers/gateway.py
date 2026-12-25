@@ -143,6 +143,8 @@ class PolicyRefusal:
     reason: str
     needs: str | None = None
     """The policy the provider needs, when the refusal is that it does not take the inputs'."""
+    off_list: bool = False
+    """Whether the inputs may go, and only the provider's place on the allow-list is missing."""
 
 
 def policy_refusal(effective: str, route: Route | None, local: bool, allowed: Collection[str]) -> PolicyRefusal | None:
@@ -159,7 +161,7 @@ def policy_refusal(effective: str, route: Route | None, local: bool, allowed: Co
     if effective not in ((LOCAL, CLOUD) if local else (CLOUD,)):
         return PolicyRefusal(f"an input's cloud_policy is {effective}; {route.provider} needs {needs}", needs)
     if not local and route.provider not in allowed:
-        return PolicyRefusal(f"{route.provider} is not on the provider allow-list")
+        return PolicyRefusal(f"{route.provider} is not on the provider allow-list", off_list=True)
     return None
 
 
@@ -281,8 +283,11 @@ class ProviderGateway:
 
     def route_takes(self, runner: Tx | Snapshot, effective: str, route: Route) -> bool:
         """Whether the policy lets inputs of effective go to route, as the call would judge it."""
-        local = self.adapter_local(route.provider) is True
-        return policy_refusal(effective, route, local, provider_settings.read(runner).allowed) is None
+        return self.route_refusal(runner, effective, route) is None
+
+    def route_refusal(self, runner: Tx | Snapshot, effective: str, route: Route) -> PolicyRefusal | None:
+        """Why it does not."""
+        return policy_refusal(effective, route, self.adapter_local(route.provider) is True, provider_settings.read(runner).allowed)
 
     def names_go(self, runner: Tx | Snapshot, named: Iterable[str], route: Route) -> bool:
         """Whether the names of the Items named (item:<id> of a course or a lecture_session) may go to route, the one

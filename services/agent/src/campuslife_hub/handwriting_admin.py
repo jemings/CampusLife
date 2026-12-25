@@ -159,6 +159,9 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
         said.append(f'<p>읽을 차례를 기다리거나 읽는 중인 필기 {reading.waiting}쪽 <small><a href="/jobs">Jobs</a></small></p>')
     if reading.held:
         said.append(f'<p class="fact">클라우드 전송이 허용되지 않아 읽지 않는 필기 {reading.held}쪽: PDF나 그 문서의 정책이 막습니다.</p>')
+    if reading.off_list is not None:
+        provider, pages = reading.off_list
+        said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용하면 읽을 수 있습니다.</p>')
     if reading.failed:
         rows = "".join(
             f'<li><a href="{_address(each.page.target_blob_sha256, each.page.number)}">{escape(each.page.target_blob_sha256[:12])}.pdf p.{each.page.number}</a> '

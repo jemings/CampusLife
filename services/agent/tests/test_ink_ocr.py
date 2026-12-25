@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fake_provider import FAKE, KEY, T0, Clock, FakeProvider
 from handwriting_bench import PAGE_BOX, Bench, add_device, adopt, new_id, resolve, save
-from lecture_harness import VISION, form_of, lecture_hub
+from lecture_harness import VISION, VISION_PRICES, form_of, lecture_hub
 from test_admin import BASE, ORIGIN, PORT, TOKEN, log_in
 from test_handwriting_admin import rendition
 
@@ -213,6 +213,17 @@ async def another_model(desk, pdf, layer):
     await desk.set(lambda tx: provider_settings.set_route(tx, Capability.SEE, other))
 
 
+async def another_model_at_the_same_price(desk, pdf, layer):
+    other = Route(FAKE, "fake-vision-2")
+    for unit, price in VISION_PRICES.items():
+        await desk.set(lambda tx, unit=unit, price=price: provider_settings.set_price(tx, other, unit, price))
+    await desk.set(lambda tx: provider_settings.set_route(tx, Capability.SEE, other))
+
+
+async def the_same_on_a_page_more(desk, pdf, layer):
+    await desk.write(pdf, 1, page=2)
+
+
 async def no_budget(desk, pdf, layer):
     await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal("0"), job_cap_usd=None))
 
@@ -221,7 +232,7 @@ async def blocked_since(desk, pdf, layer):
     await desk.attached(pdf, "blocked")
 
 
-@pytest.mark.parametrize("change", [changed_strokes, more_strokes, another_price, another_model, no_budget, blocked_since])
+@pytest.mark.parametrize("change", [changed_strokes, more_strokes, another_price, another_model, another_model_at_the_same_price, the_same_on_a_page_more, no_budget, blocked_since])
 async def test_a_press_on_what_is_not_so_any_more_sends_nothing_and_shows_it_anew(tmp_path, change):
     async with desk_on(tmp_path) as desk:
         pdf = await desk.pdf()
@@ -411,7 +422,7 @@ async def test_a_skipped_send_is_offered_as_another_job(tmp_path):
         await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
         await desk.hub.settle()
         await desk.client.post(f"/approvals/{first.id}/skip", headers=ORIGIN, data={"approval": "confirmation"})
-        assert (await desk.last(strokes)).state is JobState.CANCELLED
+        assert (await desk.last(strokes)).state is JobState.CANCELLED and "읽지 못한 까닭" not in (await desk.page()).text
         await desk.read(AGAIN)
         second = await desk.last(strokes)
         assert second.id != first.id and second.params["after"] == first.id and len(desk.sent) == 2
@@ -463,6 +474,102 @@ async def test_an_answer_cut_before_any_text_fails_and_is_not_sent_again_by_itse
         await desk.hub.settle(retries=3)
         assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
         assert [form["which"] for form in forms(await desk.page())] == ["again"]
+
+
+@pytest.mark.parametrize("empty", ["", " \n "])
+async def test_an_answer_without_any_text_is_a_failure_that_says_why_and_is_offered_again(tmp_path, empty):
+    """It was paid for, and is told from marker ink, of which nothing was sent."""
+    async with desk_on(tmp_path, answer=Reply(empty, {"input_tokens": 5}, None)) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.read()
+        await desk.hub.settle(retries=3)
+        shown = await desk.page()
+        assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
+        assert [form["which"] for form in forms(shown)] == ["again"]
+        assert "answered without any text" in shown.text.split("읽지 못한 까닭")[1]
+
+
+async def test_a_provider_off_the_allow_list_is_not_said_to_be_the_documents_policy(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.write(await desk.pdf(), 1)
+        await desk.write(await desk.pdf("notes", "local_only"), 2)
+        await desk.set(lambda tx: provider_settings.allow(tx, FAKE, False))
+        said = (await desk.page()).text.split("필기 읽기</h2>")[1]
+        assert f"{FAKE}가 허용 목록에 없어 읽지 않는 필기 1쪽" in said and '<a href="/providers">' in said
+        assert "클라우드 전송이 허용되지 않아 읽지 않는 필기 1쪽" in said and forms(await desk.page()) == []
+
+
+async def test_siblings_are_read_each_on_their_one_page(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        layer, _ = await desk.write(pdf, 1)
+        assert (await desk.bench.write(await add_device(desk.core.db), layer, pdf, 5, mutation_id=new_id()))["result"] == "applied"
+        shown = await desk.page()
+        assert "읽지 않은 필기 1쪽 읽기" in shown.text and "그림 2장" in shown.text
+        await desk.read()
+        assert len(desk.sent) == 2
+
+
+async def test_passing_the_cap_of_one_job_with_its_sends_so_far_is_said_and_approved(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.set(lambda tx: provider_settings.set_budget(tx, monthly_usd=Decimal("100"), job_cap_usd=ONE * 3 / 2))
+        assert "누르면 그것도 승인합니다" not in (await desk.page()).text
+        await failed_once(desk, strokes)
+        assert "누르면 그것도 승인합니다" in (await desk.page()).text
+        await desk.read(AGAIN)
+        assert len(desk.sent) == 2
+
+
+async def test_a_failed_job_of_an_earlier_pipeline_gives_way_to_a_new_one(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await failed_once(desk, strokes)
+        await desk.set(lambda tx: tx.execute("UPDATE processing_jobs SET pipeline_version = 'ocr.ink-0' WHERE job_type = ?", (ink_ocr.INK_OCR,)))
+        await desk.read(AGAIN)
+        assert (await desk.last(strokes)).state is JobState.SUCCEEDED and len(desk.sent) == 2
+
+
+async def test_strokes_that_come_back_after_a_purge_are_read_with_one_press(tmp_path):
+    """The new job has the key of the one the purge let go, and what was spent under it counts against the approval."""
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await failed_once(desk, strokes)
+        assert (await desk.client.post(f"/blobs/{pdf}/purge", headers=ORIGIN)).status_code == 200
+        assert (await desk.write(await desk.pdf(), 1))[1] == strokes
+        assert [form["which"] for form in forms(await desk.page())] == ["unread"]
+        await desk.read()
+        assert len(desk.sent) == 2 and (await desk.text(strokes))["blocks"]
+
+
+async def test_an_older_job_that_waits_again_is_said_to_wait(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await desk.pdf()
+        _, strokes = await desk.write(pdf, 1)
+        await failed_once(desk, strokes)
+        first = await desk.last(strokes)
+        await another_model(desk, pdf, None)
+        desk.hub.provider.fail = RuntimeError("synthetic")
+        await desk.read(AGAIN)
+        await desk.client.post(f"/jobs/{first.id}/retry", headers=ORIGIN)
+        shown = await desk.page()
+        assert forms(shown) == [] and "기다리거나 읽는 중인 필기 1쪽" in shown.text and "읽지 못한 까닭" not in shown.text
+
+
+async def test_an_old_page_buys_no_second_retry_at_an_unknown_price(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        _, strokes = await desk.write(await desk.pdf(), 1)
+        await desk.set(lambda tx: tx.execute("DELETE FROM provider_prices"))
+        await failed_once(desk, strokes)
+        await desk.set(lambda tx: provider_settings.set_route(tx, Capability.SEE, Route(FAKE, "fake-vision-2")))
+        shown = await desk.page()
+        desk.hub.provider.fail = RuntimeError("synthetic")
+        assert (await desk.press(AGAIN, shown=shown)).status_code == 303
+        await desk.hub.settle()
+        assert (await desk.press(AGAIN, shown=shown)).status_code == 409
+        await desk.hub.settle()
+        assert len(desk.sent) == 2
 
 
 async def test_passing_the_budget_is_said_and_approved_with_the_press(tmp_path):
@@ -646,7 +753,11 @@ async def test_a_hub_restored_to_before_the_text_was_made_offers_the_page_again_
         await backup.back_up(desk.core, tmp_path / "drive")
         await desk.read()
         assert len(desk.sent) == 1
-    await backup.restore(tmp_path / "drive", tmp_path / "restored", sync_roots=[])
+    async with restored(tmp_path) as hub:
+        hub.key()
+        await hub.start()
+        now = await hub.core.db.read(lambda snap: ink_ocr.reading(snap, hub.gateway))
+        assert hub.provider.calls == [] and {which: offer.pages for which, offer in now.offers.items()} == {UNREAD: 1}
 
 
 @pytest.mark.parametrize("key", ["before the start", "after the start"])
