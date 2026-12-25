@@ -592,6 +592,27 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).layers.map(\.strokes).contains(strokes([5, 6])))
     }
 
+    /// README, "Hub를 복원한 뒤". The Hub took the save and the answer was lost, and the backup has both: the look before is
+    /// asked about again, and nothing is lost.
+    @Test func aCopyAsSeenGoesBesideASaveWhoseAnswerWasLost() throws {
+        let (canvas, adopt) = try adopted([5])
+        try take(adopt)
+        _ = try write([5, 6], from: canvas)
+        try upload()
+        let next = try #require(try store.batch().first)
+        try store.sync.epochChanged(F.epoch2)
+        try remember(adopt)
+        let copy = try #require(try store.batch().first)
+        #expect(try save(copy).isCopyAsSeen)
+        try take(copy)
+        try remember(next)
+        try pull([layer(canvas.layerID, [5, 6]), layer(copy, [5], conflictOf: canvas.layerID)])
+
+        let shown = try ink.shown(on: page)
+        #expect(Set(shown.layers.map(\.strokes)) == [strokes([5, 6]), strokes([5])] && shown.conflicts.count == 1)
+        #expect(try store.batch().isEmpty && ink.refused().isEmpty)
+    }
+
     @Test func theCopyAsSeenIsForgottenWithItsAdopt() throws {
         let (canvas, adopt) = try adopted([5])
         try store.clock.advance(days: SyncStore.sentRetentionDays + 1)
@@ -1898,6 +1919,34 @@ final class HandwritingTests {
         #expect(try store.batch() == [adopt])
         try refuse(adopt, .linkTargetMissing)
         #expect(try save(try #require(try store.batch().first)).layer.id == canvas.layerID)
+    }
+
+    /// What the previous Hub answered means nothing to the new one, which has neither the source nor the files.
+    @Test(arguments: [false, true]) func anotherHubGetsWhatWasSeenOfACopyThoughTheUserTakesBackWhatIsOnIt(isAdoptAnswered: Bool) throws {
+        let (canvas, adopt) = try adopted([5, 6])
+        try take(adopt)
+        let next = try #require(try write([5, 6, 7], from: canvas))
+        try upload()
+        let later = try #require(try store.batch().first)
+        try take(later)
+        try pull([layer(canvas.layerID, [5, 6, 7])])
+        try store.sync.epochChanged(F.epoch2)
+        if isAdoptAnswered { try remember(adopt) }
+
+        try store.sync.changeHub()
+        try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+        if !isAdoptAnswered { try refuse(adopt, .linkTargetMissing) }
+        var sent: [String] = []
+        while let mutation = try store.batch().first, mutation != later {
+            sent.append(try save(mutation).layer.strokesBlob)
+            try take(mutation)
+        }
+        try store.retry(later, missing: [strokes([5, 6, 7])])
+        _ = try write([5, 6], from: next)
+        try upload()
+
+        #expect(try (sent + sendAll()).contains(strokes([5, 6])))
+        #expect(try store.db.inkRows(in: unsentStates).isEmpty)
     }
 
     @Test func refusedHandwritingDoesNotGoToAnotherHubUntilTheUserSavesItAgain() throws {
