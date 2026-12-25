@@ -58,7 +58,10 @@ public final class Handwriting: @unchecked Sendable {
 
         /// What the question before "버리기" says goes.
         public var warning: String {
-            var lines = ["이 iPad에만 있는 필기입니다. 버리면 되찾을 수 없습니다."]
+            var lines = [
+                "이 iPad에만 있는 필기입니다. 버리면 되찾을 수 없습니다.",
+                "그 쪽에 쓰고 있으면 열린 필기의 획은 그대로 있고, 더 쓰면 버린 획도 다시 저장됩니다.",
+            ]
             if let behind = refusalID?.behind.count, behind > 0 {
                 lines.append("이어 쓰기 전에 저장했다가 함께 거절된 필기 \(behind)개도 지워집니다.")
             }

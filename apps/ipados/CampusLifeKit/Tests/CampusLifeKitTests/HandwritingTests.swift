@@ -1331,6 +1331,7 @@ final class HandwritingTests {
 
             let warning = try #require(try ink.refused().first).warning
             #expect(warning.contains("되찾을 수 없습니다"))
+            #expect(warning.contains("더 쓰면 버린 획도 다시 저장됩니다"))
             #expect(warning.contains("필기 \(behind)개도 지워집니다") == (behind > 0))
             #expect(warning.contains("개도 지워집니다") == (behind > 0))
         }
