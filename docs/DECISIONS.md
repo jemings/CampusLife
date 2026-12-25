@@ -354,7 +354,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **렌디션 고정:** PPTX·DOCX·HWP는 Hub가 PDF 렌디션 Blob을 만들고 `Relation(rendition_of)`로 원본에 연결합니다. *(D26으로 대체됨: Relation을 쓰지 않음. 렌디션은 `artifact_type: rendition`, subject `blob:<원본>`인 Artifact이고 그 `content_blob`이 PDF 자체임. `rendition_of`는 사용자가 수동으로 잇는 Relation으로 남음)* 필기는 **렌디션 Blob에 고정**됩니다.
   - 렌디션에 레이어가 하나라도 생기면 그 렌디션 Blob은 pin되어 재생성·정리 대상에서 빠집니다. *(D42로 대체됨: 그리는 레이어 가운데 `has_ink`가 참인 것이 있는 동안 그 렌디션을 먼저 고름. 저장하는 표시는 없음)*
   - 변환기 버전이 바뀌면 새 렌디션은 새 Blob이 되므로 기존 필기가 어긋나지 않습니다.
-- **개정판 처리:** 개정판(새 Blob)으로 필기를 자동 이동하지 않습니다. `supersedes` Relation이 있고 페이지 수가 같으면 "필기 이월" Suggestion을 냅니다.
+- **개정판 처리:** 개정판(새 Blob)으로 필기를 자동 이동하지 않습니다. `supersedes` Relation이 있고 페이지 수가 같으면 "필기 이월" Suggestion을 냅니다. *(D42로 보충, #17 결정 17: 견주는 것은 두 문서에서 지금 열리는 PDF이고, 쪽 수와 모든 쪽의 표시 크기가 같아야 합니다. 수락하면 옛 판의 필기를 새 판에 복사하고 옛 판의 필기는 남깁니다)*
 - **저장과 업로드 주기:** 펜을 떼고 잠시 뒤, 페이지를 넘길 때, 앱이 백그라운드로 갈 때 로컬 revision을 저장합니다. 업로드는 아직 못 올린 최신 revision 하나만 합니다.
 - **AI 처리:** 필기 OCR·AI 입력은 strokes를 이미지로 렌더링한 뒤 gateway를 거칩니다. 정책은 대상 문서에서 상속합니다(D8). *(D42로 보충, #17 PR7a: 필기 OCR은 사용자가 누를 때만 하고, 읽은 글은 검색과 질문에만 씁니다. AI 노트와 과제 제안은 필기를 읽지 않습니다)*
 
@@ -1348,12 +1348,13 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **`created_item_id`(#9 결정 5):** Suggestion의 Hub 소유 열이고, `create_item` 수락 트랜잭션에서만 씁니다. 다른 기기는 이 열로 수락한 Item을 찾습니다. 버린 안: Item id 유도식 공개(다른 기기는 mutation_id를 모름).
 - **fingerprint는 `propose`가 계산합니다(#9 결정 6, PR2 리뷰).** 시그니처는 `propose(tx, artifact_id, action, proposed, evidence, *, conflicts_with)`이고 producer는 정규화를 모릅니다. 값은 `[action, …키]`의 `canonical_json`을 sha256한 것입니다.
   - `create_item`: kind, 정렬한 evidence 앵커, 주 날짜(`due_at`, 없으면 `starts_at`), 정규화한 제목(NFC, casefold, 공백·구두점·형식 문자(Cf) 제거).
-  - `patch_item`: item id와 set의 (키, to). `add_relation`: relation id.
-  - 키를 바꾸면 사용자가 결정한 fingerprint가 다시 열리므로 세 action의 값을 시험에 고정합니다.
+  - `patch_item`: item id와 set의 (키, to). `add_relation`: relation id. `carry_ink`: 두 PDF의 sha256(옛 판, 새 판, #17).
+  - 키를 바꾸면 사용자가 결정한 fingerprint가 다시 열리므로 네 action의 값을 시험에 고정합니다.
   - 받아들이는 단점: 구두점만 다른 제목("C# lab"과 "C lab")은 같은 제안이 되고, 모델이 제목을 흔들면 기각한 것이 다시 열릴 수 있습니다. 실제 producer로 #8이 측정합니다. *(#8 PR7b가 Inbox 제안 producer를 더했고, 실제 자료로 재는 일은 [사내] #138 항목 12입니다, D36)*
 - **"수락 가능" 판정은 하나입니다(#9 결정 12, PR2 리뷰).** `suggestions.accepted_write`가 수락이 쓸 클라이언트 Mutation을 내거나 None을 냅니다. `propose`는 edits 없이 묻고 None이면 저장하지 않고 거부합니다. accept는 edits를 넣어 묻고 None이면 `rejected{schema}`입니다.
   - 판정: 닫힌 Mutation으로 유효할 것, 이 Hub가 fields를 아는 kind일 것, `patch_item`이 대상 Item의 kind가 정의하지 않은 field에 값을 주지 않을 것(`to: null`은 받음).
   - `propose`는 이와 따로, purge가 지운 대상(`patch_item`의 Item, `add_relation`의 양 끝)도 evidence 앵커처럼 거부합니다. Hub에 아직 없는 대상과 휴지통의 Item은 저장합니다(올 수 있거나 복원할 수 있음).
+  - **예외 하나: `carry_ink`(#17 결정 17).** 수락이 쓰는 것이 클라이언트 Mutation 하나가 아니라 여러 레이어의 복사라서, `accepted_write`가 Mutation 대신 `handwriting.Carry`(두 PDF)를 냅니다. 받을 수 있는지를 여기서 한 번 판정하는 것과, `suggestion.accept`가 같은 적용기를 거치는 것은 그대로입니다. 레이어 행은 `handwriting`만 씁니다. 버린 안: 쪽마다 제안 하나(Inbox를 채우고 일부만 옮겨질 수 있음), 새 client op(아무도 직접 보내지 않는 op를 세 언어에 더함).
 - **새 Item kind 넷(#9 결정 8):** `event`, `announcement`, `opportunity`, `organization`. 분류 값은 닫힌 enum이 아니라 `^[a-z][a-z_]*$`와 examples이고, 날짜는 공통 열(opportunity는 starts_at=접수 시작, due_at=마감), 소속은 `organization_id` field입니다. `person`·`place`는 미룹니다.
 - **producer(#9 결정 7):** 이 이슈는 검토 경로만 냅니다. 첫 실제 producer는 #8입니다. 시험은 Artifact를 기록하고 `propose`를 직접 부르므로 시험 전용 가짜 producer는 만들지 않았습니다.
 - **`conflicts_with`: 수락 경로는 짝을 자동 기각하지 않습니다. 짝은 Hub producer 규칙이 정합니다(#9 결정 9, #8 PR7a에서 고침, D36).** UI가 쌍을 보여 주고 짝이 수락된 제안에 그렇다고 적습니다. 사용자는 [accept A, dismiss B]를 고릅니다. 짝은 `propose`가 같은 항목의 제안을 받을 때마다(아무것도 열지 않을 때도) 다른 날짜 제안끼리, 그리고 수락된 Item의 다른 시각 patch끼리 다시 씁니다. 수락된 짝은 남기고, 기각·superseded된 짝과 Hub에 없는 id는 어디서 온 id든 뺍니다. 그래서 짝이 수락됐다는 표시는 다음 다시 쓰기 뒤에도 남습니다(D36 "상충 짝", PR7a Fix 1·Fix 2).
@@ -2441,6 +2442,12 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - **"N회 전송됨"은 필기의 전송으로 셉니다.** 필기 그림과, 읽은 필기의 글을 보낸 질문은 strokes의 전송이고 PDF나 원본의 전송이 아닙니다. 정책의 최솟값은 전처럼 PDF와 원본까지 셉니다. 필기가 나간 횟수는 필기 목록과 **Captures**의 "필기 N쪽" 옆, PDF나 원본의 purge 화면과 **클라우드 전송 막기**의 결과에 따로 적습니다. 버린 안: PDF에도 세고 정의를 고치기("쪽의 내용은 보내지 않습니다"와 어긋나게 읽힙니다).
   - **"어디에 그려지는가"의 답은 하나입니다.** `handwriting.drawn_at`이 strokes마다 PDF, 쪽, 레이어를 답하고, 검색 범위와 근거 화면, 질문이 모두 이것만 부릅니다. 그래서 지운 필기, 고르기에서 진 필기, 이어 쓰기로 바뀐 필기의 글은 따로 지우지 않아도 검색에서 빠집니다. 저장한 `annotation` ref는 읽을 때의 자리이고, 보일 때는 지금 그려지는 자리로 바꿉니다.
   - **재지 않은 값:** 그림의 해상도(150 dpi, 긴 변 2,000 px), 출력 상한 4,096 토큰, 프롬프트, job의 여유 시간 5분은 고른 값이고 재지 않았습니다. 검정으로 그린 필기를 모델이 더 잘 읽는지도 재지 않았습니다([사내] #138).
+- **필기 이월 (결정 17, #17 PR7b, 2026-12-26):** Suggestion `carry_ink {from, to}`를 수락하면, 옛 판 PDF에 그 순간 그리는 레이어를 Hub가 새 판의 같은 쪽에 복사합니다. 원래 레이어와 새 판의 필기는 바뀌지 않습니다. 수락의 답, 복사하는 것, id의 규칙은 HARNESS "필기 이월"에만 둡니다. 제안을 언제 내는지는 PR7c가 더합니다. 지금 이 제안을 내는 것은 없습니다.
+  - **복사본의 작성자는 원래 쓴 장치입니다.** 그래야 그 iPad가 복사본을 받자마자 자기 필기로 이어 씁니다. 버린 안: 수락한 장치(Windows에서 수락하면 쪽마다 "이어 쓰기"를 눌러야 함).
+  - **id는 원래 레이어의 id와 새 PDF에서 나옵니다.** 복원 뒤 다시 수락해도 겹치지 않고, 새 판에서 고르거나 purge한 것을 되돌리지 않습니다.
+  - **Blob을 나눠 씁니다.** overlay와 필기 OCR을 다시 만들지 않습니다. 대신 정책은 두 PDF 가운데 엄격한 쪽입니다.
+  - **화면이 약속하는 것:** 옮길 쪽 수, 그 가운데 새 판에 이미 필기가 있는 쪽 수, 옛 판의 필기가 남는다는 것, 쪽 안에서 밀린 내용은 알아차리지 못한다는 것. 수는 지금 아는 레이어로 셉니다. iPad는 옛 판에 쓴 필기가 아직 Hub에 가지 않았으면 그것도 말합니다. 수락이 그 저장보다 먼저 Hub에 닿을 수 있고, 그러면 그 필기는 옛 판에만 남기 때문입니다.
+  - **한계:** 수락한 뒤 옛 판에 쓴 것은 따라가지 않습니다. 판이 셋(A→B→C)이고 A→C와 B→C를 모두 수락하면 A의 필기가 C에 두 번 그려집니다. id가 원래 레이어에서 나오는데 B의 복사본은 A의 레이어와 다른 레이어이기 때문입니다. 그래서 PR7c는 바로 앞 판에서만 제안해야 합니다.
 - **PDF만 남은 필기의 정책 (결정 14):** Attachment가 없고 레이어만 가진 PDF와 그 필기는 `blocked`입니다. 원래 Capture의 정책을 알 수 없기 때문입니다. Hub 화면의 `/handwriting`이 그런 PDF를 보이고, 거기서 내려받거나 purge합니다. 같은 PDF를 다시 가져오면 그 Attachment의 정책을 따릅니다.
 
 **결과:**
@@ -2449,7 +2456,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **나가는 순서:**
   1. op를 적용하는 Hub(PR2). `GET /v1/hub`의 `applied_ops`가 적용하는 op를 알립니다. 옛 Hub는 세 op를 거절하고 그 거절을 기억합니다.
   2. 레이어를 읽고 쓰는 앱. Hub가 그 op를 알릴 때부터 보냅니다. 배치가 400을 받아도 앱은 그 Mutation을 거절함으로 옮기고 스스로 다시 보내지 않으므로, 먼저 보내면 안 됩니다.
-  3. 필기를 이월하라는 Suggestion(`carry_ink`)을 내는 Hub(PR7c). 그것을 모르는 옛 앱은 기각만 할 수 있고 기각은 되돌릴 수 없으므로, 새 앱이 나간 뒤에 켭니다. 필기 OCR(PR7a)은 Suggestion을 내지 않습니다.
+  3. 필기를 이월하라는 Suggestion(`carry_ink`)을 내는 Hub(PR7c). 그것을 보이고 수락하는 Hub와 두 앱은 PR7b입니다. 그것을 모르는 옛 앱은 기각만 할 수 있고 기각은 되돌릴 수 없으므로, 새 앱이 나간 뒤에 켭니다. 필기 OCR(PR7a)은 Suggestion을 내지 않습니다.
 - **남는 한계:**
   - 필기한 렌디션이 없는 백업으로 복원하면, PDF Blob과 필기는 앱이 다시 올리지만 rendition Artifact 행은 돌아오지 않습니다. Hub는 PDF에 적힌 원본을 보고 다시 잇습니다(위). 이 줄이 생기기 전에 만든 렌디션은 적힌 것이 없어, Hub가 다시 만든 것과 바이트가 다르면 필기는 Hub에 있어도 그 문서에서 열리지 않습니다. 그런 문서는 첫 필기 전에 재처리하면 줄이 있는 렌디션이 새로 생깁니다. 필기한 뒤에는 옛 렌디션이 먼저 열리므로 늦습니다.
   - 복원 뒤 새로 만든 렌디션과 옛 렌디션에 모두 필기가 있으면 결정 4대로 `created_at`이 늦은 쪽이 열립니다. 다른 쪽은 그 문서에서 열리지 않고, Hub 화면의 `/handwriting`이 보여 주어 내려받을 수 있습니다. 열리는 쪽의 필기를 모두 지우면 다른 쪽이 열립니다.

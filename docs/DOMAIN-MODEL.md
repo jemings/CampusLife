@@ -93,9 +93,11 @@ ID는 생성한 쪽이 만드는 UUIDv4이며 그 ID가 곧 멱등 키입니다(
   - Locator `kind`: 스냅샷 Blob 안의 근거 위치입니다(D13). 지금 만드는 쪽은 없습니다. #8은 스냅샷 extraction의 `doc_path` ref를 그대로 인용합니다(#8 결정 12, D36).
 - **정체(identity):** 같은 항목을 가리키는 create_item 제안의 키: kind, `course_id`, 정규화한 제목(D36, #8 결정 5). 같은 정체·같은 날짜는 한 제안이고, 다시 만든 노트가 같은 정체를 내면 다른 Artifact가 낸 열린 행을 superseded로 바꿉니다.
 - **상충 짝:** 같은 정체인데 날짜가 다른 제안들. 서로를 `conflicts_with`로 가리키고, 이미 수락한 Item이 있으면 짝 대신 그 Item의 `patch_item` 제안이 됩니다(#8 결정 10).
-- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9).
+- **개정판 감지:** 같은 과목에 가져온 두 파일이 같은 종류이고 이름과 글이 비슷하면 `comparison` Artifact를 남기고 `supersedes`(blob↔blob) 제안을 내는 결정적 job. provider를 부르지 않습니다(#8 결정 9). 두 판의 _쪽 맞춤_(쪽 수와 쪽 크기가 같은지)은 보지 않습니다. 그것은 필기 이월을 제안하는 쪽이 따로 봅니다(#17 PR7c).
 - **쪽 OCR:** 텍스트 층 없는 PDF 쪽을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<pdf>`, 쪽마다 `pdf_page` ref). 세션 노트와 Inbox 제안의 입력인 PDF만 읽습니다(#8 결정 6).
 - **필기 OCR:** 필기 strokes 하나를 그린 그림을 vision 모델로 읽은 `ocr` Artifact(subject `blob:<strokes>`, 그려진 자리마다 `annotation` ref). 사용자가 Hub 화면에서 누를 때만 읽고, 검색과 질문만 씁니다(D42).
+- **그리는 레이어:** 화면에 보이는 필기 레이어. adopt된 원본, `layer.resolve`에서 진 레이어, purge한 레이어를 뺀 나머지이고, 충돌한 형제는 들어갑니다. 획을 모두 지운 레이어도 그리는 레이어이며 `has_ink`가 거짓입니다(D42).
+- **필기 이월:** 옛 판 PDF에 그리는 레이어를 새 판의 같은 쪽에 복사하는 것. Suggestion `carry_ink`를 수락할 때만 하고, 원래 레이어는 남아 계속 그려집니다. 다른 장치의 레이어를 이어받아 원본을 그리지 않게 되는 이어 쓰기(adopt)와 다릅니다(D42).
 - **Inbox 제안(분류):** 미분류 Capture의 파일·링크를 모델이 읽고 event·announcement·opportunity·task 제안을 내는 것. Blob마다 `classify.inbox` job이 하고 결과는 `classification` Artifact입니다. 과목을 모르는 마감은 task입니다(#8 결정 11).
 - **AI 노트:** `lecture_note` Artifact. Hub가 만든 불변 결과이고 사용자가 고치지 않습니다(D9).
 - **내 노트:** AI 노트를 fork한 `note` Item(`fields.forked_from_artifact`). 사용자의 것이고 Mutation으로 고칩니다.
@@ -223,7 +225,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 
 - `AnnotationLayer(target_blob, page_number, author_device)`는 작성자가 하나입니다. 이 셋은 유일하지 않습니다. adopt한 뒤나 충돌에서 둘 다 남긴 뒤에는 한 장치가 한 쪽에 둘 이상 가지므로 레이어는 id로 구별합니다. 화면에서는 같은 (Blob, page)의 레이어를 adopt된 원본만 빼고 겹쳐 그립니다.
 - payload: `drawing.pkd`(PencilKit 원본, iPad 편집용) + `strokes.v1.json`(표준, 정규화 좌표, 잉크만). `page_box{w, h, rotation}`은 `strokes.v1.json`에만 있습니다(D42).
-- 레이어는 `layer.save`·`layer.adopt`·`layer.resolve`로만 바뀝니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
+- 클라이언트는 레이어를 `layer.save`·`layer.adopt`·`layer.resolve`로만 바꿉니다. 바꿀 수 없는 저장은 `conflict_of`가 있는 형제 레이어가 되고, adopt된 원본은 `adopted_by`를 가진 채 남아 화면에 그리지 않습니다. `conflict_of`는 언제나 형제가 아닌 그리는 레이어를 가리킵니다. 레이어를 쓰는 다른 길은 필기 이월 하나이고, 있는 레이어를 바꾸지 않고 복사본만 더합니다. 규칙 전부는 `packages/api-contracts/HARNESS.md`의 "레이어 op의 적용 규칙"에 있습니다.
 - `has_ink`는 Hub가 strokes에서 셉니다. 획을 모두 지운 레이어는 거짓입니다.
 - overlay PDF는 Hub가 strokes로 렌더링하는 Artifact입니다. 그리는 레이어 가운데 `has_ink`가 참인 것의 지금 strokes마다 하나이고, 앱은 그것을 쪽 위에 겹쳐 그립니다. 앱이 믿어도 되는 것은 HARNESS "Artifact 본문"의 `overlay`에 있습니다.
 - Office·HWP 문서의 필기는 PDF 렌디션 Blob(rendition Artifact의 `content_blob`)에 고정되고, 그 렌디션은 pin됩니다. pin은 저장하는 표시가 아니라, 그리는 레이어 가운데 `has_ink`가 참인 것이 있는 렌디션을 먼저 고르고 지우지 않는다는 규칙입니다(D42).
