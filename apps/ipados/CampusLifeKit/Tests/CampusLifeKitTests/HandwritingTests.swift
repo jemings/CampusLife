@@ -650,14 +650,14 @@ final class HandwritingTests {
         #expect(try save(lastInk(layerSave)).baseStrokes == strokes([1]))
     }
 
-    @Test func aSaveTakesThePlaceOfTheLastOneAcrossAnAcceptThatCarriesNothingOfItsPDF() throws {
+    @Test(arguments: [false, true]) func aSaveTakesThePlaceOfTheLastOneAcrossAnAcceptThatCarriesOtherPDFsAlone(ontoThisOne: Bool) throws {
         let new = try secondEdition()
         let first = try #require(try write([1], from: nil))
-        let (id, data) = Self.carry(from: new.target, to: page.target)
+        let (id, data) = Self.carry(from: new.target, to: ontoThisOne ? page.target : Self.sha("a third edition"))
         try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
         #expect(try review.accept(id))
         _ = try write([1, 2], from: first)
-        #expect(try only().layer.strokesBlob == strokes([1, 2]))
+        #expect(try rows().map(\.layer.strokesBlob) == (ontoThisOne ? [strokes([1]), strokes([1, 2])] : [strokes([1, 2])]))
     }
 
     /// As the user undoes it before it went: it is two saves then, and the first is what the Hub copies.
