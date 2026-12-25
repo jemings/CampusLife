@@ -7,10 +7,14 @@ import java.time.ZoneOffset
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.reflect.KClass
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -51,6 +55,25 @@ class ProposalTest {
         val suggestion = suggestion(fixtures.resolve("forward/suggestion/suggestion/action_unknown.json"))
 
         assertEquals(Proposal.Unknown(SuggestionAction("merge_items"), suggestion.proposed), suggestion.proposal())
+    }
+
+    /** One card more that is only dismissed, and not an Inbox that does not open. */
+    @Test
+    fun `a proposal of a known action that does not read is Unknown and only dismissed`() {
+        val carry = suggestion(fixtures.resolve("valid/suggestion/suggestion/carry_ink.json"))
+        val broken = listOf(
+            carry.copy(proposed = JsonObject(carry.proposed - "to")),
+            carry.copy(proposed = JsonObject(carry.proposed + ("from" to JsonPrimitive(7)))),
+            carry.copy(proposed = JsonObject(carry.proposed + ("from" to JsonNull))),
+        ) + listOf("create_item", "patch_item", "add_relation").map {
+            carry.copy(action = SuggestionAction(it), proposed = JsonObject(mapOf("kind" to JsonPrimitive("synthetic"))))
+        }
+
+        broken.forEach {
+            assertEquals(Proposal.Unknown(it.action, it.proposed), it.proposal())
+            assertFalse(it.acceptable())
+            assertNull(AcceptForm.of(it, ZoneOffset.UTC))
+        }
     }
 
     @Test

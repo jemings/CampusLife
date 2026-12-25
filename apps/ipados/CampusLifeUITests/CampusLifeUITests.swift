@@ -211,6 +211,45 @@ final class CampusLifeUITests: XCTestCase {
         }
     }
 
+    /// #17 PR7b: the handwriting comes to a page this iPad had written on, so two layers of its own lie there. The pen goes
+    /// on in one, and in the other once the user says so in "이 쪽의 필기".
+    func testTheUserPicksWhichOfTheirOwnInksThePenGoesOnIn() throws {
+        let app = launch("seeded", trouble: "carries-onto-own")
+        open(app, section: "inbox")
+        XCTAssertTrue(showing(app, "필기 이월: 옛 판 트리.pdf → 새 판 트리 2판.pdf").waitForExistence(timeout: Self.wait), "no card: \(app.debugDescription)")
+        element(app, "inbox.accept").tap()
+        XCTAssertTrue(eventually { !self.showing(app, "옛 판의 필기 1쪽").exists }, "the card still waits")
+        open(app, section: "materials")
+        let file = showing(app, "트리 2판.pdf")
+        XCTAssertTrue(file.waitForExistence(timeout: Self.wait))
+        file.tap()
+        let write = button(app, "ink.write")
+        XCTAssertTrue(write.waitForExistence(timeout: Self.wait), "there is no way to write on the page")
+        write.tap()
+        draw(app, from: CGVector(dx: 0.3, dy: 0.3), to: CGVector(dx: 0.7, dy: 0.3))
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+        let took = element(app, "uitest.took")
+        XCTAssertTrue(eventually { took.exists && took.label.hasPrefix("p1 2 ") }, "the Hub took \(took.exists ? took.label : "nothing")")
+        let first = took.label
+
+        file.tap()
+        let matters = button(app, "ink.matters")
+        XCTAssertTrue(matters.waitForExistence(timeout: Self.wait), "nothing leads to the handwriting of the page")
+        matters.tap()
+        let pick = button(app, "matters.pick")
+        XCTAssertTrue(pick.waitForExistence(timeout: Self.wait), "there is no other to go on in")
+        XCTAssertTrue(showing(app, "지금 이어 쓰는 필기").exists, "nothing says which the pen goes on in")
+        pick.tap()
+        draw(app, from: CGVector(dx: 0.3, dy: 0.36), to: CGVector(dx: 0.7, dy: 0.36))
+        button(app, "ink.stop").tap()
+        app.buttons["닫기"].firstMatch.tap()
+        if !eventually({ took.label != first }) || !took.label.hasPrefix("p1 2 ") {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the Hub took \(took.label) after \(first)")
+        }
+    }
+
     /// The reader scrolled to another page first: "필기" stays on it, and the stroke is of that page.
     func testWritingStartsOnThePageTheReaderScrolledTo() throws {
         let app = launch("seeded")

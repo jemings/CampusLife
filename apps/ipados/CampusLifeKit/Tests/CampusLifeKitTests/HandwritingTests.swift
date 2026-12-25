@@ -278,6 +278,170 @@ final class HandwritingTests {
         #expect(try ink.shown(on: page).layers.map(\.strokes) == [strokes([1])])
     }
 
+    // MARK: the accept of a carry and the handwriting before it
+
+    private var review: Review { Review(db: store.db) }
+
+    /// The feed as a pull brings it, with the Suggestion to carry the handwriting of page to new. Accepted, it gives its
+    /// mutation_id.
+    private func accepted(to new: InkPage, besides changes: [Change] = []) throws -> String {
+        let (id, data) = Self.carry(from: page.target, to: new.target)
+        try pull(changes + [Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.accept(id))
+        return try #require(try store.db.lastOutbox(entity: "suggestion", entityID: id)).mutationID
+    }
+
+    private static func carry(from: String, to: String) -> (String, [String: JSONValue]) {
+        let id = newID()
+        return (id, [
+            "id": .string(id), "source_artifact_id": .string(newID()), "action": .string("carry_ink"),
+            "proposed": .object(["from": .string(from), "to": .string(to)]), "evidence": .array([]),
+            "fingerprint": .string(to), "state": .string("open"),
+        ])
+    }
+
+    /// Handwriting on the old edition and the accept after it, both taken, and the Hub restored from before.
+    private func carriedAndRestored() throws -> (ink: String, accept: String) {
+        let new = try secondEdition()
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
+        #expect(try store.batch() == [accept])
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        return (try #require(try store.db.inkRows().first).mutationID, accept)
+    }
+
+    /// The Hub copies the handwriting it holds as it accepts.
+    @Test func anAcceptThatGoesAgainAfterARestoreWaitsForTheHandwritingThatWasBeforeIt() throws {
+        let (ink, accept) = try carriedAndRestored()
+        #expect(try store.batch() == [ink])
+        try store.retry(ink, missing: [strokes([1]), drawing([1]), page.target])
+        #expect(try store.batch().isEmpty, "the accept goes while the handwriting waits for its files")
+        try upload()
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        #expect(try store.batch() == [accept])
+    }
+
+    @Test func aSecondRestoreBeforeTheFeedIsReadAgainOrBeforeTheAnswerToTheAcceptChangesNothingOfIt() throws {
+        let (ink, accept) = try carriedAndRestored()
+        try store.sync.epochChanged(F.epoch)
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        try take(accept)
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [ink])
+        try take(ink)
+        #expect(try store.batch() == [accept])
+    }
+
+    enum Ends: CaseIterable { case refused, askedInVain, filesGone }
+
+    /// What the Hub never takes holds the accept back no longer than until that is known.
+    @Test(arguments: Ends.allCases) func anAcceptGoesOnceTheHandwritingBeforeItIsRefusedForGood(_ end: Ends) throws {
+        let (ink, accept) = try carriedAndRestored()
+        #expect(try store.batch() == [ink])
+        switch end {
+        case .refused: try refuse(ink, .linkTargetMissing)
+        case .askedInVain: try askInVain(ink)
+        case .filesGone:
+            try store.retry(ink, missing: [strokes([1])])
+            #expect(try store.batch().isEmpty)
+            try store.deleteBlobFile(strokes([1]))
+            try store.sync.onUpload(sha256: strokes([1]), event: .copyLost)
+        }
+        #expect(try store.state(of: ink) == .rejected)
+        #expect(try store.batch() == [accept])
+    }
+
+    /// It holds back nothing but the accept, and nothing of another PDF holds the accept.
+    @Test func onlyTheHandwritingOnTheOldEditionHoldsAnAcceptAndTheAcceptHoldsNothing() throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        _ = try write([2], on: InkPage(target: page.target, number: 4), from: nil)
+        let accept = try accepted(to: new)
+        let item = try store.create("합성 과목")
+        #expect(try store.batch() == [item])
+        for blob in [strokes([1]), drawing([1])] { try store.storeBlob(blob) }
+        #expect(try store.batch().count == 2, "the first page went up")
+        try take(try #require(try store.batch().first))
+        try take(item)
+        #expect(try store.batch().isEmpty, "the fourth page has not")
+        try upload()
+        try take(try #require(try store.batch().first))
+        #expect(try store.batch() == [accept])
+        try take(accept)
+
+        _ = try write([3], on: new, from: nil)
+        let (id, data) = Self.carry(from: page.target, to: Self.sha("another"))
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: data)])
+        #expect(try review.accept(id))
+        #expect(try store.batch().count == 1, "what waits is on the new edition")
+    }
+
+    /// The card says that it does not go over, and a restored Hub gets the two in the order they were made too.
+    @Test func whatIsWrittenOnTheOldEditionAfterTheAcceptHoldsItNotAndIsNotCarriedByItAgain() throws {
+        let new = try secondEdition()
+        let accept = try accepted(to: new)
+        _ = try write([1], from: nil)
+        #expect(try store.batch() == [accept])
+        try upload()
+        #expect(try store.batch().first == accept)
+        while let next = try store.batch().first { try take(next) }
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch().first == accept)
+    }
+
+    /// It is on the disk and not in the Outbox yet as the user accepts.
+    @Test func whatWasWrittenWhileAPassRanBeforeTheAcceptHoldsItToo() throws {
+        let new = try secondEdition()
+        try whileAPassRuns { _ = try write([1], from: nil) }
+        let accept = try accepted(to: new)
+        try store.sync.queueWrittenInk()
+        #expect(try store.batch().isEmpty)
+        try upload()
+        #expect(try store.batch().count == 1)
+        try takeAll()
+        #expect(try store.batch() == [accept])
+    }
+
+    @Test func anAcceptWaitsForTheCopyAsSeenOfAnAdoptAfterARestore() throws {
+        let new = try secondEdition()
+        let (_, adopt) = try adopted([5])
+        try take(adopt)
+        let accept = try accepted(to: new)
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [adopt])
+        try refuse(adopt, .deleted)
+        #expect(try !store.batch().contains(accept), "the copy as seen goes first")
+        try upload(); try takeAll()
+        #expect(try store.batch() == [accept])
+    }
+
+    /// As before: with no accept of a carry among them, what is ready goes in the order it was made.
+    @Test func anAcceptOfAnotherKindGoesWhateverHandwritingWaits() throws {
+        _ = try write([1], from: nil)
+        let id = newID()
+        try pull([Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: [
+            "id": .string(id), "source_artifact_id": .string(newID()), "action": .string("create_item"),
+            "proposed": .object(["kind": .string("note"), "title": .string("합성 공지"), "fields": .object([:])]), "evidence": .array([]),
+            "fingerprint": .string(page.target), "state": .string("open"),
+        ])])
+        let first = try store.create("합성 과목")
+        #expect(try review.accept(id))
+        let accept = try #require(try store.db.lastOutbox(entity: "suggestion", entityID: id)).mutationID
+        #expect(try store.batch() == [first, accept])
+        try takeAll()
+        try pull([])
+        try store.sync.epochChanged(F.epoch2)
+        #expect(try store.batch() == [first, accept])
+    }
+
     @Test func theFilesOfACarriedCopyStayWhenTheOldEditionGoes() throws {
         let new = try secondEdition()
         let first = try #require(try write([1], from: nil))

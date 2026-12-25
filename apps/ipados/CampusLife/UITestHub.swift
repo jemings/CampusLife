@@ -25,7 +25,7 @@ import Wire
 /// paired, nothing more goes into its Outbox; "two-inks" puts another device's handwriting on the PDF's first page and
 /// this one's beside it, each drawn; "carries-ink" puts this device's handwriting on that page, a second edition of the PDF
 /// with another device's on its first page, and an open Suggestion that carries the one over to the other, which an accept
-/// does as the Hub does. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
+/// does as the Hub does; "carries-onto-own" the same, with this device's own on that first page too. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
@@ -48,6 +48,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case fullDisk = "full-disk"
         case twoInks = "two-inks"
         case carriesInk = "carries-ink"
+        case carriesOntoOwn = "carries-onto-own"
     }
 
     enum Later: String {
@@ -681,7 +682,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             handwriting(Self.inkOfAnother, by: Self.recording, on: sha, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
             handwriting(Self.inkBesideIt, by: Self.deviceID, on: sha, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z", beside: Self.inkOfAnother)
         }
-        if trouble == .carriesInk { carry(from: sha) }
+        if trouble == .carriesInk || trouble == .carriesOntoOwn { carry(from: sha) }
     }
 
     /// Another edition of the PDF old, of as many pages, in the same course, ink on the first page of each, and the
@@ -701,7 +702,8 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             "to": .string("item:\(Self.course)"),
         ])
         handwriting(Self.inkToCarry, by: Self.deviceID, on: old, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
-        handwriting(Self.inkOfAnother, by: Self.recording, on: new, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z")
+        let writer = trouble == .carriesOntoOwn ? Self.deviceID : Self.recording
+        handwriting(Self.inkOfAnother, by: writer, on: new, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z")
         write("suggestion", Self.carrySuggestion, [
             "id": .string(Self.carrySuggestion), "source_artifact_id": .string(Self.artifact), "action": .string("carry_ink"),
             "proposed": .object(["from": .string(old), "to": .string(new)]),
