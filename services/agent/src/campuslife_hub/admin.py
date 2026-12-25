@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -169,6 +169,8 @@ class _Shown:
     unread: dict[str, lectures.Unread]
     """The pages not read of the files and snapshots, by Blob."""
     written: dict[str, page_views.Written]
+    ink_sent: dict[str, Sent]
+    """The sends of the handwriting on each PDF of written."""
     """The PDF of each Attachment that has handwriting."""
 
 
@@ -192,7 +194,8 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobSto
     unread = lectures.unread_of(snap, blobs, [*(attachment.blob_sha256 for capture in captures for attachment in capture.attachments), *snapshots.values()])
     lecture_inputs = capture_policy.holding_lecture_inputs(snap, [capture.id for capture in captures])
     written = page_views.written_on(snap, [attachment.id for capture in captures for attachment in capture.attachments])
-    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread, written)
+    ink_sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for each in written.values()}))
+    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread, written, ink_sent)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -299,7 +302,7 @@ async def captures_page(request: Request) -> Response:
             f'<a href="/attachments/{escape(attachment.id)}/original">{escape(attachment.original_filename or attachment.blob_sha256[:12])}</a>'
             f' <small>{escape(attachment.cloud_policy)}{_held_by_conflict(by_id.get(attachment.id))}{sent_times(sent.get(attachment.blob_sha256))}</small>'
             f' <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
-            + handwriting_admin.link(shown.written.get(attachment.id))
+            + handwriting_admin.link(shown.written.get(attachment.id), shown.ink_sent)
             + _file_status(statuses[attachment.id], admin.redactor) + pages_admin.unread_html(admin, shown.unread.get(attachment.blob_sha256))
             for attachment in capture.attachments
         )
@@ -702,7 +705,7 @@ def _share_line(share: Share) -> str:
     return f"{share.of} {share.going}개가 지워집니다" + (f". {share.gone}개는 앞서 지워졌습니다" if share.gone else "")
 
 
-def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
+def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None, ink_sent: Sent | None) -> Response:
     target = plan.target
     files = escape(", ".join(plan.filenames)) or "no file names"
     gone = (
@@ -733,6 +736,7 @@ def _purge_plan_page(plan: PurgePlan, keep: int, sent: Sent | None) -> Response:
         "Purge",
         f"<p>Purging removes this file at once, without the trash, with everything made from it:</p><ul>{gone}</ul>"
         + (f'<p class="warning">{already_sent(sent)}: the purge removes it from this computer, not from the providers it went to.</p>' if sent else "")
+        + (f'<p class="warning">필기는 {already_sent(ink_sent)}: the purge removes the handwriting from this computer, not from the providers it went to.</p>' if ink_sent else "")
         + f'<form method="post" action="/blobs/{escape(plan.blob)}/purge">{notes}'
         '<p class="notice">이 파일을 담은 휴대폰과 iPad의 원본도 다음 동기화 때 지워집니다. 사용자가 따로 저장한 파일과 아직 보내지 않은 Capture는 남습니다. '
         '동기화하지 않는 기기와 다른 Hub로 옮긴 기기의 원본도 남습니다.</p>'
@@ -756,8 +760,9 @@ async def purge_page(request: Request, blob: str) -> Response:
     plan = await _plan(admin, blob)
     if plan is None:
         return page("Not found", "<p>The Hub holds nothing of that Blob.</p>", status=404)
-    sent = await admin.core.db.read(lambda snap: of_blobs(snap, [blob]))
-    return _purge_plan_page(plan, admin.backup_settings.keep, sent.get(blob))
+    sent, ink_sent = await admin.core.db.read(
+        lambda snap: (of_blobs(snap, [blob]), of_groups(snap, {blob: handwriting.payloads_of(snap, plan.target.layers) - {blob}})))
+    return _purge_plan_page(plan, admin.backup_settings.keep, sent.get(blob), ink_sent.get(blob))
 
 
 @router.post("/blobs/{blob}/purge")

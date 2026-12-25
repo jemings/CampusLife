@@ -13,6 +13,7 @@ from test_qa import asked, course, gateway_of, indexed
 from campuslife_hub import artifacts, evidence, handwriting, jobs
 from campuslife_hub.handwriting import Page
 from campuslife_hub.jobs import JobSpec, Pipeline
+from campuslife_hub.providers.sent import of_blobs
 from campuslife_hub.search import scope
 from campuslife_hub.search.index import Query
 
@@ -197,3 +198,43 @@ async def test_an_answer_cites_the_page_the_handwriting_is_on_now(tmp_path):
         answer = (await asked(desk.client, "필기에 무엇이 있나?", words=SAID)).text
         assert f"/handwriting/{pdf}/pages/7?layer={copy}" in answer and layer not in answer
         assert "p.7" in answer and "필기 보기" in answer and ".txt</a>" in answer
+
+
+async def test_a_question_that_sends_what_was_read_of_handwriting_is_no_send_of_the_page_under_it(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        await desk.core.db.write(set_up)
+        office = (await imported(desk.core, tmp_path, b"PK synthetic deck", "cloud_allowed")).removeprefix("blob:")
+        pdf = await rendition(desk.bench, office, "slides")
+        _, strokes = await desk.write(pdf, 1)
+        await desk.read_as(strokes)
+        await asked(desk.client, "필기에 무엇이 있나?", words=SAID)
+        assert set(await desk.core.db.read(lambda snap: of_blobs(snap, [strokes, pdf, office]))) == {strokes}
+
+
+async def test_strokes_erased_on_a_page_and_drawn_on_another_are_not_drawn_on_the_first(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await uploaded(desk)
+        layer, strokes = await desk.write(pdf, 1, page=1)
+        await desk.write(pdf, 1, page=2)
+        await desk.write(pdf, layer=layer, base=(1,), page=1)
+        cited = {"v": 1, "kind": "annotation", "blob": pdf, "page": 1, "layer": layer, "strokes": strokes}
+        assert await desk.core.db.read(lambda snap: evidence.place(snap, cited)) == evidence.Handwriting(pdf, 1, None)
+
+
+async def test_the_layer_cited_opens_when_two_on_its_page_hold_the_same_strokes(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await uploaded(desk)
+        layers = [(await desk.write(pdf, 1, pad=pad))[0] for pad in (desk.pad, await add_device(desk.core.db))]
+        strokes = (await desk.bench.ink(1))[0]
+        for layer in layers:
+            cited = {"v": 1, "kind": "annotation", "blob": pdf, "page": 1, "layer": layer, "strokes": strokes}
+            assert await desk.core.db.read(lambda snap: evidence.place(snap, cited)) == evidence.Handwriting(pdf, 1, layer)
+
+
+async def test_a_block_on_two_pages_names_each_once(tmp_path):
+    async with desk_on(tmp_path) as desk:
+        pdf = await uploaded(desk)
+        _, strokes = await desk.write(pdf, 1, page=1)
+        await desk.write(pdf, 1, page=2)
+        stored = [place.locator for place in (await desk.core.db.read(lambda snap: handwriting.drawn_at(snap, [strokes])))[strokes]]
+        assert len(stored) == 2 and await desk.core.db.read(lambda snap: handwriting.refs_now(snap, stored)) == stored

@@ -18,6 +18,7 @@ what there is now (ink_ocr).
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from html import escape
 from typing import TYPE_CHECKING, Annotated
@@ -33,6 +34,7 @@ from .db import Snapshot
 from .item_form import hidden, in_display_zone
 from .jobs import UNFINISHED, JobState
 from .page_views import Layer, NoPicture, Picture, Written
+from .providers.sent import Sent, of_groups
 from .review_admin import refused
 
 if TYPE_CHECKING:
@@ -55,9 +57,30 @@ async def notice(admin: Admin) -> str:
     return f'<p class="fact">{", ".join(said)}가 있습니다. <a href="/handwriting">보기</a></p>' if said else ""
 
 
-def link(written: Written | None) -> str:
-    """The Captures page's way to the handwriting on a file, or nothing. Escaped."""
-    return "" if written is None else f' <small><a href="{_address(written.pdf, written.pages[0])}">필기 {len(written.pages)}쪽</a></small>'
+def link(written: Written | None, sent: Mapping[str, Sent]) -> str:
+    """The Captures page's way to the handwriting on a file, with how often it went out, or nothing. Escaped."""
+    return "" if written is None else _pages_link(written.pdf, written.pages[0], len(written.pages), sent, small=True)
+
+
+def _pages_link(pdf: str, first: int, pages: int, sent: Mapping[str, Sent], *, small: bool = False) -> str:
+    from .admin import sent_times
+
+    shown = f'<a href="{_address(pdf, first)}">필기 {pages}쪽</a>{sent_times(sent.get(pdf))}'
+    return f" <small>{shown}</small>" if small else shown
+
+
+def pages_of(snap: Snapshot, strokes: Iterable[str]) -> dict[str, str]:
+    """Where each strokes Blob is drawn now, a link for each page; one drawn nowhere is left out. Escaped."""
+    places = handwriting.drawn_at(snap, strokes)
+    names = page_views.names_of(snap, {place.page.target_blob_sha256 for each in places.values() for place in each})
+    return {
+        held: ", ".join(_page_link(page, names) for page in dict.fromkeys(place.page for place in each))
+        for held, each in places.items()
+    }
+
+
+def _page_link(page: handwriting.Page, names: Mapping[str, str]) -> str:
+    return f'<a href="{_address(page.target_blob_sha256, page.number)}">{escape(names[page.target_blob_sha256])} p.{page.number}</a>'
 
 
 def _url(pdf: str, number: int, layer: str | None = None) -> str:
@@ -69,28 +92,28 @@ def _address(pdf: str, number: int, layer: str | None = None) -> str:
     return escape(_url(pdf, number, layer))
 
 
-def _table(listed: list[handwriting.Written]) -> str:
+def _table(listed: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
     rows = "".join(
         f'<tr><td><a href="/handwriting/{escape(each.pdf)}/original">{escape(each.pdf[:12])}.pdf</a></td>'
-        f'<td><a href="{_address(each.pdf, each.first_page)}">필기 {each.pages}쪽</a></td>'
+        f'<td>{_pages_link(each.pdf, each.first_page, each.pages, sent)}</td>'
         f'<td>{escape(in_display_zone(each.last_saved_at))}</td><td><a href="/blobs/{escape(each.pdf)}/purge">purge</a></td></tr>'
         for each in listed
     )
     return f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>"
 
 
-def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written]) -> str:
+def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
     without_capture = (
         "<h2>Handwriting without a Capture</h2>"
         "<p>An app brought these PDFs back with its handwriting after a restore; the backup was from before their Captures. "
         "No provider gets them. Import the PDF again to have it among the Captures with its handwriting, or purge it.</p>"
-        f"{_table(left)}" if left else ""
+        f"{_table(left, sent)}" if left else ""
     )
     not_opened = (
         "<h2>Handwriting its document does not open</h2>"
         "<p>Two PDFs the Hub made of one document have handwriting, and the apps open the newer. These are the older ones. "
         "Once every stroke on the newer is erased, the apps open the older again.</p>"
-        f"{_table(unopened)}" if unopened else ""
+        f"{_table(unopened, sent)}" if unopened else ""
     )
     return without_capture + not_opened
 
@@ -171,21 +194,22 @@ async def handwriting_page(request: Request, saved: str | None = None, pdf: str 
 
 
 async def _handwriting(request: Request, after: tuple[str, str] | None, *, warning: str = "", status: int = 200) -> Response:
-    from .admin import PAGE_ROWS
+    from .admin import PAGE_ROWS, sent_times
 
     admin = _admin(request)
 
     def read(snap: Snapshot):
         found = handwriting.with_ink(snap, PAGE_ROWS + 1, after)
         groups = [handwriting.summaries(snap, pdfs) for pdfs in (handwriting.unkept_pdfs(snap), handwriting.hidden_pdfs(snap))]
+        sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for listed in (found, *groups) for each in listed}))
         reading = ink_ocr.reading(snap, admin.gateway) if after is None else None
-        return found, page_views.names_of(snap, [each.pdf for each in found]), *groups, reading
+        return found, page_views.names_of(snap, [each.pdf for each in found]), *groups, reading, sent
 
-    found, names, left, unopened, reading = await admin.core.db.read(read)
+    found, names, left, unopened, reading, sent = await admin.core.db.read(read)
     said = {each.pdf: "No Capture" for each in left} | {each.pdf: "Its document opens a newer PDF" for each in unopened}
     listed = found[:PAGE_ROWS]
     rows = "".join(
-        f'<tr><td><a href="{_address(each.pdf, each.first_page)}">{escape(names[each.pdf])}</a></td><td>필기 {each.pages}쪽</td>'
+        f'<tr><td><a href="{_address(each.pdf, each.first_page)}">{escape(names[each.pdf])}</a></td><td>필기 {each.pages}쪽{sent_times(sent.get(each.pdf))}</td>'
         f"<td>{escape(in_display_zone(each.last_saved_at))}</td>"
         f"<td>{said.get(each.pdf, '')}</td></tr>"
         for each in listed
@@ -193,7 +217,7 @@ async def _handwriting(request: Request, after: tuple[str, str] | None, *, warni
     table = f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>" if listed else (
         "<p>No PDF has handwriting yet.</p>" if after is None else "<p>No more.</p>")
     rest = f'<p><a rel="next" href="/handwriting?saved={quote(listed[-1].last_saved_at)}&amp;pdf={listed[-1].pdf}">Saved earlier</a></p>' if len(found) > PAGE_ROWS else ""
-    first = "" if reading is None else _to_look_after(left, unopened) + _reading_html(admin, reading)
+    first = "" if reading is None else _to_look_after(left, unopened, sent) + _reading_html(admin, reading)
     return page("Handwriting", f"{warning}{first}<h2>Every PDF with handwriting</h2>{table}{rest}", status=status)
 
 

@@ -16,9 +16,10 @@ at the call, so a policy made stricter stops the next call:
   Wherever a course's default is read here, a stricter one
   an open ConflictRecord of the course asks for counts (course_default, #228 decision 2).
 The effective policy is the strictest of everything reached. No input is a ValueError and an input that reaches no
-policy is Untraced, one too: the closed side. traced also names the Blobs and Captures reached, which a send records it went out of
-(#8 decision 30), so judging a send and recording it read the one trace. held_stricter says, in one place for every
-page that lets a policy go, what still holds a Blob back (#195 decision 2).
+policy is Untraced, one too: the closed side. traced also names the Blobs a send of the inputs counts for (#8 decision 30):
+those on the way, but not a PDF that only its handwriting led to, as nothing of the page goes with the strokes (#17
+decision 16). held_stricter says, in one place for every page that lets a policy go, what still holds a Blob back (#195
+decision 2).
 """
 
 from __future__ import annotations
@@ -140,7 +141,10 @@ class _Reached:
     a snapshot), which of those hold no Attachment, the courses named, or whose lecture_session is, and whether a PDF
     only handwriting names was reached."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, under_ink: bool = True) -> None:
+        self.under_ink = under_ink
+        """Whether strokes lead on to the PDF they are on, as they do for the policy."""
+        self.met_ink = False
         self.courses: set[str] = set()
         self.attachments: dict[str, dict] = {}
         self.captures: dict[str, dict] = {}
@@ -184,7 +188,9 @@ def _trace_once(runner: Tx | Snapshot, ref: str, reached: _Reached) -> bool:
         only_handwriting = not (holders or made) and bool(handwriting.pages_on(runner, [identifier]))
         reached.unkept_pdf |= only_handwriting
         onward = [f"{Entity.ARTIFACT}:{artifact['id']}" for artifact in made]
-        onward += [f"blob:{sha}" for sha in sorted(handwriting.pdfs_under(runner, identifier))]
+        under = sorted(handwriting.pdfs_under(runner, identifier))
+        reached.met_ink |= bool(under)
+        onward += [f"blob:{sha}" for sha in under if reached.under_ink]
         return bool(holders or onward or only_handwriting) and all([_trace(runner, each, reached) for each in onward])
     entity = Entity(kind)
     data = store.get(runner, EntityRef(entity, identifier))
@@ -227,21 +233,26 @@ def _reach(runner: Tx | Snapshot, inputs: Iterable[str]) -> _Reached:
 
 @dataclass(frozen=True)
 class Traced:
-    """What a call's inputs trace back to, read once: the effective policy, and what a send of them reaches (#8 decision
-    30), the Blobs and the Captures. The gateway judges a send by the one and records it by the other, so what was sent
-    is what was judged."""
+    """What a call's inputs trace back to, read together: the effective policy, by which the gateway judges a send, and what it
+    records one by (#8 decision 30)."""
 
     policy: str
-    blobs: frozenset[str]
-    """Every Blob on the way: a blob: input, the Blobs an Artifact was made of, those of an Attachment or a Capture."""
+    went: frozenset[str]
+    """Every Blob whose bytes, or what was made of them, are in a send of the inputs: a blob: input, the Blobs an Artifact was
+    made of, those of an Attachment or a Capture."""
     captures: frozenset[str]
 
 
 def traced(runner: Tx | Snapshot, inputs: Iterable[str]) -> Traced:
     """The strictest cloud_policy over everything the inputs trace back to, read now, with the Blobs and Captures reached."""
-    reached = _reach(runner, inputs)
-    blobs = {ref.removeprefix("blob:") for ref in reached.traced if ref.startswith("blob:")}
-    blobs |= {attachment["blob_sha256"] for attachment in reached.attachments.values()}
+    inputs = list(inputs)
+    reached = went = _reach(runner, inputs)
+    if reached.met_ink:
+        went = _Reached(under_ink=False)
+        for ref in inputs:
+            _trace(runner, ref, went)
+    blobs = {ref.removeprefix("blob:") for ref in went.traced if ref.startswith("blob:")}
+    blobs |= {attachment["blob_sha256"] for attachment in went.attachments.values()}
     captures = {attachment["capture_id"] for attachment in reached.attachments.values()} | reached.bare_captures
     return Traced(_strictest(runner, reached), frozenset(blobs), frozenset(captures))
 

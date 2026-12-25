@@ -562,6 +562,33 @@ async def test_ink_on_the_older_rendition_is_read_too(tmp_path):
         assert len(desk.sent) == 2 and {each["blocks"][0]["refs"][0]["blob"] for each in [await desk.hub.body(row) for row in await desk.hub.artifacts("ocr")]} == {old, new}
 
 
+@pytest.mark.parametrize("on", ["pdf", "rendition"])
+async def test_a_picture_of_handwriting_is_a_send_of_the_handwriting_alone(tmp_path, on):
+    async with desk_on(tmp_path) as desk:
+        if on == "pdf":
+            document = pdf = await desk.pdf()
+        else:
+            document = await desk.bench.put(b"PK synthetic deck")
+            await desk.attached(document)
+            pdf = await rendition(desk.bench, document, "slides")
+        for shown in (await desk.client.get("/"), await desk.page(), await desk.client.get(f"/blobs/{document}/purge")):
+            assert "회 전송됨" not in shown.text
+        layer, _ = await desk.write(pdf, 1)
+        await desk.read()
+        await desk.write(pdf, 1, 2, layer=layer, base=(1,))
+        await desk.read()
+
+        captures = re.sub(r"<[^>]+>", "", (await desk.client.get("/")).text)
+        assert "필기 1쪽 · 2회 전송됨" in captures and captures.count("회 전송됨") == 1
+        assert "필기 1쪽 · 2회 전송됨" in re.sub(r"<[^>]+>", "", (await desk.page()).text)
+        purge = (await desk.client.get(f"/blobs/{document}/purge")).text
+        assert "필기는 이미 2회 전송됨(회수 불가)" in purge and purge.count("회 전송됨") == 1
+
+        await chosen_away(desk, pdf, layer)  # what lost went out all the same
+        assert "필기 1쪽 · 2회 전송됨" in re.sub(r"<[^>]+>", "", (await desk.page()).text)
+        assert "필기는 이미 2회 전송됨(회수 불가)" in (await desk.client.get(f"/blobs/{document}/purge")).text
+
+
 async def test_a_lecture_note_does_not_read_handwriting(tmp_path):
     async with desk_on(tmp_path) as desk:
         _, strokes = await desk.write(await desk.pdf(), 1)

@@ -3,8 +3,9 @@
 
 A Blob counts every external send whose inputs reached it: its own bytes and what was made of them (a transcript, a
 photo's description, an AI note, an extraction), whatever the send's result, since a send that failed or never
-answered may have gone out all the same. A send to a provider on this computer is not counted: nothing left. The
-gateway records the Blobs in its send transaction, from the trace that judged the send (record), and the pages read
+answered may have gone out all the same. A picture of handwriting, and what was read of one, counts for the strokes and not
+for the PDF they are on (#17 decision 16). A send to a provider on this computer is not counted: nothing left. The
+gateway records the Blobs in its send transaction, from the trace that judged the send (policy.Traced.went), and the pages read
 them here (of_blobs); so N never shrinks when what a send read is purged, and bytes imported again bring theirs back
 (D2). The record is the Hub's own and no device syncs it (decision 29).
 """

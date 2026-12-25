@@ -453,4 +453,4 @@ class ProviderGateway:
             if approved is None or not approved.covers(job_total) or asked and _before_the_restore(tx, approved):
                 return Denied(DenyReason.BUDGET_BLOCKED, estimate, f"a send of {cost} USD would pass the budget")
             budget_approved = True
-        return _Allowed(estimate, key, confirmed, budget_approved, traced.blobs)
+        return _Allowed(estimate, key, confirmed, budget_approved, traced.went)

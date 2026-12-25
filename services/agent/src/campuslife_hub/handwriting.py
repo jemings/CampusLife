@@ -367,6 +367,19 @@ def payloads_of(runner: Tx | Snapshot, layers: Iterable[str]) -> set[str]:
     return {sha256 for row in rows for sha256 in row}
 
 
+def strokes_on(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, set[str]]:
+    """The strokes Blobs of every revision of every layer ever kept on each PDF."""
+    found: dict[str, set[str]] = {pdf: set() for pdf in pdfs}
+    for pdf, strokes in runner.execute(
+        " UNION ".join(
+            f"SELECT target_blob_sha256, strokes_blob FROM {table} JOIN annotation_layer_revisions AS revisions ON revisions.id = {table}.id"
+            " WHERE target_blob_sha256 IN (SELECT value FROM json_each(:pdfs))" for table in ("annotation_layers", "lost_annotation_layers")
+        ), {"pdfs": _listed(found)},
+    ):
+        found[pdf].add(strokes)
+    return found
+
+
 def destroy(tx: Tx, layers: Iterable[str]) -> None:
     """Remove the layers with their history, for a purge, and remember their ids, so that no late op brings them back."""
     for layer_id in sorted(layers):
