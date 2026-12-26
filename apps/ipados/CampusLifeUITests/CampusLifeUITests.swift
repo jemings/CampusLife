@@ -1797,6 +1797,9 @@ final class CampusLifeUITests: XCTestCase {
 
         expect(app, element(app, "pdf-page"), "the evidence opened no PDF")
         XCTAssertEqual(element(app, "pdf-page").label, "2 / 3쪽")
+        // The document covers the sidebar.
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(gone(element(app, "pdf-page")), "the document does not close")
         open(app, section: "cards")
         expect(app, element(app, "cards.answer"), "the card is not as it was left")
         XCTAssertEqual(element(app, "cards.front").label, "트리의 뿌리는 몇 개인가?")
