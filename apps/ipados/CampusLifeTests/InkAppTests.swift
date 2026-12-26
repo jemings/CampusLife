@@ -1,4 +1,5 @@
 import CampusLifeKit
+import Combine
 import Foundation
 import PDFKit
 import PencilKit
@@ -230,6 +231,11 @@ final class InkAppTests {
         #expect(erasers.map { $0.eraserTool.eraserType } == [.vector])
     }
 
+    /// Nothing in the app brings tools back that the user closed.
+    @Test func theToolsHaveNoButtonThatClosesThem() {
+        #expect(!InkScreen.picker().prefersDismissControlVisible)
+    }
+
     private func show(_ view: UIView) throws -> (UIWindow, UIViewController) {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -241,8 +247,8 @@ final class InkAppTests {
         return (window, host)
     }
 
-    private func eventually(_ check: () -> Bool) async throws -> Bool {
-        for _ in 0..<200 {
+    private func eventually(times: Int = 200, _ check: () -> Bool) async throws -> Bool {
+        for _ in 0..<times {
             if check() { return true }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -746,6 +752,151 @@ final class InkAppTests {
 
         #expect(try await eventually { screen.pages[1]?.refused == 0 }, "the page still counts it")
         #expect(rejected.entries.isEmpty)
+        screen.close()
+    }
+
+    // MARK: writing as "이 쪽의 필기" closes (#280)
+
+    enum GoingOn: CaseIterable { case adopting, picking }
+
+    /// Page 1 in a window, with handwriting to go on in by way.
+    private func openPane(for way: GoingOn) async throws -> (InkScreen, UIWindow, UIViewController) {
+        let device = way == .adopting ? "another" : Self.device
+        try pull(layer("a", at: 100, by: device) + layer("b", at: 300, by: device))
+        let screen = works.screen(target)
+        let document = try #require(PDFDocument(url: files.file(target)))
+        let (window, host) = try AgendaAppTests().show(AnyView(Pane(ink: screen, document: document, turns: Turns())))
+        window.makeKey()
+        #expect(try await eventually { host.view.layoutIfNeeded(); return screen.pages[1]?.layers.count == 2 })
+        return (screen, window, host)
+    }
+
+    /// "이 쪽의 필기" of screen, once it is all the way up.
+    private func openSheet(of screen: InkScreen, over host: UIViewController) async throws -> MattersScreen {
+        screen.openMatters(on: nil)
+        let matters = try #require(screen.matters)
+        #expect(try await eventually { host.presentedViewController?.isBeingPresented == false && matters.matters != nil })
+        return matters
+    }
+
+    private func goOn(by way: GoingOn, in matters: MattersScreen) throws {
+        let shown = try #require(matters.matters)
+        switch way {
+        case .adopting: matters.goOn(in: try #require(shown.others.first))
+        case .picking: matters.pick(try #require(shown.own.first))
+        }
+    }
+
+    /// Does work as soon as the sheet of screen is told to close: it is on the screen still.
+    private func asTheSheetCloses(_ screen: InkScreen, _ work: @escaping () -> Void) -> AnyCancellable {
+        screen.$matters.dropFirst().first { $0 == nil }.receive(on: DispatchQueue.main).sink { _ in work() }
+    }
+
+    /// The view under view, or itself, that takes the input when it is offered to each, the innermost first.
+    private static func giveInput(in view: UIView) -> UIView? {
+        for inner in view.subviews {
+            if let taker = giveInput(in: inner) { return taker }
+        }
+        return view.becomeFirstResponder() ? view : nil
+    }
+
+    private func hasInput(_ screen: InkScreen) -> Bool { screen.canvas?.view.isFirstResponder == true }
+
+    @Test(arguments: GoingOn.allCases) func writingStartsOnceTheSheetIsGone(by way: GoingOn) async throws {
+        let (screen, window, host) = try await openPane(for: way)
+        defer { window.isHidden = true }
+        let matters = try await openSheet(of: screen, over: host)
+        var wasSheetUp: [Bool] = []
+        let modes = screen.$mode.dropFirst().sink { if $0 == .writing { wasSheetUp.append(host.presentedViewController != nil) } }
+        defer { modes.cancel() }
+
+        try goOn(by: way, in: matters)
+
+        #expect(try await eventually { host.view.layoutIfNeeded(); return screen.canvas != nil })
+        #expect(wasSheetUp == [false])
+        #expect(screen.canvas?.view.drawing.strokes.count == 1, "it goes on in what was there")
+        screen.close()
+    }
+
+    /// PDFKit's text had the input before the sheet, and UIKit may give it back there.
+    @Test(arguments: GoingOn.allCases) func theCanvasHasTheInputOnceTheSheetIsGone(by way: GoingOn) async throws {
+        let (screen, window, host) = try await openPane(for: way)
+        defer { window.isHidden = true }
+        let text = try #require(Self.giveInput(in: try #require(Self.pdf(in: host.view))))
+        #expect(text.isFirstResponder)
+        let matters = try await openSheet(of: screen, over: host)
+
+        try goOn(by: way, in: matters)
+
+        #expect(try await eventually { host.presentedViewController == nil && hasInput(screen) }, "\(type(of: text)) had it before")
+        #expect(try await !eventually(times: 20) { !hasInput(screen) }, "the canvas lost it again")
+        screen.close()
+    }
+
+    @Test func theCanvasHasTheInputAgainOnceASheetOpenedWhileWritingIsGone() async throws {
+        let (screen, window, host) = try await openPane(for: .picking)
+        defer { window.isHidden = true }
+        screen.write()
+        #expect(try await eventually { host.view.layoutIfNeeded(); return hasInput(screen) })
+        let canvas = try #require(screen.canvas)
+        _ = try await openSheet(of: screen, over: host)
+        // The sheet may take it, or leave it; what matters is that it comes back.
+        canvas.view.resignFirstResponder()
+
+        screen.leaveMatters()
+
+        #expect(try await eventually { host.presentedViewController == nil && hasInput(screen) })
+        #expect(try await !eventually(times: 20) { !hasInput(screen) }, "the canvas lost it again")
+        #expect(screen.canvas === canvas)
+        screen.close()
+    }
+
+    /// isClosing: the document goes as the sheet closes, otherwise under the open sheet with the press still on its way.
+    @Test(arguments: GoingOn.allCases, [true, false])
+    func aDocumentClosedWithItsSheetIsNotWrittenOn(by way: GoingOn, isClosing: Bool) async throws {
+        let (screen, window, host) = try await openPane(for: way)
+        defer { window.isHidden = true }
+        let matters = try await openSheet(of: screen, over: host)
+        var hasWritten = false
+        let modes = screen.$mode.sink { if $0 == .writing { hasWritten = true } }
+        defer { modes.cancel() }
+        var wasSheetUp = false
+        let closing = asTheSheetCloses(screen) {
+            wasSheetUp = host.presentedViewController != nil
+            screen.close()
+        }
+        defer { closing.cancel() }
+
+        try goOn(by: way, in: matters)
+        if !isClosing { screen.close() }
+
+        #expect(try await eventually { host.presentedViewController == nil && !matters.isWaiting })
+        #expect(wasSheetUp)
+        #expect(try await !eventually(times: 20) { hasWritten }, "a closed document has the pen")
+        #expect(screen.mode == .reading && screen.canvas == nil)
+    }
+
+    @Test func writingStartedAsTheSheetClosesHasOneCanvas() async throws {
+        let (screen, window, host) = try await openPane(for: .adopting)
+        defer { window.isHidden = true }
+        let matters = try await openSheet(of: screen, over: host)
+        var wasSheetUp = false
+        let closing = asTheSheetCloses(screen) {
+            wasSheetUp = host.presentedViewController != nil
+            screen.write()
+        }
+        defer { closing.cancel() }
+        var canvases: [PageCanvas] = []
+        func look() {
+            host.view.layoutIfNeeded()
+            if let canvas = screen.canvas, canvases.last !== canvas { canvases.append(canvas) }
+        }
+
+        try goOn(by: .adopting, in: matters)
+
+        #expect(try await eventually { look(); return host.presentedViewController == nil && hasInput(screen) })
+        #expect(try await !eventually(times: 20) { look(); return canvases.count > 1 }, "a second canvas took the place of the first")
+        #expect(wasSheetUp && canvases.count == 1)
         screen.close()
     }
 

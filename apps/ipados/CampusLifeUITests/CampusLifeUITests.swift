@@ -285,10 +285,13 @@ final class CampusLifeUITests: XCTestCase {
     /// its own pages, so the canvas is known to be there by its tools, and its place by the page's frame.
     func draw(_ app: XCUIApplication, from: CGVector, to: CGVector) {
         let page = app.textViews.firstMatch.children(matching: .other).firstMatch
-        if !element(app, "Drawing-Palette").waitForExistence(timeout: Self.wait) || !page.waitForExistence(timeout: Self.wait) {
+        func need(_ element: XCUIElement, _ missing: String) {
+            if element.waitForExistence(timeout: Self.wait) { return }
             print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
-            XCTFail("no canvas lies over the page")
+            XCTFail(missing)
         }
+        need(page, "no page is on the screen")
+        need(element(app, "Drawing-Palette"), "the writing tools did not come up")
         let frame = page.frame
         func place(_ at: CGVector) -> XCUICoordinate {
             app.coordinate(withNormalizedOffset: .zero)
