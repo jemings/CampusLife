@@ -25,7 +25,8 @@ import Wire
 /// paired, nothing more goes into its Outbox; "two-inks" puts another device's handwriting on the PDF's first page and
 /// this one's beside it, each drawn; "carries-ink" puts this device's handwriting on that page, a second edition of the PDF
 /// with another device's on its first page, and an open Suggestion that carries the one over to the other, which an accept
-/// does as the Hub does; "carries-onto-own" the same, with this device's own on that first page too. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
+/// does as the Hub does; "carries-onto-own" the same, with this device's own on that first page too; "has-cards" adds two flashcards of the course,
+/// the first resting on the PDF's second page, and one of no course. With -UITestHubPicks pdf the import takes a synthetic two-page PDF in
 /// place of the system's file picker. With -UITestHubLater the app does one thing each time the test posts the Darwin
 /// notification laterName: "tap" is a tap on the notification of the task's reminder, "tap-note" on one of the note's,
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
@@ -49,6 +50,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case twoInks = "two-inks"
         case carriesInk = "carries-ink"
         case carriesOntoOwn = "carries-onto-own"
+        case hasCards = "has-cards"
     }
 
     enum Later: String {
@@ -118,6 +120,10 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     static let carriedInk = "6d36e7a9-b1e3-4f5c-8d9f-b1d3f5a7c9e1"
     static let secondEdition = "7e47f8ba-c2f4-4a6d-9eaa-c2e4a6b8d0f2"
     static let carrySuggestion = "8f58a9cb-d3a5-4b7e-8fbb-d3f5b7c9e1a3"
+
+    static let cards = [
+        "906b0adc-e4b6-4c8f-8acc-e4a6c8d0f2b4", "a17c1bed-f5c7-4d9a-9bdd-f5b7d9e1a3c5", "b28d2cfe-06d8-4eab-8cee-06c8eaf2b4d6",
+    ]
 
     private struct Row {
         let entity: String
@@ -682,7 +688,26 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             handwriting(Self.inkOfAnother, by: Self.recording, on: sha, from: CGPoint(x: 0.2, y: 0.2), at: "2026-03-03T01:00:00.000Z")
             handwriting(Self.inkBesideIt, by: Self.deviceID, on: sha, from: CGPoint(x: 0.2, y: 0.4), at: "2026-03-03T02:00:00.000Z", beside: Self.inkOfAnother)
         }
+        if trouble == .hasCards {
+            flashcard(Self.cards[0], "트리의 뿌리는 몇 개인가?", answer: "하나", citing: sha)
+            flashcard(Self.cards[1], "잎이란?", answer: "자식이 없는 노드")
+            flashcard(Self.cards[2], "과목 없는 카드", answer: "답", course: false)
+        }
         if trouble == .carriesInk || trouble == .carriesOntoOwn { carry(from: sha) }
+    }
+
+    /// A card never reviewed, citing the second page of the PDF sha when one is given.
+    private func flashcard(_ id: String, _ front: String, answer: String, course: Bool = true, citing sha: String? = nil) {
+        var fields: [String: JSONValue] = [:]
+        if course { fields["course_id"] = .string(Self.course) }
+        if let sha {
+            let page = JSONValue.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(sha), "page": .integer(2)])
+            fields["refs"] = .array([.object(["key": .string("1"), "locators": .array([page])])])
+        }
+        write("item", id, [
+            "id": .string(id), "kind": .string("flashcard"), "schema_version": .integer(1), "title": .string(front), "body": .string(answer),
+            "fields": .object(fields),
+        ])
     }
 
     /// Another edition of the PDF old, of as many pages, in the same course, ink on the first page of each, and the
