@@ -43,8 +43,9 @@ struct CardsView: View {
             .onChange(of: phase == .active && screen.state.failed > 0 ? screen.state.failures : nil, initial: true) { _, failure in
                 if let failure { announcer.tell(CardWords.failed(screen.state.failed), once: "cards.failed.\(failure)") }
             }
+            // The line as it is once the last of them came.
             .onChange(of: phase == .active ? screen.state.gone : [], initial: true) { _, gone in
-                for gone in gone { announcer.tell(CardWords.gone(gone), once: gone) }
+                if let last = gone.last { announcer.tell(CardWords.gone(gone.map(\.front)), once: last) }
             }
     }
 
@@ -80,9 +81,12 @@ struct CardsView: View {
                     Text(CardWords.failed(state.failed)).foregroundStyle(.red).accessibilityIdentifier("cards.failed")
                     Button("다시 저장") { screen.storeAgain() }.accessibilityIdentifier("cards.store-again")
                 }
-                ForEach(state.gone) { gone in
-                    Text(CardWords.gone(gone)).foregroundStyle(.red)
-                    Button("확인") { screen.forget(gone) }.accessibilityLabel(Text(verbatim: "‘\(gone.front)’ 알림 닫기"))
+                // One line whatever their number, as this part does not scroll.
+                if !state.gone.isEmpty {
+                    Text(CardWords.gone(state.gone.map(\.front))).foregroundStyle(.red).accessibilityIdentifier("cards.gone")
+                    Button("확인") { screen.forget(state.gone) }
+                        .accessibilityLabel("지워진 카드 알림 닫기")
+                        .accessibilityIdentifier("cards.gone.seen")
                 }
             }
             .padding()
@@ -346,7 +350,12 @@ enum CardWords {
         "답 \(count)개를 이 iPad에 저장하지 못했습니다. 저장 공간을 확인하고 다시 저장하세요. 앱이 끝나면 사라집니다."
     }
 
-    static func gone(_ gone: CardsModel.Gone) -> String { "‘\(gone.front)’ 카드는 지워져서 답을 저장하지 않았습니다." }
+    /// Of the answers not stored, each by the front of its card; a long front is cut, as the line is always on screen.
+    static func gone(_ fronts: [String]) -> String {
+        guard fronts.count == 1 else { return "카드가 지워져서 답 \(fronts.count)개를 저장하지 않았습니다." }
+        let front = fronts[0].count > 40 ? "\(fronts[0].prefix(40))…" : fronts[0]
+        return "‘\(front)’ 카드는 지워져서 답을 저장하지 않았습니다."
+    }
 
     /// Why there is nothing to review today of the course listed. isStoring: some of its cards may be on their way out of it, and
     /// when they come back is not known until then.

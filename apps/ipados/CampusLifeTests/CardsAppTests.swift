@@ -1,5 +1,6 @@
 import CampusLifeKit
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import Wire
@@ -15,6 +16,7 @@ final class CardsAppTests {
     static let second = UITestHub.cards[1]
 
     let cardTime = AgendaAppTests.CheckTime()
+    let told = AgendaAppTests.Told()
     let directory: URL
     let parts: Parts
     let clock: AgendaAppTests.SetClock
@@ -31,7 +33,7 @@ final class CardsAppTests {
         self.clock = clock
         services = AppServices(
             parts: parts, opened: launch.inbox, wake: Wake(), routes: ItemRoutes(), now: { clock.now },
-            timer: AgendaAppTests.AsleepTimer(), cardTime: cardTime, announcer: Announcer(post: { _ in }), permission: { .refused }
+            timer: AgendaAppTests.AsleepTimer(), cardTime: cardTime, announcer: Announcer(post: { [told] in told.tell($0) }), permission: { .refused }
         )
         services.cards.reload()
         try #require(try await eventually { services.cards.state.dueToday == 3 })
@@ -182,5 +184,44 @@ final class CardsAppTests {
 
         #expect(try await eventually { services.rejected.entries.isEmpty })
         #expect(try await eventually { window.state.deck?.refused == 0 })
+    }
+
+    func draw(_ window: CardsWindowScreen) throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let shown = UIWindow(windowScene: scene)
+        shown.rootViewController = UIHostingController(rootView: CardsView(
+            screen: services.cards, window: window, announcer: services.announcer, jump: { _ in }, toItem: { _ in }, toRejected: {}
+        ).environment(\.scenePhase, .active))
+        shown.isHidden = false
+        return shown
+    }
+
+    /// Those that go together are one line, told once though two windows show it; one more is told with the line as it is then.
+    @Test func answersWhoseCardsWereDeletedAreOneLineToldOnceAsEachMoreComes() async throws {
+        let window = services.cards.window()
+        let shown = [try draw(window), try draw(services.cards.window())]
+        defer { shown.forEach { $0.isHidden = true } }
+        window.start(.init(course: nil, every: false))
+        func rateAsTheyGo(_ cards: [String]) async throws {
+            let release = await holdTheStore()
+            for card in cards { try rate(card, .good, in: window) }
+            let ids = cards.map { "'\($0)'" }.joined(separator: ",")
+            try SQLiteConnection(path: directory.appending(path: "store.db").path).execute(script: """
+                PRAGMA busy_timeout = 5000;
+                DELETE FROM entity_cache WHERE entity = 'item' AND id IN (\(ids));
+                """)
+            release.signal()
+        }
+
+        try await rateAsTheyGo([Self.first, Self.second])
+        #expect(try await eventually { told.texts == ["카드가 지워져서 답 2개를 저장하지 않았습니다."] })
+        try await rateAsTheyGo([UITestHub.cards[2]])
+        #expect(try await eventually { told.texts.last == "카드가 지워져서 답 3개를 저장하지 않았습니다." })
+        services.cards.forget(services.cards.state.gone)
+
+        #expect(try await eventually { services.cards.state.gone.isEmpty })
+        #expect(told.texts.count == 2)
+        #expect(CardWords.gone(["큐는?"]) == "‘큐는?’ 카드는 지워져서 답을 저장하지 않았습니다.")
+        #expect(CardWords.gone([String(repeating: "가", count: 41)]).hasPrefix("‘\(String(repeating: "가", count: 40))…’"))
     }
 }

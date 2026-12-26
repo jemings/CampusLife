@@ -442,20 +442,30 @@ final class CardsModelTests {
         #expect(try rig.recorded().map(\.itemID) == [R.id(1)])
     }
 
+    /// What the user read of goes, and one that came since stays.
     @Test func anAnswerWhoseCardWasDeletedBeforeItWasStoredIsSaidNotToBe() throws {
         begin()
         rig.gate.hold()
         try rig.rate(1, .good)
-        try rig.pull([R.card(1, "스택은?", course: 10, deleted: true)])
+        try rig.rate(2, .good)
+        try rig.pull([R.card(1, "스택은?", course: 10, deleted: true), R.card(2, "큐는?", course: 10, deleted: true)])
         rig.gate.release()
         rig.settle()
 
         #expect(try rig.recorded().isEmpty)
-        let gone = try #require(model.state.gone.first)
-        #expect(gone.front == "스택은?")
+        let read = model.state.gone
+        #expect(read.map(\.front) == ["스택은?", "큐는?"])
         #expect(model.state.storing == 0)
         #expect(window.state.stored(of: try rig.round) == 0)
-        model.forget(gone)
+
+        rig.gate.hold()
+        try rig.rate(3, .good)
+        try rig.pull([R.card(3, "기저는?", course: 11, deleted: true)])
+        rig.gate.release()
+        rig.settle()
+        model.forget(read)
+        #expect(model.state.gone.map(\.front) == ["기저는?"])
+        model.forget(model.state.gone)
         #expect(model.state.gone.isEmpty)
     }
 

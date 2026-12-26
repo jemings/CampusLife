@@ -39,7 +39,7 @@ final class CardsScreen: ObservableObject {
 
     func storeAgain() { model.storeAgain() }
 
-    func forget(_ gone: CardsModel.Gone) { model.forget(gone) }
+    func forget(_ gone: [CardsModel.Gone]) { model.forget(gone) }
 
     func window() -> CardsWindowScreen { CardsWindowScreen(window: model.window()) }
 

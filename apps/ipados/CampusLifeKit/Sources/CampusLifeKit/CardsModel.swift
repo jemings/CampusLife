@@ -185,9 +185,10 @@ public final class CardsModel: @unchecked Sendable {
         store()
     }
 
-    /// The user read that the answer gone was not stored.
-    public func forget(_ gone: Gone) {
-        update { $0.kept.removeAll { $0.phase == .gone && $0.number == gone.id } }
+    /// The user read that the answers gone were not stored.
+    public func forget(_ gone: [Gone]) {
+        let read = Set(gone.map(\.id))
+        update { $0.kept.removeAll { $0.phase == .gone && read.contains($0.number) } }
     }
 
     /// Stores all that wait by the time the store is free, in one hold of it: the next pass may take it for as long again.
