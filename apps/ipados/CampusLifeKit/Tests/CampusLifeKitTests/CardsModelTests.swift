@@ -528,6 +528,129 @@ final class CardsModelTests {
         #expect(model.state.failed == 0)
     }
 
+    /// CardsView tells VoiceOver of a failure by this count.
+    @Test func eachFailureOfTheStoreIsToldApart() throws {
+        begin()
+        try rig.fillTheDisk()
+        try rate(1, .good)
+        #expect(model.state.failures == 1)
+        model.storeAgain()
+        rig.settle()
+        #expect(model.state.failures == 2)
+    }
+
+    /// The answer is stored after the cards were read and before that read lands: the read does not have it.
+    @Test func anAnswerStoredWhileTheCardsWereReadIsOnItsWayUntilTheNextRead() throws {
+        let clock = rig.store.clock, afterwards = AfterwardsGate()
+        let writes = OrderedStoreWork(gate: rig.gate), reads = OrderedStoreWork(gate: afterwards)
+        let model = CardsModel(data: rig.recalls, writes: writes, reads: reads, hub: rig.hub, now: { clock.now }, timer: rig.timer)
+        model.reload()
+        reads.idle()
+        let window = model.window()
+        window.start(.init(course: nil, every: false))
+        let isRead = DispatchSemaphore(value: 0), lands = DispatchSemaphore(value: 0)
+        afterwards.once {
+            isRead.signal()
+            lands.wait()
+        }
+        model.reload()
+        isRead.wait()
+        try rig.rate(1, .good, in: window)
+        writes.idle()
+        #expect(model.state.storing == 1)
+
+        // The first read lands, and the one the write asked for is held.
+        let isReadAgain = DispatchSemaphore(value: 0), landsAgain = DispatchSemaphore(value: 0)
+        afterwards.once {
+            isReadAgain.signal()
+            landsAgain.wait()
+        }
+        lands.signal()
+        isReadAgain.wait()
+        #expect(model.state.storing == 1)
+        #expect(window.state.deck?.due.map(\.id) == [R.id(2), R.id(3)])
+        landsAgain.signal()
+        reads.idle()
+
+        #expect(model.state.storing == 0)
+        #expect(window.state.stored(of: try #require(window.state.round)) == 1)
+    }
+
+    /// The model as the app makes it.
+    @Test func theModelTheAppMakesReadsTheCardsWhileAPassHoldsTheStore() async throws {
+        rig.gate.hold()
+        defer { rig.gate.release() }
+        let clock = rig.store.clock
+        let model = CardsModel(data: rig.recalls, gate: rig.gate, hub: rig.hub, now: { clock.now }, timer: rig.timer)
+        model.reload()
+        for _ in 0..<100 where model.state.dueToday != 3 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.state.dueToday == 3)
+    }
+
+    /// Each time the app comes to the front would leave one more timer behind.
+    @Test func theTurnOfTheDayIsLookedAtOnceHoweverOftenTheClockWas() throws {
+        for _ in 0..<3 { model.lookAgain() }
+        let changes = Changes()
+        model.changed = { changes.count += 1 }
+
+        // Midnight in Seoul.
+        try rig.store.clock.advance(milliseconds: 14 * 3_600_000)
+        rig.timer.advance(by: 14 * 3_600_000)
+
+        #expect(try rig.deck.today == day("2026-03-05"))
+        #expect(changes.count == 1)
+    }
+
+    // MARK: what is asked before a review
+
+    @Test func aReviewOfNoCardIsNotAskedToTakeThePlaceOfTheOneGoingOn() throws {
+        try rig.pull([R.recall(50, card: 3, "good", Self.earlier)])
+        begin()
+        let before = try rig.round
+
+        window.start(.init(course: R.la, every: false))
+
+        #expect(window.state.question == .hasNone)
+        #expect(try rig.round == before)
+    }
+
+    @Test func anAlertThatClosesLeavesTheQuestionThatCameSince() throws {
+        window.start(.init(course: "none", every: true))
+        #expect(window.state.question == .hasNone)
+        window.end(.isReadAgain)
+        #expect(window.state.question == .hasNone)
+        window.end(.hasNone)
+        #expect(window.state.question == nil)
+    }
+
+    // MARK: the feed read from its start (decision 7)
+
+    /// The process ended before the first page; the next one reads it page by page.
+    @Test func aFeedReadFromItsStartByTheNextProcessIsReadAgainUntilItsLastPage() throws {
+        begin()
+        let kept = try #require(window.state.kept)
+        try rig.store.sync.epochChanged(StoreFixture.epoch2)
+        try rig.startAgain(kept)
+        try rig.pull([R.card(1, "스택은?")], hasMore: true)
+
+        #expect(model.state.dueToday == 0)
+        window.skip(R.id(1))
+        #expect(try face() == .isReadAgain)
+
+        try rig.page([R.card(2, "큐는?")])
+        rig.read()
+        #expect(model.state.dueToday == 2)
+    }
+
+    @Test func afterTheHubIsChangedACardIsNotSaidToBeDeleted() throws {
+        begin()
+        try rig.store.sync.changeHub()
+        model.reload()
+        rig.read()
+
+        #expect(try face() == .isReadAgain)
+    }
+
     // MARK: two windows (#210 decision 4)
 
     @Test func eachWindowHasItsOwnCourseAndReviewAndSharesWhatWasAnswered() throws {
@@ -554,6 +677,26 @@ final class CardsModelTests {
         window.start(.init(course: nil, every: false))
         window.quit(for: .init(course: nil, every: false))
         #expect(try rig.round.card == R.id(2), "one answered in another window is due no more")
+    }
+
+    private final class Changes: @unchecked Sendable { var count = 0 }
+
+    /// A gate that is always open, and once does what the test says after what it let through is done.
+    private final class AfterwardsGate: StoreGate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var next: (() -> Void)?
+
+        func once(_ next: @escaping () -> Void) { lock.withLock { self.next = next } }
+
+        func betweenPasses<T>(_ body: () throws -> T) throws -> T {
+            let done = try body()
+            let next = lock.withLock {
+                defer { self.next = nil }
+                return self.next
+            }
+            next?()
+            return done
+        }
     }
 
     private func face() throws -> CardsWindow.Face { try #require(window.state.face(of: try rig.round)) }

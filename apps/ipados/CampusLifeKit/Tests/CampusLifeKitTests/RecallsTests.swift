@@ -182,6 +182,16 @@ final class RecallsTests {
         #expect(try rig.recalls.cards().feed == .again)
     }
 
+    /// Half the rows may be from before: no card is said to be gone by them, nor the feed to be here whole.
+    @Test func whatIsReadAsTheFeedChangesIsReadAgain() {
+        let feed = Feed()
+        for (before, during) in [(FeedRead.whole, FeedRead.again), (.again, .whole)] {
+            feed.set(before)
+            #expect(feed.over { feed.set(during) }.1 == .again)
+            #expect(feed.over {}.1 == during)
+        }
+    }
+
     @Test func aCardIsReadWithItsAnswerItsEvidenceAndItsCourseAndFieldsThatDoNotReadLeaveOutThemselvesAlone() throws {
         let page: JSONValue = .object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(Self.blob), "page": .integer(3)])
         let refs: JSONValue = .array([
