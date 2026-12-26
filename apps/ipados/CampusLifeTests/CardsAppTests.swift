@@ -145,9 +145,8 @@ final class CardsAppTests {
         ])
     }
 
-    /// The refused review is named by its card, with why; the way there is in "카드 복습".
-    @Test func aReviewTheHubRefusedIsNamedInWhatIsToBeChecked() async throws {
-        let window = services.cards.window()
+    /// The Hub refused a review of the first card, and every screen has read so.
+    func refuse(shownIn window: CardsWindowScreen) async throws -> Rejected.Entry {
         try parts.link.betweenPasses {
             let db = try SQLiteConnection(path: directory.appending(path: "store.db").path)
             try db.execute(script: """
@@ -162,9 +161,26 @@ final class CardsAppTests {
         services.reload()
 
         #expect(try await eventually { services.rejected.entries.count == 1 && window.state.deck?.refused == 1 })
-        let entry = try #require(services.rejected.entries.first)
+        return try #require(services.rejected.entries.first)
+    }
+
+    /// The refused review is named by its card, with why; the way there is in "카드 복습".
+    @Test func aReviewTheHubRefusedIsNamedInWhatIsToBeChecked() async throws {
+        let entry = try await refuse(shownIn: services.cards.window())
+
         #expect(RejectedView.what(entry) == "카드 복습 기록 · 트리의 뿌리는 몇 개인가?")
         #expect(entry.why == "이 iPad의 시계가 Hub보다 하루 넘게 빨랐습니다. 날짜와 시간을 맞추고 다시 복습하세요.")
         #expect(services.cards.state.dueToday == 3)
+    }
+
+    /// No screen is drawn: the count goes whatever the window shows.
+    @Test func aRefusedReviewDroppedInWhatIsToBeCheckedLeavesTheCountOfTheCards() async throws {
+        let window = services.cards.window()
+        let entry = try await refuse(shownIn: window)
+
+        services.rejected.discard(entry)
+
+        #expect(try await eventually { services.rejected.entries.isEmpty })
+        #expect(try await eventually { window.state.deck?.refused == 0 })
     }
 }

@@ -138,11 +138,14 @@ final class RejectedScreen: ObservableObject {
     private let model: Rejected
     private let work: StoreWork
     private let announcer: Announcer
+    private let discarded: @MainActor () -> Void
 
-    init(rejected: Rejected, work: StoreWork, announcer: Announcer) {
+    /// discarded runs after each "버리기", for the screens that count what is refused.
+    init(rejected: Rejected, work: StoreWork, announcer: Announcer, discarded: @escaping @MainActor () -> Void = {}) {
         model = rejected
         self.work = work
         self.announcer = announcer
+        self.discarded = discarded
     }
 
     func reload(then: (@MainActor () -> Void)? = nil) {
@@ -166,7 +169,8 @@ final class RejectedScreen: ObservableObject {
     func discard(_ entry: Rejected.Entry) {
         let model = model
         notDropped = nil
-        work.perform({ try model.discard(entry) }, then: { [weak self] result in
+        work.perform({ try model.discard(entry) }, then: { [weak self, discarded] result in
+            discarded()
             // Said over the list as it is by then.
             switch result {
             case .success(.changed): self?.reload { self?.left(entry.seq) }

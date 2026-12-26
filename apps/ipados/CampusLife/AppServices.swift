@@ -80,7 +80,9 @@ final class AppServices {
         self.routes = routes
         self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
-        rejected = RejectedScreen(rejected: parts.rejected, work: work, announcer: announcer)
+        rejected = RejectedScreen(
+            rejected: parts.rejected, work: work, announcer: announcer, discarded: { [cards = self.cards] in cards.reload() }
+        )
         ink = InkWorks(ink: parts.ink, files: parts.materials, rejected: rejected)
         capture = CaptureScreen(
             parts: parts, inbox: opened, picks: picks, firstDay: firstDay, announcer: announcer,
