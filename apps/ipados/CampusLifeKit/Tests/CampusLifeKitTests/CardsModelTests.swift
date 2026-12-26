@@ -476,24 +476,46 @@ final class CardsModelTests {
         #expect(try rig.deck.due.map(\.id) == [R.id(2), R.id(3)])
     }
 
-    /// Its card is due still, so it may be answered anew before the first answer is stored again: one counts.
-    @Test func aNewAnswerToACardTakesThePlaceOfOneTheStoreFailed() throws {
+    /// A window made again at the card asks about it in the same review: one counts, by the later answer.
+    @Test func aNewAnswerInTheSameReviewTakesThePlaceOfOneTheStoreFailed() throws {
         begin()
+        let kept = try #require(window.state.kept)
         try rig.fillTheDisk()
         try rate(1, .hard)
         try rate(2, .hard)
-        try rig.freeTheDisk()
-        window.close()
-        window.start(.init(course: nil, every: false))
-        window.quit(for: .init(course: nil, every: false))
-        try rate(1, .good)
-        #expect(model.state.failed == 1)
+        let again = model.window()
+        again.restore(kept)
+        #expect(again.state.round?.id == (try rig.round.id))
+        try rig.rate(1, .good, in: again)
+        rig.settle()
+        #expect(model.state.failed == 2)
 
+        try rig.freeTheDisk()
         model.storeAgain()
         rig.settle()
 
-        #expect(try rig.recorded().map(\.itemID) == [R.id(1), R.id(2)])
-        #expect(try rig.recorded().map(\.rating) == [.good, .hard])
+        #expect(try rig.recorded().map(\.itemID) == [R.id(2), R.id(1)])
+        #expect(try rig.recorded().map(\.rating) == [.hard, .good])
+    }
+
+    /// Stored, both would count: the store's failure does not make one of them less.
+    @Test func anAnswerTheStoreFailedStaysThoughAnotherReviewAnswersItsCard() throws {
+        let second = model.window()
+        for window in [window, second] { window.start(.init(course: nil, every: false)) }
+        try rig.fillTheDisk()
+        try rate(1, .again)
+        #expect(model.state.failed == 1)
+        try rig.rate(1, .good, in: second)
+        rig.settle()
+        #expect(model.state.failed == 2)
+
+        try rig.freeTheDisk()
+        model.storeAgain()
+        rig.settle()
+
+        #expect(try rig.recorded().map(\.rating) == [.again, .good])
+        #expect(try rig.card(1).lapses == 1)
+        #expect(model.state.failed == 0)
     }
 
     // MARK: two windows (#210 decision 4)

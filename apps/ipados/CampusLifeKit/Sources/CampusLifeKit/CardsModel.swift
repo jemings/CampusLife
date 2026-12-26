@@ -166,10 +166,11 @@ public final class CardsModel: @unchecked Sendable {
 
     // MARK: answers
 
-    /// Takes answer: it is kept here until it is stored. One of the same card that was not stored gives way to it.
+    /// Takes answer: it is kept here until it is stored. One not stored gives way to it only when both are one recall, of the
+    /// same review and card: another review's counts on its own.
     func take(_ answer: Recalls.Answer) {
         update { state in
-            state.kept.removeAll { !$0.phase.isStoring && $0.answer.cardID == answer.cardID }
+            state.kept.removeAll { !$0.phase.isStoring && $0.answer.recall.id == answer.recall.id }
             answered += 1
             state.kept.append(Kept(number: answered, answer: answer))
         }
