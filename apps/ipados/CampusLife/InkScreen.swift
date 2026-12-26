@@ -168,7 +168,9 @@ final class InkScreen: NSObject, ObservableObject {
         let page = InkPage(target: target, number: number)
         matters = MattersScreen(page: page, box: box, paper: paper, works: works) { [weak self] in
             guard let self else { return }
-            if number == page.number || true {
+            if number == page.number {
+                // A canvas opened, or on its way, was read before the choice.
+                putAway()
                 goesOn = number
             }
             leaveMatters()
@@ -186,6 +188,8 @@ final class InkScreen: NSObject, ObservableObject {
         guard matters == nil else { return }
         if goesOn == number {
             if mode == .writing { start() } else { write() }
+        } else {
+            canvas?.view.becomeFirstResponder()
         }
         goesOn = nil
     }

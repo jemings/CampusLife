@@ -153,7 +153,7 @@ final class MattersScreen: ObservableObject, Identifiable {
         let hasLeft: @Sendable () -> Bool = { left.withLock { $0 } }
         wait { try ink.adopt(side.layer, hasLeft: hasLeft) { try files.open($0, large: true, stopped: hasLeft) } } then: { screen, adopted in
             switch adopted {
-            case .done: screen.adopted()
+            case .done: screen.goOnWriting()
             case .changed: screen.said = Self.changed
             case .isWrittenOn: screen.said = RejectedScreen.isWrittenOn
             case .left: break
