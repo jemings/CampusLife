@@ -179,9 +179,9 @@ final class MattersScreen: ObservableObject, Identifiable {
         guard !isWaiting else { return }
         isWaiting = true
         said = nil
-        Task { [weak self] in
+        // Holds the screen until the press is done: the sheet may be gone by then, and the pen still has to hear of it.
+        Task {
             let answer = await Task.detached(priority: .userInitiated) { Result { try press() } }.value
-            guard let self else { return }
             isWaiting = false
             switch answer {
             case .success(let answer): then(self, answer)
