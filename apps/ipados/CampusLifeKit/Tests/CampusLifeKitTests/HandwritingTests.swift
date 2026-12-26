@@ -1409,6 +1409,16 @@ final class HandwritingTests {
 
     // The handwriting of a page goes in the order it was made (#277).
 
+    /// Written in a layer the choice does not name, it still waits for the answer, as it is of the same page.
+    @Test func whatIsWrittenInAnotherLayerAfterAChoiceWaitsForItsAnswer() throws {
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a"), layer("c", [3])])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        #expect(try choose(.original, conflict) == .done)
+        _ = try write([3, 4], from: Handwriting.Canvas(layerID: "c", strokes: strokes([3])))
+        try upload()
+        #expect(try sendWholeBatches() == [[layerResolve], [layerSave]])
+    }
+
     /// Two canvases wrote from one look, so the second save waits for the answer to the first, and the user goes on in the
     /// other device's layer of the same strokes.
     @Test func anAdoptGoesAfterTheSecondOfTwoSavesFromOneLook() throws {

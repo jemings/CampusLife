@@ -38,6 +38,15 @@ struct OutboxOrdersTests {
         #expect(mode != .restored || tally.asked > 0)
         #expect(mode == .restored || tally.behindSaves > 0, "no choice or adopt came after a save of its page that waited")
     }
+
+    /// The Hub answers not_attempted after the files it asks for. If it took what comes behind them, that would go first
+    /// after a restore, and none of the seeds above shows it.
+    @Test func aHubThatAsksForFilesTakesNothingBehindThem() throws {
+        let queue = try Queue(seed: 134, mode: .restored)
+        try queue.run()
+        #expect(queue.wrong.isEmpty, "\(queue.wrong.joined(separator: "\n"))\n\(queue.trace.joined(separator: "\n"))")
+        #expect(queue.tally.asked > 0)
+    }
 }
 
 private typealias F = StoreFixture
