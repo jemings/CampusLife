@@ -23,7 +23,7 @@ public final class CardsModel: @unchecked Sendable {
         public var isStoring: Bool { kept.contains { $0.phase == .waiting } }
         /// How many answers are not in the cards as shown yet.
         public var storing: Int { kept.count { $0.phase.isStoring } }
-        /// How many the store failed, as on a full disk. Each goes once its card is answered anew.
+        /// How many the store failed, as on a full disk. Each goes once its card is answered anew in the same review.
         public var failed: Int { kept.count { $0.phase == .failed } }
         /// How often the store failed one, to tell a failure from the one before it.
         public fileprivate(set) var failures = 0
