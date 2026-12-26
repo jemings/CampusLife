@@ -260,7 +260,7 @@ async def test_a_missing_file_of_either_is_looked_for_again_and_nothing_is_said_
         await one.relate(new, old)
         assert await one.open() == []
         [job] = await one.compared()
-        assert job.state is JobState.RETRY_WAIT and old in job.error
+        assert job.state is JobState.RETRY_WAIT and f"the file of Blob {old} is missing" in job.error, "and no child was run"
 
 
 # In any order
