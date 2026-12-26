@@ -777,7 +777,12 @@ private final class InkOrder: @unchecked Sendable {
             hub.blobs.insert(blob.sha256)
         }
         let sent = try store.batch().compactMap { try store.db.outbox(mutationID: $0).map { try jsonValue(Mutation.self, from: $0.body) } }
+        var isStopped = false
         for mutation in sent {
+            if isStopped {
+                if !isLost { try store.sync.onResults([MutationResult(mutationID: mutation.mutationID, result: .notAttempted)]) }
+                continue
+            }
             var ids: [Int] = [], refuses = refuses
             switch mutation {
             case .saveLayer(let save): ids = names[save.layer.strokesBlob] ?? []
@@ -806,6 +811,7 @@ private final class InkOrder: @unchecked Sendable {
                 tally.asked += 1
                 trace.append("the Hub asks for the files of \(ids)\(isLost ? ", and that is lost" : "")")
                 if !isLost { try store.sync.onResults([answer]) }
+                isStopped = true
                 continue
             }
             let isRefused = (answer.original?.result ?? answer.result) == .rejected
