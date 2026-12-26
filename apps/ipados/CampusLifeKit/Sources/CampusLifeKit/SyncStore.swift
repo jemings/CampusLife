@@ -40,6 +40,9 @@ public final class SyncStore {
     /// How long a settled Mutation is kept after its answer (D24); Android keeps the same.
     public static let sentRetentionDays: Int64 = 60
 
+    /// How much of the feed the cache holds, for the screens that tell of what is not here.
+    public let feed = Feed()
+
     private let db: StoreDatabase
     private let files: BlobFiles
     private let copies: HubCopies
@@ -87,6 +90,7 @@ public final class SyncStore {
     /// rejected list stays as it is: what it holds for a missing target goes again once the feed has it (applyPage), and
     /// whether to send any other again is the user's to decide.
     public func epochChanged(_ epoch: String) throws {
+        feed.set(.again)
         try db.inTransaction {
             guard try db.restart(epoch: epoch) == 1 else {
                 throw StoreError.notNow("the epoch changed before the Hub is known")
@@ -124,6 +128,7 @@ public final class SyncStore {
     /// with them.
     public func changeHub() throws {
         try ink.take()
+        feed.set(.again)
         try db.inTransaction {
             // while the delete that tells of it is here still
             try db.forgetRefusedCreatesDeletedSince(answeredStates)
@@ -296,6 +301,7 @@ public final class SyncStore {
 
     /// Marks the start of a pull: Mutations applied before it leave the overlay when it finishes.
     public func beginPull() throws {
+        if try standing()?.cursor == 0 { feed.set(.again) }
         try db.inTransaction { try moveAll(.acked, .pullBegun) }
     }
 
@@ -338,6 +344,7 @@ public final class SyncStore {
                 if !copies.isEmpty { named = try opened() }
             }
         }
+        if !page.hasMore { feed.set(.whole) }
         if let named {
             try HeldPDFs(db: db, files: files, copies: copies).hold { copies.prune(named: named.union($0)) }
         }

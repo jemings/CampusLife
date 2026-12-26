@@ -47,6 +47,7 @@ struct CampusLifeApp: App {
 enum SidebarSection: String, CaseIterable, Identifiable {
     case inbox
     case agenda
+    case cards
     case capture
     case lectures
     case materials
@@ -64,6 +65,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .inbox: "Inbox"
         case .agenda: "할 일"
+        case .cards: "카드 복습"
         case .capture: "수집"
         case .lectures: "강의"
         case .materials: "Hub의 자료"
@@ -81,6 +83,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .inbox: "tray"
         case .agenda: "checklist"
+        case .cards: "rectangle.on.rectangle"
         case .capture: "square.and.arrow.down"
         case .lectures: "graduationcap"
         case .materials: "folder"
@@ -94,10 +97,11 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The count a section's row shows: what waits on the user in the Inbox, the open conflicts, the refused writes.
-    func badge(inbox: Int, conflicts: Int, rejected: Int) -> Int {
+    /// The count a section's row shows: what waits on the user in the Inbox, the cards due today, the open conflicts, the refused writes.
+    func badge(inbox: Int, cards: Int, conflicts: Int, rejected: Int) -> Int {
         switch self {
         case .inbox: inbox
+        case .cards: cards
         case .conflicts: conflicts
         case .rejected: rejected
         default: 0
@@ -112,16 +116,20 @@ struct RootView: View {
     @ObservedObject var notes: NotesScreen
     @ObservedObject var inbox: InboxScreen
     @ObservedObject var lectures: LecturesScreen
+    @ObservedObject var cards: CardsScreen
     @ObservedObject var routes: ItemRoutes
-    /// This window's part of the Inbox and of "할 일".
+    /// This window's part of the Inbox, of "할 일" and of "카드 복습".
     @StateObject private var inboxWindow: InboxWindowScreen
     @StateObject private var agenda: AgendaWindowScreen
+    @StateObject private var review: CardsWindowScreen
     /// This window's own phase: two windows on screen may both be active.
     @Environment(\.scenePhase) private var phase
     /// The Item open in "할 일", kept for when the system makes this window again; an edit of it is not (#176 decision 9).
     @SceneStorage("agenda.item") private var keptItem: String?
     /// So is the form of a new Item once something is typed in it, as text.
     @SceneStorage("agenda.new") private var keptNew: String?
+    /// The course chosen in "카드 복습" and the review going on there (#210), as text.
+    @SceneStorage("cards") private var keptCards: String?
     @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
@@ -141,9 +149,11 @@ struct RootView: View {
         notes = services.notes
         inbox = services.inbox
         lectures = services.lectures
+        cards = services.cards
         routes = services.routes
         _inboxWindow = StateObject(wrappedValue: services.inbox.window())
         _agenda = StateObject(wrappedValue: services.agenda.window())
+        _review = StateObject(wrappedValue: services.cards.window())
         _text = StateObject(wrappedValue: text ?? WindowText(routes: services.routes, announcer: services.announcer))
     }
 
@@ -151,7 +161,9 @@ struct RootView: View {
         NavigationSplitView {
             List(SidebarSection.allCases, selection: selection) { section in
                 Label(section.title, systemImage: section.symbol)
-                    .badge(section.badge(inbox: inbox.state.waiting, conflicts: conflicts.records.count, rejected: rejected.entries.count))
+                    .badge(section.badge(
+                        inbox: inbox.state.waiting, cards: cards.state.dueToday, conflicts: conflicts.records.count, rejected: rejected.entries.count
+                    ))
                     .accessibilityIdentifier("sidebar.\(section.rawValue)")
             }
             .navigationTitle("CampusLife")
@@ -169,6 +181,15 @@ struct RootView: View {
                         conflictFocus = id
                         go(.conflicts)
                     }
+                )
+            case .cards:
+                CardsView(
+                    screen: services.cards, window: review, announcer: services.announcer,
+                    jump: { locator in
+                        services.open(locator)
+                        go(.materials)
+                    },
+                    toItem: open(item:), toRejected: { go(.rejected) }
                 )
             case .lectures:
                 LecturesView(
@@ -248,9 +269,11 @@ struct RootView: View {
         .onAppear {
             agenda.restore(keptItem)
             agenda.restore(new: keptNew)
+            review.restore(keptCards)
         }
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: agenda.state.kept) { _, kept in keptNew = kept }
+        .onChange(of: review.state.kept) { _, kept in keptCards = kept }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }

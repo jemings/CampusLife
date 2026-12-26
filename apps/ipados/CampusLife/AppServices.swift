@@ -25,6 +25,8 @@ final class AppServices {
     let lectures: LecturesScreen
     /// "할 일" (#176): what its windows show alike.
     let agenda: AgendaScreen
+    /// "카드 복습" (#210), likewise.
+    let cards: CardsScreen
     /// The way from a tapped notification to its Item.
     let routes: ItemRoutes
     let announcer: Announcer
@@ -46,11 +48,13 @@ final class AppServices {
     /// the device lets the alarms ring.
     /// wake: where the system's wake for ended chunk tasks runs a pass (#16 PR6 P6). opened: where the system puts a file
     /// another app opens in this one; picks: the files a UI test's launch hands the import (#16 PR6 6b). now and timer:
-    /// the clock "할 일" reads today from, and what runs its midnight. checkTime: what its checks ask for to be stored in.
+    /// the clock "할 일" reads today from, and what runs its midnight. checkTime: what its checks ask for to be stored in;
+    /// cardTime: what the answers of "카드 복습" do.
     init(
         parts: Parts, opened: URL = Parts.inboxDirectory(), picks: [URL]? = nil, firstDay: Date? = nil, wake: Wake = .shared,
         routes: ItemRoutes = AlarmPresenter.shared.routes, now: @escaping @Sendable () -> Instant = { Instant.current() },
         timer: any PassTimer = QueueTimer(), checkTime: any BackgroundTime = SystemBackgroundTime(name: "campuslife.check"),
+        cardTime: any BackgroundTime = SystemBackgroundTime(name: "campuslife.card"),
         announcer: Announcer = Announcer(),
         permission: @escaping @MainActor () async -> AlarmPermission = { await AlarmPermission.current() }
     ) {
@@ -72,6 +76,7 @@ final class AppServices {
         agenda = AgendaScreen(
             model: AgendaModel(data: parts.items, work: OrderedStoreWork(gate: link), now: now, timer: timer), time: checkTime
         )
+        cards = CardsScreen(model: CardsModel(data: parts.recalls, gate: link, hub: parts.hubClock, now: now, timer: timer), time: cardTime)
         self.routes = routes
         self.announcer = announcer
         conflicts = ConflictsScreen(conflicts: parts.conflicts, work: work)
@@ -95,14 +100,17 @@ final class AppServices {
         self.scheduler = scheduler
         self.link = link
         self.work = work
-        let agenda = agenda
+        let agenda = agenda, cards = cards
         let clockSet: [Notification.Name] = [
             .NSSystemTimeZoneDidChange, .NSSystemClockDidChange, UIApplication.significantTimeChangeNotification,
         ]
         clockChanges = clockSet.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
                 if name == .NSSystemTimeZoneDidChange { scheduler.replanSoon() }
-                Task { @MainActor in agenda.lookAgain() }
+                Task { @MainActor in
+                    agenda.lookAgain()
+                    cards.lookAgain()
+                }
             }
         }
         // Large Blobs go in every pass: the system holds their chunk tasks for a network that is not expensive (P8).
@@ -126,11 +134,12 @@ final class AppServices {
     }
 
     /// The app came to the front: the alarms are planned again, as days went by and the Hub may have changed, and the
-    /// alarm screen reads the permission again, as the user may have changed it in Settings. "할 일" reads today again: a
-    /// timer does not run on a sleeping iPad.
+    /// alarm screen reads the permission again, as the user may have changed it in Settings. "할 일" and "카드 복습" read today
+    /// again: a timer does not run on a sleeping iPad.
     func becameActive() async {
         scheduler.replanSoon()
         agenda.lookAgain()
+        cards.lookAgain()
         await alarms.readPermission()
     }
 
@@ -169,6 +178,7 @@ final class AppServices {
         ink.reload()
         lectures.reload()
         agenda.reload()
+        cards.reload()
         inbox.reload()
         notes.reload()
         conflicts.reload()
@@ -276,6 +286,9 @@ struct Parts {
     let materials: MaterialFiles
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
+    /// The write seam for reviews (#210), and how this iPad's clock stands against the Hub's, which refuses one from too far ahead.
+    let recalls: Recalls
+    let hubClock: HubClock
     /// The write seam for Captures, and the ways in made over it (#16 PR6 P9, P10).
     let captures: CaptureOutbox
     let shares: Shares
@@ -325,10 +338,15 @@ struct Parts {
             largeOnAnyNetwork: { transfer.largeOnAnyNetwork() }, requestPass: { schedule.requestSync() }
         )
         self.sender = sender
+        let hubClock = HubClock(now: { Instant.current() })
+        self.hubClock = hubClock
+        let client: @Sendable (HubLink) -> HubClient = {
+            HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport(), heard: { hubClock.hear($0) })
+        }
         let cleaning = Made<LocalCleanup>()
         link = DeviceLink(
             vault: vault, store: store, schedule: schedule, pairing: Pairing(transport: transports.pairing),
-            client: { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) },
+            client: client,
             engine: { SyncEngine(store: store, hub: $0, sender: sender, appVersion: version, largeBlobBytes: largeBlobBytes, now: now) },
             appVersion: version,
             passed: { if let cleanup = cleaning.part { Self.cleanUp(cleanup) } }
@@ -341,7 +359,7 @@ struct Parts {
         let network = cost
         materials = MaterialFiles(
             originals: files, copies: copies,
-            hub: { paired.current().map { HubClient(base: $0.url, hubID: $0.hubID, token: $0.token, transport: transport()) } },
+            hub: { paired.current().map(client) },
             metered: { network.isExpensive }
         )
         let shown = UserData(db: db)
@@ -356,6 +374,7 @@ struct Parts {
             alarms.replanSoon()
         }
         items = UserData(db: db, wrote: wrote)
+        recalls = Recalls(db: db, feed: store.feed, wrote: { paired.wrote() })
         captures = CaptureOutbox(db: db, files: files, now: now, gate: paired, wrote: wrote)
         shares = Shares(captures: captures, campus: Campus(data: items))
         conflicts = Conflicts(db: db, wrote: wrote)

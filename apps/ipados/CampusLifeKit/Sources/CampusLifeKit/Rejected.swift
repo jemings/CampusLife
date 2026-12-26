@@ -41,12 +41,18 @@ public final class Rejected: @unchecked Sendable {
         /// Of a layer.save, the handwriting refused, and the name of the PDF it is on; nil when the feed names it no more.
         public var ink: Handwriting.Refused? = nil
         public var document: String? = nil
+        /// Of a recall, the front of its card; nil when the card is not here.
+        public var card: String? = nil
         let refusalID: RefusalID?
 
         public var id: Int64 { seq }
 
         /// Why it is here, as its row says it.
-        public var why: String { ink?.text ?? (waits ? Rejection.waiting : refusal.text) }
+        public var why: String {
+            if let ink { return ink.text }
+            if entity == EntityName.recall.rawValue { return refusal.textOfRecall }
+            return waits ? Rejection.waiting : refusal.text
+        }
 
         /// A capture.commit is not dropped here: it goes with its Capture and the originals no other Capture holds,
         /// from its row in "수집" (CaptureOutbox.discardRejected, #16 PR6 P12).
@@ -74,9 +80,17 @@ public final class Rejected: @unchecked Sendable {
                     refusal: Rejection.of(result: row.result), waits: try db.waitsForTargets(row), answeredAtMs: row.answeredAtMs,
                     body: row.body, ink: refused[row.seq],
                     document: refused[row.seq].flatMap { MaterialShelf.named($0.page.target, in: named).name },
+                    card: try card(of: row),
                     refusalID: try db.refusalID(of: row)
                 )
             }
+    }
+
+    private func card(of row: OutboxRow) throws -> String? {
+        guard case .createRecall(let create)? = try? jsonValue(Mutation.self, from: row.body) else { return nil }
+        guard let card = try UserData(db: db).shown(EntityRef(entity: .item, id: create.data.itemID)), case .string(let front)? = card.row["title"]
+        else { return nil }
+        return front
     }
 
     /// Drops the row asked about from the Outbox: a conflict.resolve with the restore queued with it, refused handwriting as

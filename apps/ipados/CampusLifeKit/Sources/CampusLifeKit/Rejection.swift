@@ -40,6 +40,15 @@ public enum Rejection: Sendable, Hashable {
         case .unanswered: "Hub가 이 변경이 든 묶음을 받지 않았거나, 올릴 파일이 이 기기에서 사라졌습니다."
         }
     }
+
+    /// text, as a refused recall says it: a client's is refused as schema only for its time (D41), and its target is the card.
+    public var textOfRecall: String {
+        switch self {
+        case .reason(.schema): "이 iPad의 시계가 Hub보다 하루 넘게 빨랐습니다. 날짜와 시간을 맞추고 다시 복습하세요."
+        case .reason(.linkTargetMissing): "그 카드가 Hub에서 지워졌습니다."
+        default: text
+        }
+    }
 }
 
 extension Rejection {
