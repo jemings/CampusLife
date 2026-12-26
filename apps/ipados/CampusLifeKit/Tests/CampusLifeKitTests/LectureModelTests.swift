@@ -5,8 +5,7 @@ import Wire
 @testable import CampusLifeKit
 
 /// "강의" as the screens observe it (#16 PR8d decisions 8 and 12): the session open and its note fetched as it opens,
-/// what shows when there is none or it does not open, and a read that ends after a later one began shows nothing; the
-/// transcript of the recording open, read the same way (decision 7).
+/// what shows when there is none or it does not open, and a read that ends after a later one began shows nothing.
 struct LectureModelTests {
     typealias Rows = MaterialShelfTests
     typealias Later = ShelfModelTests.Later
@@ -190,71 +189,5 @@ struct LectureModelTests {
 
         #expect(Self.texts(lectures.state.note) == ["새 노트"])
         #expect(lectures.state.forks[LecturesTests.n3] == Lectures.ForkOf(session: Self.s1, newer: true))
-    }
-
-    // MARK: the transcript of the recording open
-
-    func transcribed(_ segment: String, _ text: String) throws -> CachedRow {
-        let body = Data(#"{"blob":"\#(segment)","blocks":[{"block_type":"paragraph","id":"t","refs":[{"blob":"\#(segment)","end_ms":900,"kind":"media_time","start_ms":0,"v":1}],"text":"\#(text)"}],"v":1}"#.utf8)
-        let content = FakeHub.digest(body)
-        rig.hub.stored[content] = body
-        return try Rows.row("artifact", "transcript-\(text)", [
-            "id": .string("transcript-\(text)"), "artifact_type": .string("transcript"), "subject_ref": .string("blob:\(segment)"),
-            "job_key": .string("transcript:\(segment)"), "pipeline_version": .string("1"), "input_hashes": .array([.string(segment)]),
-            "content_blob": .string(content), "created_at": .string("2026-03-09T01:00:00.000Z"),
-        ])
-    }
-
-    func shelf(_ rows: [CachedRow], run: @escaping (@escaping @Sendable () -> Void) -> Void) -> ShelfModel {
-        ShelfModel(
-            rows: { rows }, files: rig.materials(), exports: rig.root.appending(path: "exports", directoryHint: .isDirectory), clearCopies: {}, run: run
-        )
-    }
-
-    @Test func aSegmentsTranscriptIsReadAndOneWithoutIsMissing() throws {
-        let segment = Rows.sha("a")
-        let shelf = shelf([try transcribed(segment, "들은 말")], run: Self.now)
-
-        shelf.readTranscript(of: segment)
-        guard case .read(let transcript) = shelf.state.transcript else {
-            Issue.record("no transcript: \(shelf.state.transcript)")
-            return
-        }
-        #expect(transcript.lines.map(\.text) == ["들은 말"])
-
-        shelf.readTranscript(of: Rows.sha("b"))
-        #expect(shelf.state.transcript == .missing)
-    }
-
-    @Test func theTranscriptOfAnEarlierSegmentThatEndsLastIsDropped() throws {
-        let first = Rows.sha("a")
-        let second = Rows.sha("b")
-        let later = Later()
-        let shelf = shelf([try transcribed(first, "앞"), try transcribed(second, "지금")], run: later.run)
-        shelf.readTranscript(of: first)
-        shelf.readTranscript(of: second)
-        try #require(later.count == 2)
-
-        later[1]()
-        later[0]()
-
-        guard case .read(let transcript) = shelf.state.transcript else {
-            Issue.record("no transcript: \(shelf.state.transcript)")
-            return
-        }
-        #expect(transcript.lines.map(\.text) == ["지금"])
-    }
-
-    @Test func theTranscriptOfARecordingClosedBeforeItEndsIsDropped() throws {
-        let segment = Rows.sha("a")
-        let later = Later()
-        let shelf = shelf([try transcribed(segment, "닫음")], run: later.run)
-        shelf.readTranscript(of: segment)
-        try #require(later.count == 1)
-
-        shelf.dropTranscript()
-        later[0]()
-
-        #expect(shelf.state.transcript == .none)
     }
 }

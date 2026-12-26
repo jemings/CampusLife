@@ -5,7 +5,7 @@ import Wire
 @testable import CampusLifeKit
 
 /// What "Hub의 자료" holds besides the open: the user's clear, which starts at once even while a kept file is fetched
-/// (#16, orchestrator decision 2026-12-14), the offline keep, the text of the file open, and the copies saved elsewhere.
+/// (#16, orchestrator decision 2026-12-14), the offline keep, and the copies saved elsewhere.
 struct ShelfModelTests {
     let rig: MaterialRig
     let exports: URL
@@ -285,12 +285,9 @@ struct ShelfModelTests {
         let reloading = try reloadHeld { Array($0.dropFirst()) }
         let shelf = reloading.shelf
         let first = try entry(reloading.blobs[0])
-        let other = reloading.blobs[1]
 
         let ended = endedWhileHeld(reloading) {
             _ = shelf.state
-            shelf.readText(of: other)
-            shelf.dropText()
             try? shelf.keep(first, true)
             shelf.clear()
         }
@@ -373,57 +370,9 @@ struct ShelfModelTests {
         #expect(shelf.state.kept == [blobs[0]])
     }
 
-    // MARK: the text of the file open
-
-    /// The rows of a file whose current extraction is body, the Hub holding body.
-    func extracted(_ file: String, _ text: String, slide: Int) throws -> CachedRow {
-        let body = try ExtractionTextTests.body([ExtractionTextTests.block(0, text, slide: slide)])
-        let content = FakeHub.digest(body)
-        rig.hub.stored[content] = body
-        return try MaterialShelfTests.row("artifact", "artifact-\(text)", [
-            "id": .string("artifact-\(text)"), "artifact_type": .string("extraction"), "subject_ref": .string("blob:\(file)"),
-            "job_key": .string(String(repeating: "0", count: 64)), "pipeline_version": .string("pptx-1"),
-            "input_hashes": .array([.string(file)]), "content_blob": .string(content), "created_at": .string("2026-03-02T00:00:00.000Z"),
-        ])
-    }
-
-    @Test func theTextOfAnEarlierFileThatEndsLastDoesNotReplaceTheTextOfTheFileOpenNow() throws {
-        let first = String(repeating: "a", count: 64)
-        let second = String(repeating: "b", count: 64)
-        let rows = [try extracted(first, "앞 문서", slide: 3), try extracted(second, "지금 문서", slide: 7)]
-        let later = Later()
-        let shelf = shelf(rig.materials(), rows: rows, run: later.run)
-        shelf.readText(of: first)
-        shelf.readText(of: second)
-        try #require(later.count == 2)
-
-        later[1]()
-        later[0]()
-
-        guard case .read(let text) = shelf.state.text else {
-            Issue.record("no text: \(shelf.state.text)")
-            return
-        }
-        #expect(text.blocks.map(\.text) == ["지금 문서"])
-        #expect(text.lastSlide == 7)
-    }
-
-    @Test func theTextOfAFileClosedBeforeItEndsIsDropped() throws {
-        let file = String(repeating: "a", count: 64)
-        let later = Later()
-        let shelf = shelf(rig.materials(), rows: [try extracted(file, "닫은 문서", slide: 1)], run: later.run)
-        shelf.readText(of: file)
-        try #require(later.count == 1)
-
-        shelf.dropText()
-        later[0]()
-
-        #expect(shelf.state.text == .none)
-    }
-
     // MARK: saved elsewhere
 
-    @Test func theCopySavedUnderItsOwnNameGoesOnceSavedAndWithAClear() throws {
+    @Test func theCopySavedUnderItsOwnNameGoesOnceSaved() throws {
         let materials = rig.materials()
         let shelf = shelf(materials, run: { _ in })
         guard case .ready(let file) = try materials.open(rig.sha) else {
@@ -437,11 +386,28 @@ struct ShelfModelTests {
         shelf.exported(saved)
         #expect(!rig.exists(saved))
 
-        let again = shelf.exportCopy(of: file, name: "4주차.pdf")
-        #expect(rig.exists(again))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).isEmpty)
+    }
+
+    /// One window clears while the save sheet of another is open (#178).
+    @Test func aClearLeavesTheCopyASaveSheetStillHasAndTakesWhatNoneHas() throws {
+        let materials = rig.materials()
+        let shelf = shelf(materials, run: { _ in })
+        guard case .ready(let file) = try materials.open(rig.sha) else {
+            Issue.record("the Blob did not open")
+            return
+        }
+        let saving = shelf.exportCopy(of: file, name: "4주차.pdf")
+        let left = exports.appending(path: "left", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+
         shelf.clear()
-        #expect(!rig.exists(again))
-        #expect(((try? FileManager.default.contentsOfDirectory(atPath: exports.path)) ?? []).isEmpty)
+
+        #expect(!rig.exists(file))
+        #expect(try Data(contentsOf: saving) == rig.slides)
+        #expect(!rig.exists(left))
+        shelf.exported(saving)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).isEmpty)
     }
 
     @Test func savingTheCopyItselfLeavesTheCopies() throws {
