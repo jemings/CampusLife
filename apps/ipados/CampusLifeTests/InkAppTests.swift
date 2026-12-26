@@ -1052,19 +1052,22 @@ final class InkAppTests {
         screen.close()
     }
 
-    /// The same, but the user leaves before the pick is done: it is done all the same, so what is written goes there.
+    /// The same, but the user leaves before the pick is done: it is done all the same, so what is written goes there. As in
+    /// the app, only the sheet holds its screen, and lets go of it.
     @Test(arguments: [false, true]) func thePenGoesOnInTheInkPickedThoughTheUserLeftBeforeItWasDone(isSheetGone: Bool) async throws {
         let slowed = slowed()
         defer { [slowed.hub, slowed.store].forEach { $0.open() } }
         let (screen, window, host, opened, come) = try await openPaneOpening(slowed)
         defer { window.isHidden = true }
-        let matters = try await openSheet(of: screen, over: host)
+        var matters: MattersScreen? = try await openSheet(of: screen, over: host)
+        weak var held = matters
         var wasSheetUp: Bool?
-        let ends = matters.$isWaiting.dropFirst(2).sink { _ in wasSheetUp = host.presentedViewController != nil }
+        let ends = try #require(matters).$isWaiting.dropFirst(2).sink { _ in wasSheetUp = host.presentedViewController != nil }
         defer { ends.cancel() }
 
         if isSheetGone { slowed.store.shut() }
-        let id = try goOn(by: .picking, in: matters)
+        let id = try goOn(by: .picking, in: try #require(matters))
+        matters = nil
         screen.leaveMatters()
         if isSheetGone {
             #expect(try await eventually { host.presentedViewController == nil })
@@ -1072,12 +1075,36 @@ final class InkAppTests {
             try await Task.sleep(for: .milliseconds(500))
             slowed.store.open()
         }
-        #expect(try await eventually { !matters.isWaiting })
+        #expect(try await eventually { wasSheetUp != nil }, "the screen went before its press was done")
         come()
 
         #expect(wasSheetUp == !isSheetGone)
         let canvases = try await canvases(of: screen, over: host)
         #expect(id != opened && canvases.count == 1 && canvases.allSatisfy { holds(id, $0) })
+        #expect(screen.mode == .writing && !screen.isOpening && screen.notice == nil)
+        #expect(try await eventually { held == nil }, "something holds the screen still")
+        screen.close()
+    }
+
+    /// While writing, the page is turned before the pick is done: the canvas of the page turned to stays.
+    @Test func aPickOnThePageBeforeLeavesTheCanvasOfThePageTurnedTo() async throws {
+        let slowed = slowed()
+        defer { slowed.hub.open() }
+        let (screen, window, host, opened, _) = try await openPaneOpening(slowed)
+        defer { window.isHidden = true }
+        let pdf = try #require(Self.pdf(in: host.view))
+        let matters = try await openSheet(of: screen, over: host)
+
+        let id = try goOn(by: .picking, in: matters)
+        screen.leaveMatters()
+        screen.turned(to: 1)
+        PDFPane.go(pdf, to: 1)
+        #expect(matters.isWaiting)
+
+        #expect(try await eventually { host.presentedViewController == nil && !matters.isWaiting })
+        #expect(try slowed.works.ink.shown(on: page(1)).canvas?.layerID == id && id != opened, "nothing was picked")
+        #expect(try await eventually { host.view.layoutIfNeeded(); return screen.canvas?.page == page(2) && hasInput(screen) })
+        #expect(try await !eventually(times: 20) { screen.canvas?.page != page(2) })
         #expect(screen.mode == .writing && !screen.isOpening && screen.notice == nil)
         screen.close()
     }
