@@ -902,38 +902,31 @@ final class InkAppTests {
     /// All that runs off the main thread now is over when this returns, and what it has for the main thread waits.
     private func letTheRestEnd() { Thread.sleep(forTimeInterval: 1) }
 
-    /// The same, as soon as isOver.
-    private func letTheRestEnd(until isOver: () -> Bool) {
-        for _ in 0..<200 {
-            if isOver() { return }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-    }
-
-    /// The user closes the sheet with the press still on its way: that they left counts, whatever the press came to. isDone:
-    /// it was done as they left, and the sheet had not heard of it.
+    /// The user closes the sheet with the press still on its way: that they left counts, whatever the press came to. isLate:
+    /// they left once nothing could stop it any more.
     @Test(arguments: GoingOn.allCases, [false, true])
-    func aPressThatEndsOnceTheUserLeftStartsNoWriting(by way: GoingOn, isDone: Bool) async throws {
-        let (screen, window, host) = try await openPane(for: way)
+    func aPressThatEndsOnceTheUserLeftStartsNoWriting(by way: GoingOn, isLate: Bool) async throws {
+        try pullTwo(for: way)
+        let slowed = slowed()
+        defer { slowed.store.open() }
+        let (screen, window, host) = try await openPane(of: slowed.works)
         defer { window.isHidden = true }
         let matters = try await openSheet(of: screen, over: host)
         var hasWritten = false
         let modes = screen.$mode.sink { if $0 == .writing { hasWritten = true } }
         defer { modes.cancel() }
+        let before = try slowed.works.ink.shown(on: page(1)).canvas
 
-        let before = try ink.shown(on: page(1)).canvas
-
+        if isLate { slowed.store.shut() }
         try goOn(by: way, in: matters)
-        if isDone {
-            // The press goes off the main thread only once that is free.
-            await Task.yield()
-            letTheRestEnd { (try? ink.shown(on: page(1)).canvas) != before }
-        }
-        screen.leaveMatters()
-
+        // An adopt asks whether the user is still there before it comes to this gate, and not after.
+        if isLate { #expect(try await eventually { slowed.store.isHolding }) }
         #expect(matters.isWaiting)
+        screen.leaveMatters()
+        slowed.store.open()
+
         #expect(try await eventually { host.presentedViewController == nil && !matters.isWaiting })
-        if isDone { #expect(try ink.shown(on: page(1)).canvas != before, "nothing was done") }
+        if isLate { #expect(try slowed.works.ink.shown(on: page(1)).canvas != before, "nothing was done") }
         #expect(try await !eventually(times: 20) { hasWritten })
         #expect(screen.mode == .reading && screen.canvas == nil)
         screen.close()
