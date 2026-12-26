@@ -593,7 +593,8 @@ final class DiscardRefusedTests {
         #expect(Set(before.filter(\.waits).map(\.entityID)) == [commit, link.id])
         #expect(Set(before.map(\.entityID)).subtracting(left) == [commit, link.id])
         #expect(before.filter(\.waits).allSatisfy { $0.why == Self.waiting })
-        #expect(before.filter { !$0.waits }.allSatisfy { $0.why == $0.refusal.text })
+        let recalled = "그 카드가 Hub에서 지워졌습니다."
+        #expect(before.filter { !$0.waits }.allSatisfy { $0.why == ($0.entity == "recall" ? recalled : $0.refusal.text) })
     }
 
     @Test func aLinkSentAgainWhileItWasAskedIsNotDropped() throws {

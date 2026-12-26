@@ -88,6 +88,55 @@ struct HubE2ETests {
         try aCaptureSentByShuffledChunkTasksAcrossAForceQuitIsApplied(store, hub: renewed)
         try aFileImportedIntoALectureIsAboutItsSessionAtTheHub(store, hub: renewed, course: course)
         try aRelationThatReachedTheHubBeforeItsCaptureIsMadeOnceTheCaptureIsThere(store, hub: renewed)
+        try aCardReviewedHereHasOneRecallAtTheHubAndOneFromADayAheadIsRefused(store, url: url, hubID: paired.hubID, token: reissued.token)
+    }
+
+    /// #210: an answer is one recall at the Hub however often it is sent, one with the clock more than a day ahead is refused
+    /// (D41), which the date on the Hub's answers tells beforehand, and the card answered again counts.
+    func aCardReviewedHereHasOneRecallAtTheHubAndOneFromADayAheadIsRefused(
+        _ store: StoreFixture, url: URL, hubID: String, token: String
+    ) throws {
+        let clock = store.clock
+        let heard = HubClock(now: { clock.now }, elapsedMs: { 0 })
+        let hub = HubClient(base: url, hubID: hubID, token: token, transport: URLSessionTransport(), heard: { heard.hear($0) })
+        let engine = SyncEngine(store: store.sync, hub: hub, appVersion: Self.appVersion) { clock.now }
+        let recalls = Recalls(db: store.db, feed: store.sync.feed)
+        let cards = try ["e2e 스택은?", "e2e 큐는?"].map { try store.items.create(ItemData(kind: .flashcard, title: $0, fields: [:])) }
+        func rate(_ card: String, _ rating: Rating) throws {
+            let answer = Recalls.Answer(round: Self.staleEpoch, cardID: card, front: "", rating: rating, at: clock.now)
+            #expect(try recalls.record([answer]).map { try $0.get() } == [.stored])
+        }
+        func card(_ id: String) throws -> StudyCard { try #require(try recalls.cards().cards.first { $0.id == id }) }
+        func fed(_ id: String) throws -> CachedRow? { try store.db.cached(entity: "recall", id: Recalls.recallID(Self.staleEpoch, id)) }
+
+        try rate(cards[0], .again)
+        #expect(try engine.run(allowLarge: false) == .synced())
+        #expect(!heard.isDeviceAhead)
+        #expect(try fed(cards[0]) != nil)
+        let sent = try #require(try store.db.outboxRows(entity: "recall").first)
+        guard case .ok(let resent) = try hub.mutations(epoch: try #require(try store.sync.standing()).epoch, bodies: [sent.body]) else {
+            Issue.record("the Hub refused the recall sent again")
+            return
+        }
+        #expect(resent.results.map(\.result) == [.duplicate])
+        #expect(try engine.run(allowLarge: false) == .synced())
+        #expect(try store.db.cachedRows(entity: "recall").count == 1)
+        #expect(try card(cards[0]).lapses == 1)
+
+        try clock.advance(days: 2)
+        #expect(heard.isDeviceAhead)
+        try rate(cards[1], .good)
+        #expect(try engine.run(allowLarge: false) == .synced())
+        #expect(try fed(cards[1]) == nil)
+        #expect(try card(cards[1]).refused.map(\.refusal) == [.reason(.schema)])
+        #expect(try card(cards[1]).schedule == nil)
+
+        try clock.advance(days: -2)
+        try rate(cards[1], .good)
+        #expect(try engine.run(allowLarge: false) == .synced())
+        #expect(try fed(cards[1]) != nil)
+        #expect(try card(cards[1]).schedule?.reps == 1)
+        #expect(try recalls.cards().refused == 0)
     }
 
     /// #253: the Capture waits for an unmetered network and the evidence Relation to it does not, so the Hub refuses the

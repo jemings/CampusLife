@@ -9,6 +9,13 @@ public struct Recall: Sendable, Hashable, Codable {
         case id, rating, at
         case itemID = "item_id"
     }
+
+    public init(id: String, itemID: String, rating: Rating, at: Instant) {
+        self.id = id
+        self.itemID = itemID
+        self.rating = rating
+        self.at = at
+    }
 }
 
 /// The data of a create recall Mutation.
@@ -20,6 +27,12 @@ public struct RecallData: Sendable, Hashable, Codable {
     enum CodingKeys: String, CodingKey {
         case rating, at
         case itemID = "item_id"
+    }
+
+    public init(itemID: String, rating: Rating, at: Instant) {
+        self.itemID = itemID
+        self.rating = rating
+        self.at = at
     }
 }
 

@@ -72,6 +72,10 @@ public struct CalendarDate: Sendable, Hashable, Comparable, CustomStringConverti
         self = date
     }
 
+    public var year: Int { civilFromDays(daysSinceEpoch).year }
+    public var month: Int { civilFromDays(daysSinceEpoch).month }
+    public var day: Int { civilFromDays(daysSinceEpoch).day }
+
     /// ISO 8601: Monday is 1 and Sunday is 7.
     public var isoWeekday: Int {
         ((daysSinceEpoch % 7 + 7 + 3) % 7) + 1

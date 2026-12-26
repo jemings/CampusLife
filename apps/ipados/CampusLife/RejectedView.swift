@@ -158,6 +158,7 @@ struct RejectedView: View {
 
     static func what(_ entry: Rejected.Entry) -> String {
         if let ink = entry.ink { return ["필기", entry.document, "\(ink.page.number)쪽"].compactMap { $0 }.joined(separator: " · ") }
+        if entry.entity == "recall" { return ["카드 복습 기록", entry.card].compactMap { $0 }.joined(separator: " · ") }
         return switch (entry.op, entry.entity) {
         case ("create", "item"): "항목 만들기"
         case ("create", "relation"): "연결 만들기"

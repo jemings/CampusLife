@@ -202,10 +202,11 @@ final class InboxScreenTests {
         let screen = screen()
         screen.reload()
 
-        #expect(SidebarSection.inbox.badge(inbox: screen.state.waiting, conflicts: 5, rejected: 7) == 2)
-        #expect(SidebarSection.conflicts.badge(inbox: screen.state.waiting, conflicts: 5, rejected: 7) == 5)
-        #expect(SidebarSection.rejected.badge(inbox: screen.state.waiting, conflicts: 5, rejected: 7) == 7)
-        #expect(SidebarSection.materials.badge(inbox: screen.state.waiting, conflicts: 5, rejected: 7) == 0)
+        #expect(SidebarSection.inbox.badge(inbox: screen.state.waiting, cards: 3, conflicts: 5, rejected: 7) == 2)
+        #expect(SidebarSection.cards.badge(inbox: screen.state.waiting, cards: 3, conflicts: 5, rejected: 7) == 3)
+        #expect(SidebarSection.conflicts.badge(inbox: screen.state.waiting, cards: 3, conflicts: 5, rejected: 7) == 5)
+        #expect(SidebarSection.rejected.badge(inbox: screen.state.waiting, cards: 3, conflicts: 5, rejected: 7) == 7)
+        #expect(SidebarSection.materials.badge(inbox: screen.state.waiting, cards: 3, conflicts: 5, rejected: 7) == 0)
     }
 
     struct Locked: StoreGate {

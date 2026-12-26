@@ -52,6 +52,16 @@ struct MutationInitTests {
         ])
     }
 
+    @Test func aRecallGoesOutAsTheContractShapesIt() throws {
+        let at = "2026-03-04T01:00:00.000Z"
+        let data = RecallData(itemID: Self.record, rating: .hard, at: try Instant(parsing: at))
+
+        #expect(try members(.createRecall(CreateRecall(mutationID: Self.mutation, id: Self.suggestion, data: data))) == [
+            "op": .string("create"), "entity": .string("recall"), "mutation_id": .string(Self.mutation), "id": .string(Self.suggestion),
+            "data": .object(["item_id": .string(Self.record), "rating": .string("hard"), "at": .string(at)]),
+        ])
+    }
+
     @Test func theOpsOfHandwritingGoOutAsTheContractShapesThem() throws {
         let revision = LayerRevision(id: "l", targetBlobSHA256: "t", pageNumber: 3, drawingBlob: "d", strokesBlob: "s")
         let first = try members(.saveLayer(SaveLayer(mutationID: Self.mutation, layer: revision, baseStrokes: nil)))

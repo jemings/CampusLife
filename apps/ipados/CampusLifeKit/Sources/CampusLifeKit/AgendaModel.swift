@@ -141,7 +141,7 @@ public final class AgendaModel: @unchecked Sendable {
         self.work = work
         self.now = now
         self.timer = timer
-        current = State(today: Self.day(now()))
+        current = State(today: now().seoulDay)
         lookAgain()
     }
 
@@ -168,7 +168,7 @@ public final class AgendaModel: @unchecked Sendable {
     /// front, since a sleeping device's timer runs late; the list is bucketed anew on a new day with no Item changed.
     public func lookAgain() {
         let now = now()
-        let today = Self.day(now)
+        let today = now.seoulDay
         var look = 0
         update { state in
             looks += 1
@@ -177,7 +177,7 @@ public final class AgendaModel: @unchecked Sendable {
             state.today = today
             if let items = state.items { draw(Array(items.values), &state) }
         }
-        timer.after(milliseconds: Self.untilMidnight(now)) { [weak self, look] in
+        timer.after(milliseconds: now.millisecondsToMidnight) { [weak self, look] in
             guard let self, self.isLast(look) else { return }
             self.lookAgain()
         }
@@ -423,22 +423,4 @@ public final class AgendaModel: @unchecked Sendable {
         lock.unlock()
         changed?()
     }
-
-    private static func day(_ now: Instant) -> CalendarDate {
-        CalendarDate(daysSinceEpoch: Int(wall(now) / millisecondsPerDay))
-    }
-
-    /// 1 to a whole day.
-    private static func untilMidnight(_ now: Instant) -> Int64 {
-        millisecondsPerDay - wall(now) % millisecondsPerDay
-    }
-
-    /// now on the display zone's clock, in milliseconds from 1970-01-01T00:00 there.
-    private static func wall(_ now: Instant) -> Int64 {
-        let date = Date(timeIntervalSince1970: TimeInterval(now.millisecondsSinceEpoch) / 1000)
-        let zone = TimeZone(identifier: displayZone) ?? .current
-        return now.millisecondsSinceEpoch + Int64(zone.secondsFromGMT(for: date)) * 1000
-    }
 }
-
-private let millisecondsPerDay: Int64 = 86_400_000

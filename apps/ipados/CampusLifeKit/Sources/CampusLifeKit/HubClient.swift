@@ -89,12 +89,18 @@ public final class HubClient: Sendable {
     let base: URL
     let token: String
     private let transport: any HubTransport
+    private let heard: @Sendable (Instant) -> Void
 
-    public init(base: URL, hubID: String, token: String, transport: any HubTransport) {
+    /// heard is told when each answer of this Hub was sent, by the Hub's clock. One that a background task brought is not
+    /// among them, as it may have come long before it is judged.
+    public init(
+        base: URL, hubID: String, token: String, transport: any HubTransport, heard: @escaping @Sendable (Instant) -> Void = { _ in }
+    ) {
         self.base = base
         self.hubID = hubID
         self.token = token
         self.transport = transport
+        self.heard = heard
     }
 
     public func hub() throws -> Answer<HubInfo> {
@@ -186,6 +192,7 @@ public final class HubClient: Sendable {
             throw HubTrouble.notReached("\(what): \(head.status) without \(Self.hubIDHeader)")
         }
         guard from == hubID else { throw HubTrouble.otherHub(from) }
+        hear(head)
         let lost = LostOnTheWay(body, what: what)
         guard (200..<300).contains(head.status) else {
             let text = (try? lost.readAll(atMost: Self.errorBodyBytes)) ?? Data()
@@ -278,7 +285,14 @@ public final class HubClient: Sendable {
     ) throws -> Answer<T> {
         let what = "\(method) /\(path)"
         let asked = try request(method, path, query: query, epoch: epoch, body: body, type: type, timeout: timeout)
-        return try answer(try Self.exchange(asked, through: transport, what: what), what: what, read: read)
+        let response = try Self.exchange(asked, through: transport, what: what)
+        hear(response)
+        return try answer(response, what: what, read: read)
+    }
+
+    private func hear(_ response: HubResponse) {
+        guard response.header(Self.hubIDHeader) == hubID, let at = response.header("Date").flatMap(HubClock.instant(ofDate:)) else { return }
+        heard(at)
     }
 
     /// An answer that carries CampusLife-Hub-Id, as exchange or judge found it.

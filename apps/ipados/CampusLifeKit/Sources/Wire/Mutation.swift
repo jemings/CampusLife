@@ -165,6 +165,12 @@ public struct CreateRecall: Sendable, Hashable, Codable {
         case id, data
         case mutationID = "mutation_id"
     }
+
+    public init(mutationID: String, id: String, data: RecallData) {
+        self.mutationID = mutationID
+        self.id = id
+        self.data = data
+    }
 }
 
 /// Per-field compare-and-set: each set key is a column or fields.<key> (A3).
