@@ -113,11 +113,26 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
   app:
-    name: iPad app on the simulator
+    name: iPad app on the simulator (${{ matrix.half }})
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 55
+    # Two halves of one run, so that neither takes as long as both (#178). One half is one UI test class and the other
+    # skips that class, so a class added later runs without being named here.
+    strategy:
+      # A half that gets no runner leaves the other to finish; "Re-run failed jobs" then takes the one.
+      fail-fast: false
+      matrix:
+        include:
+          - half: study UI tests
+            tests: -only-testing:CampusLifeUITests/StudyUITests
+            bundles: --require-bundle CampusLifeUITests
+            harness: false
+          - half: app tests and the other UI tests
+            tests: -skip-testing:CampusLifeUITests/StudyUITests
+            bundles: --require-bundle CampusLifeUITests --require-bundle CampusLifeTests
+            harness: true
     env:
       XCODE_VERSION: "26.6"
       XCODEGEN_VERSION: 2.47.0
@@ -176,28 +191,30 @@ jobs:
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
-      # Each test bundle must pass on its own: a run that left one out would still count the other's tests (decision 9).
+          ${{ matrix.tests }}
+      # Each test bundle of the half must pass on its own: a run that left one out would still count the other's tests
+      # (decision 9).
       # The hosted bundle goes missing when its test host dies while starting (#173).
       - name: Count the tests that ran
-        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" --require-bundle CampusLifeUITests --require-bundle CampusLifeTests
+        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" ${{ matrix.bundles }}
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.harness }}
       - name: Build the contract harness for the macOS host
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.harness }}
         working-directory: apps/ipados/CampusLifeKit
         run: swift build --product contract-harness
       - name: Run the contract harness once on Apple's Foundation (decision 1)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.harness }}
         working-directory: apps/ipados/CampusLifeKit
         run: |
           set -o pipefail
           "$(swift build --show-bin-path)/contract-harness" ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness" \
             | tee "$RUNNER_TEMP/contract-harness.txt"
       - name: The macOS harness read every fixture and vector and printed no problem
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.harness }}
         run: python3 ../../tools/ipados_ci.py harness-summary ../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness.txt"
       - name: Compare the macOS harness output with the contract fixtures
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.harness }}
         working-directory: packages/api-contracts
         run: |
           uv sync --frozen
