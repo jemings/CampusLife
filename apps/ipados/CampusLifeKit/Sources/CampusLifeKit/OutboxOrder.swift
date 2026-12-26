@@ -1,14 +1,14 @@
 import Foundation
 import Wire
 
-/// What the order of the Outbox goes by and the body does not say: the PDF a layer.adopt or layer.resolve is on, and the two
-/// of the accept of a carry_ink. Only the cache tells them, and a restore clears it while the row goes again.
+/// What the order of the Outbox goes by and the body does not say: the page a layer.adopt or layer.resolve is on, and the
+/// two PDFs of the accept of a carry_ink. Only the cache tells them, and a restore clears it while the row goes again.
 enum Editions: Sendable, Hashable, Codable {
-    case on(String)
+    case on(InkPage)
     case carry(from: String, to: String)
 
-    /// The PDF of a layer.adopt or layer.resolve.
-    var page: String? { if case .on(let pdf) = self { pdf } else { nil } }
+    /// The page of a layer.adopt or layer.resolve.
+    var page: InkPage? { if case .on(let page) = self { page } else { nil } }
 }
 
 /// The member of result the device keeps an Editions in, beside the Hub's answer once there is one.
@@ -68,7 +68,7 @@ extension StoreDatabase {
             } else if row.isInk {
                 let save = row.savedLayer?.layer.targetBlobSHA256, names = row.inkNames
                 var behind = names.reduce(into: Set<Int64>()) { $0.formUnion(named[$1, default: []]) }
-                if let pdf = save ?? row.editions?.page { behind.formUnion(from[pdf, default: []].union(onto[pdf, default: []])) }
+                if let pdf = save ?? row.editions?.page?.target { behind.formUnion(from[pdf, default: []].union(onto[pdf, default: []])) }
                 if let save { saves[save, default: []].insert(row.seq) }
                 guard !behind.isEmpty || row.state == TransferState.held.column || withheld.contains(row.op) else { continue }
                 waits[row.seq] = behind
