@@ -245,7 +245,7 @@ struct CardRow: View {
     /// that is not sent yet waits for (HARNESS "필기 이월").
     static func carryLines(_ card: Review.Card) -> [String] {
         guard let carry = card.carry else { return [] }
-        if carry.isWaiting { return ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다."] }
+        if carry.isWaiting { return ["옛 판의 필기를 먼저 보내는 중입니다. 그다음에 수락을 보냅니다. 그동안 두 판에 쓰는 필기는 이 iPad에 두었다가 수락 다음에 보냅니다."] }
         return card.decision.isOpen ? lines(of: carry) : []
     }
 
@@ -284,7 +284,7 @@ struct CardRow: View {
         case .accepted(let item?): "수락함: \(item.title)"
         case .accepted(nil): "수락함"
         case .dismissed: "거절함"
-        case .superseded: "새 제안으로 바뀜"
+        case .superseded: "더는 맞지 않는 제안"
         }
     }
 }

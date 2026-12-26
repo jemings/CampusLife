@@ -625,8 +625,11 @@ async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id:
 async def purge_blob(db: Database, blobs: BlobStore, sha256: str, *, delete_items: Iterable[str] = (), hooks: PurgeHooks) -> Purged:
     """Purge sha256 and what was made from it, with the dependents in delete_items; PurgeRefused, writing nothing,
     when the Hub holds nothing of it or delete_items names an Item it does not reach."""
+    from . import page_matches
+
     chosen = tuple(delete_items)
     journal_id, target, marked, cancelled = await db.write(lambda tx: _purge(tx, sha256, chosen))
+    await page_matches.plan(db)
     finish = await _finish(db, blobs, hooks, journal_id, target)
     return Purged(journal_id, finish.failed_hooks, finish.kept, finish.wal_kept, target, marked, cancelled)
 

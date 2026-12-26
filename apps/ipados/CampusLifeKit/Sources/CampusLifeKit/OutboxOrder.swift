@@ -6,6 +6,9 @@ import Wire
 enum Editions: Sendable, Hashable, Codable {
     case on(String)
     case carry(from: String, to: String)
+
+    /// The PDF of a layer.adopt or layer.resolve.
+    var page: String? { if case .on(let pdf) = self { pdf } else { nil } }
 }
 
 /// The member of result the device keeps an Editions in, beside the Hub's answer once there is one.
@@ -43,8 +46,8 @@ extension StoreDatabase {
     /// - as an accept, one that waits and carries onto its old edition. A choice or an adopt there waits only while one of these
     ///   two does,
     /// - as handwriting on the old edition of an accept that waits, that accept, as the Hub would copy it as it is since,
-    /// - as a choice or an adopt on the new edition of an accept that waits, that accept, which makes the layers it names. A save
-    ///   there is taken either way.
+    /// - as handwriting on the new edition of an accept that waits, that accept, which makes the layers it names. The Hub takes a
+    ///   save that comes first, but the copy it makes is then in no conflict.
     func rowsThatWait(withholding withheld: Set<String> = []) throws -> [Int64: Set<Int64>] {
         var waits: [Int64: Set<Int64>] = [:]
         // of those that wait: by a name of handwriting, and by each side of an accept
@@ -65,12 +68,8 @@ extension StoreDatabase {
             } else if row.isInk {
                 let save = row.savedLayer?.layer.targetBlobSHA256, names = row.inkNames
                 var behind = names.reduce(into: Set<Int64>()) { $0.formUnion(named[$1, default: []]) }
-                if let save {
-                    behind.formUnion(from[save, default: []])
-                    saves[save, default: []].insert(row.seq)
-                } else if case .on(let pdf)? = row.editions {
-                    behind.formUnion(from[pdf, default: []].union(onto[pdf, default: []]))
-                }
+                if let pdf = save ?? row.editions?.page { behind.formUnion(from[pdf, default: []].union(onto[pdf, default: []])) }
+                if let save { saves[save, default: []].insert(row.seq) }
                 guard !behind.isEmpty || row.state == TransferState.held.column || withheld.contains(row.op) else { continue }
                 waits[row.seq] = behind
                 for name in names { named[name, default: []].insert(row.seq) }
@@ -79,12 +78,12 @@ extension StoreDatabase {
         return waits
     }
 
-    /// Whether the accept of a carry_ink from pdf stands behind the save mutationID and has no answer: what is written on pdf
-    /// since is no part of that save.
+    /// Whether the accept of a carry_ink from pdf or onto it stands behind the save mutationID: what is written on pdf since is
+    /// no part of that save. One the Hub answered counts, as it goes again in its place after a restore.
     func isCarried(_ pdf: String, behind mutationID: String) throws -> Bool {
         guard let save = try outbox(mutationID: mutationID) else { return false }
-        return try outboxRows(in: unsentStates, entity: EntityName.suggestion.rawValue).contains { row in
-            if case .carry(pdf, _)? = row.editions { row.seq > save.seq } else { false }
+        return try outboxRows(in: unsentStates + keptAsSentStates, entity: EntityName.suggestion.rawValue).contains { row in
+            if case .carry(let from, let to)? = row.editions { [from, to].contains(pdf) && row.seq > save.seq } else { false }
         }
     }
 }

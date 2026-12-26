@@ -4,12 +4,14 @@ import re
 
 from handwriting_bench import Bench, add_device, adopt, new_id
 from test_admin import ORIGIN, hub, log_in, submitted
-from test_carry_ink import Editions, copy_of
+from test_carry_ink import Editions, copy_of, suggestions_made_by_hand
 from test_layer_purge import purged
 from test_review_admin import MUTATION_ID, chosen_form, imported
 
 from campuslife_hub import store
 from campuslife_hub.store import Entity, EntityRef
+
+__all__ = ["suggestions_made_by_hand"]
 
 LEFT = "옛 판의 필기는 그대로 남습니다."
 SHIFTED = "쪽 안에서 내용이 밀린 것은 알아차리지 못하므로"

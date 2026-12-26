@@ -12,15 +12,26 @@ from test_capture_commit import blob_store
 from test_layer_purge import attached, purged
 from test_policy import effective
 
-from campuslife_hub import artifacts, backup, fsck, handwriting, jobs, purge, store, suggestions
+from campuslife_hub import artifacts, backup, fsck, handwriting, jobs, page_matches, purge, store, suggestions
 from campuslife_hub.core import open_core
 from campuslife_hub.jobs import JobSpec, Pipeline
 from campuslife_hub.store import Entity, EntityRef
 
-__all__ = ["blob_store"]
+__all__ = ["blob_store", "suggestions_made_by_hand"]
 
 APPLIED = {"result": "applied"}
 LOST = {"result": "conflict", "applied_fields": [], "conflicted_fields": ["state"]}
+
+
+@pytest.fixture(autouse=True)
+def suggestions_made_by_hand(monkeypatch):
+    """The tests here and in the files that import this propose with no supersedes and no real PDF, so the planner, which has
+    its own (test_page_matches.py), would take their Suggestions back."""
+
+    async def nothing(db):
+        return 0
+
+    monkeypatch.setattr(page_matches, "plan", nothing)
 
 
 def rejected(reason):

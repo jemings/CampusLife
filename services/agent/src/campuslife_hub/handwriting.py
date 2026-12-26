@@ -15,6 +15,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from campuslife_contracts import effective_cloud_policy
+from campuslife_contracts.material import material
 
 from . import store
 from .blobs import has_blob, was_purged
@@ -398,6 +399,18 @@ def pages_on(runner: Tx | Snapshot, targets: Iterable[str]) -> set[Page]:
     return {Page(*row) for row in rows}
 
 
+def inked(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, tuple[int, ...]]:
+    """Those of the PDFs a layer is drawn on with ink, each with the pages it is on."""
+    rows = runner.execute(
+        "SELECT DISTINCT target_blob_sha256, page_number FROM annotation_layers WHERE target_blob_sha256 IN (SELECT value FROM json_each(?))"
+        " AND json_extract(data, '$.has_ink') AND json_extract(data, '$.adopted_by') IS NULL ORDER BY page_number", (_listed(pdfs),)
+    )
+    found: dict[str, tuple[int, ...]] = {}
+    for pdf, number in rows:
+        found[pdf] = (*found.get(pdf, ()), number)
+    return found
+
+
 def pages_holding(runner: Tx | Snapshot, sha256: str) -> set[Page]:
     """The pages a layer of which had the Blob as its strokes or drawing."""
     held = "SELECT id FROM annotation_layer_revisions WHERE strokes_blob = :sha256 UNION SELECT id FROM annotation_layer_revisions WHERE drawing_blob = :sha256"
@@ -415,6 +428,23 @@ def documents_of(runner: Tx | Snapshot, pdfs: Iterable[str]) -> dict[str, tuple[
     for pdf, document in rows:
         found[pdf].append(document)
     return {pdf: tuple(documents) for pdf, documents in found.items()}
+
+
+def opened(runner: Tx | Snapshot, attachments: Iterable[dict]) -> dict[str, str]:
+    """The PDF each of the Attachments opens as a client opens it (HARNESS "material vector"), by its id; one that opens none is
+    left out."""
+    held = list(attachments)
+    subjects = json.dumps([f"blob:{each['blob_sha256']}" for each in held])
+    renditions: dict[str, list[dict]] = {}
+    for (data,) in runner.execute(
+        "SELECT data FROM artifacts WHERE artifact_type = 'rendition' AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))", (subjects,)
+    ):
+        artifact = json.loads(data)
+        renditions.setdefault(artifact["subject_ref"], []).append(artifact)
+    written = inked(runner, {artifact["content_blob"] for made in renditions.values() for artifact in made})
+    layers = [{"target_blob_sha256": pdf, "has_ink": True} for pdf in written]
+    pdfs = {each["id"]: material(each, renditions.get(f"blob:{each['blob_sha256']}", []), layers).get("blob") for each in held}
+    return {attachment: pdf for attachment, pdf in pdfs.items() if pdf is not None}
 
 
 @dataclass(frozen=True)

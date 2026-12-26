@@ -124,6 +124,11 @@ def pdf(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str,
     out.write_bytes(b"%PDF-1.7\n%" + json.dumps(dict(params), sort_keys=True).encode() + b"\n" + path.read_bytes() + b"\nstartxref\n0\n%%EOF\n")
 
 
+def pdf_in_hex(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
+    """A converter that writes the PDF its input spells in hex, with its params after the end, where no reader looks."""
+    out.write_bytes(bytes.fromhex(path.read_text("ascii")) + b"%" + json.dumps(dict(params), sort_keys=True).encode() + b"\n")
+
+
 def pdf_of_limits(path: Path, params: Mapping, limits: Limits, out: Path, tool: tuple[str, ...]) -> None:
     """A converter writing a small PDF that holds the table its child was handed."""
     out.write_bytes(b"%PDF-1.7\n%" + repr(limits).encode() + b"\n%%EOF\n")

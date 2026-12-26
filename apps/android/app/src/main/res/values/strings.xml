@@ -275,7 +275,7 @@
     <string name="inbox_accepted">수락됨</string>
     <string name="inbox_accepted_item">수락됨 · %1$s (%2$s)</string>
     <string name="inbox_dismissed">기각됨</string>
-    <string name="inbox_superseded">다른 제안으로 바뀜</string>
+    <string name="inbox_superseded">더는 맞지 않는 제안</string>
     <string name="inbox_refused">Hub가 받지 않음: %1$s</string>
     <string name="inbox_pair_accepted">짝을 수락함</string>
     <string name="inbox_conflicts">이 제안과 맞지 않는 제안이 함께 있습니다. 하나씩 결정하세요.</string>

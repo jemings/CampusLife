@@ -19,8 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from campuslife_contracts.material import material
-
+from . import handwriting
 from .blobs import BlobStore
 from .db import Snapshot
 from .extract import page_view
@@ -57,11 +56,8 @@ def layers_of(snap: Snapshot, pdf: str, number: int) -> list[Layer]:
 
 
 def pages_with_ink(snap: Snapshot, pdf: str) -> list[int]:
-    rows = snap.execute(
-        "SELECT DISTINCT page_number FROM annotation_layers WHERE target_blob_sha256 = ? AND json_extract(data, '$.has_ink')"
-        " AND json_extract(data, '$.adopted_by') IS NULL ORDER BY page_number", (pdf,)
-    )
-    return [number for (number,) in rows]
+    """The numbers of the pages with a drawn layer that has ink."""
+    return list(handwriting.inked(snap, [pdf]).get(pdf, ()))
 
 
 def is_written_on(snap: Snapshot, pdf: str) -> bool:
@@ -89,28 +85,11 @@ class Written:
 
 
 def written_on(snap: Snapshot, attachments: Iterable[str]) -> dict[str, Written]:
-    """The Attachments, by id, whose PDF as a client opens it (HARNESS "material vector") has ink."""
+    """The Attachments, by id, whose PDF as a client opens it has ink."""
     held = [json.loads(data) for (data,) in snap.execute("SELECT data FROM attachments WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(attachments)),))]
-    subjects = json.dumps([f"blob:{each['blob_sha256']}" for each in held])
-    renditions: dict[str, list[dict]] = {}
-    for (data,) in snap.execute(
-        "SELECT data FROM artifacts WHERE artifact_type = 'rendition' AND json_extract(data, '$.subject_ref') IN (SELECT value FROM json_each(?))", (subjects,)
-    ):
-        artifact = json.loads(data)
-        renditions.setdefault(artifact["subject_ref"], []).append(artifact)
-    pdfs = {each["blob_sha256"] for each in held} | {artifact["content_blob"] for made in renditions.values() for artifact in made}
-    layers: dict[str, list[dict]] = {}
-    for (data,) in snap.execute("SELECT data FROM annotation_layers WHERE target_blob_sha256 IN (SELECT value FROM json_each(?))", (json.dumps(sorted(pdfs)),)):
-        layer = json.loads(data)
-        if layer["has_ink"] and "adopted_by" not in layer:
-            layers.setdefault(layer["target_blob_sha256"], []).append(layer)
-    found = {}
-    for attachment in held:
-        made = renditions.get(f"blob:{attachment['blob_sha256']}", [])
-        pdf = material(attachment, made, [layer for artifact in made for layer in layers.get(artifact["content_blob"], [])]).get("blob")
-        if pdf in layers:
-            found[attachment["id"]] = Written(pdf, tuple(sorted({layer["page_number"] for layer in layers[pdf]})))
-    return found
+    pdfs = handwriting.opened(snap, held)
+    pages = handwriting.inked(snap, set(pdfs.values()))
+    return {attachment: Written(pdf, pages[pdf]) for attachment, pdf in pdfs.items() if pdf in pages}
 
 
 @dataclass(frozen=True)

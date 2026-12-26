@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from campuslife_contracts import Rule, RuleViolation, Violation, contract_root, validate
 
-from . import handwriting, strokes
+from . import handwriting, page_matches, strokes
 from .blobs import BlobStore
 from .capture_commit import commit_capture
 from .clock import instant, now_instant
@@ -183,6 +183,8 @@ async def apply(db: Database, batch: Sequence[object], device: DeviceId, *, blob
         violations = validate("mutation/mutation", mutation)
         looked = _Looked() if violations else await look(mutation)
         results.append(await db.write(lambda tx: _apply_one(tx, mutation_id, mutation, violations, device, looked)))
+    if any(result["result"] == "applied" for result in results):
+        await page_matches.plan(db)
     return results
 
 
