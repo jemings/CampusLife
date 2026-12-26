@@ -128,6 +128,10 @@ final class InkScreen: NSObject, ObservableObject {
     private lazy var picker = Self.picker()
     /// Which opening of a canvas is the one waited for.
     private var opening = 0
+    /// The page the user chose to write on in "이 쪽의 필기", until writing starts.
+    private var goesOn: Int64?
+    /// From the opening of the sheet until it is off the screen, also while it closes.
+    private var isUnderSheet = false
 
     init(target: String, works: InkWorks) {
         self.target = target
@@ -163,16 +167,41 @@ final class InkScreen: NSObject, ObservableObject {
     /// paper: a picture of the page, to draw its handwriting on.
     func openMatters(on paper: UIImage?) {
         guard matters == nil, let box = views[number]?.space.pageBox else { return }
-        matters = MattersScreen(page: InkPage(target: target, number: number), box: box, paper: paper, works: works) { [weak self] in
-            guard let self else { return }
-            leaveMatters()
-            if mode == .writing { start() } else { write() }
+        let page = InkPage(target: target, number: number)
+        isUnderSheet = true
+        matters = MattersScreen(page: page, box: box, paper: paper, works: works) { [weak self] hasLeft in
+            self?.goOn(on: page.number, hasLeft: hasLeft)
         }
+    }
+
+    /// The pen goes on in what the user chose on page, once no sheet is over it. A user who left the sheet before that was
+    /// done is not made to write, but one who writes would go on in the handwriting they chose to leave. A stroke being
+    /// drawn is not cut off: the choice counts from the next canvas on.
+    private func goOn(on page: Int64, hasLeft: Bool) {
+        if !hasLeft { leaveMatters() }
+        if page != number || canvas?.isDrawing == true || (hasLeft && mode == .reading) { return }
+        // A canvas opened, or on its way, was read before the choice.
+        putAway()
+        goesOn = page
+        if !isUnderSheet { mattersGone() }
     }
 
     func leaveMatters() {
         matters?.close()
         matters = nil
+    }
+
+    /// The sheet is off the screen. Writing starts only now: of a canvas opened as the sheet closed, PDFKit's text once had
+    /// the input, and a canvas without the input shows no tools (#280). One open since before the sheet takes it again.
+    func mattersGone() {
+        guard matters == nil else { return }
+        isUnderSheet = false
+        if goesOn == number {
+            if mode == .writing { start() } else { write() }
+        } else {
+            canvas?.view.becomeFirstResponder()
+        }
+        goesOn = nil
     }
 
     func again() {
@@ -233,6 +262,7 @@ final class InkScreen: NSObject, ObservableObject {
     private func putAway() {
         opening += 1
         isOpening = false
+        goesOn = nil
         waiting = nil
         let (canvas, turn) = (self.canvas, self.turn)
         (self.canvas, self.turn) = (nil, nil)
@@ -253,6 +283,7 @@ final class InkScreen: NSObject, ObservableObject {
 
     private func start() {
         notice = nil
+        goesOn = nil
         let page = InkPage(target: target, number: number)
         if unwritable.contains(number) {
             notice = Self.noPlace

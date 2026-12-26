@@ -44,7 +44,7 @@ struct WrittenPane: View {
             .background(.thinMaterial, in: Capsule())
             .padding()
         }
-        .sheet(item: Binding(get: { ink.matters }, set: { if $0 == nil { ink.leaveMatters() } })) { matters in
+        .sheet(item: Binding(get: { ink.matters }, set: { if $0 == nil { ink.leaveMatters() } }), onDismiss: { ink.mattersGone() }) { matters in
             MattersSheet(screen: matters, close: { ink.leaveMatters() })
         }
         .toolbar {

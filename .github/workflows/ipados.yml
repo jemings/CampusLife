@@ -117,7 +117,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       XCODE_VERSION: "26.6"
       XCODEGEN_VERSION: 2.47.0
