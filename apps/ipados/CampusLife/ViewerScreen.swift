@@ -10,7 +10,7 @@ import Wire
 /// opened (decision 6); the rules are ViewerWindow's.
 @MainActor
 final class ViewerScreen: ObservableObject {
-    @Published private(set) var state = ViewerWindow.State()
+    @Published private(set) var state: ViewerWindow.State
     /// The PDF open, once it was read.
     @Published private(set) var document: PDFDocument?
     /// Whether the file open does not read as a PDF.
@@ -48,6 +48,7 @@ final class ViewerScreen: ObservableObject {
         self.window = window
         self.works = works
         self.sound = sound
+        state = window.state
         // As CardsScreen: what a press does shows in the same turn.
         window.changed = { [weak self] in
             if Thread.isMainThread {
