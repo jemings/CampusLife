@@ -633,6 +633,34 @@ final class HandwritingTests {
         #expect(try store.batch() == [lastInk(layerSave), lastInk(layerResolve)], "the copy as seen goes behind its adopt")
     }
 
+    /// A save on the new edition waits for its files, the user accepts, the accept waits for nothing and is answered, and only then
+    /// is more written on that page. In the place of the save that waits it would go before the accept once the Hub is restored
+    /// (OUTBOX_ORDERS=1075-1076).
+    @Test func whatIsWrittenAfterAnAnsweredAcceptTakesNoPlaceBeforeItThoughASaveStillWaitsThere() throws {
+        let new = try secondEdition()
+        _ = try write([1], from: nil)
+        let old = try lastInk(layerSave)
+        try upload(); try takeAll()
+        _ = try write([7], on: new, from: nil)
+        let early = try lastInk(layerSave), accept = try accepted(to: new)
+        #expect(try store.batch() == [accept], "the save waits for its files")
+        try take(accept)
+        _ = try write([7, 8], on: new, from: ink.shown(on: new).canvas)
+        let after = try lastInk(layerSave)
+        #expect(after != early)
+        try upload()
+        while try !store.batch().isEmpty { try takeAll() }
+
+        try store.sync.epochChanged(F.epoch2)
+        try upload()
+        var sent: [String] = []
+        while let next = try store.batch().first {
+            sent.append(next)
+            try take(next)
+        }
+        #expect(sent == [old, early, accept, after])
+    }
+
     /// The next save of a page takes the place of the last one that was never sent. It may not where an accept stands
     /// between: the Hub would copy what the user wrote, or not what the user erased, since.
     @Test(arguments: [[1, 2], []]) func aSaveAfterTheAcceptTakesNoPlaceBeforeIt(_ then: [Int]) throws {
