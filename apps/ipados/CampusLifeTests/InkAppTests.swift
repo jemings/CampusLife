@@ -902,6 +902,14 @@ final class InkAppTests {
     /// All that runs off the main thread now is over when this returns, and what it has for the main thread waits.
     private func letTheRestEnd() { Thread.sleep(forTimeInterval: 1) }
 
+    /// The same, as soon as isOver.
+    private func letTheRestEnd(until isOver: () -> Bool) {
+        for _ in 0..<200 {
+            if isOver() { return }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
     /// The user closes the sheet with the press still on its way: that they left counts, whatever the press came to. isDone:
     /// it was done as they left, and the sheet had not heard of it.
     @Test(arguments: GoingOn.allCases, [false, true])
@@ -916,7 +924,11 @@ final class InkAppTests {
         let before = try ink.shown(on: page(1)).canvas
 
         try goOn(by: way, in: matters)
-        if isDone { letTheRestEnd() }
+        if isDone {
+            // The press goes off the main thread only once that is free.
+            await Task.yield()
+            letTheRestEnd { (try? ink.shown(on: page(1)).canvas) != before }
+        }
         screen.leaveMatters()
 
         #expect(matters.isWaiting)
