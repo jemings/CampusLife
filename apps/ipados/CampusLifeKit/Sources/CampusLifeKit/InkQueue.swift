@@ -47,7 +47,7 @@ struct InkQueue {
         var layer = note.save.layer
         if let adopt = note.adopt {
             try nameBlobs(of: note, state: .stored)
-            try db.enqueue(.adoptLayer(adopt), state: .pending, editions: .on(note.page.target))
+            try db.enqueue(.adoptLayer(adopt), state: .pending, editions: .on(note.page))
             // a Hub restored since may hold only an older look of the original
             let seen = try db.meta()?.epoch == note.epoch ? TransferState.settled : .settled.after(.copyMayDiffer)
             try db.enqueue(.saveLayer(note.save), state: seen)

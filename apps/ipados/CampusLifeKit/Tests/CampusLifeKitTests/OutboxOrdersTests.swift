@@ -36,6 +36,16 @@ struct OutboxOrdersTests {
         #expect(tally.saves > 0 && tally.changes > 0 && tally.refused > 0 && tally.lost > 0)
         #expect(mode == .without ? tally.waitingAccepts == 0 : tally.waitingAccepts > 0 && tally.behindAccepts > 0)
         #expect(mode != .restored || tally.asked > 0)
+        #expect(mode == .restored || tally.behindSaves > 0, "no choice or adopt came after a save of its page that waited")
+    }
+
+    /// The Hub answers not_attempted after the files it asks for. If it took what comes behind them, that would go first
+    /// after a restore, and none of the seeds above shows it.
+    @Test func aHubThatAsksForFilesTakesNothingBehindThem() throws {
+        let queue = try Queue(seed: 134, mode: .restored)
+        try queue.run()
+        #expect(queue.wrong.isEmpty, "\(queue.wrong.joined(separator: "\n"))\n\(queue.trace.joined(separator: "\n"))")
+        #expect(queue.tally.asked > 0)
     }
 }
 
@@ -44,16 +54,25 @@ private typealias F = StoreFixture
 private final class Queue {
     /// What was done, by the test's own account of it: the store may know less, as after a restore.
     enum Act {
-        case save(on: String)
-        case change(on: String)
+        case save(on: InkPage)
+        case change(on: InkPage)
         case accept(from: String, to: String)
         case other
 
+        /// The page of handwriting.
+        var page: InkPage? {
+            switch self {
+            case .save(let page), .change(let page): page
+            case .accept, .other: nil
+            }
+        }
+
         func dependsOn(_ earlier: Act) -> Bool {
-            switch (self, earlier) {
-            case (.accept(let from, _), .save(let pdf)), (.accept(let from, _), .change(let pdf)), (.accept(let from, _), .accept(_, let pdf)):
-                pdf == from
-            case (.save(let pdf), .accept(let from, let to)), (.change(let pdf), .accept(let from, let to)): pdf == from || pdf == to
+            if let page, let its = earlier.page { return page == its }
+            return switch (self, earlier) {
+            case (.accept(let from, _), .save(let page)), (.accept(let from, _), .change(let page)): page.target == from
+            case (.accept(let from, _), .accept(_, let pdf)): pdf == from
+            case (.save(let page), .accept(let from, let to)), (.change(let page), .accept(let from, let to)): [from, to].contains(page.target)
             default: false
             }
         }
@@ -61,17 +80,19 @@ private final class Queue {
 
     struct Tally: CustomStringConvertible {
         var saves = 0, changes = 0, accepts = 0, others = 0, batches = 0, refused = 0, lost = 0, asked = 0
-        var waitingAccepts = 0, behindAccepts = 0
+        var waitingAccepts = 0, behindAccepts = 0, behindSaves = 0
 
         mutating func add(_ other: Tally) {
             for path in [
                 \Tally.saves, \.changes, \.accepts, \.others, \.batches, \.refused, \.lost, \.asked, \.waitingAccepts, \.behindAccepts,
+                \.behindSaves,
             ] { self[keyPath: path] += other[keyPath: path] }
         }
 
         var description: String {
             "\(saves) saves, \(changes) choices and adopts, \(accepts) accepts, \(others) others in \(batches) batches; \(refused) refused, "
-                + "\(lost) files lost, \(asked) asked for again; \(waitingAccepts) accepts and \(behindAccepts) behind them seen waiting"
+                + "\(lost) files lost, \(asked) asked for again; \(waitingAccepts) accepts and \(behindAccepts) behind them seen waiting, "
+                + "\(behindSaves) choices and adopts behind a save"
         }
     }
 
@@ -192,7 +213,7 @@ private final class Queue {
             if !isRestored, let (sibling, original) = conflicts.popLast() {
                 let keep = [LayerKept.original, .sibling, .both][roll(3)]
                 _ = try store.ink.resolve(sibling, original, keep: keep, seen: [sibling.strokes, original.strokes])
-                did = .change(on: sibling.page.target)
+                did = .change(on: sibling.page)
             }
         case 8..<10:
             if !isRestored, let card = cards.popLast() {
@@ -204,10 +225,17 @@ private final class Queue {
             }
         default: _ = try store.items.create(store.course("합성 과목 \(acts.count)"))
         }
-        for row in try store.db.outboxRows(in: TransferState.allCases) where !before.contains(row.mutationID) {
+        let after = try store.db.outboxRows(in: TransferState.allCases)
+        let gone = before.subtracting(after.map(\.mutationID))
+        for row in after where !before.contains(row.mutationID) {
             // the copy as seen comes with its adopt
-            let act = row.savedLayer.map { Act.save(on: $0.layer.targetBlobSHA256) } ?? did
-            acts.append((row.mutationID, act))
+            let act = row.savedLayer.map { Act.save(on: InkPage($0.layer)) } ?? did
+            // a save that takes in the one before it goes in that one's place
+            if case .save = did, let place = acts.firstIndex(where: { gone.contains($0.id) }) {
+                acts[place] = (row.mutationID, act)
+            } else {
+                acts.append((row.mutationID, act))
+            }
             trace.append("\(row.op) \(name(row.mutationID)): \(told(act))")
             switch act {
             case .save: tally.saves += 1
@@ -218,11 +246,12 @@ private final class Queue {
         }
     }
 
+    /// On a page of its own, or on one with a layer to go on in or a pair to choose of.
     private func write() throws -> Act {
-        let page = InkPage(target: Self.pdfs[roll(3)], number: Int64(1 + roll(2)))
+        let page = InkPage(target: Self.pdfs[roll(3)], number: [1, 11, 12, 21, 22][roll(5)])
         let n = 300 + roll(600)
         _ = try store.ink.save(strokes(n), drawing: drawing(n), on: page, from: store.ink.shown(on: page).canvas)
-        return .save(on: page.target)
+        return .save(on: page)
     }
 
     private func adopt(_ source: Handwriting.Layer) throws -> Act {
@@ -231,15 +260,14 @@ private final class Queue {
         try drawing(n).write(to: one)
         try strokes(n).written().write(to: two)
         _ = try store.ink.adopt(source, drawing: one, strokes: two)
-        return .change(on: source.page.target)
+        return .change(on: source.page)
     }
 
     private func name(_ id: String) -> String { String(id.prefix(4)) }
 
     private func told(_ act: Act) -> String {
         switch act {
-        case .save(let pdf): "on \(pdf.prefix(1))"
-        case .change(let pdf): "on \(pdf.prefix(1))"
+        case .save(let page), .change(let page): "on \(page.target.prefix(1)) \(page.number)"
         case .accept(let from, let to): "\(from.prefix(1)) to \(to.prefix(1))"
         case .other: "-"
         }
@@ -282,10 +310,13 @@ private final class Queue {
                 }
             }
         }
+        var isStopped = false
         try store.sync.onResults(try batch.map { id in
+            if isStopped { return MutationResult(mutationID: id, result: .notAttempted) }
             if let save = try store.db.outbox(mutationID: id)?.savedLayer, mode == .restored, roll(4) == 0 {
                 tally.asked += 1
                 trace.append("asks for the files of \(name(id))")
+                isStopped = true
                 return MutationResult(mutationID: id, result: .retry, missingBlobs: [save.layer.strokesBlob])
             }
             if roll(10) == 0 {
@@ -312,9 +343,9 @@ private final class Queue {
                     wrong.append("\(name(row.mutationID)), \(seq), waits for \(before)")
                     continue
                 }
-                let isOfOneLayer = row.isInk && earlier.isInk && !row.inkNames.isDisjoint(with: earlier.inkNames)
-                if !isOfOneLayer && !mine.dependsOn(its) { wrong.append("\(name(row.mutationID)) waits for \(name(earlier.mutationID)) in vain") }
+                if !mine.dependsOn(its) { wrong.append("\(name(row.mutationID)) waits for \(name(earlier.mutationID)) in vain") }
                 if case .accept = its { tally.behindAccepts += 1 }
+                if case .change = mine, case .save = its { tally.behindSaves += 1 }
             }
         }
         if mode == .without, Set(waits.keys) != (try waitsOfPages(rows)) { wrong.append("without a carry the batch is another") }

@@ -23,16 +23,19 @@ extension OutboxRow {
         entity == EntityName.annotationLayer.rawValue
     }
 
-    /// What the row reads or writes of a page's handwriting. Two rows that share a name are of one page, so the later waits
-    /// for the earlier; a mutation_id is one too, as it names the sibling its save may have become.
+    /// The page of the row's handwriting and what it reads or writes there. Two rows that share a name are of one page, so the
+    /// later waits for the earlier; a mutation_id is one too, as it names the sibling its save may have become.
     var inkNames: Set<String> {
         guard isInk else { return [] }
+        var names: Set<String>
         switch try? jsonValue(Mutation.self, from: body) {
-        case .saveLayer(let save): return [save.layer.id, save.mutationID, InkPage(save.layer).name]
-        case .adoptLayer(let adopt): return [adopt.id, adopt.sourceID]
-        case .resolveLayer(let resolve): return [resolve.siblingID, resolve.originalID]
-        default: return [entityID]
+        case .saveLayer(let save): names = [save.layer.id, save.mutationID, InkPage(save.layer).name]
+        case .adoptLayer(let adopt): names = [adopt.id, adopt.sourceID]
+        case .resolveLayer(let resolve): names = [resolve.siblingID, resolve.originalID]
+        default: names = [entityID]
         }
+        if let page = editions?.page { names.insert(page.name) }
+        return names
     }
 
     /// The layer.save this row holds; nil for any other row, and for one whose body this build cannot read.
@@ -59,7 +62,7 @@ extension SaveLayer {
 }
 
 /// One page of a PDF.
-public struct InkPage: Sendable, Hashable {
+public struct InkPage: Sendable, Hashable, Codable {
     /// The sha256 of the PDF.
     public let target: String
     /// Counted from 1.

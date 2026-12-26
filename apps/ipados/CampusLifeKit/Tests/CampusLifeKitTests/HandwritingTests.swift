@@ -1404,9 +1404,80 @@ final class HandwritingTests {
 
         try upload()
         #expect(try store.db.inkRows().filter { $0.isIn(unsentStates) }.map(\.op) == [layerResolve, layerSave, layerAdopt])
-        #expect(try store.batch().map { try store.db.outbox(mutationID: $0)?.op } == [layerResolve, layerAdopt])
-        try takeAll()
-        #expect(try store.batch().map { try store.db.outbox(mutationID: $0)?.op } == [layerSave])
+        #expect(try sendWholeBatches() == [[layerResolve], [layerSave, layerAdopt]])
+    }
+
+    // The handwriting of a page goes in the order it was made (#277).
+
+    /// Written in a layer the choice does not name, it still waits for the answer, as it is of the same page.
+    @Test func whatIsWrittenInAnotherLayerAfterAChoiceWaitsForItsAnswer() throws {
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a"), layer("c", [3])])
+        let conflict = try #require(try ink.shown(on: page).conflicts.first)
+        #expect(try choose(.original, conflict) == .done)
+        _ = try write([3, 4], from: Handwriting.Canvas(layerID: "c", strokes: strokes([3])))
+        try upload()
+        #expect(try sendWholeBatches() == [[layerResolve], [layerSave]])
+    }
+
+    /// Two canvases wrote from one look, so the second save waits for the answer to the first, and the user goes on in the
+    /// other device's layer of the same strokes.
+    @Test func anAdoptGoesAfterTheSecondOfTwoSavesFromOneLook() throws {
+        let first = try #require(try write([2, 4], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [2, 4]), layer("theirs", [2, 4], by: Self.other)])
+        try fetch(Self.slides)
+        _ = try write([2, 4, 7], from: first)
+        _ = try write([2, 8], from: first)
+        try upload()
+        try goOn(in: "theirs", [2, 4])
+        #expect(try sendWholeBatches() == [[layerSave], [layerSave, layerAdopt]])
+    }
+
+    /// The other device went on in this one's layer, and the user, who had erased a stroke there before that was told of,
+    /// goes on in that copy.
+    @Test func anAdoptGoesAfterASaveWhoseFileIsNotUp() throws {
+        let first = try #require(try write([1, 4], from: nil))
+        try upload(); try takeAll()
+        try pull([layer(first.layerID, [1, 4])])
+        try fetch(Self.slides)
+        _ = try write([1, 2], from: first)
+        try pull([layer(first.layerID, [1, 4], adoptedBy: "copy"), layer("copy", [1, 4], by: Self.other)])
+        try goOn(in: "copy", [1, 4])
+        let item = try store.create("합성 과목")
+        #expect(try store.batch() == [item])
+        try take(item)
+        try upload()
+        #expect(try sendWholeBatches() == [[layerSave, layerAdopt]])
+    }
+
+    /// The choice names neither the layer of the save nor what it may have become, only the page is the same.
+    @Test func aChoiceGoesAfterASaveInAnotherLayerThatARestoredHubAsksTheFilesOf() throws {
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a"), layer("c", [3])])
+        _ = try write([3, 4], from: Handwriting.Canvas(layerID: "c", strokes: strokes([3])))
+        try upload(); try takeAll()
+        try pull([layer("a", [1]), layer("b", [2], by: Self.other, conflictOf: "a"), layer("c", [3, 4])])
+        try choose(.original, ["b", "a"])
+        try store.sync.epochChanged(F.epoch2)
+        let sent = try store.batch()
+        #expect(try ops(sent) == [layerSave, layerResolve])
+        try store.sync.onResults([
+            MutationResult(mutationID: sent[0], result: .retry, missingBlobs: [strokes([3, 4])]),
+            MutationResult(mutationID: sent[1], result: .notAttempted),
+        ])
+        #expect(try store.batch().isEmpty)
+        try upload()
+        #expect(try store.batch() == sent)
+    }
+
+    /// The row of a build that noted the PDF of an adopt and not its page.
+    @Test func anAdoptWhoseRowDoesNotTellItsPageStillGoes() throws {
+        let (_, adopt) = try adopted([5])
+        try store.db.connection.run(
+            "UPDATE mutation_outbox SET result = json_object('editions', json_object('on', json_object('_0', ?))) WHERE mutation_id = ?",
+            [.text(page.target), .text(adopt)]
+        )
+        #expect(try store.batch() == [adopt])
+        #expect(try sendWholeBatches() == [[layerAdopt]])
     }
 
     // A choice names its two by their strokes (#17 PR6b decision 7).
@@ -2831,6 +2902,12 @@ final class HandwritingTests {
         return (one, two)
     }
 
+    private func goOn(in id: String, _ strokes: [Int]) throws {
+        let files = try written(strokes)
+        let source = try #require(try ink.shown(on: page).layers.first { $0.id == id })
+        _ = try #require(try ink.adopt(source, drawing: files.0, strokes: files.1).done)
+    }
+
     /// Goes on in a layer of another device, and gives the adopt's mutation_id.
     private func adopted(_ strokes: [Int]) throws -> (Handwriting.Canvas, String) {
         try pull([layer("source", strokes, by: Self.other)])
@@ -2900,6 +2977,20 @@ final class HandwritingTests {
         while let mutation = try store.batch().first {
             if let save = try store.db.outbox(mutationID: mutation)?.savedLayer { sent.append(save.layer.strokesBlob) }
             try take(mutation)
+        }
+        return sent
+    }
+
+    private func ops(_ batch: [String]) throws -> [String] {
+        try batch.map { try #require(try store.db.outbox(mutationID: $0)).op }
+    }
+
+    /// The Hub takes all there is to send, each batch at once as the engine sends it. Gives the ops of the batches.
+    private func sendWholeBatches() throws -> [[String]] {
+        var sent: [[String]] = []
+        while case let batch = try store.batch(), !batch.isEmpty {
+            sent.append(try ops(batch))
+            try store.sync.onResults(batch.map { MutationResult(mutationID: $0, result: .applied) })
         }
         return sent
     }
