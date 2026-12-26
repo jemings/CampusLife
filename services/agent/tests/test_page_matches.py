@@ -11,6 +11,7 @@ from datetime import timedelta
 from itertools import permutations
 
 import pytest
+from blob_files import lose_file
 from campuslife_contracts import current_artifact, validate
 from extract_harness import hub_with
 from handwriting_bench import Bench, add_device, adopt, new_id, resolve
@@ -251,6 +252,17 @@ async def test_a_pdf_that_cannot_be_read_fails_its_job_and_nothing_is_suggested(
         assert (job.state, job.outcome_code) == (JobState.FAILED, OutcomeCode.CORRUPT)
 
 
+async def test_a_missing_file_of_either_is_looked_for_again_and_nothing_is_said_of_the_pages(tmp_path):
+    async with shelf(tmp_path) as one:
+        old, new = await one.editions("1", "2")
+        await one.write(old, 1)
+        lose_file(one.core.blobs, old)
+        await one.relate(new, old)
+        assert await one.open() == []
+        [job] = await one.compared()
+        assert job.state is JobState.RETRY_WAIT and old in job.error
+
+
 # In any order
 
 
@@ -319,6 +331,17 @@ async def test_ink_that_loses_to_an_erasing_save_is_still_drawn_and_counts(tmp_p
         await one.write(old, layer=layer, base=(1,))
         assert await one.open() == []
         assert await one.bench.write(await add_device(one.core.db), layer, old, 1, 5, base=(1,)) == APPLIED
+        assert await one.open() == [(old, new)]
+
+
+async def test_what_was_applied_counts_beside_what_was_refused_in_its_batch(tmp_path):
+    async with shelf(tmp_path) as one:
+        old, new = await one.editions("1", "2")
+        await one.write(old, 1)
+        ends = {"from": f"blob:{new}", "type": "supersedes", "to": f"blob:{old}"}
+        relation = {"mutation_id": new_id(), "op": "create", "entity": "relation", "id": "|".join(ends.values()), "data": ends}
+        nothing = {"mutation_id": new_id(), "op": "suggestion.dismiss", "suggestion_id": new_id()}
+        assert [answer["result"] for answer in await one.send(relation, nothing)] == ["applied", "rejected"]
         assert await one.open() == [(old, new)]
 
 
@@ -480,6 +503,26 @@ async def test_a_deck_and_its_own_rendition_put_in_as_a_file_open_one_pdf_and_no
         await one.dismiss()
         await one.relate(await self_of(one, old), exported)
         assert await one.open() == [] and len(await one.compared()) == 1
+
+
+@pytest.mark.parametrize("deck", ["older", "newer"])
+async def test_a_carry_between_a_deck_and_a_pdf_ties_the_two_documents(tmp_path, deck):
+    """carried_ink names the PDFs alone; the third edition follows the documents."""
+    async with shelf(tmp_path, office()) as one:
+        async def edition(mark, is_deck):
+            if not is_deck:
+                return (await one.import_(papers(SHEET, mark=mark)),) * 2
+            document = await one.import_(slides(SHEET, mark=mark), f"week3 ({mark}).txt")
+            [made] = await one.hub.artifacts("rendition")
+            return document, made["content_blob"]
+
+        first, second, third = await edition("1", deck == "older"), await edition("2", deck == "newer"), await edition("3", False)
+        await one.write(first[1], 1)
+        for newer, older in ((second, first), (third, second), (third, first)):
+            await one.relate(newer[0], older[0])
+        assert await one.accept() == APPLIED
+        await one.part(second[0], first[0])
+        assert await one.open() == [(second[1], third[1])]
 
 
 async def test_a_rendition_that_comes_late_suggests_it_as_it_comes(tmp_path):
