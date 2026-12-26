@@ -2064,7 +2064,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **빌드와 CI (#16 결정 1·3, PR1·PR5):**
   - CI는 두 job입니다.
     - Linux job은 SwiftPM 패키지 `CampusLifeKit`(Wire·store·sync)의 시험, Swift 계약 하네스, 127.0.0.1에 띄운 Hub에 붙이는 e2e를 돌립니다.
-    - macOS job은 XcodeGen으로 만든 앱을 빌드해 iPad 시뮬레이터에서 단위·UI 시험을 돌립니다. 같은 계약 하네스도 Apple Foundation 위에서 한 번 돌려 계약 fixture와 비교합니다(#16 결정 1).
+    - macOS job은 XcodeGen으로 만든 앱을 빌드해 iPad 시뮬레이터에서 단위·UI 시험을 돌립니다. 같은 계약 하네스도 Apple Foundation 위에서 한 번 돌려 계약 fixture와 비교합니다(#16 결정 1). *(#178로 보충: macOS job은 두 절반으로 나뉩니다. 한 절반은 UI 시험 클래스 하나만, 다른 절반은 그 클래스를 뺀 전부와 하네스를 돌립니다. 버린 안: 한 job으로 두기 — 느린 러너에서 65분이 걸렸고, 빌드를 두 번 하는 값은 2분 남짓입니다.)*
     - macOS job은 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀐 PR에서만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). `services/agent/`만 바뀐 Hub PR에서는 돌지 않아, macOS 러너의 불안정이 옮겨 붙지 않습니다.
   - **D20 U1의 "macOS runner는 쓰지 않음"은 이제 "계약 왕복 검사가 macOS runner에 기대지 않는다"는 뜻으로만 남습니다.** Swift 왕복 검사의 판정은 Linux job(Swift Linux 툴체인)이 하고, macOS job의 하네스는 그 위에 한 번 더 돕니다. 앱 빌드와 시뮬레이터 시험에는 macOS runner를 씁니다. 버린 안: Linux만 쓰고 앱은 사람이 Mac에서 컴파일(Mac이 없음).
   - Xcode 프로젝트는 `apps/ipados/project.yml`(XcodeGen)에서 CI가 생성합니다. XcodeGen 버전과 sha256, Swift 툴체인, Xcode, 컨테이너 digest는 workflow에 고정합니다. 버린 안: 손으로 쓴 `.pbxproj`(리뷰와 병합이 어려움), Tuist(무거움).
