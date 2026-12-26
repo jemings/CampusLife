@@ -581,18 +581,27 @@ def halves() -> list[dict[str, str]]:
     return [dict(re.findall(r"^\s*(\w+): (.+)$", entry, re.M)) for entry in entries]
 
 
-def ui_test_classes() -> dict[str, int]:
+# What may stand before "class", "extension" or "func" on its line.
+SWIFT_MODIFIERS = r"(?:(?:@\w+(?:\([^()]*\))?|public|internal|private|fileprivate|open|final|nonisolated)\s+)*"
+
+
+def ui_test_classes(root: Path = UI_TESTS) -> dict[str, int]:
     """The test methods of each class of the UI test bundle."""
     classes: dict[str, int] = {}
-    for source in UI_TESTS.glob("*.swift"):
+    for source in sorted(root.rglob("*.swift")):
         name = None
-        for line in source.read_text(encoding="utf-8").splitlines():
-            declared = re.match(r"(?:final )?class (\w+)", line)
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            declared = re.match(SWIFT_MODIFIERS + r"(?:class|extension)\s+(\w+)", line)
             if declared:
                 name = declared.group(1)
                 classes.setdefault(name, 0)
-            elif re.match(r"\s*func test\w*\(\)", line):
+            elif re.match(r"\s*" + SWIFT_MODIFIERS + r"func test\w*\(\)", line):
+                if name is None:
+                    raise AssertionError(f"{source.name}:{number}: a test in a class this reading cannot name")
                 classes[name] += 1
+            elif line.startswith("}") or (line[:1].strip() and "{" in line):
+                # Whatever else opens or closes at the margin ends the class before it.
+                name = None
     return classes
 
 
@@ -609,8 +618,6 @@ class SimulatorHalvesTest(unittest.TestCase):
 
     def test_one_half_skips_exactly_what_the_other_runs(self):
         self.assertEqual(self.only["tests"].split(":")[1], self.rest["tests"].split(":")[1])
-        test_step = next(step for step in re.split(r"^      - ", self.job, flags=re.M) if "test-without-building" in step)
-        self.assertIn("${{ matrix.tests }}", test_step)
 
     def test_each_half_has_ui_tests_of_its_own(self):
         bundle, name = self.only["tests"].split(":")[1].split("/")
@@ -623,7 +630,6 @@ class SimulatorHalvesTest(unittest.TestCase):
         self.assertRegex(self.job, r"(?m)^      fail-fast: false$")
 
     def test_each_half_is_judged_on_the_bundles_it_runs(self):
-        self.assertIn('xcresult "$RUNNER_TEMP/CampusLife.xcresult" ${{ matrix.bundles }}\n', self.job)
         of_the_class = xcresult_tests()
         plan = of_the_class["testNodes"][0]
         plan["children"] = [node for node in plan["children"] if node["name"] == "CampusLifeUITests"]
@@ -649,3 +655,59 @@ class SimulatorHalvesTest(unittest.TestCase):
         limit = re.search(r"(?m)^    timeout-minutes: (\d+)$", self.job)
         self.assertLessEqual(int(limit.group(1)), 55)
 
+
+class SimulatorStepsTest(unittest.TestCase):
+    """The two steps that decide what a half runs and whether that was counted, line by line: nothing beside the half's
+    own entry filters the tests, and nothing skips a step or lets it pass."""
+
+    def step(self, name: str) -> list[str]:
+        steps = [
+            [line.strip() for line in step.splitlines() if line.strip() and not line.strip().startswith("#")]
+            for step in re.split(r"^      - ", simulator_job(), flags=re.M)
+        ]
+        found = [step for step in steps if f"name: {name}" in step]
+        self.assertEqual(len(found), 1, f"not one step named {name}")
+        return found[0]
+
+    def test_the_test_step_has_no_filter_but_the_half_s(self):
+        self.assertEqual(self.step("Test on the iPad simulator"), [
+            "name: Test on the iPad simulator",
+            "run: >-",
+            "xcodebuild test-without-building",
+            "-project CampusLife.xcodeproj -scheme CampusLife",
+            '-destination "$DESTINATION"',
+            '-derivedDataPath "$RUNNER_TEMP/DerivedData"',
+            '-resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"',
+            "${{ matrix.tests }}",
+        ])
+
+    def test_each_half_always_counts_what_it_ran(self):
+        self.assertEqual(self.step("Count the tests that ran"), [
+            "name: Count the tests that ran",
+            'run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" ${{ matrix.bundles }}',
+        ])
+        self.assertNotIn("continue-on-error", simulator_job())
+
+
+class UiTestClassesTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write(self, name: str, *lines: str) -> None:
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_reads_attributes_access_words_extensions_and_subfolders(self):
+        self.write("A.swift", "final class A: UITestCase {", "}", "@MainActor final class B: UITestCase {",
+                   "    @MainActor public func testOne() {", "    }", "}")
+        self.write("More/C.swift", "extension A {", "    func testTwo() {", "    }", "}",
+                   "@available(iOS 18, *) private class C: UITestCase {", "    func testThree() throws {", "    }", "}")
+        self.assertEqual(ui_test_classes(self.root), {"A": 1, "B": 1, "C": 1})
+
+    def test_a_test_in_a_class_it_cannot_name_fails_and_is_not_counted_for_the_one_before(self):
+        self.write("A.swift", "final class A: UITestCase {", "}", "@Odd(f(1)) final class B: UITestCase {",
+                   "    func testOne() {", "    }", "}")
+        with self.assertRaisesRegex(AssertionError, "A.swift:4: a test in a class this reading cannot name"):
+            ui_test_classes(self.root)
