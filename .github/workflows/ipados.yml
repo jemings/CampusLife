@@ -169,25 +169,36 @@ jobs:
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
-      # Temporary, for the runs of #280 only.
-      - name: Hosted app tests
+      - name: Test on the iPad simulator
         run: >-
           xcodebuild test-without-building
           -project CampusLife.xcodeproj -scheme CampusLife
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
-          -resultBundlePath "$RUNNER_TEMP/unit.xcresult"
-          -only-testing:CampusLifeTests
-      - name: The UI test twenty times
+          -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
+      # Each test bundle must pass on its own: a run that left one out would still count the other's tests (decision 9).
+      # The hosted bundle goes missing when its test host dies while starting (#173).
+      - name: Count the tests that ran
+        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" --require-bundle CampusLifeUITests --require-bundle CampusLifeTests
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         if: ${{ !cancelled() }}
-        run: >-
-          xcodebuild test-without-building
-          -project CampusLife.xcodeproj -scheme CampusLife
-          -destination "$DESTINATION"
-          -derivedDataPath "$RUNNER_TEMP/DerivedData"
-          -resultBundlePath "$RUNNER_TEMP/ui.xcresult"
-          -only-testing:CampusLifeUITests/CampusLifeUITests/testTheUserKeepsOneOfTwoInksAndGoesOnInTheOtherDevices
-          -test-iterations 20
-      - name: What the canvases did
+      - name: Build the contract harness for the macOS host
         if: ${{ !cancelled() }}
-        run: cat /tmp/campuslife-280.log
+        working-directory: apps/ipados/CampusLifeKit
+        run: swift build --product contract-harness
+      - name: Run the contract harness once on Apple's Foundation (decision 1)
+        if: ${{ !cancelled() }}
+        working-directory: apps/ipados/CampusLifeKit
+        run: |
+          set -o pipefail
+          "$(swift build --show-bin-path)/contract-harness" ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness" \
+            | tee "$RUNNER_TEMP/contract-harness.txt"
+      - name: The macOS harness read every fixture and vector and printed no problem
+        if: ${{ !cancelled() }}
+        run: python3 ../../tools/ipados_ci.py harness-summary ../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness.txt"
+      - name: Compare the macOS harness output with the contract fixtures
+        if: ${{ !cancelled() }}
+        working-directory: packages/api-contracts
+        run: |
+          uv sync --frozen
+          uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"
