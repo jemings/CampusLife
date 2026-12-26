@@ -33,14 +33,15 @@ final class MattersScreen: ObservableObject, Identifiable {
     let rejected: RejectedScreen
     private let box: PageBox
     private let works: InkWorks
-    private let adopted: () -> Void
+    private let adopted: (_ hasLeft: Bool) -> Void
     private let left = OSAllocatedUnfairLock(initialState: false)
+    private var hasLeft: Bool { left.withLock { $0 } }
     /// The files being fetched, so that a reload does not ask for them again.
     private var fetching: Set<String> = []
 
-    /// adopted: another Device's handwriting is this iPad's now, or the user picked one of its own, to be written on. Not
-    /// called once the user left.
-    init(page: InkPage, box: PageBox, paper: UIImage?, works: InkWorks, adopted: @escaping () -> Void) {
+    /// adopted: another Device's handwriting is this iPad's now, or the user picked one of its own, to be written on.
+    /// hasLeft: the user left before that was done.
+    init(page: InkPage, box: PageBox, paper: UIImage?, works: InkWorks, adopted: @escaping (_ hasLeft: Bool) -> Void) {
         (self.page, self.box, self.paper, self.works, self.adopted) = (page, box, paper, works, adopted)
         rejected = works.rejected
         reload()
@@ -144,16 +145,12 @@ final class MattersScreen: ObservableObject, Identifiable {
         }
     }
 
-    private func goOnWriting() {
-        if !left.withLock({ $0 }) { adopted() }
-    }
-
     func goOn(in side: InkSide) {
         let (ink, files, left) = (works.ink, works.files, left)
         let hasLeft: @Sendable () -> Bool = { left.withLock { $0 } }
         wait { try ink.adopt(side.layer, hasLeft: hasLeft) { try files.open($0, large: true, stopped: hasLeft) } } then: { screen, adopted in
             switch adopted {
-            case .done: screen.goOnWriting()
+            case .done: screen.adopted(screen.hasLeft)
             case .changed: screen.said = Self.changed
             case .isWrittenOn: screen.said = RejectedScreen.isWrittenOn
             case .left: break
@@ -172,7 +169,7 @@ final class MattersScreen: ObservableObject, Identifiable {
         }
         let ink = works.ink
         wait { try ink.pick(side.layer) } then: { screen, isPicked in
-            if isPicked { screen.goOnWriting() } else { screen.said = Self.changed }
+            if isPicked { screen.adopted(screen.hasLeft) } else { screen.said = Self.changed }
         }
     }
 

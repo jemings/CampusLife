@@ -581,7 +581,7 @@ final class InkAppTests {
 
     /// "이 쪽의 필기" of page 1 in a window.
     private func openMatters(adopted: @escaping () -> Void = {}) async throws -> (MattersScreen, UIWindow) {
-        let screen = MattersScreen(page: page(1), box: Self.box, paper: nil, works: works, adopted: adopted)
+        let screen = MattersScreen(page: page(1), box: Self.box, paper: nil, works: works, adopted: { _ in adopted() })
         let (window, host) = try AgendaAppTests().show(AnyView(MattersSheet(screen: screen, close: {})))
         #expect(try await eventually { host.view.layoutIfNeeded(); return screen.matters != nil })
         return (screen, window)
