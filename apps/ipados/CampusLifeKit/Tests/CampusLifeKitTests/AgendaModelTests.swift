@@ -22,7 +22,9 @@ final class AgendaModelTests {
         private let condition = NSCondition()
         private var held = false
         private var waiting: [Int] = []
-        private var came = 0
+        /// How often it was asked for.
+        private(set) var came = 0
+        private var isOver = false
 
         func hold() {
             condition.lock()
@@ -33,6 +35,14 @@ final class AgendaModelTests {
         func release() {
             condition.lock()
             held = false
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        /// The process ended: what waits is never done.
+        func end() {
+            condition.lock()
+            isOver = true
             condition.broadcast()
             condition.unlock()
         }
@@ -54,7 +64,11 @@ final class AgendaModelTests {
             let me = came
             waiting.append(me)
             condition.broadcast()
-            while held || waiting.max() != me { condition.wait() }
+            while !isOver, held || waiting.max() != me { condition.wait() }
+            if isOver {
+                condition.unlock()
+                throw CancellationError()
+            }
             held = true
             waiting.removeAll { $0 == me }
             condition.unlock()
