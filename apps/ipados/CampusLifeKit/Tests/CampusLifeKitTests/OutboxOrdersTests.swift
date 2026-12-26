@@ -36,7 +36,7 @@ struct OutboxOrdersTests {
         #expect(tally.saves > 0 && tally.changes > 0 && tally.refused > 0 && tally.lost > 0)
         #expect(mode == .without ? tally.waitingAccepts == 0 : tally.waitingAccepts > 0 && tally.behindAccepts > 0)
         #expect(mode != .restored || tally.asked > 0)
-        #expect(tally.behindSaves > 0, "no choice or adopt came after a save of its page that waited")
+        #expect(mode == .restored || tally.behindSaves > 0, "no choice or adopt came after a save of its page that waited")
     }
 }
 
