@@ -284,7 +284,7 @@ struct CardRow: View {
         case .accepted(let item?): "수락함: \(item.title)"
         case .accepted(nil): "수락함"
         case .dismissed: "거절함"
-        case .superseded: "새 제안으로 바뀜"
+        case .superseded: "더는 맞지 않는 제안"
         }
     }
 }
