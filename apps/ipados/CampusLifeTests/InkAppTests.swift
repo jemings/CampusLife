@@ -1073,6 +1073,7 @@ final class InkAppTests {
             #expect(try await eventually { host.presentedViewController == nil })
             // SwiftUI tells of the end of the sheet about then, and not again.
             try await Task.sleep(for: .milliseconds(500))
+            print("[DEBUG-280] the sheet's screen is held as the pick ends: \(held != nil)")
             slowed.store.open()
         }
         #expect(try await eventually { wasSheetUp != nil }, "the screen went before its press was done")

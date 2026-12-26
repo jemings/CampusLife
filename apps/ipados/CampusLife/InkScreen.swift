@@ -179,7 +179,7 @@ final class InkScreen: NSObject, ObservableObject {
     /// drawn is not cut off: the choice counts from the next canvas on.
     private func goOn(on page: Int64, hasLeft: Bool) {
         if !hasLeft { leaveMatters() }
-        if page != number || canvas?.isDrawing == true || (hasLeft && mode == .reading) { return }
+        if canvas?.isDrawing == true || (hasLeft && mode == .reading) { return }
         // A canvas opened, or on its way, was read before the choice.
         putAway()
         goesOn = page
