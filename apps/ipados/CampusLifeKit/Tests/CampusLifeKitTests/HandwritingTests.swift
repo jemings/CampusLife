@@ -546,7 +546,6 @@ final class HandwritingTests {
         #expect(try store.batch() == [accept, choice, adopt])
     }
 
-    /// A save on the copy is taken before the accept as well as after it, and the Hub knows it by its id.
     /// What this iPad writes on the new edition meanwhile is there at once and goes as one save, behind the accept.
     @Test func aSaveOnTheNewEditionWaitsForTheAcceptToo() throws {
         let new = try secondEdition()
@@ -638,11 +637,11 @@ final class HandwritingTests {
     /// (OUTBOX_ORDERS=1075-1076).
     @Test func whatIsWrittenAfterAnAnsweredAcceptTakesNoPlaceBeforeItThoughASaveStillWaitsThere() throws {
         let new = try secondEdition()
-        _ = try write([1], from: nil)
+        let first = try #require(try write([1], from: nil))
         let old = try lastInk(layerSave)
         try upload(); try takeAll()
         _ = try write([7], on: new, from: nil)
-        let early = try lastInk(layerSave), accept = try accepted(to: new)
+        let early = try lastInk(layerSave), accept = try accepted(to: new, besides: [layer(first.layerID, [1])])
         #expect(try store.batch() == [accept], "the save waits for its files")
         try take(accept)
         _ = try write([7, 8], on: new, from: ink.shown(on: new).canvas)
