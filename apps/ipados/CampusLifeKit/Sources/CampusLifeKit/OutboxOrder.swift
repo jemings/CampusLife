@@ -78,11 +78,11 @@ extension StoreDatabase {
         return waits
     }
 
-    /// Whether the accept of a carry_ink from pdf or onto it stands behind the save mutationID and has no answer: what is
-    /// written on pdf since is no part of that save.
+    /// Whether the accept of a carry_ink from pdf or onto it stands behind the save mutationID: what is written on pdf since is
+    /// no part of that save. One the Hub answered counts, as it goes again in its place after a restore.
     func isCarried(_ pdf: String, behind mutationID: String) throws -> Bool {
         guard let save = try outbox(mutationID: mutationID) else { return false }
-        return try outboxRows(in: unsentStates, entity: EntityName.suggestion.rawValue).contains { row in
+        return try outboxRows(in: unsentStates + keptAsSentStates, entity: EntityName.suggestion.rawValue).contains { row in
             if case .carry(let from, let to)? = row.editions { [from, to].contains(pdf) && row.seq > save.seq } else { false }
         }
     }
