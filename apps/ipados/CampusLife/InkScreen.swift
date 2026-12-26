@@ -128,6 +128,8 @@ final class InkScreen: NSObject, ObservableObject {
     private lazy var picker = Self.picker()
     /// Which opening of a canvas is the one waited for.
     private var opening = 0
+    /// The page the user chose to write on in "이 쪽의 필기", until writing starts.
+    private var goesOn: Int64?
 
     init(target: String, works: InkWorks) {
         self.target = target
@@ -163,16 +165,33 @@ final class InkScreen: NSObject, ObservableObject {
     /// paper: a picture of the page, to draw its handwriting on.
     func openMatters(on paper: UIImage?) {
         guard matters == nil, let box = views[number]?.space.pageBox else { return }
-        matters = MattersScreen(page: InkPage(target: target, number: number), box: box, paper: paper, works: works) { [weak self] in
+        let page = InkPage(target: target, number: number)
+        matters = MattersScreen(page: page, box: box, paper: paper, works: works) { [weak self] in
             guard let self else { return }
+            if number == page.number {
+                // A canvas opened, or on its way, was read before the choice.
+                putAway()
+                goesOn = number
+            }
             leaveMatters()
-            if mode == .writing { start() } else { write() }
         }
     }
 
     func leaveMatters() {
         matters?.close()
         matters = nil
+    }
+
+    /// The sheet is off the screen. Writing starts only now: of a canvas opened as the sheet closed, PDFKit's text once had
+    /// the input, and a canvas without the input shows no tools (#280). One open since before the sheet takes it again.
+    func mattersGone() {
+        guard matters == nil else { return }
+        if goesOn == number {
+            if mode == .writing { start() } else { write() }
+        } else {
+            canvas?.view.becomeFirstResponder()
+        }
+        goesOn = nil
     }
 
     func again() {
@@ -233,6 +252,7 @@ final class InkScreen: NSObject, ObservableObject {
     private func putAway() {
         opening += 1
         isOpening = false
+        goesOn = nil
         waiting = nil
         let (canvas, turn) = (self.canvas, self.turn)
         (self.canvas, self.turn) = (nil, nil)
@@ -253,6 +273,7 @@ final class InkScreen: NSObject, ObservableObject {
 
     private func start() {
         notice = nil
+        goesOn = nil
         let page = InkPage(target: target, number: number)
         if unwritable.contains(number) {
             notice = Self.noPlace
