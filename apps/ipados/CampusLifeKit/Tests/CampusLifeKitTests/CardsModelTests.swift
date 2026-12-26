@@ -402,6 +402,21 @@ final class CardsModelTests {
         #expect(window.state.stored(of: try rig.round) == 1)
     }
 
+    /// It has a next day from the review before, whether this answer is stored or not.
+    @Test func anAnswerThatWaitsIsNotCountedAsStoredThoughItsCardWasReviewedBefore() throws {
+        try rig.pull([R.recall(50, card: 1, "good", "2026-03-01T00:30:00.000Z")])
+        begin()
+        rig.gate.hold()
+        try rig.rate(1, .good)
+        rig.read()
+        #expect(try rig.card(1).schedule != nil)
+        #expect(window.state.stored(of: try rig.round) == 0)
+
+        rig.gate.release()
+        rig.settle()
+        #expect(window.state.stored(of: try rig.round) == 1)
+    }
+
     /// The limit decision 5 writes down: the answer is lost, and nothing says otherwise.
     @Test func anAnswerNotStoredAsTheProcessEndsIsLostAndItsCardIsDueAgain() throws {
         begin()
@@ -467,6 +482,35 @@ final class CardsModelTests {
         #expect(model.state.gone.map(\.front) == ["기저는?"])
         model.forget(model.state.gone)
         #expect(model.state.gone.isEmpty)
+    }
+
+    /// "다시 저장" would do nothing for it.
+    @Test func anAnswerWhoseCardIsGoneIsNotCountedAsFailedToo() throws {
+        begin()
+        rig.gate.hold()
+        try rig.rate(1, .good)
+        try rig.pull([R.card(1, "스택은?", course: 10, deleted: true)])
+        rig.gate.release()
+        rig.settle()
+
+        #expect(model.state.gone.count == 1)
+        #expect(model.state.failed == 0)
+    }
+
+    @Test func anAnswerTheStoreFailsTakesNoOtherOfItsHoldWithIt() throws {
+        begin()
+        let first = Recalls.recallID(try rig.round.id, R.id(1))
+        try rig.store.db.connection.execute(script: """
+            CREATE TRIGGER one BEFORE INSERT ON mutation_outbox WHEN NEW.entity_id = '\(first)' BEGIN SELECT RAISE(ABORT, 'full'); END;
+            """)
+        rig.gate.hold()
+        try rig.rate(1, .good)
+        try rig.rate(2, .good)
+        rig.gate.release()
+        rig.settle()
+
+        #expect(model.state.failed == 1)
+        #expect(try rig.recorded().map(\.itemID) == [R.id(2)])
     }
 
     /// The pass that held the store was cut off as it read the feed again.
@@ -640,6 +684,32 @@ final class CardsModelTests {
         try rig.page([R.card(2, "큐는?")])
         rig.read()
         #expect(model.state.dueToday == 2)
+    }
+
+    /// The process ended after it stored the answer and before the window was kept as it went on, and the Hub was restored since.
+    @Test func aReviewRestoredAtACardAnsweredDoesNotEndByTheFirstPageOfTheCardsReadAgain() throws {
+        begin()
+        let kept = try #require(window.state.kept)
+        try rate(1, .good)
+        try rig.store.sync.epochChanged(StoreFixture.epoch2)
+        try rig.startAgain(kept)
+        try rig.pull([R.card(1, "스택은?")], hasMore: true)
+        #expect(try rig.round.card == R.id(1))
+
+        try rig.page([R.card(2, "큐는?"), R.card(3, "기저는?")])
+        rig.read()
+        #expect(try rig.round.card == R.id(2))
+    }
+
+    /// The process ended after the first page: the next one does not know that the rest may bring the card still.
+    @Test func aCardMissingBeforeTheFeedWasReadToItsEndInThisProcessIsNotSaidToBeDeleted() throws {
+        begin()
+        let kept = try #require(window.state.kept)
+        try rig.store.sync.epochChanged(StoreFixture.epoch2)
+        try rig.pull([R.card(2, "큐는?")], hasMore: true)
+        try rig.startAgain(kept)
+
+        #expect(try face() == .isMissing(id: R.id(1), front: "스택은?", isDeleted: false))
     }
 
     @Test func afterTheHubIsChangedACardIsNotSaidToBeDeleted() throws {
