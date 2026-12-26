@@ -137,7 +137,7 @@ final class PageInkView: UIView {
 @MainActor
 final class PageCanvas: NSObject, PKCanvasViewDelegate {
     let page: InkPage
-    let view: PKCanvasView = TracedCanvas()
+    let view = PKCanvasView()
     private let box: PageBox
     private let changed: (DrawnInk) -> Void
     private var handed: PKDrawing
@@ -187,44 +187,4 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { isDrawing = false }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { handOver() }
-}
-
-/// [DEBUG-280] Temporary: who gives the canvas the input and who takes it away.
-final class TracedCanvas: PKCanvasView {
-    override func becomeFirstResponder() -> Bool {
-        let before = state
-        let took = super.becomeFirstResponder()
-        Self.write("become \(took) before[\(before)] after[\(state)]")
-        return took
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let before = state
-        let left = super.resignFirstResponder()
-        Self.write("resign \(left) before[\(before)]", stack: true)
-        return left
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        Self.write("window \(window != nil) [\(state)]")
-    }
-
-    private var state: String {
-        var top = window?.rootViewController
-        var sheets: [String] = []
-        while let up = top?.presentedViewController {
-            sheets.append("\(type(of: up)) presenting=\(up.isBeingPresented) dismissing=\(up.isBeingDismissed)")
-            top = up
-        }
-        return "first=\(isFirstResponder) key=\(window?.isKeyWindow ?? false) up=\(sheets)"
-    }
-
-    private static func write(_ line: String, stack: Bool = false) {
-        var text = "[DEBUG-280] \(Date().timeIntervalSince1970) pid=\(getpid()) \(line)\n"
-        if stack { text += Thread.callStackSymbols.dropFirst(2).prefix(22).map { "    \($0)\n" }.joined() }
-        guard let file = fopen("/tmp/campuslife-280.log", "a") else { return }
-        fputs(text, file)
-        fclose(file)
-    }
 }
