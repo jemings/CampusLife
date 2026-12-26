@@ -196,32 +196,69 @@ final class CardsAppTests {
         return shown
     }
 
+    func change(_ script: String) throws {
+        try SQLiteConnection(path: directory.appending(path: "store.db").path).execute(script: "PRAGMA busy_timeout = 5000; \(script)")
+    }
+
+    func deleting(_ cards: [String]) -> String {
+        "DELETE FROM entity_cache WHERE entity = 'item' AND id IN (\(cards.map { "'\($0)'" }.joined(separator: ",")));"
+    }
+
+    /// Rates cards one after another behind a pass, and script changes the store before it takes them.
+    func rate(_ cards: [String], in window: CardsWindowScreen, before script: String) async throws {
+        let release = await holdTheStore()
+        defer { release.signal() }
+        for card in cards { try rate(card, .good, in: window) }
+        try change(script)
+    }
+
     /// Those that go together are one line, told once though two windows show it; one more is told with the line as it is then.
     @Test func answersWhoseCardsWereDeletedAreOneLineToldOnceAsEachMoreComes() async throws {
         let window = services.cards.window()
         let shown = [try draw(window), try draw(services.cards.window())]
         defer { shown.forEach { $0.isHidden = true } }
         window.start(.init(course: nil, every: false))
-        func rateAsTheyGo(_ cards: [String]) async throws {
-            let release = await holdTheStore()
-            for card in cards { try rate(card, .good, in: window) }
-            let ids = cards.map { "'\($0)'" }.joined(separator: ",")
-            try SQLiteConnection(path: directory.appending(path: "store.db").path).execute(script: """
-                PRAGMA busy_timeout = 5000;
-                DELETE FROM entity_cache WHERE entity = 'item' AND id IN (\(ids));
-                """)
-            release.signal()
-        }
 
-        try await rateAsTheyGo([Self.first, Self.second])
+        try await rate([Self.first, Self.second], in: window, before: deleting([Self.first, Self.second]))
         #expect(try await eventually { told.texts == ["카드가 지워져서 답 2개를 저장하지 않았습니다."] })
-        try await rateAsTheyGo([UITestHub.cards[2]])
+        try await rate([UITestHub.cards[2]], in: window, before: deleting([UITestHub.cards[2]]))
         #expect(try await eventually { told.texts.last == "카드가 지워져서 답 3개를 저장하지 않았습니다." })
         services.cards.forget(services.cards.state.gone)
 
         #expect(try await eventually { services.cards.state.gone.isEmpty })
         #expect(told.texts.count == 2)
+    }
+
+    /// The store failed the first and found the second deleted; stored again, the first is found deleted too and is listed before it.
+    @Test func anAnswerFoundDeletedAfterALaterOneIsToldToo() async throws {
+        let window = services.cards.window()
+        let shown = [try draw(window), try draw(services.cards.window())]
+        defer { shown.forEach { $0.isHidden = true } }
+        window.start(.init(course: nil, every: false))
+        let second = try #require(window.state.deck?.card(Self.second)).front
+
+        try await rate([Self.first, Self.second], in: window, before: """
+            CREATE TRIGGER full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+            \(deleting([Self.second]))
+            """)
+        #expect(try await eventually { told.texts.contains(CardWords.gone([second])) })
+        #expect(services.cards.state.failed == 1)
+        try change("DROP TRIGGER full; \(deleting([Self.first]))")
+        services.cards.storeAgain()
+
+        let both = "카드가 지워져서 답 2개를 저장하지 않았습니다."
+        #expect(try await eventually { told.texts.last == both })
+        #expect(services.cards.state.gone.map(\.front).last == second)
+        services.cards.forget(services.cards.state.gone)
+        #expect(try await eventually { services.cards.state.gone.isEmpty })
+        #expect(told.texts.count { $0 == both } == 1)
+        #expect(told.texts.last == both)
+    }
+
+    @Test func aCardDeletedIsNamedInOneLineOfAtMostFortyCharactersOfItsFront() {
         #expect(CardWords.gone(["큐는?"]) == "‘큐는?’ 카드는 지워져서 답을 저장하지 않았습니다.")
+        #expect(CardWords.gone(["먼저 나오는 것은?\r\n\r\n1. 스택\n2.  큐\r"]) == "‘먼저 나오는 것은? 1. 스택 2. 큐’ 카드는 지워져서 답을 저장하지 않았습니다.")
+        #expect(CardWords.gone([String(repeating: "가\n", count: 21)]).hasPrefix("‘\(String(repeating: "가 ", count: 20))…’"))
         #expect(CardWords.gone([String(repeating: "가", count: 41)]).hasPrefix("‘\(String(repeating: "가", count: 40))…’"))
     }
 }

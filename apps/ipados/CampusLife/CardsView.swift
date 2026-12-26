@@ -43,9 +43,9 @@ struct CardsView: View {
             .onChange(of: phase == .active && screen.state.failed > 0 ? screen.state.failures : nil, initial: true) { _, failure in
                 if let failure { announcer.tell(CardWords.failed(screen.state.failed), once: "cards.failed.\(failure)") }
             }
-            // The line as it is once the last of them came.
+            // The line whenever it is of other answers than before. One stored again may be found deleted after a later one was.
             .onChange(of: phase == .active ? screen.state.gone : [], initial: true) { _, gone in
-                if let last = gone.last { announcer.tell(CardWords.gone(gone.map(\.front)), once: last) }
+                if !gone.isEmpty { announcer.tell(CardWords.gone(gone.map(\.front)), once: gone) }
             }
     }
 
@@ -350,10 +350,12 @@ enum CardWords {
         "답 \(count)개를 이 iPad에 저장하지 못했습니다. 저장 공간을 확인하고 다시 저장하세요. 앱이 끝나면 사라집니다."
     }
 
-    /// Of the answers not stored, each by the front of its card; a long front is cut, as the line is always on screen.
+    /// Of the answers not stored, each by the front of its card; a front of many lines is told in one and a long one is cut, as
+    /// what tells it does not scroll.
     static func gone(_ fronts: [String]) -> String {
         guard fronts.count == 1 else { return "카드가 지워져서 답 \(fronts.count)개를 저장하지 않았습니다." }
-        let front = fronts[0].count > 40 ? "\(fronts[0].prefix(40))…" : fronts[0]
+        let line = fronts[0].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let front = line.count > 40 ? "\(line.prefix(40))…" : line
         return "‘\(front)’ 카드는 지워져서 답을 저장하지 않았습니다."
     }
 
