@@ -9,7 +9,7 @@ import XCTest
 /// says yes, a file and a link whose target comes back while that is asked, a link refused anew while that is asked, a link
 /// dropped from its sheet, the original of a sent file freed after its warning, what a tapped reminder and a file opened here
 /// do to typed text, a check that fails while the user is elsewhere, an accept that fails once its editor has closed, and a
-/// title whose record another device classified.
+/// title whose record another device classified; and cards reviewed to the end, and left for their evidence and come back to.
 final class CampusLifeUITests: XCTestCase {
     static let wait: TimeInterval = 30
 
@@ -1733,5 +1733,72 @@ final class CampusLifeUITests: XCTestCase {
         XCTAssertTrue(gone(showing(app, "Hub 백업에 들지 않은 원본")), "the original is still planned")
         open(app, section: "capture")
         XCTAssertTrue(showing(app, "아직 담은 것이 없습니다").waitForExistence(timeout: Self.wait), "the Capture whose original went stays")
+    }
+
+    /// The cards of has-cards on the day of the seeded task, with the size of text the system is set to, if any.
+    func launchCards(textSize: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestHub", "seeded", "-UITestHubTrouble", "has-cards", "-UITestHubNow", "2026-03-05T00:00:00.000Z"]
+            + (textSize.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
+        app.launch()
+        return app
+    }
+
+    /// The card front asked about, its answer asked for.
+    func turn(_ app: XCUIApplication, _ front: String, showing answer: String) {
+        XCTAssertTrue(eventually { element(app, "cards.front").label == front }, "\(front) is not asked about")
+        reveal(app, button(app, "cards.reveal")).tap()
+        expect(app, element(app, "cards.answer"), "the answer does not show")
+        XCTAssertEqual(element(app, "cards.answer").label, answer)
+    }
+
+    /// #210: a course's cards reviewed to the end at the largest text size, each button by what VoiceOver says of it.
+    func testACoursesCardsAreReviewedToTheEndAtTheLargestTextSize() {
+        let app = launchCards(textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        XCTAssertTrue(eventually { badge(app, "cards") == 3 }, "the row does not count the cards due")
+        open(app, section: "cards")
+        let course = button(app, "cards.course")
+        expect(app, course, "no course can be chosen")
+        course.tap()
+        let chosen = app.buttons["자료구조"].firstMatch
+        expect(app, chosen, "the course is not among the choices")
+        chosen.tap()
+        let start = reveal(app, button(app, "cards.start"))
+        expect(app, start, "no review can begin")
+        XCTAssertTrue(eventually { start.label == "오늘 복습 시작 · 2장" }, start.label)
+        start.tap()
+
+        turn(app, "트리의 뿌리는 몇 개인가?", showing: "하나")
+        let good = reveal(app, button(app, "cards.rate.good"))
+        XCTAssertEqual(good.label, "보통, 다음 복습 내일")
+        good.tap()
+        turn(app, "잎이란?", showing: "자식이 없는 노드")
+        reveal(app, button(app, "cards.rate.again")).tap()
+
+        expect(app, element(app, "cards.ended"), "the review does not end")
+        XCTAssertTrue(eventually { element(app, "cards.rated").label == "2장을 복습했습니다." }, element(app, "cards.rated").label)
+        XCTAssertTrue(gone(element(app, "cards.storing")), "the answers are still being stored")
+        XCTAssertTrue(eventually { badge(app, "cards") == 1 }, "the cards answered are still counted as due")
+        reveal(app, button(app, "cards.close")).tap()
+        expect(app, reveal(app, element(app, "cards.none-due")), "the list does not say that none is due")
+    }
+
+    /// #210 decision 9: a card's evidence opens its page, and the way back is to the same card, its answer still open.
+    func testACardsEvidenceOpensItsPageAndTheCardIsThereAsItWasOnReturn() {
+        let app = launchCards()
+        open(app, section: "cards")
+        let start = button(app, "cards.start")
+        expect(app, start, "no review can begin")
+        start.tap()
+        XCTAssertTrue(eventually { element(app, "cards.front").exists })
+        XCTAssertFalse(element(app, "cards.evidence").exists, "the evidence shows before the answer")
+        turn(app, "트리의 뿌리는 몇 개인가?", showing: "하나")
+        button(app, "cards.evidence").tap()
+
+        expect(app, element(app, "pdf-page"), "the evidence opened no PDF")
+        XCTAssertEqual(element(app, "pdf-page").label, "2 / 3쪽")
+        open(app, section: "cards")
+        expect(app, element(app, "cards.answer"), "the card is not as it was left")
+        XCTAssertEqual(element(app, "cards.front").label, "트리의 뿌리는 몇 개인가?")
     }
 }
