@@ -60,8 +60,8 @@ private struct HubModel {
     var layers: [String: Layer] = [:]
     var purged: Set<String> = []
     var answers: [String: MutationResult] = [:]
-    /// The files it holds. A save of others is asked for them when asksForFiles; only late counts what may follow: a choice kept
-    /// for a restored Hub is taken before the saves it chose between, and the user has to choose again.
+    /// The files it holds. A save of others is asked for them when asksForFiles, which only late has: a choice kept for a restored
+    /// Hub goes after that save, as all of its page does.
     var blobs: Set<String> = []
     var asksForFiles = false
 

@@ -160,7 +160,10 @@ extension StoreDatabase {
     }
 
     /// What is unanswered of page, in its order: the rows of the Outbox, and what is written and not in it yet as InkQueue
-    /// will queue it.
+    /// will queue it. One thing differs: an adopt or a choice before it that has no answer is not counted here (isReady). Two
+    /// saves written behind one, the first with files that are up already, may be two here, and InkQueue makes them one, or
+    /// none when the second takes the first back. No stroke is lost by it and the page shows the same layers; isAhead alone may
+    /// be true until they are queued.
     func inkSteps(on page: InkPage, device: String?, written: [WrittenInk.Note] = []) throws -> [InkStep] {
         var steps: [InkStep] = []
         for row in try inkRows(in: overlaidStates) {
