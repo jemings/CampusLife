@@ -122,6 +122,8 @@ struct RootView: View {
     @StateObject private var inboxWindow: InboxWindowScreen
     @StateObject private var agenda: AgendaWindowScreen
     @StateObject private var review: CardsWindowScreen
+    /// What this window has open of "Hub의 자료", whatever section it shows (#178).
+    @StateObject private var viewer: ViewerScreen
     /// This window's own phase: two windows on screen may both be active.
     @Environment(\.scenePhase) private var phase
     /// The Item open in "할 일", kept for when the system makes this window again; an edit of it is not (#176 decision 9).
@@ -130,7 +132,7 @@ struct RootView: View {
     @SceneStorage("agenda.new") private var keptNew: String?
     /// The course chosen in "카드 복습" and the review going on there (#210), as text.
     @SceneStorage("cards") private var keptCards: String?
-    @SceneStorage("section") private var chosen = SidebarSection.link.rawValue
+    @SceneStorage private var chosen: String
     /// The note or the record another screen asked to open.
     @State private var noteFocus: String?
     @State private var conflictFocus: String?
@@ -141,8 +143,11 @@ struct RootView: View {
     /// The unsaved text of this window's editors.
     @StateObject private var text: WindowText
 
-    /// text: the window's own, which a test reads beside it.
-    init(services: AppServices, text: WindowText? = nil) {
+    /// section: the one a window that kept none starts with. text: the window's own, which a test reads beside it. viewer
+    /// makes the window's own, so that a test sees it without holding it.
+    init(
+        services: AppServices, section: SidebarSection = .link, text: WindowText? = nil, viewer: (@MainActor () -> ViewerScreen)? = nil
+    ) {
         self.services = services
         conflicts = services.conflicts
         rejected = services.rejected
@@ -154,6 +159,8 @@ struct RootView: View {
         _inboxWindow = StateObject(wrappedValue: services.inbox.window())
         _agenda = StateObject(wrappedValue: services.agenda.window())
         _review = StateObject(wrappedValue: services.cards.window())
+        _viewer = StateObject(wrappedValue: viewer?() ?? services.materials.window(works: services.ink))
+        _chosen = SceneStorage(wrappedValue: section.rawValue, "section")
         _text = StateObject(wrappedValue: text ?? WindowText(routes: services.routes, announcer: services.announcer))
     }
 
@@ -171,7 +178,7 @@ struct RootView: View {
             switch SidebarSection(rawValue: chosen) ?? .link {
             case .inbox:
                 InboxView(screen: services.inbox, window: inboxWindow, announcer: services.announcer, jump: { locator in
-                    services.open(locator)
+                    services.open(locator, in: viewer)
                     go(.materials)
                 }, toItem: open(item:))
             case .agenda:
@@ -186,7 +193,7 @@ struct RootView: View {
                 CardsView(
                     screen: services.cards, window: review, announcer: services.announcer,
                     jump: { locator in
-                        services.open(locator)
+                        services.open(locator, in: viewer)
                         go(.materials)
                     },
                     toItem: open(item:), toRejected: { go(.rejected) }
@@ -195,7 +202,7 @@ struct RootView: View {
                 LecturesView(
                     screen: services.lectures, focus: $lectureFocus,
                     jump: { locator in
-                        services.open(locator)
+                        services.open(locator, in: viewer)
                         go(.materials)
                     },
                     toNote: { id in
@@ -203,18 +210,18 @@ struct RootView: View {
                         go(.notes)
                     },
                     toMaterial: { entry in
-                        services.materials.view(entry)
+                        viewer.view(entry)
                         go(.materials)
                     },
                     play: { segment in
-                        services.play(segment)
+                        services.play(segment, in: viewer)
                         go(.materials)
                     }
                 )
             case .capture:
                 CaptureView(screen: services.capture)
             case .materials:
-                MaterialsView(screen: services.materials, works: services.ink, toPairing: { go(.link) })
+                MaterialsView(screen: services.materials, viewer: viewer, works: services.ink, toPairing: { go(.link) })
             case .notes:
                 NotesView(
                     screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
@@ -223,7 +230,7 @@ struct RootView: View {
                         go(.conflicts)
                     },
                     jump: { locator in
-                        services.open(locator)
+                        services.open(locator, in: viewer)
                         go(.materials)
                     },
                     toLecture: { session in

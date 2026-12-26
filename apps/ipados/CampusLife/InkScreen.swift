@@ -147,7 +147,15 @@ final class InkScreen: NSObject, ObservableObject {
         reading.changed = { [weak self] number, page in Task { @MainActor in await self?.take(page, on: number) } }
     }
 
-    /// The document is closed, or shows its text: what is written is sent, and the pen is free.
+    /// The document is off the screen and stays open: what is written is sent, and the pen is free.
+    func leave() {
+        leaveMatters()
+        isUnderSheet = false
+        goesOn = nil
+        stop()
+    }
+
+    /// The document is closed, or its window is: as leave, and nothing more is read.
     func close() {
         leaveMatters()
         putAway()
@@ -393,6 +401,12 @@ final class InkScreen: NSObject, ObservableObject {
             place(waiting.drawing, on: at, waiting.turn)
         }
         return view
+    }
+
+    /// pdf is off the screen for good, and PDFKit does not tell of its pages. Not told of within the update that takes it off.
+    func gone(_ pdf: PDFView) {
+        let gone = views.values.filter { $0.pdf === pdf }
+        Task { for view in gone { disappear(view) } }
     }
 
     private func disappear(_ view: UIView) {

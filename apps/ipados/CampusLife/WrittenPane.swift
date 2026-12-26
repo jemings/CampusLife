@@ -13,7 +13,7 @@ struct WrittenPane: View {
     let turned: (Int) -> Void
 
     var body: some View {
-        PDFPaneView(document: document, page: page, ink: ink, writes: ink.mode == .writing, turned: { turnedTo in
+        PDFPaneView(document: document, page: page, current: current, ink: ink, writes: ink.mode == .writing, turned: { turnedTo in
             ink.turned(to: turnedTo)
             turned(turnedTo)
         })

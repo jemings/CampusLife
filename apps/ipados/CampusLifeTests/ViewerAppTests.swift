@@ -1,82 +1,329 @@
+import AVFoundation
 import CampusLifeKit
 import Foundation
+import PDFKit
+import PencilKit
 import SwiftUI
 import Testing
 import UIKit
+import Wire
 
 @testable import CampusLife
 
-/// What two windows of the app show of the documents (#178): each its own.
+/// What two windows of the app have open of "Hub의 자료" (#178 decisions 5 and 6): each its own, for as long as the window
+/// lasts, whatever it shows. The rules of an open are the kit's, tested there.
 @MainActor
 @Suite(.serialized)
 final class ViewerAppTests {
-    /// Its store has "트리.pdf".
-    let store: LecturesAppTests
-    let services: AppServices
+    /// Its Hub has "트리.pdf", of three pages.
+    let app: AgendaAppTests
+    var services: AppServices { app.services }
+    /// What the windows have open, in the order they were made; nil once a window let go of it. Held weakly, as a test that
+    /// holds it does not see SwiftUI let go of it (#280).
+    private var made: [() -> ViewerScreen?] = []
 
     init() throws {
-        store = try LecturesAppTests()
-        try store.pullMaterial()
-        services = AppServices(parts: store.parts)
+        app = try AgendaAppTests()
     }
 
-    /// A window with "Hub의 자료" in front, on the simulator's screen.
-    @MainActor struct Window {
-        let shown: UIWindow
+    // MARK: windows
 
-        /// The name over the document the window shows; nil while it shows the list.
-        var document: String? {
-            shown.rootViewController?.presentedViewController.flatMap { Self.title(in: $0.view) }
+    /// A window of the app on the simulator's screen, which shows section.
+    private func window(at section: SidebarSection = .materials) async throws -> UIWindow {
+        let number = made.count
+        let (shown, _) = try app.show(AnyView(RootView(services: services, section: section, viewer: { [unowned self] in
+            let viewer = services.materials.window(works: services.ink)
+            made.append { [weak viewer] in viewer }
+            return viewer
+        }).environment(\.scenePhase, .active)))
+        #expect(try await app.eventually { shown.layoutIfNeeded(); return made.count == number + 1 })
+        return shown
+    }
+
+    private func viewer(_ number: Int) throws -> ViewerScreen { try #require(made[number]()) }
+
+    /// Whether window shows a screen or a document of this title.
+    private func shows(_ title: String, _ window: UIWindow) -> Bool {
+        func bars(in view: UIView) -> [UINavigationBar] {
+            (view as? UINavigationBar).map { [$0] } ?? view.subviews.flatMap { bars(in: $0) }
         }
-
-        private static func title(in view: UIView) -> String? {
-            if let bar = view as? UINavigationBar { return bar.topItem?.title }
-            return view.subviews.lazy.compactMap { title(in: $0) }.first
-        }
+        window.layoutIfNeeded()
+        return bars(in: window).contains { $0.topItem?.title == title }
     }
 
-    func window() throws -> Window {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let shown = UIWindow(windowScene: scene)
-        shown.rootViewController = UIHostingController(rootView: NavigationStack {
-            MaterialsView(screen: services.materials, works: services.ink, toPairing: {})
-        })
-        shown.isHidden = false
-        return Window(shown: shown)
+    /// The window goes to "할 일" as a reminder tapped does, without the user closing what is open.
+    private func goElsewhere() {
+        app.presenter.tapped("reminder:\(UITestHub.task):1772496000000")
     }
 
-    func entry(_ name: String) async throws -> MaterialShelf.Entry {
+    private func entry() async throws -> MaterialShelf.Entry {
         services.reload()
         func found() -> MaterialShelf.Entry? {
-            services.materials.shelf.unfiled.first { $0.attachment.originalFilename == name }
+            services.materials.shelf.courses.flatMap(\.entries).first { $0.attachment.originalFilename == "트리.pdf" }
+                ?? services.materials.shelf.unfiled.first { $0.attachment.originalFilename == "트리.pdf" }
         }
-        #expect(await store.eventually { found() != nil })
+        #expect(try await app.eventually { found() != nil })
         return try #require(found())
     }
 
     @Test func aDocumentOpenedInOneWindowIsNotOverTheOther() async throws {
-        let entry = try await entry("트리.pdf")
-        let (one, other) = (try window(), try window())
-        defer { [one, other].forEach { $0.shown.isHidden = true } }
+        let entry = try await entry()
+        let one = try await window()
+        let file = app.directory.appending(path: "copy")
+        try Data("자료".utf8).write(to: file)
+        let copy = try viewer(0).exportCopy(of: file, name: "저장할 자료.pdf")
+        let other = try await window()
+        defer { [one, other].forEach { $0.isHidden = true } }
 
-        services.materials.view(entry)
+        try viewer(0).view(entry)
 
-        #expect(await store.eventually { one.document == "트리.pdf" })
+        #expect(try await app.eventually { shows("트리.pdf", one) })
         try await Task.sleep(for: .seconds(1))
-        #expect(other.document == nil)
+        #expect(try viewer(1).state.open == nil && !shows("트리.pdf", other))
+        #expect(FileManager.default.fileExists(atPath: copy.path), "the second window took what the first saves")
+
+        try viewer(1).open(.page(blob: #require(entry.viewedBlob), page: 1), name: "그래프.pdf")
+        #expect(try await app.eventually { shows("그래프.pdf", other) })
+        try await Task.sleep(for: .seconds(1))
+        #expect(shows("트리.pdf", one) && !shows("그래프.pdf", one))
     }
 
     @Test func aDocumentClosedInOneWindowStaysInTheOther() async throws {
-        let entry = try await entry("트리.pdf")
-        let (one, other) = (try window(), try window())
-        defer { [one, other].forEach { $0.shown.isHidden = true } }
-        services.materials.view(entry)
-        #expect(await store.eventually { one.document == "트리.pdf" && other.document == "트리.pdf" })
+        let entry = try await entry()
+        let (one, other) = (try await window(), try await window())
+        defer { [one, other].forEach { $0.isHidden = true } }
+        try viewer(0).view(entry)
+        try viewer(1).view(entry)
+        #expect(try await app.eventually { shows("트리.pdf", one) && shows("트리.pdf", other) })
 
-        services.materials.close()
+        try viewer(0).close(.view)
 
-        #expect(await store.eventually { one.document == nil })
+        #expect(try await app.eventually { !shows("트리.pdf", one) })
         try await Task.sleep(for: .seconds(1))
-        #expect(other.document == "트리.pdf")
+        #expect(shows("트리.pdf", other))
+        #expect(try viewer(1).ink != nil)
+    }
+
+    // MARK: leaving the screen
+
+    private static func pdf(in view: UIView) -> PDFView? {
+        if let pdf = view as? PDFView { return pdf }
+        return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first
+    }
+
+    private static func stroke(_ y: CGFloat) -> PKStroke {
+        InkAppTests.stroke([CGPoint(x: 60, y: y), CGPoint(x: 300, y: y)])
+    }
+
+    /// Puts strokes on canvas as PencilKit does before it tells of them.
+    private func draw(_ strokes: [PKStroke], untoldIn canvas: PageCanvas) {
+        canvas.view.delegate = nil
+        canvas.view.drawing = PKDrawing(strokes: strokes)
+        canvas.view.delegate = canvas
+    }
+
+    private func strokes(of target: String, on number: Int64) -> Int? {
+        guard let layer = try? app.parts.ink.shown(on: InkPage(target: target, number: number)).layers.last,
+              let file = app.parts.ink.file(layer.strokes), let data = try? Data(contentsOf: file)
+        else { return nil }
+        return try? WireJSON.decode(Strokes.self, from: data).strokes.count
+    }
+
+    @Test func aWindowThatGoesElsewhereKeepsTheDocumentAndStopsTheWriting() async throws {
+        let entry = try await entry()
+        let target = try #require(entry.viewedBlob)
+        let one = try await window()
+        defer { one.isHidden = true }
+        try viewer(0).view(entry)
+        #expect(try await app.eventually { shows("트리.pdf", one) && Self.pdf(in: one) != nil })
+        let open = try #require(viewer(0).state.open)
+        let ink = try ObjectIdentifier(#require(viewer(0).ink))
+        try viewer(0).ink?.write()
+        #expect(try await app.eventually { one.layoutIfNeeded(); return made[0]()?.ink?.canvas?.view.window != nil })
+        try draw([Self.stroke(100)], untoldIn: #require(viewer(0).ink?.canvas))
+
+        goElsewhere()
+
+        #expect(try await app.eventually { made[0]()?.ink?.mode == .reading })
+        #expect(try await app.eventually { strokes(of: target, on: 1) == 1 })
+        #expect(try await app.eventually { !shows("트리.pdf", one) })
+        try await Task.sleep(for: .seconds(1))
+        #expect(try viewer(0).state.open == open)
+        #expect(try viewer(0).ink.map { ObjectIdentifier($0) } == ink)
+        #expect(try viewer(0).document != nil)
+    }
+
+    /// What this window has open, drawn as MaterialsView draws it.
+    struct Drawn: View {
+        @ObservedObject var viewer: ViewerScreen
+
+        var body: some View {
+            if let session = viewer.state.open {
+                MaterialViewer(viewer: viewer, session: session, close: {}, toPairing: {}, exported: { _ in })
+            }
+        }
+    }
+
+    /// Back on the screen the document is at the page the reader was on, and is written on again.
+    @Test func aDocumentThatComesBackIsAtItsPageAndIsWrittenOnAgain() async throws {
+        let entry = try await entry()
+        let viewer = services.materials.window(works: services.ink)
+        viewer.view(entry)
+        let (window, host) = try app.show(AnyView(Drawn(viewer: viewer)))
+        defer { window.isHidden = true }
+        func page() -> Int? { Self.pdf(in: host.view).flatMap { pdf in pdf.currentPage.flatMap { pdf.document?.index(for: $0) } } }
+        func isWriting(on number: Int64) async throws -> Bool {
+            try await app.eventually {
+                host.view.layoutIfNeeded()
+                return viewer.ink?.canvas?.page.number == number && viewer.ink?.canvas?.view.window != nil
+            }
+        }
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == 0 })
+        viewer.go(to: 2)
+        #expect(try await app.eventually { viewer.state.open?.page == 2 && page() == 2 })
+        viewer.ink?.write()
+        #expect(try await isWriting(on: 3))
+        try draw([Self.stroke(100)], untoldIn: #require(viewer.ink?.canvas))
+
+        host.rootView = AnyView(Text("다른 화면"))
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == nil && viewer.ink?.mode == .reading })
+        host.rootView = AnyView(Drawn(viewer: viewer))
+
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == 2 })
+        #expect(viewer.state.open?.page == 2 && viewer.ink?.number == 3)
+        viewer.ink?.write()
+        #expect(try await isWriting(on: 3))
+        #expect(viewer.ink?.canvas?.view.drawing.strokes.count == 1)
+
+        // Its text is another thing on the screen: the writing stops, and the document stays open.
+        viewer.show(text: true)
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == nil && viewer.ink?.mode == .reading })
+        viewer.close(.view)
+        #expect(viewer.ink == nil && viewer.document == nil)
+    }
+
+    /// The document of the window changes to a file that is no PDF: neither the one before nor its canvas stays, as what is
+    /// written would be of another file than the one shown.
+    @Test func aDocumentThatDoesNotReadLeavesNoOtherToWriteOn() async throws {
+        let entry = try await entry()
+        let viewer = services.materials.window(works: services.ink)
+        viewer.view(entry)
+        let (window, host) = try app.show(AnyView(Drawn(viewer: viewer)))
+        defer { window.isHidden = true }
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) != nil })
+        viewer.ink?.write()
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return viewer.ink?.canvas != nil })
+        let before = try #require(viewer.ink)
+        let broken = try put(Data("no pdf".utf8))
+
+        viewer.open(.page(blob: broken, page: 0), name: "깨진 자료.pdf")
+
+        #expect(before.mode == .reading && before.canvas == nil)
+        #expect(try await app.eventually { viewer.isUnreadable })
+        #expect(try await app.eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) == nil }, "the PDF before is still shown")
+        #expect(viewer.document == nil && viewer.ink !== before)
+    }
+
+    /// Keeps data as this iPad's own file and returns its sha256.
+    private func put(_ data: Data) throws -> String {
+        try BlobFiles(directory: app.directory.appending(path: "blobs", directoryHint: .isDirectory)).put(InputStream(data: data)).sha256
+    }
+
+    // MARK: the sound
+
+    /// Opens a recording of a minute in the window number, and returns its player.
+    private func openRecording(_ blob: String, in number: Int) async throws -> AVPlayer {
+        try viewer(number).open(.media(blob: blob, offsetMs: 0), name: "녹음 1", mediaType: "audio/mp4")
+        #expect(try await app.eventually { made[number]()?.playback?.player?.currentItem?.status == .readyToPlay })
+        return try #require(viewer(number).playback?.player)
+    }
+
+    @Test func aRecordingPlaysOnAsItsWindowGoesElsewhereAndEndsOnceClosed() async throws {
+        await LecturesAppTests.mediaWarmUp.value
+        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let one = try await window()
+        defer { one.isHidden = true }
+        let player = try await openRecording(recording, in: 0)
+        #expect(player.rate == 0)
+        #expect(try await app.eventually { shows("녹음 1", one) })
+        try viewer(0).playback?.play(from: 0)
+
+        goElsewhere()
+
+        #expect(try await app.eventually { !shows("녹음 1", one) })
+        try await Task.sleep(for: .seconds(1))
+        #expect(player.rate == 1)
+        #expect(try viewer(0).playback?.player === player)
+
+        try viewer(0).close(.view)
+        #expect(player.rate == 0)
+        #expect(try viewer(0).playback == nil)
+    }
+
+    /// Whichever way it is played: by a line of its transcript, or by the player's own controls.
+    @Test func onlyTheWindowPlayedLastSounds() async throws {
+        await LecturesAppTests.mediaWarmUp.value
+        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let windows = [try await window(at: .link), try await window(at: .link)]
+        defer { windows.forEach { $0.isHidden = true } }
+        let one = try await openRecording(recording, in: 0)
+        let other = try await openRecording(recording, in: 1)
+
+        try viewer(0).playback?.play(from: 0)
+        #expect(one.rate == 1)
+        other.play()
+        #expect(try await app.eventually { one.rate == 0 })
+        #expect(other.rate == 1)
+
+        try viewer(0).playback?.play(from: 0)
+        #expect(try await app.eventually { other.rate == 0 })
+        #expect(one.rate == 1)
+    }
+
+    // MARK: a window that is closed
+
+    private func close(_ window: UIWindow) {
+        window.rootViewController = nil
+        window.isHidden = true
+    }
+
+    @Test func aClosedWindowIsLetGoOfAndItsSoundStops() async throws {
+        await LecturesAppTests.mediaWarmUp.value
+        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let one = try await window(at: .link)
+        let player = try await openRecording(recording, in: 0)
+        try viewer(0).playback?.play(from: 0)
+        #expect(player.rate == 1)
+
+        close(one)
+
+        #expect(try await app.eventually { made[0]() == nil }, "the window's viewer is still held")
+        #expect(try await app.eventually { player.rate == 0 })
+    }
+
+    @Test func aClosedWindowLeavesWhatWasDrawnOnTheDiskAndThePenToAnother() async throws {
+        let entry = try await entry()
+        let target = try #require(entry.viewedBlob)
+        let one = try await window(at: .link)
+        try viewer(0).view(entry)
+        #expect(try await app.eventually { made[0]()?.document != nil })
+        let pdf = PDFPane.view(document: try #require(viewer(0).document), page: 0, overlay: try viewer(0).ink)
+        let (paper, host) = try app.show(AnyView(EmptyView()))
+        defer { paper.isHidden = true }
+        pdf.frame = host.view.bounds
+        host.view.addSubview(pdf)
+        try viewer(0).ink?.write()
+        #expect(try await app.eventually { pdf.layoutIfNeeded(); return made[0]()?.ink?.canvas != nil })
+        weak var ink = try viewer(0).ink
+        try draw([Self.stroke(100), Self.stroke(200)], untoldIn: #require(viewer(0).ink?.canvas))
+
+        close(one)
+
+        #expect(try await app.eventually { made[0]() == nil && ink == nil }, "the window's viewer is still held")
+        #expect(try await app.eventually { strokes(of: target, on: 1) == 2 })
+        let another = services.ink.screen(target)
+        another.write()
+        #expect(another.mode == .writing && another.notice == nil)
+        another.close()
     }
 }
