@@ -544,14 +544,6 @@ class RequireBundleTest(unittest.TestCase):
                 mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
             self.assertEqual(ipados_ci.main(["xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests"]), 1)
 
-    def test_the_app_job_requires_the_ui_test_bundle(self):
-        text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
-        self.assertRegex(text, r"ipados_ci\.py xcresult \S+ --require-bundle CampusLifeUITests(?=\s)")
-
-    def test_the_app_job_requires_the_hosted_test_bundle(self):
-        text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
-        self.assertRegex(text, r"ipados_ci\.py xcresult \S+(?: --require-bundle \w+)*? --require-bundle CampusLifeTests(?=\s)")
-
     def test_a_run_whose_hosted_bundle_never_started_is_rejected(self):
         tree = xcresult_tests()
         plan = tree["testNodes"][0]
@@ -572,3 +564,88 @@ class RequireBundleTest(unittest.TestCase):
             self.assertEqual(ipados_ci.main([
                 "xcresult", "run.xcresult", "--require-bundle", "CampusLifeUITests", "--require-bundle", "CampusLifeTests",
             ]), 1)
+
+
+UI_TESTS = Path(__file__).resolve().parent.parent / "apps" / "ipados" / "CampusLifeUITests"
+
+
+def simulator_job() -> str:
+    text = IPADOS_WORKFLOW.read_text(encoding="utf-8")
+    return re.search(r"^  app:\n.*?(?=^  \S|\Z)", text, re.S | re.M).group(0)
+
+
+def halves() -> list[dict[str, str]]:
+    """The entries of the simulator job's matrix."""
+    include = re.search(r"^        include:\n((?:^          .*\n)+)", simulator_job(), re.M)
+    entries = re.split(r"^          - ", include.group(1), flags=re.M)[1:] if include else []
+    return [dict(re.findall(r"^\s*(\w+): (.+)$", entry, re.M)) for entry in entries]
+
+
+def ui_test_classes() -> dict[str, int]:
+    """The test methods of each class of the UI test bundle."""
+    classes: dict[str, int] = {}
+    for source in UI_TESTS.glob("*.swift"):
+        name = None
+        for line in source.read_text(encoding="utf-8").splitlines():
+            declared = re.match(r"(?:final )?class (\w+)", line)
+            if declared:
+                name = declared.group(1)
+                classes.setdefault(name, 0)
+            elif re.match(r"\s*func test\w*\(\)", line):
+                classes[name] += 1
+    return classes
+
+
+class SimulatorHalvesTest(unittest.TestCase):
+    """The simulator job runs in two halves (#178): one UI test class in one, everything else in the other."""
+
+    def setUp(self):
+        self.job = simulator_job()
+        self.halves = halves()
+        self.assertEqual(len(self.halves), 2, "the simulator job is not split in two")
+        by_flag = {half["tests"].split(":")[0]: half for half in self.halves}
+        self.assertEqual(sorted(by_flag), ["-only-testing", "-skip-testing"])
+        self.only, self.rest = by_flag["-only-testing"], by_flag["-skip-testing"]
+
+    def test_one_half_skips_exactly_what_the_other_runs(self):
+        self.assertEqual(self.only["tests"].split(":")[1], self.rest["tests"].split(":")[1])
+        test_step = next(step for step in re.split(r"^      - ", self.job, flags=re.M) if "test-without-building" in step)
+        self.assertIn("${{ matrix.tests }}", test_step)
+
+    def test_each_half_has_ui_tests_of_its_own(self):
+        bundle, name = self.only["tests"].split(":")[1].split("/")
+        self.assertEqual(bundle, "CampusLifeUITests")
+        classes = ui_test_classes()
+        self.assertGreater(classes.get(name, 0), 0, f"{name} holds no test")
+        self.assertGreater(sum(classes.values()) - classes[name], 0, "no UI test is left for the other half")
+
+    def test_a_half_that_gets_no_runner_does_not_cancel_the_other(self):
+        self.assertRegex(self.job, r"(?m)^      fail-fast: false$")
+
+    def test_each_half_is_judged_on_the_bundles_it_runs(self):
+        self.assertIn('xcresult "$RUNNER_TEMP/CampusLife.xcresult" ${{ matrix.bundles }}\n', self.job)
+        of_the_class = xcresult_tests()
+        plan = of_the_class["testNodes"][0]
+        plan["children"] = [node for node in plan["children"] if node["name"] == "CampusLifeUITests"]
+        nothing = {"testNodes": []}
+
+        def judged(half: dict[str, str], tree: dict) -> int:
+            with mock.patch.object(ipados_ci, "_read_xcresult_summary", return_value=summary(passed=4)), \
+                    mock.patch.object(ipados_ci, "_read_xcresult_tests", return_value=tree):
+                return ipados_ci.main(["xcresult", "run.xcresult", *half["bundles"].split()])
+
+        self.assertEqual([judged(self.only, of_the_class), judged(self.only, nothing)], [0, 1])
+        self.assertEqual([judged(self.rest, xcresult_tests()), judged(self.rest, of_the_class)], [0, 1])
+
+    def test_the_macos_harness_runs_in_the_half_with_the_app_tests(self):
+        self.assertEqual((self.only["harness"], self.rest["harness"]), ("false", "true"))
+        steps = re.split(r"^      - ", self.job, flags=re.M)
+        harness = [step for step in steps if re.search(r"contract-harness|setup-uv", step)]
+        self.assertEqual(len(harness), 5)
+        for step in harness:
+            self.assertIn("if: ${{ !cancelled() && matrix.harness }}", step)
+
+    def test_each_half_is_limited_to_the_55_minutes_it_must_stay_under(self):
+        limit = re.search(r"(?m)^    timeout-minutes: (\d+)$", self.job)
+        self.assertLessEqual(int(limit.group(1)), 55)
+
