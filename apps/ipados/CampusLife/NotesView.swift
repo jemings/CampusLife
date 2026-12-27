@@ -141,6 +141,8 @@ struct NoteEditorSheet: View {
     /// Leaves the editor without asking: after a save, or once the editor asked.
     let leave: (NoteEditor.Exit) -> Void
     @StateObject private var editor: NoteEditor
+    /// The moves to another Hub there had been when it opened.
+    @State private var moves: Int
 
     init(
         screen: NotesScreen, note: Notes.Note, conflicted: String?, forkOf: Lectures.ForkOf? = nil,
@@ -152,6 +154,7 @@ struct NoteEditorSheet: View {
         self.forkOf = forkOf
         self.leave = leave
         _editor = StateObject(wrappedValue: NoteEditor(note: note, leave: leave))
+        _moves = State(initialValue: screen.moves)
     }
 
     var body: some View {
@@ -210,7 +213,7 @@ struct NoteEditorSheet: View {
     }
 
     @ViewBuilder private var evidence: some View {
-        if screen.offersEvidence(of: note) {
+        if screen.offersEvidence(of: note, since: moves) {
             Section("근거") {
                 ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
                     ForEach(Array(ref.locators.enumerated()), id: \.offset) { index, locator in

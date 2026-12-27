@@ -446,7 +446,8 @@ final class ViewerAppTests {
         #expect(try await app.eventually { lecture.detail?.recordings.isEmpty == false && !services.lectures.courses.isEmpty })
         #expect(try await app.eventually { !services.inbox.state.cards.isEmpty && !services.notes.notes.isEmpty })
         let cites = try #require(services.notes.notes.first { !$0.refs.isEmpty })
-        #expect(services.notes.offersEvidence(of: cites))
+        let moves = services.notes.moves
+        #expect(services.notes.offersEvidence(of: cites, since: moves))
         let another = "1c3e5a7b-9d1f-4b3d-8f5b-7d9f1b3d5f7b"
         app.hub.replace(by: another)
         let link = app.parts.link
@@ -468,10 +469,30 @@ final class ViewerAppTests {
         #expect(try await app.eventually { services.materials.shelf == .empty })
         #expect(try await app.eventually { lecture.detail == nil && services.lectures.courses.isEmpty }, "a lecture of the Hub before is offered")
         #expect(services.inbox.state.cards.isEmpty && services.notes.notes.isEmpty)
-        #expect(!services.notes.offersEvidence(of: cites), "the editor open on a note of the Hub before offers its evidence")
+        #expect(!services.notes.offersEvidence(of: cites, since: moves), "the editor open on a note of the Hub before offers its evidence")
         #expect(try await app.eventually { (try? app.parts.ink.refused().map(\.page)) == [InkPage(target: target, number: 1)] })
         try pass()
         #expect(!app.hub.has("annotation_layer"), "the new Hub got what was drawn for the one before")
         #expect(try app.parts.ink.refused().count == 1)
+    }
+
+    /// A note another device deleted is still open here, and its documents are still of this Hub.
+    @Test func theEditorOfANoteShowsItsEvidenceUntilAMoveToAnotherHub() async throws {
+        services.notes.reload()
+        #expect(try await app.eventually { services.notes.notes.contains { !$0.refs.isEmpty } })
+        let note = try #require(services.notes.notes.first { !$0.refs.isEmpty })
+        let (shown, _) = try app.show(AnyView(NoteEditorSheet(screen: services.notes, note: note, conflicted: nil) { _ in }))
+        defer { shown.isHidden = true }
+        #expect(try await app.eventually(times: 3) { (try? words(on: shown))?.contains("근거") == true })
+
+        app.hub.purge("item", note.id)
+        try pass()
+        #expect(try await app.eventually { !services.notes.notes.contains { $0.id == note.id } })
+        let deleted = try words(on: shown)
+        #expect(deleted.contains("본문") && deleted.contains("근거"), "\(deleted)")
+
+        services.notes.hubMoved()
+        #expect(try await app.eventually(times: 3) { (try? words(on: shown))?.contains("근거") == false })
+        #expect(try words(on: shown).contains("본문"))
     }
 }

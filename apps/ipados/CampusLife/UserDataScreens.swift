@@ -11,7 +11,7 @@ final class NotesScreen: ObservableObject {
     private let model: Notes
     private let work: StoreWork
     /// How many times this process moved to another Hub.
-    private var moves = 0
+    private(set) var moves = 0
 
     init(notes: Notes, work: StoreWork) {
         model = notes
@@ -37,10 +37,8 @@ final class NotesScreen: ObservableObject {
         notes = notes.filter { $0.rev == nil }
     }
 
-    /// Not of one open in an editor that has left this iPad, as with a move to another Hub.
-    func offersEvidence(of note: Notes.Note) -> Bool {
-        !note.refs.isEmpty && notes.contains { $0.id == note.id }
-    }
+    /// Whether an editor opened after the first opened moves still offers the evidence of note: its documents are of that Hub.
+    func offersEvidence(of note: Notes.Note, since opened: Int) -> Bool { !note.refs.isEmpty && moves == opened }
 
     /// Makes a note; done hears whether it was queued. The same new note saved again makes nothing more.
     func create(_ new: NewNote, done: @escaping @MainActor (Bool) -> Void) {
