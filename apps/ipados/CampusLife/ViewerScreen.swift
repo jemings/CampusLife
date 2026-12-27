@@ -61,7 +61,6 @@ final class ViewerScreen: ObservableObject {
 
     /// The window is gone, whoever closed it: what was drawn is handed over, the pen is free and the sound stops.
     deinit {
-        if Mut.on("neverEnds") { return }
         Task { @MainActor [held] in
             held.endInk()
             held.endPlayback()
@@ -100,13 +99,7 @@ final class ViewerScreen: ObservableObject {
 
     func retry(_ purpose: MaterialsModel.Purpose) { window.retry(purpose) }
 
-    func close(_ purpose: MaterialsModel.Purpose) {
-        window.close(purpose)
-        if Mut.on("closesAll") { closesAll?() }
-    }
-    var closesAll: (() -> Void)?
-    func mutEndInk() { held.endInk(); objectWillChange.send() }
-    func mutEndPlayback() { held.endPlayback(); objectWillChange.send() }
+    func close(_ purpose: MaterialsModel.Purpose) { window.close(purpose) }
 
     /// Takes the window's state as it is now, not the one a change came with: a later change may have come first.
     private func take() {
@@ -180,7 +173,7 @@ final class Playback: ObservableObject {
     }
 
     private func rateChanged() {
-        guard let player, player.rate > 0, !Mut.on("twoSound") else { return }
+        guard let player, player.rate > 0 else { return }
         sound.take(id, silence: { [weak self] in
             MainActor.assumeIsolated { self?.player?.pause() }
         })
