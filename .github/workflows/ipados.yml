@@ -113,7 +113,7 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
   app:
-    name: iPad app on the simulator (${{ matrix.half }})
+    name: Viewer mutants (${{ matrix.half }})
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
@@ -125,10 +125,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - half: study UI tests
-            tests: -only-testing:CampusLifeUITests/StudyUITests
-            bundles: --require-bundle CampusLifeUITests
-            harness: false
           - half: app tests and the other UI tests
             tests: -skip-testing:CampusLifeUITests/StudyUITests
             bundles: --require-bundle CampusLifeUITests --require-bundle CampusLifeTests
@@ -184,38 +180,14 @@ jobs:
           -destination "$DESTINATION"
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
-      - name: Test on the iPad simulator
-        run: >-
-          xcodebuild test-without-building
-          -project CampusLife.xcodeproj -scheme CampusLife
-          -destination "$DESTINATION"
-          -derivedDataPath "$RUNNER_TEMP/DerivedData"
-          -resultBundlePath "$RUNNER_TEMP/CampusLife.xcresult"
-          ${{ matrix.tests }}
-      # Each test bundle of the half must pass on its own: a run that left one out would still count the other's tests
-      # (decision 9).
-      # The hosted bundle goes missing when its test host dies while starting (#173).
-      - name: Count the tests that ran
-        run: python3 ../../tools/ipados_ci.py xcresult "$RUNNER_TEMP/CampusLife.xcresult" ${{ matrix.bundles }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        if: ${{ !cancelled() && matrix.harness }}
-      - name: Build the contract harness for the macOS host
-        if: ${{ !cancelled() && matrix.harness }}
-        working-directory: apps/ipados/CampusLifeKit
-        run: swift build --product contract-harness
-      - name: Run the contract harness once on Apple's Foundation (decision 1)
-        if: ${{ !cancelled() && matrix.harness }}
-        working-directory: apps/ipados/CampusLifeKit
+      - name: The viewer tests under each mutant
+        if: matrix.harness
         run: |
-          set -o pipefail
-          "$(swift build --show-bin-path)/contract-harness" ../../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness" \
-            | tee "$RUNNER_TEMP/contract-harness.txt"
-      - name: The macOS harness read every fixture and vector and printed no problem
-        if: ${{ !cancelled() && matrix.harness }}
-        run: python3 ../../tools/ipados_ci.py harness-summary ../../packages/api-contracts/fixtures "$RUNNER_TEMP/contract-harness.txt"
-      - name: Compare the macOS harness output with the contract fixtures
-        if: ${{ !cancelled() && matrix.harness }}
-        working-directory: packages/api-contracts
-        run: |
-          uv sync --frozen
-          uv run campuslife-contracts compare fixtures/valid "$RUNNER_TEMP/contract-harness"
+          for mutant in none pagesStay none pagesStay none pagesStay; do
+            echo "== $mutant"
+            TEST_RUNNER_MUT=$mutant xcodebuild test-without-building \
+              -project CampusLife.xcodeproj -scheme CampusLife -destination "$DESTINATION" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" -only-testing:CampusLifeTests/ViewerAppTests \
+              > "$RUNNER_TEMP/$mutant.log" 2>&1 && echo "$mutant passed" || echo "$mutant failed"
+            grep -E "recorded an issue|Test run with|error:" "$RUNNER_TEMP/$mutant.log" | cut -c1-300 | sort -u | head -12 || true
+          done

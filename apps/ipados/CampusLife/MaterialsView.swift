@@ -227,6 +227,7 @@ struct MaterialViewer: View {
                 ExtractionPane(reading: viewer.state.text)
             } else if let playback = viewer.playback {
                 MediaPane(playback: playback, transcript: viewer.state.transcript)
+                    .onDisappear { if Mut.on("soundEndsWithTheView") { viewer.mutEndPlayback() } }
             } else if case .picture? = session.place {
                 PicturePane(file: file)
             } else {
@@ -291,7 +292,7 @@ struct DocumentPane: View {
                 ink: ink, document: document, page: session.asked, current: min(session.page, document.pageCount - 1),
                 turn: { viewer.go(to: $0) }, turned: { viewer.turned(page: $0) }
             )
-            .onDisappear { ink.leave() }
+            .onDisappear { if Mut.on("inkEndsWithTheView") { viewer.mutEndInk() } else if !Mut.on("writesOn") { ink.leave() } }
         } else if viewer.isUnreadable {
             ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
         } else {
