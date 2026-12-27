@@ -8,7 +8,7 @@ import Wire
 /// The handwriting of the whole app: where every canvas hands what it holds, and the open documents that show it (#17).
 @MainActor
 final class InkWorks: ObservableObject {
-    /// What is only in memory, as a save of it failed; the list of the documents says so once none is open.
+    /// What is only in memory, as a save of it failed, of the pages no window writes on; the list of the documents says so.
     @Published private(set) var unsaved: [UnsavedInk] = []
 
     let desk: InkDesk<DrawnInk>
@@ -60,7 +60,7 @@ final class InkWorks: ObservableObject {
 
     /// What the pages show has changed here.
     func refresh() {
-        unsaved = desk.troubles()
+        unsaved = desk.troublesLeft()
         screens.allObjects.forEach { $0.reload(again: false) }
     }
 

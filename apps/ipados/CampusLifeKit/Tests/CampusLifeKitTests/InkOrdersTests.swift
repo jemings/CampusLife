@@ -553,7 +553,7 @@ private final class InkOrder: @unchecked Sendable {
     }
 
     private func drop() {
-        let troubles = desk.troubles()
+        let troubles = desk.troublesLeft()
         guard !troubles.isEmpty else { return }
         for canvas in canvases { giveUp(canvas.look, to: &dropped) }
         for look in looks where !look.wentOn && !look.mayBeGone { giveUp(look, to: &dropped) }

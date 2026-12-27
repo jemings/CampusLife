@@ -471,6 +471,7 @@ final class LateStrokeTests: @unchecked Sendable {
         let asked = desk.troubles()
 
         write([1, 2], on: canvas)
+        desk.putAway(canvas.turn)
         desk.drop(asked)
 
         #expect(desk.unsaved(on: page) == [1, 2])

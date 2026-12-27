@@ -43,7 +43,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     /// How long the pen rests before what it wrote is sent.
     public static var rest: TimeInterval { 5 }
 
-    /// Called as what troubles tells of may have changed, on the thread that changed it.
+    /// Called as what troubles or troublesLeft tells of may have changed, on the thread that changed it.
     public var changed: (@Sendable () -> Void)?
 
     public final class Turn: Sendable {
@@ -162,8 +162,8 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     /// (Handwriting.start), and open tells whether that is still the newest.
     public func start(on page: InkPage) -> Start {
         lock.lock()
-        defer { lock.unlock() }
         guard let last = newest[page], let entry = entries[last], let unsaved = entry.latest else {
+            defer { lock.unlock() }
             return .read(Reading(page: page, changes: changes[page, default: 0], writing: writing(page)))
         }
         let turn = turn(on: page, from: entry.canvas, writing: unsaved.writing)
@@ -171,6 +171,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         entries[last]?.latest = nil
         if let place = waiting.firstIndex(of: last) { waiting[place] = turn.number }
         if saving.last == last { saving.append(turn.number) }
+        unlock(tellingOf: page)
         return .unsaved(unsaved.ink, turn)
     }
 
@@ -178,7 +179,7 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     /// meanwhile: what was read is not the newest, and is to be read again.
     public func open(_ reading: Reading, from canvas: Handwriting.Canvas?) -> Turn? {
         lock.lock()
-        defer { lock.unlock() }
+        defer { unlock(tellingOf: reading.page) }
         guard changes[reading.page, default: 0] == reading.changes else { return nil }
         return turn(on: reading.page, from: canvas, writing: reading.writing)
     }
@@ -205,9 +206,16 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     /// It may hand over still, until its turn is let go.
     public func putAway(_ turn: Turn) {
         lock.lock()
-        defer { lock.unlock() }
         entries[turn.number]?.isPutAway = true
         sendSoon()
+        unlock(tellingOf: turn.page)
+    }
+
+    /// A canvas opened on page or was put away: what could not be saved of it is left there no more, or is now.
+    private func unlock(tellingOf page: InkPage) {
+        let changed = entries.values.contains { $0.page == page && $0.latest?.trouble != nil } ? changed : nil
+        lock.unlock()
+        changed?()
     }
 
     /// Sends what was written, once the saves that run are done, as the app goes to the background; done is called then.
@@ -231,6 +239,14 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         }.sorted { ($0.page.target, $0.page.number, $0.lift) < ($1.page.target, $1.page.number, $1.lift) }
     }
 
+    /// Those of any PDF on whose page no window has its canvas open: what the user may drop. A window that writes on the page
+    /// still shows the strokes, and tells of them itself.
+    public func troublesLeft() -> [UnsavedInk] {
+        lock.lock()
+        defer { lock.unlock() }
+        return troubles().filter { openCanvas(on: $0.page) == nil }
+    }
+
     /// Tries again to save what could not be.
     public func again() {
         lock.lock()
@@ -243,10 +259,10 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     }
 
     /// The user lets go of what could not be saved, as asked about. What was written on the page after the question holds
-    /// that too, and stays: troubles still tells of it.
+    /// that too, and stays: troubles still tells of it. So does all of a page a canvas was opened on since.
     public func drop(_ asked: [UnsavedInk]) {
         lock.lock()
-        let lifts = Set(asked.map(\.lift))
+        let lifts = Set(asked.filter { openCanvas(on: $0.page) == nil }.map(\.lift))
         for (turn, entry) in entries where entry.latest.map({ lifts.contains($0.lift) }) == true {
             entries[turn]?.latest = nil
             waiting.removeAll { $0 == turn }

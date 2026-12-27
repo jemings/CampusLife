@@ -253,6 +253,7 @@ final class InkDeskTests: @unchecked Sendable {
         runAll()
 
         #expect(desk.troubles().count == 2)
+        [turn, other].forEach(desk.putAway)
         desk.drop(desk.troubles(of: "t"))
 
         fails = nil
@@ -275,6 +276,7 @@ final class InkDeskTests: @unchecked Sendable {
         #expect(desk.troubles().isEmpty)
 
         desk.keep("123", by: turn)
+        desk.putAway(turn)
         desk.drop(asked)
 
         #expect(desk.unsaved(on: page) == "123")
@@ -291,15 +293,76 @@ final class InkDeskTests: @unchecked Sendable {
         let asked = desk.troubles()
         desk.again()
         runAll()
-        open(page, from: nil)
+        desk.putAway(open(page, from: nil))
 
         desk.drop(asked)
 
         #expect(desk.troubles().isEmpty && desk.unsaved(on: page) == nil)
     }
 
+    /// The canvas of one window still shows the strokes: another window neither lists nor drops them (#178).
+    @Test func whatACanvasStillShowsIsNoOtherWindowsToDrop() {
+        let told = Told()
+        desk.changed = { told.count += 1 }
+        let turn = open(page, from: nil)
+        fails = Broken()
+        desk.keep("1", by: turn)
+        runAll()
+        #expect(desk.troublesLeft().isEmpty)
+        #expect(desk.troubles(of: "t").map(\.page) == [page], "the window that writes tells of it")
+        #expect(told.count == 1)
+
+        desk.putAway(turn)
+        let asked = desk.troublesLeft()
+        #expect(asked.map(\.page) == [page] && told.count == 2)
+
+        // The question is still on the screen as a window writes on the page again.
+        let again = open(page, from: nil)
+        #expect(desk.troublesLeft().isEmpty && told.count == 3)
+        desk.drop(asked)
+        #expect(desk.unsaved(on: page) == "1" && desk.troubles(of: "t") == asked)
+
+        desk.putAway(again)
+        #expect(desk.troublesLeft() == asked)
+        desk.drop(asked)
+        #expect(desk.unsaved(on: page) == nil && desk.troubles().isEmpty)
+    }
+
+    /// Of a late stroke too, which the canvas open since does not show: it is listed once that is put away. Of another page
+    /// it is there all the while.
+    @Test func whatIsListedIsOfThePagesNoCanvasIsOpenOn() {
+        let told = Told()
+        desk.changed = { told.count += 1 }
+        let one = open(page, from: nil)
+        let other = open(second, from: nil)
+        desk.putAway(one)
+        desk.putAway(other)
+        fails = Broken()
+        desk.keep("1", by: one)
+        desk.keep("2", by: other)
+        runAll()
+        #expect(desk.troublesLeft().map(\.page) == [page, second])
+        fails = nil
+        desk.again()
+        runAll()
+
+        let two = open(page, from: nil)
+        fails = Broken()
+        desk.keep("3", by: one)
+        desk.keep("4", by: other)
+        runAll()
+        #expect(desk.troublesLeft().map(\.page) == [second])
+        let before = told.count
+        desk.putAway(two)
+        #expect(desk.troublesLeft().map(\.page) == [page, second] && told.count == before + 1)
+        // Read from the disk, as nothing of the page's last canvas waits.
+        open(page, from: nil)
+        #expect(desk.troublesLeft().map(\.page) == [second] && told.count == before + 2)
+    }
+
+    private final class Told: @unchecked Sendable { var count = 0 }
+
     @Test func theScreenIsToldOfAFailedSaveAndOfADrop() {
-        final class Told: @unchecked Sendable { var count = 0 }
         let told = Told()
         desk.changed = { told.count += 1 }
         let turn = open(page, from: nil)
@@ -307,8 +370,10 @@ final class InkDeskTests: @unchecked Sendable {
         desk.keep("1", by: turn)
         runAll()
         #expect(told.count == 1)
-        desk.drop(desk.troubles())
+        desk.putAway(turn)
         #expect(told.count == 2)
+        desk.drop(desk.troubles())
+        #expect(told.count == 3)
     }
 
     // MARK: a page opened again
