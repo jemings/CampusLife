@@ -59,7 +59,7 @@ struct ViewerWindowTests {
     func shelf(_ more: [CachedRow] = [], run: @escaping (@escaping @Sendable () -> Void) -> Void = now) throws -> ShelfModel {
         let rows = try [Self.attachment(1, rig.sha, "트리.pdf"), Self.attachment(2, other, "그래프.pdf")] + more
         let started = Box(false)
-        let shelf = ShelfModel(rows: { rows }, files: rig.materials(), exports: exports, clearCopies: {}, run: { work in
+        let shelf = ShelfModel(rows: { rows }, feed: Feed(), files: rig.materials(), exports: exports, clearCopies: {}, run: { work in
             if started.value { run(work) } else { work() }
         })
         shelf.reload()
@@ -168,7 +168,7 @@ struct ViewerWindowTests {
         rig.metered.value = true
         let rows = try [Self.attachment(1, rig.sha, "트리.pdf"), Self.attachment(2, other, "그래프.pdf")]
         let shelf = ShelfModel(
-            rows: { rows }, files: rig.materials(largeBytes: 100), exports: exports, clearCopies: {}, run: { $0() }
+            rows: { rows }, feed: Feed(), files: rig.materials(largeBytes: 100), exports: exports, clearCopies: {}, run: { $0() }
         )
         shelf.reload()
         let window = shelf.window()
@@ -217,7 +217,7 @@ struct ViewerWindowTests {
         let rows = try [Self.attachment(1, rig.sha, "트리.pdf")]
         let held = DispatchSemaphore(value: 0), isHeld = Box(false), group = DispatchGroup()
         let shelf = ShelfModel(
-            rows: { if isHeld.value { held.wait(); held.signal() }; return rows }, files: rig.materials(), exports: exports, clearCopies: {},
+            rows: { if isHeld.value { held.wait(); held.signal() }; return rows }, feed: Feed(), files: rig.materials(), exports: exports, clearCopies: {},
             run: { work in if isHeld.value { DispatchQueue.global().async(group: group, execute: work) } else { work() } }
         )
         shelf.reload()

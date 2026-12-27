@@ -38,7 +38,8 @@ public struct OpenCanvas: Sendable, Hashable {
 ///
 /// Ink is what a canvas hands over, as PencilKit has it: this knows nothing of it.
 public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
-    public typealias Save = @Sendable (Ink, InkPage, Handwriting.Canvas?) throws -> Handwriting.Canvas?
+    /// What writing gave of the page when the canvas that hands ink over began comes with it.
+    public typealias Save = @Sendable (Ink, InkPage, Handwriting.Canvas?, _ writing: any Sendable) throws -> Handwriting.Canvas?
 
     /// How long the pen rests before what it wrote is sent.
     public static var rest: TimeInterval { 5 }
@@ -281,14 +282,14 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
         run { [self] in saveAll() }
     }
 
-    private func next() -> (InkPage, Ink, Handwriting.Canvas?)? {
+    private func next() -> (InkPage, Unsaved, Handwriting.Canvas?)? {
         lock.lock()
         defer { lock.unlock() }
         while !waiting.isEmpty {
             let turn = waiting.removeFirst()
             if let entry = entries[turn], let latest = entry.latest {
                 saving = [turn]
-                return (entry.page, latest.ink, entry.canvas)
+                return (entry.page, latest, entry.canvas)
             }
         }
         saving = []
@@ -300,8 +301,8 @@ public final class InkDesk<Ink: Sendable>: @unchecked Sendable {
     }
 
     private func saveAll() {
-        while let (page, ink, canvas) = next() {
-            let result = Result { try save(ink, page, canvas) }
+        while let (page, unsaved, canvas) = next() {
+            let result = Result { try save(unsaved.ink, page, canvas, unsaved.writing) }
             lock.lock()
             guard let turn = saving.last else { fatalError("a save ended that did not run") }
             switch result {

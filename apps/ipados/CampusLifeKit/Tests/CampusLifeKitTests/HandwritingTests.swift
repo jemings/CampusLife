@@ -2681,6 +2681,24 @@ final class HandwritingTests {
         #expect(try save(try #require(try store.batch().first)).layer.id == canvas.layerID)
     }
 
+    /// Which layer the strokes of a canvas are in is known from the feed, which goes at the move: what was written as a pass ran
+    /// is queued before.
+    @Test func whatWaitsAtAMoveStaysInTheLayerItWasWrittenOn() throws {
+        let first = try #require(try write([1], from: nil))
+        try upload(); try takeAll()
+        let sibling = try twoWindows(from: first)
+        try pull([layer(first.layerID, [1, 2]), layer(sibling, [1, 3], conflictOf: first.layerID)])
+        try whileAPassRuns {
+            _ = try write([1, 3, 5], from: Handwriting.Canvas(layerID: first.layerID, strokes: strokes([1, 3])))
+        }
+        #expect(try ink.shown(on: page).layers.first { $0.id == sibling }?.strokes == strokes([1, 3, 5]))
+
+        try store.sync.changeHub()
+
+        let after = try ink.shown(on: page).layers.map { [$0.id, $0.strokes] }
+        #expect(after == [[sibling, strokes([1, 3, 5])]])
+    }
+
     /// What the previous Hub answered means nothing to the new one, which has neither the source nor the files.
     @Test(arguments: [false, true]) func anotherHubGetsWhatWasSeenOfACopyThoughTheUserTakesBackWhatIsOnIt(isAdoptAnswered: Bool) throws {
         let (canvas, adopt) = try adopted([5, 6])

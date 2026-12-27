@@ -10,21 +10,35 @@ final class NotesScreen: ObservableObject {
     @Published var failure: String?
     private let model: Notes
     private let work: StoreWork
+    /// How many times this process moved to another Hub.
+    private(set) var moves = 0
 
     init(notes: Notes, work: StoreWork) {
         model = notes
         self.work = work
     }
 
+    /// A read begun before a move shows nothing and is made again: it may end after one of the new Hub.
     func reload() {
-        let model = model
+        let (model, moves) = (model, moves)
         work.perform({ try model.list() }, then: { [weak self] result in
+            guard let self else { return }
+            guard self.moves == moves else { return reload() }
             switch result {
-            case .success(let notes): self?.notes = notes
-            case .failure(let error): self?.failure = "\(error)"
+            case .success(let notes): self.notes = notes
+            case .failure(let error): failure = "\(error)"
             }
         })
     }
+
+    /// No note of the Hub before is offered any more, as its evidence opens documents. Those made here and not sent stay.
+    func hubMoved() {
+        moves += 1
+        notes = notes.filter { $0.rev == nil }
+    }
+
+    /// Whether an editor opened after the first opened moves still offers the evidence of note: its documents are of that Hub.
+    func offersEvidence(of note: Notes.Note, since opened: Int) -> Bool { !note.refs.isEmpty && moves == opened }
 
     /// Makes a note; done hears whether it was queued. The same new note saved again makes nothing more.
     func create(_ new: NewNote, done: @escaping @MainActor (Bool) -> Void) {

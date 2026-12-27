@@ -125,10 +125,18 @@ public final class SyncStore {
     /// goes if the feed ever has it. A capture.commit the previous Hub answered stays apart as previous_hub and goes to no Hub again. What the
     /// previous Hub's answers started, a retention or retry answers in a row, means nothing to the new one; that a Hub
     /// took a commit still to send does (#218 decision 7). The copies fetched from the previous Hub go too, the kept ones
-    /// with them.
+    /// with them. What is open of it is closed (Feed.followMoves), and what a canvas still held of it goes to neither.
     public func changeHub() throws {
-        try ink.take()
         feed.set(.again)
+        try files.written.moving {
+            try ink.take()
+            try forgetHub()
+        }
+        feed.moved()
+        HeldPDFs(db: db, files: files, copies: copies).clear()
+    }
+
+    private func forgetHub() throws {
         try db.inTransaction {
             // while the delete that tells of it is here still
             try db.forgetRefusedCreatesDeletedSince(answeredStates)
@@ -151,7 +159,6 @@ public final class SyncStore {
                 try db.requeue(seq: row.seq, to: TransferState.rejected.after(.hubChanged))
             }
         }
-        HeldPDFs(db: db, files: files, copies: copies).clear()
     }
 
     /// Keeps why the sync stopped until the user acts. Before the first GET /v1/hub nothing is kept.

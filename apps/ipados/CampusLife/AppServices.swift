@@ -65,7 +65,8 @@ final class AppServices {
         self.status = status
         schedule = parts.schedule
         materials = MaterialsScreen(
-            link: link, files: parts.materials, exports: parts.exports, clearCopies: { [ink = parts.ink] in ink.clearCopies() }
+            link: link, feed: parts.feed, files: parts.materials, exports: parts.exports,
+            clearCopies: { [ink = parts.ink] in ink.clearCopies() }
         )
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,
@@ -126,6 +127,7 @@ final class AppServices {
                 self.reload()
             }
         }
+        parts.feed.followMoves { [weak self] in Task { @MainActor in self?.hubMoved() } }
         parts.schedule.use(pass: { try pass({ false }) }, ended: ended)
         wake.use { stopping, done in
             DispatchQueue.global(qos: .utility).async {
@@ -187,6 +189,14 @@ final class AppServices {
         rejected.reload()
         capture.reload()
         storage.reload()
+    }
+
+    /// Nothing of the Hub before is offered any more, though the first pass at the new one, after which every screen is read
+    /// again, has yet to end. ShelfModel follows the moves itself, and "카드 복습" shows no card while the feed is read anew.
+    private func hubMoved() {
+        lectures.hubMoved()
+        inbox.hubMoved()
+        notes.hubMoved()
     }
 
     /// Opens what locator cites in viewer, the window's own (#16 decision 12), as an evidence card does; a place in a
@@ -285,6 +295,8 @@ struct Parts {
     let transfer: TransferSettings
     let pairing: PairingModel
     let materials: MaterialFiles
+    /// How much of the Hub's feed the store holds.
+    let feed: Feed
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     /// The write seam for reviews (#210), and how this iPad's clock stands against the Hub's, which refuses one from too far ahead.
@@ -330,6 +342,7 @@ struct Parts {
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let vault = PairingVault(store: KeychainItem(service: keychainService, account: "link"))
         let store = SyncStore(db: db, files: files, copies: copies, deviceID: { vault.read()?.deviceID }, now: now)
+        feed = store.feed
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let transport = transports.hub
         let transfer = TransferSettings(store: settings)

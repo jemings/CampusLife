@@ -47,6 +47,12 @@ final class LecturesScreen: ObservableObject {
         for each in details { each.screen?.reload() }
     }
 
+    /// Nothing of the Hub before is offered any more, in the list and in every 강의 상세.
+    func hubMoved() {
+        model.hubMoved()
+        for each in details { each.screen?.hubMoved() }
+    }
+
     /// A reading of one session for one 강의 상세, its own; each pass reaches it until it goes.
     func detailScreen() -> LectureDetailScreen {
         let screen = LectureDetailScreen(model: make())
@@ -84,6 +90,8 @@ final class LectureDetailScreen: ObservableObject {
 
     /// Reads the session open again, as after a pass.
     func reload() { model.reloadOpen() }
+
+    func hubMoved() { model.hubMoved() }
 
     private func take() {
         let now = model.state

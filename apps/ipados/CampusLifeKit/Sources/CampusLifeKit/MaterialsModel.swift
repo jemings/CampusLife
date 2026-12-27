@@ -41,6 +41,8 @@ public final class MaterialsModel: @unchecked Sendable {
         case unavailable(MaterialFiles.Reason)
         case large(bytes: Int64)
         case choosing(URL)
+        /// It is no longer at the Hub, so it is shown no more.
+        case purged
     }
 
     /// What an open shows besides a page: a slide waiting for its page, a time in a recording of a media type, or a photo.
@@ -81,6 +83,7 @@ public final class MaterialsModel: @unchecked Sendable {
         public var paper: String? {
             guard purpose == .view else { return nil }
             switch place {
+            case _ where step == .purged: return nil
             case .time, .picture: return nil
             case .slide, nil: return subject.viewedBlob
             }
@@ -145,7 +148,7 @@ public final class MaterialsModel: @unchecked Sendable {
     public func retry() {
         lock.lock()
         defer { lock.unlock() }
-        guard let now = current else { return }
+        guard let now = current, now.step != .purged else { return }
         refetched = false
         fetch(now)
     }
@@ -156,6 +159,24 @@ public final class MaterialsModel: @unchecked Sendable {
         generation += 1
         current = nil
         changed?(nil)
+    }
+
+    /// The Hub purged what the open id is of: it ends, and says so. A file the user is choosing a place for is theirs.
+    func purged(_ id: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let now = current, now.id == id else { return }
+        if case .choosing = now.step { return }
+        generation += 1
+        set(now.with(step: .purged))
+    }
+
+    /// The user moved to another Hub: what is open is not of it. A file the user is choosing a place for is theirs.
+    func hubMoved() {
+        lock.lock()
+        defer { lock.unlock() }
+        if case .choosing? = current?.step { return }
+        close()
     }
 
     /// The viewer found the file it was given gone, as after a clear: fetched again once, then told as cleared.
@@ -238,7 +259,7 @@ public final class MaterialsModel: @unchecked Sendable {
     }
 
     /// The Blob a session fetches: what opens for viewing, the original for saving.
-    private static func blob(of session: Session) -> String {
+    static func blob(of session: Session) -> String {
         switch session.subject {
         case .cited(let blob, _):
             return blob

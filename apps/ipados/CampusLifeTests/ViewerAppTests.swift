@@ -6,6 +6,7 @@ import PencilKit
 import SwiftUI
 import Testing
 import UIKit
+import Vision
 import Wire
 
 @testable import CampusLife
@@ -49,6 +50,19 @@ final class ViewerAppTests {
         }
         window.layoutIfNeeded()
         return bars(in: window).contains { $0.topItem?.title == title }
+    }
+
+    /// The words on window as the system reads them off its picture, without their spaces: what SwiftUI draws is in no UIKit
+    /// view, and its accessibility is there for no test in the app's own process.
+    private func words(on window: UIWindow) throws -> String {
+        window.layoutIfNeeded()
+        let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let reading = VNRecognizeTextRequest()
+        reading.recognitionLanguages = ["ko-KR"]
+        try VNImageRequestHandler(cgImage: #require(picture.cgImage)).perform([reading])
+        return (reading.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined().filter { !$0.isWhitespace }
     }
 
     private func entry() async throws -> MaterialShelf.Entry {
@@ -220,7 +234,7 @@ final class ViewerAppTests {
         viewer.ink?.write()
         #expect(try await app.eventually { host.view.layoutIfNeeded(); return viewer.ink?.canvas != nil })
         let before = try #require(viewer.ink)
-        let broken = try put(Data("no pdf".utf8))
+        let broken = try put(Data("no pdf".utf8), Material.pdf)
 
         viewer.open(.page(blob: broken, page: 0), name: "깨진 자료.pdf")
 
@@ -230,10 +244,14 @@ final class ViewerAppTests {
         #expect(viewer.document == nil && viewer.ink !== before)
     }
 
-    /// Keeps data as this iPad's own file and returns its sha256.
-    private func put(_ data: Data) throws -> String {
-        try BlobFiles(directory: app.directory.appending(path: "blobs", directoryHint: .isDirectory)).put(InputStream(data: data)).sha256
+    /// Has the Hub hold data, and this iPad know of it. Returns its sha256.
+    private func put(_ data: Data, _ mime: String) throws -> String {
+        let sha = app.hub.attach(data, as: Self.other, role: mime == Material.pdf ? "file" : "audio_segment", mime: mime)
+        _ = try app.parts.link.sync(allowLarge: true)
+        return sha
     }
+
+    private static let other = "5e7a9c1b-3d5f-4b7d-9f1b-3d5f7b9d1f3b"
 
     // MARK: the sound
 
@@ -250,7 +268,7 @@ final class ViewerAppTests {
 
     @Test func aRecordingOffTheScreenPlaysOnAndEndsOnceClosed() async throws {
         await LecturesAppTests.mediaWarmUp.value
-        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let recording = try put(UITestHub.recordingData(seconds: 60), "audio/mp4")
         let one = try await window(at: .link)
         let player = try await openRecording(recording, in: 0)
         let (shown, host) = try drawn(0)
@@ -275,7 +293,7 @@ final class ViewerAppTests {
     /// Whichever way it is played: by a line of its transcript, or by the player's own controls.
     @Test func onlyTheWindowPlayedLastSounds() async throws {
         await LecturesAppTests.mediaWarmUp.value
-        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let recording = try put(UITestHub.recordingData(seconds: 60), "audio/mp4")
         let windows = [try await window(at: .link), try await window(at: .link)]
         defer { windows.forEach { $0.isHidden = true } }
         let one = try await openRecording(recording, in: 0)
@@ -303,7 +321,7 @@ final class ViewerAppTests {
 
     @Test func aClosedWindowIsLetGoOfAndItsSoundStops() async throws {
         await LecturesAppTests.mediaWarmUp.value
-        let recording = try put(UITestHub.recordingData(seconds: 60))
+        let recording = try put(UITestHub.recordingData(seconds: 60), "audio/mp4")
         let one = try await window(at: .link)
         let player = try await openRecording(recording, in: 0)
         try viewer(0).playback?.play(from: 0)
@@ -339,5 +357,145 @@ final class ViewerAppTests {
         another.write()
         #expect(another.mode == .writing && another.notice == nil)
         another.close()
+    }
+
+    // MARK: what is no longer the Hub's (#178 decision 10)
+
+    /// The PDF of the shelf open and written on in one window with strokes the desk was not told of yet, a recording played in
+    /// the next, and the PDF once more in a third.
+    private func openInThree() async throws -> (windows: [UIWindow], target: String, player: AVPlayer) {
+        await LecturesAppTests.mediaWarmUp.value
+        let recording = try put(UITestHub.recordingData(seconds: 60), "audio/mp4")
+        let entry = try await entry()
+        let target = try #require(entry.viewedBlob)
+        let windows = [try await window(at: .link), try await window(at: .link), try await window()]
+        try viewer(0).view(entry)
+        let (paper, _) = try drawn(0)
+        #expect(try await app.eventually { paper.layoutIfNeeded(); return Self.pdf(in: paper) != nil })
+        try viewer(0).ink?.write()
+        #expect(try await app.eventually { paper.layoutIfNeeded(); return made[0]()?.ink?.canvas?.view.window != nil })
+        try draw([Self.stroke(100), Self.stroke(200)], untoldIn: #require(viewer(0).ink?.canvas))
+        let player = try await openRecording(recording, in: 1)
+        try viewer(1).playback?.play(from: 0)
+        #expect(try await isPlaying(player))
+        try viewer(2).view(entry)
+        #expect(try await app.eventually { windows[2].layoutIfNeeded(); return Self.pdf(in: windows[2]) != nil })
+        return (windows + [paper], target, player)
+    }
+
+    /// As the app does after each pass.
+    private func pass() throws {
+        _ = try app.parts.link.sync(allowLarge: true)
+        services.reload()
+    }
+
+    @Test func whatTheHubPurgedIsClosedInEveryWindowAndTheWindowSaysSo() async throws {
+        let (windows, target, player) = try await openInThree()
+        defer { windows.forEach { $0.isHidden = true } }
+
+        app.hub.purge("attachment", Self.other)
+        try pass()
+        #expect(try await app.eventually { player.rate == 0 && made[1]()?.playback == nil })
+        #expect(try viewer(1).state.open?.step == .purged)
+        #expect(try viewer(0).document != nil && viewer(2).document != nil, "another file was purged")
+
+        app.hub.purge("attachment", UITestHub.attachment)
+        try pass()
+
+        for number in [0, 2] {
+            #expect(try await app.eventually { made[number]()?.state.open?.step == .purged })
+            #expect(try viewer(number).ink == nil && viewer(number).document == nil)
+        }
+        #expect(try await app.eventually { strokes(of: target, on: 1) == 2 }, "what was drawn is lost")
+        #expect(try await app.eventually { windows[2].layoutIfNeeded(); return Self.pdf(in: windows[2]) == nil })
+        #expect(shows("트리.pdf", windows[2]), "the window does not say which it was")
+        #expect(
+            try await app.eventually(times: 5) { (try? words(on: windows[2]))?.contains("Hub에서지워진자료입니다") == true },
+            "it does not say what became of it"
+        )
+        #expect(try words(on: windows[2]).contains("Hub에더는없는자료라닫았습니다"), "it does not say why it is closed")
+        try viewer(2).close(.view)
+        #expect(try await app.eventually { !shows("트리.pdf", windows[2]) })
+    }
+
+    /// The window that shows another screen says it when "Hub의 자료" is back.
+    @Test func aWindowElsewhereSaysItWhenTheDocumentWouldBeBack() async throws {
+        let entry = try await entry()
+        let one = try await window(at: .link)
+        try viewer(0).view(entry)
+        let (shown, host) = try drawn(0)
+        defer { [one, shown].forEach { $0.isHidden = true } }
+        #expect(try await app.eventually { shows("트리.pdf", shown) })
+        host.rootView = Self.elsewhere
+        #expect(try await app.eventually { !shows("트리.pdf", shown) })
+
+        app.hub.purge("attachment", UITestHub.attachment)
+        try pass()
+        #expect(try await app.eventually { made[0]()?.state.open?.step == .purged })
+        host.rootView = try AnyView(Drawn(viewer: viewer(0)))
+
+        #expect(try await app.eventually { shows("트리.pdf", shown) })
+        #expect(Self.pdf(in: shown) == nil)
+    }
+
+    @Test func aMoveToAnotherHubClosesEveryWindowAndItsStrokesWaitForTheUser() async throws {
+        let (windows, target, player) = try await openInThree()
+        defer { windows.forEach { $0.isHidden = true } }
+        let lecture = services.lectures.detailScreen()
+        lecture.open(session: UITestHub.session)
+        #expect(try await app.eventually { lecture.detail?.recordings.isEmpty == false && !services.lectures.courses.isEmpty })
+        #expect(try await app.eventually { !services.inbox.state.cards.isEmpty && !services.notes.notes.isEmpty })
+        let cites = try #require(services.notes.notes.first { !$0.refs.isEmpty })
+        let moves = services.notes.moves
+        #expect(services.notes.offersEvidence(of: cites, since: moves))
+        let another = "1c3e5a7b-9d1f-4b3d-8f5b-7d9f1b3d5f7b"
+        app.hub.replace(by: another)
+        let link = app.parts.link
+        guard case .otherHub(let other) = try link.pair(
+            hubURL: UITestHub.url, secret: UITestHub.secret, expectedHubID: nil, deviceName: "시험 iPad"
+        ) else {
+            Issue.record("the Hub is not another")
+            return
+        }
+
+        // no pass runs by itself: after one every screen is read again, moved or not
+        app.parts.schedule.wentToBackground()
+        try await Task.detached { try link.confirm(other) }.value
+
+        #expect(try await app.eventually { (0..<3).allSatisfy { made[$0]()?.state.open == nil } })
+        #expect(player.rate == 0)
+        #expect((0..<3).allSatisfy { made[$0]()?.ink == nil && made[$0]()?.document == nil && made[$0]()?.playback == nil })
+        #expect(try await app.eventually { !shows("트리.pdf", windows[2]) })
+        #expect(try await app.eventually { services.materials.shelf == .empty })
+        #expect(try await app.eventually { lecture.detail == nil && services.lectures.courses.isEmpty }, "a lecture of the Hub before is offered")
+        #expect(services.inbox.state.cards.isEmpty && services.notes.notes.isEmpty)
+        #expect(!services.notes.offersEvidence(of: cites, since: moves), "the editor open on a note of the Hub before offers its evidence")
+        #expect(try await app.eventually { (try? app.parts.ink.refused().map(\.page)) == [InkPage(target: target, number: 1)] })
+        try pass()
+        #expect(!app.hub.has("annotation_layer"), "the new Hub got what was drawn for the one before")
+        #expect(try app.parts.ink.refused().count == 1)
+    }
+
+    /// A note another device deleted is still open here, and its documents are still of this Hub.
+    @Test func theEditorOfANoteShowsItsEvidenceUntilAMoveToAnotherHub() async throws {
+        services.notes.reload()
+        #expect(try await app.eventually { services.notes.notes.contains { !$0.refs.isEmpty } })
+        let note = try #require(services.notes.notes.first { !$0.refs.isEmpty })
+        let (shown, _) = try app.show(AnyView(
+            NoteEditorSheet(screen: services.notes, note: note, conflicted: nil) { _ in }
+                .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
+        ))
+        defer { shown.isHidden = true }
+        #expect(try await app.eventually(times: 3) { (try? words(on: shown))?.contains("근거") == true })
+
+        app.hub.purge("item", note.id)
+        try pass()
+        #expect(try await app.eventually { !services.notes.notes.contains { $0.id == note.id } })
+        let deleted = try words(on: shown)
+        #expect(deleted.contains("본문") && deleted.contains("근거"), "\(deleted)")
+
+        services.notes.hubMoved()
+        #expect(try await app.eventually(times: 3) { (try? words(on: shown))?.contains("근거") == false })
+        #expect(try words(on: shown).contains("본문"))
     }
 }

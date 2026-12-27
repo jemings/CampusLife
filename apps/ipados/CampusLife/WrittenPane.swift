@@ -103,7 +103,7 @@ enum InkWords {
         if page.refused > 0 {
             // A canvas opened before the Hub refused them has their strokes.
             let unseen = isWritten ? "" : " 여기에는 보이지 않습니다."
-            said.append("Hub가 받지 않은 필기가 이 쪽에 \(page.refused)개 있습니다.\(unseen) \"이 쪽의 필기\"나 \"확인 필요\"에서 다시 저장하거나 버리세요.")
+            said.append("Hub에 없는 필기가 이 쪽에 \(page.refused)개 있습니다.\(unseen) \"이 쪽의 필기\"나 \"확인 필요\"에서 다시 저장하거나 버리세요.")
         }
         if page.conflicts > 0 { said.append("이 쪽에 서로 어긋난 필기가 있습니다. 둘 다 남겨 두고 겹쳐 보입니다. 어느 것을 둘지 \"이 쪽의 필기\"에서 고르세요.") }
         if isWritten && page.pickable > 0 {

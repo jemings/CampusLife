@@ -1,4 +1,5 @@
 import CampusLifeKit
+import Combine
 import Foundation
 import SwiftUI
 import Testing
@@ -13,6 +14,12 @@ import Wire
 final class UserDataScreensTests {
     static let hub = "c56a4180-65aa-42ec-a945-5fd21dec0538"
     static let epoch = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
+    static let anotherHub = "1c3e5a7b-9d1f-4b3d-8f5b-7d9f1b3d5f7b"
+
+    /// The store's work that waits until the test runs it.
+    final class Held: @unchecked Sendable {
+        var jobs: [@Sendable () -> Void] = []
+    }
 
     /// Counts the work that went through it.
     final class Gate: StoreGate, @unchecked Sendable {
@@ -92,6 +99,69 @@ final class UserDataScreensTests {
         #expect(made == false)
         #expect(screen.failure != nil)
         #expect(screen.notes.isEmpty)
+    }
+
+    /// It is the user's own and goes to the new Hub, as all that is unsent does.
+    @Test func aNoteMadeHereAndNotSentStaysListedAfterAMoveToAnotherHub() throws {
+        try pullNote("이전 Hub의 노트")
+        let made = try note()
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
+        screen.reload()
+        #expect(screen.notes.count == 2)
+
+        screen.hubMoved()
+
+        #expect(screen.notes.map(\.id) == [made.id])
+        try sync.changeHub()
+        screen.reload()
+        #expect(screen.notes.map(\.id) == [made.id])
+    }
+
+    /// It was read off the main thread before the move, and what it read lands after.
+    @Test func aReadOfTheNotesBeforeAMoveShowsNothingAndTheyAreReadAgain() async throws {
+        try pullNote("이전 Hub의 노트")
+        let made = try note()
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: StoreWork(gate: gate, run: { job in
+            let isRead = DispatchSemaphore(value: 0)
+            let reader = Thread { job(); isRead.signal() }
+            reader.qualityOfService = .userInteractive
+            reader.start()
+            isRead.wait()
+        }))
+        var seen: [String] = []
+        let following = screen.$notes.sink { seen += $0.map(\.id) }
+        defer { following.cancel() }
+        screen.reload()
+        try sync.changeHub()
+        screen.hubMoved()
+        #expect(gate.passes == 1 && seen.isEmpty)
+
+        for _ in 0..<200 where screen.notes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+
+        #expect(screen.notes.map(\.id) == [made.id], "the notes are left unread")
+        #expect(seen == [made.id] && gate.passes == 2)
+    }
+
+    /// Reads wait for the store side by side, so the one begun before the move may be the last to end.
+    @Test func aReadOfTheNotesBeforeAMoveTakesNothingOfTheNewHubAway() throws {
+        try pullNote("이전 Hub의 노트")
+        let held = Held()
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: StoreWork(gate: gate, run: { held.jobs.append($0) }))
+        screen.reload()
+        try sync.changeHub()
+        screen.hubMoved()
+        rev = 0
+        try sync.knowHub(hubID: Self.anotherHub, epoch: Self.epoch)
+        try pullNote("새 Hub의 노트", hub: Self.anotherHub)
+        screen.reload()
+        try #require(held.jobs.count == 2)
+
+        held.jobs.remove(at: 1)()
+        #expect(screen.notes.map(\.title) == ["새 Hub의 노트"])
+        while !held.jobs.isEmpty {
+            held.jobs.removeFirst()()
+            #expect(screen.notes.map(\.title) == ["새 Hub의 노트"])
+        }
     }
 
     @Test func aResolveThatQueuedClosesAndOneThatWouldBreakSaysWhichRule() throws {
@@ -515,9 +585,18 @@ final class UserDataScreensTests {
         ]))
     }
 
-    func pull(_ changes: Change...) throws {
+    func pullNote(_ title: String, hub: String = UserDataScreensTests.hub) throws {
+        rev += 1
+        let id = UUID().uuidString.lowercased()
+        try pull(Change(entity: .item, id: id, rev: rev, deleted: false, data: [
+            "id": .string(id), "kind": .string("note"), "schema_version": .integer(1), "title": .string(title),
+            "fields": .object([:]), "rev": .integer(rev),
+        ]), hub: hub)
+    }
+
+    func pull(_ changes: Change..., hub: String = UserDataScreensTests.hub) throws {
         try sync.beginPull()
-        let page = ChangesPage(hubID: Self.hub, epoch: Self.epoch, changes: changes, nextSince: rev, hasMore: false)
+        let page = ChangesPage(hubID: hub, epoch: Self.epoch, changes: changes, nextSince: rev, hasMore: false)
         try sync.applyPage(try ReceivedPage(try WireJSON.encode(page)))
     }
 }

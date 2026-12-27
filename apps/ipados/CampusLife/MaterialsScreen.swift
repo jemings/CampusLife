@@ -45,9 +45,9 @@ final class MaterialsScreen: ObservableObject {
     private let sound = SoundDesk()
     private var clearsSeen = 0
 
-    init(link: DeviceLink, files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void) {
+    init(link: DeviceLink, feed: Feed, files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void) {
         desk = ShelfModel(
-            rows: { try link.shelfRows() }, files: files, exports: exports, clearCopies: clearCopies,
+            rows: { try link.shelfRows() }, feed: feed, files: files, exports: exports, clearCopies: clearCopies,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
         )
         desk.changed = { [weak self] _ in

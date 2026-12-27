@@ -88,6 +88,99 @@ final class InboxModelTests {
         #expect(try model.state.decides(card(unknown)))
     }
 
+    /// A card cites documents of the Hub before; a capture made here is the user's, whatever Hub there is.
+    @Test func afterAMoveToAnotherHubNoCardIsOfferedAndTheCapturesStay() throws {
+        let decided = try suggestion(Self.note("메모 1"))
+        _ = try suggestion(Self.note("메모 2"))
+        let made = try capture()
+        model.reload()
+        model.accept(try card(decided))
+        #expect(model.state.cards.count + model.state.decided.count == 2)
+
+        model.hubMoved()
+
+        #expect(model.state.cards.isEmpty && model.state.decided.isEmpty && model.state.shown?.card(decided) == nil)
+        #expect(model.state.captures.map(\.id) == [made])
+        try store.sync.changeHub()
+        model.reload()
+        #expect(model.state.captures.isEmpty)
+    }
+
+    /// "이 기기에서 결정한 것" draws its cards with their evidence too.
+    @Test func whatThisDeviceDecidedIsNotOfferedAfterAMove() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        model.accept(try card(id))
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .applied) })
+        _ = try suggestion(Self.note("메모"), id: id, state: "accepted")
+        model.reload()
+        #expect(model.state.decided.map(\.id) == [id])
+
+        model.hubMoved()
+
+        #expect(model.state.decided.isEmpty)
+    }
+
+    /// Whoever waits for it hears once, when the Inbox shows what is there now.
+    @Test func anInboxReadBeforeTheMoveShowsNothingAndTheInboxIsReadAgain() throws {
+        _ = try suggestion(Self.note("이전 Hub"))
+        let back = Box<[@MainActor @Sendable () -> Void]>([])
+        let model = InboxModel(review: review, work: StoreWork(gate: Ungated(), run: { $0() }, back: { back.value.append($0) }))
+        var told = 0
+        model.reload { told += 1 }
+        try store.sync.changeHub()
+        model.hubMoved()
+        let id = try suggestionOfAnotherHub()
+
+        back.value.removeFirst()()
+        #expect(model.state.shown == nil && told == 0)
+        try #require(back.value.count == 1, "the Inbox is left unread")
+        back.value.removeFirst()()
+
+        #expect(model.state.cards.map(\.id) == [id])
+        #expect(told == 1 && back.value.isEmpty)
+    }
+
+    /// Reads wait for the store side by side, so the one begun before the move may be the last to end.
+    @Test func anInboxReadBeforeTheMoveTakesNothingOfTheNewHubAway() throws {
+        let old = try suggestion(Self.note("이전 Hub"))
+        let back = Box<[@MainActor @Sendable () -> Void]>([])
+        let model = InboxModel(review: review, work: StoreWork(gate: Ungated(), run: { $0() }, back: { back.value.append($0) }))
+        model.reload()
+        try store.sync.changeHub()
+        model.hubMoved()
+        let id = try suggestionOfAnotherHub()
+        model.reload()
+        try #require(old != id && back.value.count == 2)
+
+        back.value.remove(at: 1)()
+        #expect(model.state.cards.map(\.id) == [id])
+        while !back.value.isEmpty {
+            back.value.removeFirst()()
+            #expect(model.state.cards.map(\.id) == [id])
+        }
+    }
+
+    /// The Hub may be changed again before the Inbox was read for the first change.
+    @Test func anInboxReadBeforeTwoMovesEndsAsOneOfTheHubThereIs() throws {
+        _ = try suggestion(Self.note("이전 Hub"))
+        let back = Box<[@MainActor @Sendable () -> Void]>([])
+        let model = InboxModel(review: review, work: StoreWork(gate: Ungated(), run: { $0() }, back: { back.value.append($0) }))
+        var told = 0
+        model.reload { told += 1 }
+        for _ in 0..<2 {
+            model.hubMoved()
+            try #require(back.value.count == 1, "the Inbox is left unread")
+            back.value.removeFirst()()
+            #expect(model.state.shown == nil && told == 0)
+        }
+        try store.sync.changeHub()
+        model.hubMoved()
+        while !back.value.isEmpty { back.value.removeFirst()() }
+
+        #expect(model.state.shown != nil && model.state.cards.isEmpty && told == 1)
+    }
+
     @Test func theBadgeCountsTheCardsAndCapturesThatWaitOnTheUserNotThoseOnTheirWay() throws {
         let decided = try suggestion(Self.note("메모 1"))
         _ = try suggestion(Self.note("메모 2"))
@@ -1182,6 +1275,21 @@ final class InboxModelTests {
             "id": .string(id), "source_artifact_id": .string("7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"), "action": .string(action),
             "proposed": .object(proposed), "evidence": .array([]), "fingerprint": .string(Self.sha), "state": .string(state),
         ])
+    }
+
+    /// The first pass at another Hub brings one card.
+    func suggestionOfAnotherHub() throws -> String {
+        try store.sync.knowHub(hubID: StoreFixture.otherHubID, epoch: StoreFixture.epoch2)
+        let id = newID()
+        try store.sync.beginPull()
+        try store.sync.applyPage(ChangesPage(
+            hubID: StoreFixture.otherHubID, epoch: StoreFixture.epoch2,
+            changes: [Change(entity: .suggestion, id: id, rev: 1, deleted: false, data: [
+                "id": .string(id), "source_artifact_id": .string("7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"), "action": .string("create_item"),
+                "proposed": .object(Self.note("새 Hub")), "evidence": .array([]), "fingerprint": .string(Self.sha), "state": .string("open"),
+            ])], nextSince: 1, hasMore: false
+        ))
+        return id
     }
 
     static func note(_ title: String) -> [String: JSONValue] {

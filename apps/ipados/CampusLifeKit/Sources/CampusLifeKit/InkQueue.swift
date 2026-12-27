@@ -53,6 +53,13 @@ struct InkQueue {
             try db.enqueue(.saveLayer(note.save), state: seen)
             return (Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob), [])
         }
+        if note.isOfHubLeft == true {
+            try nameBlobs(of: note, state: .stored)
+            try db.enqueue(
+                .saveLayer(note.save), state: TransferState.pending.after(.unsendable), result: Rejection.keptAtMove(mutationID: note.mutationID)
+            )
+            return (Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob), [])
+        }
         try nameBlobs(of: note, state: .waiting)
         let page = note.page
         if let canvas = note.canvas { layer.id = try holder(of: canvas, note) }

@@ -43,7 +43,7 @@ public final class Recalls: @unchecked Sendable {
     static func recallID(_ round: String, _ cardID: String) -> String { derivedID(round, "recall/\(cardID)", 0) }
 
     /// Has changed called as how much of the feed the cache holds changes.
-    func follow(_ changed: @escaping @Sendable () -> Void) { feed.changed = changed }
+    func follow(_ changed: @escaping @Sendable () -> Void) { feed.follow(changed) }
 
     // MARK: what is stored
 

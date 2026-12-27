@@ -175,7 +175,7 @@ struct MattersSheet: View {
     // MARK: refused
 
     private func refused(_ entry: Rejected.Entry) -> some View {
-        Section("Hub가 받지 않은 필기") {
+        Section("Hub에 없는 필기") {
             HStack(alignment: .top, spacing: 16) {
                 if let ink = entry.ink { picture(ink.strokes).frame(width: 220) }
                 VStack(alignment: .leading, spacing: 8) {

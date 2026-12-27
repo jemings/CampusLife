@@ -11,11 +11,15 @@ public enum Rejection: Sendable, Hashable {
     case blobs
     /// No answer of the Hub's: it refused every batch the Mutation was in, or a Blob it needs is lost from this device.
     case unanswered
+    /// Handwriting that was not stored yet as the user moved to another Hub: none was asked.
+    case ofHubLeft
 
     /// The refusal a mutation/result tells, a duplicate's by its original; unanswered without one.
     static func of(result: String?) -> Rejection {
         guard let decided = decidedResult(result), case .string(let outcome)? = decided["result"] else { return .unanswered }
         switch outcome {
+        case MutationOutcome.rejected.rawValue where decided[hubLeft] == .bool(true):
+            return .ofHubLeft
         case MutationOutcome.retry.rawValue:
             return .blobs
         case MutationOutcome.rejected.rawValue:
@@ -24,6 +28,16 @@ public enum Rejection: Sendable, Hashable {
         default:
             return .other(outcome)
         }
+    }
+
+    /// The member the device adds to the result it keeps itself of what it sets aside at a move.
+    private static let hubLeft = "hub_left"
+
+    /// The result that of(result:) reads as ofHubLeft.
+    static func keptAtMove(mutationID: String) throws -> String {
+        try jsonText(JSONValue.object([
+            "mutation_id": .string(mutationID), "result": .string(MutationOutcome.rejected.rawValue), hubLeft: .bool(true),
+        ]))
     }
 
     public var text: String {
@@ -37,6 +51,7 @@ public enum Rejection: Sendable, Hashable {
         case .reason(.unsupportedEntity): "Hub가 이 종류의 변경을 받지 않습니다."
         case .other(let reason): "Hub가 받지 않았습니다: \(reason)"
         case .blobs: "Hub가 이 기록의 파일을 받지 못했습니다."
+        case .ofHubLeft: "Hub를 옮기기 전에 저장되지 않아 어느 Hub에도 보내지 않았습니다."
         case .unanswered: "Hub가 이 변경이 든 묶음을 받지 않았거나, 올릴 파일이 이 기기에서 사라졌습니다."
         }
     }
