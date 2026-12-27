@@ -351,4 +351,11 @@ struct ClosedDocumentsTests {
         #expect(window.state == ViewerWindow.State())
         #expect(shelf.state.shelf == .empty)
     }
+
+    @Test func aShelfReadBeforeTheMoveIsNotShownAfterIt() throws {
+        let sync = Box(store.sync)
+        whileRead.value = { try sync.value.changeHub() }
+        shelf.reload()
+        #expect(shelf.state.shelf == .empty)
+    }
 }
