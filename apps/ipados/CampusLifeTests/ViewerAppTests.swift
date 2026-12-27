@@ -6,6 +6,7 @@ import PencilKit
 import SwiftUI
 import Testing
 import UIKit
+import Vision
 import Wire
 
 @testable import CampusLife
@@ -49,6 +50,19 @@ final class ViewerAppTests {
         }
         window.layoutIfNeeded()
         return bars(in: window).contains { $0.topItem?.title == title }
+    }
+
+    /// The words on window as the system reads them off its picture, without their spaces: what SwiftUI draws is in no UIKit
+    /// view, and its accessibility is there for no test in the app's own process.
+    private func words(on window: UIWindow) throws -> String {
+        window.layoutIfNeeded()
+        let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let reading = VNRecognizeTextRequest()
+        reading.recognitionLanguages = ["ko-KR"]
+        try VNImageRequestHandler(cgImage: #require(picture.cgImage)).perform([reading])
+        return (reading.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined().filter { !$0.isWhitespace }
     }
 
     private func entry() async throws -> MaterialShelf.Entry {
@@ -394,7 +408,12 @@ final class ViewerAppTests {
         }
         #expect(try await app.eventually { strokes(of: target, on: 1) == 2 }, "what was drawn is lost")
         #expect(try await app.eventually { windows[2].layoutIfNeeded(); return Self.pdf(in: windows[2]) == nil })
-        #expect(shows("트리.pdf", windows[2]), "the window does not say what became of it")
+        #expect(shows("트리.pdf", windows[2]), "the window does not say which it was")
+        #expect(
+            try await app.eventually(times: 5) { (try? words(on: windows[2]))?.contains("Hub에서지워진자료입니다") == true },
+            "it does not say what became of it"
+        )
+        #expect(try words(on: windows[2]).contains("Hub에더는없는자료라닫았습니다"), "it does not say why it is closed")
         try viewer(2).close(.view)
         #expect(try await app.eventually { !shows("트리.pdf", windows[2]) })
     }
