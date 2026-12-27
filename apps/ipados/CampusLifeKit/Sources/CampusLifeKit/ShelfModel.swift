@@ -22,6 +22,7 @@ public final class ShelfModel: @unchecked Sendable {
 
     private let rows: @Sendable () throws -> [CachedRow]
     private let keptBlobs: @Sendable () -> Set<String>
+    private let feed: Feed
     private let files: MaterialFiles
     private let exports: URL
     private let clearCopies: @Sendable () -> Void
@@ -35,23 +36,28 @@ public final class ShelfModel: @unchecked Sendable {
     private var keepWrites = 0
     /// The folders in exports whose save sheet has not ended, in whatever window.
     private var saving: Set<String> = []
+    /// Weak, as a window closed is not told any more.
+    private var windows: [() -> ViewerWindow?] = []
 
     /// rows reads the cache, waiting for a pass that holds it; exports is the folder the save sheets' copies go in, and
     /// what a sheet left there when the app quit goes now, so a device has one ShelfModel; run starts work off the caller's
     /// thread, none of it waiting for another; clearCopies is Handwriting.clearCopies; keptBlobs reads which Blobs the user
     /// keeps offline, by default from the copies of files.
     public init(
-        rows: @escaping @Sendable () throws -> [CachedRow], files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void,
-        run: @escaping (@escaping @Sendable () -> Void) -> Void, keptBlobs: (@Sendable () -> Set<String>)? = nil
+        rows: @escaping @Sendable () throws -> [CachedRow], feed: Feed, files: MaterialFiles, exports: URL,
+        clearCopies: @escaping @Sendable () -> Void, run: @escaping (@escaping @Sendable () -> Void) -> Void,
+        keptBlobs: (@Sendable () -> Set<String>)? = nil
     ) {
         self.rows = rows
         let copies = files.copies
         self.keptBlobs = keptBlobs ?? { copies.keptBlobs() }
+        self.feed = feed
         self.files = files
         self.exports = exports
         self.clearCopies = clearCopies
         self.run = run
         try? FileManager.default.removeItem(at: exports)
+        feed.followMoves { [weak self] in self?.hubMoved() }
     }
 
     public var state: State {
@@ -64,10 +70,9 @@ public final class ShelfModel: @unchecked Sendable {
     /// clear or keep changes them meanwhile, they are read again, so the state shows them as the disk holds them after.
     public func reload() {
         let mine = bump(\.shelfReads)
-        let rows = rows
         let keptBlobs = keptBlobs
         run { [self] in
-            let shelf = MaterialShelf.of((try? rows()) ?? [])
+            let shelf = MaterialShelf.of(rowsClosingWhatWasPurged(in: openWindows()) ?? [])
             let shown = Set((shelf.courses.flatMap(\.entries) + shelf.unfiled).compactMap(\.viewedBlob))
             while latest(\.shelfReads) == mine {
                 let writes = latest(\.keepWrites)
@@ -79,6 +84,40 @@ public final class ShelfModel: @unchecked Sendable {
                 if wrote { return }
             }
         }
+    }
+
+    private func openWindows() -> [() -> ViewerWindow?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return windows
+    }
+
+    /// The rows of the cache; nil when they do not read. What a window had open before they were read and they do not have was
+    /// purged, when they are of a feed read to its end (D43): one read anew may bring it still.
+    private func rowsClosingWhatWasPurged(in windows: [() -> ViewerWindow?]) -> [CachedRow]? {
+        let open = windows.map { window in (window, window()?.sessions ?? []) }
+        guard let (rows, read) = try? feed.over(rows) else { return nil }
+        guard read == .whole else { return rows }
+        for (window, sessions) in open {
+            for session in sessions where !MaterialShelf.holds(session, in: rows) { window()?.purged(session) }
+        }
+        return rows
+    }
+
+    /// window opened something: what the Hub purged before may be cited, or on a shelf not read again yet.
+    func opened(in window: ViewerWindow) {
+        guard feed.read == .whole else { return }
+        run { [weak self, weak window] in _ = self?.rowsClosingWhatWasPurged(in: [{ window }]) }
+    }
+
+    /// Nothing the windows have open or the shelf offers is of the Hub the user moved to.
+    private func hubMoved() {
+        update { state in
+            shelfReads += 1
+            state.shelf = .empty
+            state.kept = []
+        }
+        openWindows().forEach { $0()?.hubMoved() }
     }
 
     /// Keeps what entry opens offline and fetches it, or lets it go. The keep is on the disk before this returns; the
@@ -106,7 +145,12 @@ public final class ShelfModel: @unchecked Sendable {
 
     /// What a window has open of its own.
     public func window() -> ViewerWindow {
-        ViewerWindow(shelf: self, rows: rows, files: files, run: run)
+        let window = ViewerWindow(shelf: self, rows: rows, files: files, run: run)
+        lock.lock()
+        windows.removeAll { $0() == nil }
+        windows.append { [weak window] in window }
+        lock.unlock()
+        return window
     }
 
     /// "내려받은 자료 지우기": every copy fetched from the Hub, the kept ones too, and what save sheets left; not the copies

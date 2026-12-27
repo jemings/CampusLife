@@ -65,7 +65,8 @@ final class AppServices {
         self.status = status
         schedule = parts.schedule
         materials = MaterialsScreen(
-            link: link, files: parts.materials, exports: parts.exports, clearCopies: { [ink = parts.ink] in ink.clearCopies() }
+            link: link, feed: parts.feed, files: parts.materials, exports: parts.exports,
+            clearCopies: { [ink = parts.ink] in ink.clearCopies() }
         )
         inbox = InboxScreen(
             review: parts.review, excerpts: parts.excerpts, work: work,
@@ -285,6 +286,8 @@ struct Parts {
     let transfer: TransferSettings
     let pairing: PairingModel
     let materials: MaterialFiles
+    /// How much of the Hub's feed the store holds.
+    let feed: Feed
     /// The write seams of user data; each write that queued something starts the passes and plans the alarms again.
     let items: UserData
     /// The write seam for reviews (#210), and how this iPad's clock stands against the Hub's, which refuses one from too far ahead.
@@ -330,6 +333,7 @@ struct Parts {
         let copies = HubCopies(directory: copiesDirectory, now: { Instant.current().millisecondsSinceEpoch })
         let vault = PairingVault(store: KeychainItem(service: keychainService, account: "link"))
         let store = SyncStore(db: db, files: files, copies: copies, deviceID: { vault.read()?.deviceID }, now: now)
+        feed = store.feed
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let transport = transports.hub
         let transfer = TransferSettings(store: settings)

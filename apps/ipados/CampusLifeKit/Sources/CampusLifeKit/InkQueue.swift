@@ -38,7 +38,9 @@ struct InkQueue {
     private func taken(_ note: WrittenInk.Note) throws -> Handwriting.Canvas? {
         let strokes = note.save.layer.strokesBlob
         if let row = try db.outbox(mutationID: note.mutationID) { return Handwriting.Canvas(layerID: row.entityID, strokes: strokes) }
-        guard let canvas = note.canvas, try db.isTakenBack(note, after: db.inkSteps(on: note.page, device: note.deviceID)) else { return nil }
+        guard note.isOfHubLeft != true, let canvas = note.canvas,
+              try db.isTakenBack(note, after: db.inkSteps(on: note.page, device: note.deviceID))
+        else { return nil }
         return Handwriting.Canvas(layerID: try holder(of: canvas, note), strokes: strokes)
     }
 
@@ -51,6 +53,11 @@ struct InkQueue {
             // a Hub restored since may hold only an older look of the original
             let seen = try db.meta()?.epoch == note.epoch ? TransferState.settled : .settled.after(.copyMayDiffer)
             try db.enqueue(.saveLayer(note.save), state: seen)
+            return (Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob), [])
+        }
+        if note.isOfHubLeft == true {
+            try nameBlobs(of: note, state: .stored)
+            try db.enqueue(.saveLayer(note.save), state: TransferState.pending.after(.unsendable))
             return (Handwriting.Canvas(layerID: layer.id, strokes: layer.strokesBlob), [])
         }
         try nameBlobs(of: note, state: .waiting)

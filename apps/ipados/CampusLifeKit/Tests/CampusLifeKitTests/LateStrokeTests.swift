@@ -20,14 +20,14 @@ final class LateStrokeTests: @unchecked Sendable {
     var meanwhile: (() -> Void)?
 
     lazy var desk = InkDesk<[Int]>(
-        save: { [unowned self] ids, page, canvas in
+        save: { [unowned self] ids, page, canvas, writing in
             let hook = meanwhile
             meanwhile = nil
             hook?()
             if let fails { throw fails }
             let hand = aPassRuns
                 ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: HandwritingTests.PassRuns(), deviceID: { F.deviceID }) : ink
-            return try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, sends: false)
+            return try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, by: writing as? Handwriting.Writing, sends: false)
         },
         send: {}, run: { [unowned self] in work.append($0) }, after: { _, _ in }, writing: { [ink] in ink.write(on: $0) }
     )
@@ -570,6 +570,114 @@ final class LateStrokeTests: @unchecked Sendable {
 
         #expect(desk.openCanvas(on: page) == nil)
         #expect(try ink.saveAgain(#require(ink.refused().first).seq).canvas != nil)
+    }
+
+    // MARK: another Hub (#178 decision 10)
+
+    private func moveToAnotherHub() throws {
+        try store.sync.changeHub()
+        try store.sync.knowHub(hubID: F.otherHubID, epoch: F.epoch2)
+    }
+
+    /// The strokes of each refused save the user is told of.
+    private func refused() throws -> [[Int]] {
+        try store.ink.refused().map { try ids(of: $0.strokes) }
+    }
+
+    private func ids(of strokes: String) throws -> [Int] {
+        try WireJSON.decode(Strokes.self, from: Data(contentsOf: #require(store.ink.file(strokes)))).strokes
+            .map { Int(($0.points[0].x * 100).rounded()) }
+    }
+
+    /// Every save the Hub gets, with its files uploaded.
+    private func sent() throws -> [[Int]] {
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        return try store.sync.nextBatch().compactMap { row in
+            guard case .saveLayer(let save) = try jsonValue(Mutation.self, from: row.body) else { return nil }
+            return try ids(of: save.layer.strokesBlob)
+        }
+    }
+
+    /// What was saved before goes to the Hub the user moves to, as all that is unsent does; what its canvas still held is told
+    /// of as handwriting a Hub refused, and waits for the user.
+    @Test(arguments: [false, true]) func whatACanvasHandsOverAfterAMoveGoesToNoHubUntilTheUserSavesItAgain(aPassRuns: Bool) throws {
+        var canvas: Canvas? = try open()
+        write([1], on: try #require(canvas))
+        try moveToAnotherHub()
+
+        self.aPassRuns = aPassRuns
+        desk.putAway(try #require(canvas).turn)
+        for late in [[1, 2], [1, 2, 3]] { write(late, on: try #require(canvas)) }
+        try store.sync.queueWrittenInk()
+
+        #expect(try refused() == [[1, 2, 3]])
+        #expect(try sent() == [[1]])
+        canvas = nil
+        self.aPassRuns = false
+        #expect(try ink.saveAgain(#require(ink.refused().first).seq).canvas != nil)
+        // One save of a page waits for the answer to the one before.
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .applied) })
+        #expect(try sent() == [[1, 2, 3]])
+    }
+
+    /// The process ended before the store was free to queue it.
+    @Test func whatWasWrittenForTheHubBeforeIsKnownAsThatInANewProcess() throws {
+        let canvas = try open()
+        try moveToAnotherHub()
+        aPassRuns = true
+        write([1], on: canvas)
+        #expect(try ink.shown(on: page).layers.isEmpty, "it stands on the page as if the new Hub was to get it")
+
+        try store.reopen()
+        try store.sync.queueWrittenInk()
+
+        #expect(try refused() == [[1]] && sent().isEmpty)
+    }
+
+    /// The disk was full before the move, and has room after.
+    @Test func whatCouldNotBeSavedBeforeAMoveGoesToNoHubEither() throws {
+        let canvas = try open()
+        fails = StoreError.refused("full")
+        write([1], on: canvas)
+        try moveToAnotherHub()
+        fails = nil
+
+        desk.again()
+        saveAll()
+
+        #expect(try refused() == [[1]] && sent().isEmpty)
+    }
+
+    @Test func aCanvasOpenedAfterTheMoveWritesForTheNewHub() throws {
+        try moveToAnotherHub()
+        try write([1], on: open())
+        #expect(try refused().isEmpty && sent() == [[1]])
+    }
+
+    /// One saved as the store changes waits for it, and is known to be of the Hub before.
+    @Test func aSaveInTheMiddleOfAMoveIsOfTheHubBefore() throws {
+        final class Meanwhile: @unchecked Sendable {
+            let saved = DispatchSemaphore(value: 0)
+            var waited: DispatchTimeoutResult?
+        }
+        let (ink, page, meanwhile) = (ink, page, Meanwhile())
+        let writing = ink.write(on: page)
+        store.db.connection.ended = {
+            if meanwhile.waited != nil { return }
+            Thread.detachNewThread {
+                _ = try? ink.save(Self.strokes([1]), drawing: Data("d".utf8), on: page, from: nil, by: writing)
+                meanwhile.saved.signal()
+            }
+            meanwhile.waited = meanwhile.saved.wait(timeout: .now() + 0.3)
+        }
+        try moveToAnotherHub()
+        store.db.connection.ended = nil
+        #expect(meanwhile.waited == .timedOut)
+        #expect(meanwhile.saved.wait(timeout: .now() + 10) == .success)
+
+        try store.sync.queueWrittenInk()
+
+        #expect(try refused() == [[1]] && sent().isEmpty)
     }
 
     private func refuseAll() throws {

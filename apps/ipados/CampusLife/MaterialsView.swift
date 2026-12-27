@@ -256,6 +256,8 @@ struct MaterialViewer: View {
                 Button("받기") { viewer.fetchLarge(session.purpose) }
                 Button("취소", action: close)
             }
+        case .purged:
+            EmptyView()
         case .choosing(let file):
             ExportPicker(viewer: viewer, file: file, name: session.subject.name, done: exported)
         }

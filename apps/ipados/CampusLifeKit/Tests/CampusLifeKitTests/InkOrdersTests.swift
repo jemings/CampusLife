@@ -314,9 +314,9 @@ private final class InkOrder: @unchecked Sendable {
     var isBehind = false
 
     lazy var desk = Desk(
-        save: { [unowned self] ids, page, canvas in
+        save: { [unowned self] ids, page, canvas, writing in
             if fails { throw Broken() }
-            let at = try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, sends: false)
+            let at = try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, by: writing as? Handwriting.Writing, sends: false)
             note(ids, savedOver: canvas.flatMap { names[$0.strokes] })
             trace.append("\(ids) is saved over \(canvas.map { "\(names[$0.strokes] ?? []) of \($0.layerID.prefix(4))" } ?? "nothing")")
             return at

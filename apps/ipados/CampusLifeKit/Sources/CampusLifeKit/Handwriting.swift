@@ -204,11 +204,14 @@ public final class Handwriting: @unchecked Sendable {
         private let page: InkPage
         private let written: WrittenInk
         private let pdf: OpenPDF
+        private let moves: Int
 
         fileprivate init(_ page: InkPage, _ written: WrittenInk, _ pdf: OpenPDF) {
             (self.page, self.written, self.pdf) = (page, written, pdf)
-            written.began(page)
+            moves = written.began(page)
         }
+
+        fileprivate var isOfHubLeft: Bool { written.isOfHubLeft(moves) }
 
         deinit { written.ended(page) }
     }
@@ -313,9 +316,12 @@ public final class Handwriting: @unchecked Sendable {
     /// Keeps what the canvas holds and queues it. canvas is where it went on, as shown gave it or the save before; nil for
     /// the first handwriting of this device on the page. Returns where it goes on now; nil when nothing was written yet.
     /// It is on the disk before this returns, and goes to the Hub from there wherever the app is killed after. sends: false
-    /// leaves asking for a pass to send(), as while the user still writes.
+    /// leaves asking for a pass to send(), as while the user still writes. writing: what the canvas had of the page since it
+    /// began; when the user moved to another Hub since, what it holds is told of with the refused (#178 decision 10).
     @discardableResult
-    public func save(_ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?, sends: Bool = true) throws -> Canvas? {
+    public func save(
+        _ strokes: Strokes, drawing: Data, on page: InkPage, from canvas: Canvas?, by writing: Writing? = nil, sends: Bool = true
+    ) throws -> Canvas? {
         let copy = try files.copyIn(InputStream(data: try strokes.written()))
         defer { files.discard(copy) }
         if canvas == nil && !strokes.strokes.contains(where: { !$0.points.isEmpty }) { return nil }
@@ -327,7 +333,9 @@ public final class Handwriting: @unchecked Sendable {
             drawingBlob: drawn.kept.sha256, strokesBlob: copy.kept.sha256
         )
         let save = SaveLayer(mutationID: newID(), layer: layer, baseStrokes: canvas?.strokes)
-        try files.written.locked { try keep(note(save, [copy, drawn]), [copy, drawn]) }
+        try files.written.locked {
+            try keep(note(save, [copy, drawn], isOfHubLeft: writing?.isOfHubLeft == true), [copy, drawn])
+        }
         return queued(save, as: save.mutationID, sends: sends)
     }
 
@@ -383,10 +391,10 @@ public final class Handwriting: @unchecked Sendable {
     }
 
     private func note(
-        _ save: SaveLayer, _ copies: [BlobFiles.Copy], adopt: AdoptLayer? = nil, epoch: String? = nil
+        _ save: SaveLayer, _ copies: [BlobFiles.Copy], adopt: AdoptLayer? = nil, epoch: String? = nil, isOfHubLeft: Bool = false
     ) -> WrittenInk.Note {
         let sizes = Dictionary(copies.map { ($0.kept.sha256, $0.kept.size) }, uniquingKeysWith: { first, _ in first })
-        return WrittenInk.Note(save: save, adopt: adopt, sizes: sizes, deviceID: deviceID(), epoch: epoch)
+        return WrittenInk.Note(save: save, adopt: adopt, sizes: sizes, deviceID: deviceID(), epoch: epoch, isOfHubLeft: isOfHubLeft)
     }
 
     /// The PDF is held first, as nothing fetches it again for this. That it cannot be is no reason to lose the strokes:

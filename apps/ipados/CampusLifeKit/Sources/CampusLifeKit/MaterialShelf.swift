@@ -113,6 +113,27 @@ public struct MaterialShelf {
         return Named(name: from.flatMap { read.attachment(of: $0)?.originalFilename }, mediaType: type)
     }
 
+    /// Whether rows, a feed read to its end, still have what session opens: the Attachment of a file on the shelf and the Blob
+    /// of it that is open, or the very Blob a citation names, whatever newer one there is. A row this build cannot read has
+    /// every Blob its text names.
+    static func holds(_ session: MaterialsModel.Session, in rows: [CachedRow]) -> Bool {
+        if case .shelved(let entry) = session.subject,
+           !rows.contains(where: { $0.entity == "attachment" && $0.id == entry.id }) { return false }
+        let blob = MaterialsModel.blob(of: session)
+        return rows.contains { row in
+            guard row.data.contains(blob) else { return false }
+            let data = Data(row.data.utf8)
+            switch row.entity {
+            case "attachment":
+                return (try? WireJSON.decode(Attachment.self, from: data)).map { $0.blobSHA256 == blob } ?? true
+            case "artifact":
+                return (try? WireJSON.decode([String: JSONValue].self, from: data)).map { string($0["content_blob"]) == blob } ?? true
+            default:
+                return false
+            }
+        }
+    }
+
     /// The content Blob of the current extraction of blob: the text of that file, block by block.
     public static func extraction(of blob: String, in rows: [CachedRow]) -> String? {
         let current = currentArtifact(Rows(rows).artifacts, subjectRef: "blob:\(blob)", artifactType: "extraction")

@@ -178,7 +178,7 @@ extension StoreDatabase {
             default: continue
             }
         }
-        for note in written where note.page == page {
+        for note in written where note.page == page && note.isOfHubLeft != true {
             // queued already, as when the process died before it removed the folder
             if try outbox(mutationID: note.mutationID) != nil { continue }
             if let adopt = note.adopt {

@@ -88,7 +88,10 @@ public final class ViewerWindow: @unchecked Sendable {
     // MARK: opening
 
     /// Opens what entry opens, at page; nothing changes when it opens nothing.
-    public func view(_ entry: MaterialShelf.Entry, page: Int = 0) { view(entry, page: page, at: nil) }
+    public func view(_ entry: MaterialShelf.Entry, page: Int = 0) {
+        view(entry, page: page, at: nil)
+        shelf.opened(in: self)
+    }
 
     private func view(_ entry: MaterialShelf.Entry, page: Int = 0, at place: MaterialsModel.Place?) {
         guard entry.viewedBlob != nil else { return }
@@ -114,6 +117,7 @@ public final class ViewerWindow: @unchecked Sendable {
         case .picture:
             cite(jump.blob, name, at: .picture)
         }
+        shelf.opened(in: self)
     }
 
     private func cite(_ blob: String, _ name: String?, page: Int = 0, at place: MaterialsModel.Place? = nil) {
@@ -167,7 +171,10 @@ public final class ViewerWindow: @unchecked Sendable {
 
     // MARK: saving elsewhere
 
-    public func export(_ entry: MaterialShelf.Entry) { saving.export(.shelved(entry)) }
+    public func export(_ entry: MaterialShelf.Entry) {
+        saving.export(.shelved(entry))
+        shelf.opened(in: self)
+    }
 
     /// A copy of file under name for the save sheet; exported(_:) removes it once the sheet ends.
     public func exportCopy(of file: URL, name: String?) -> URL {
@@ -204,6 +211,28 @@ public final class ViewerWindow: @unchecked Sendable {
             dropTranscript()
         }
         session(purpose).close()
+    }
+
+    // MARK: what is no longer the Hub's
+
+    /// What is open here and what is on its way elsewhere now.
+    var sessions: [MaterialsModel.Session] { [viewing.session, saving.session].compactMap(\.self) }
+
+    /// The Hub purged what session is of: nothing of it is shown any more, and the state says why.
+    func purged(_ session: MaterialsModel.Session) {
+        self.session(session.purpose).purged(session.id)
+        guard state.open?.step == .purged else { return }
+        dropText()
+        dropTranscript()
+    }
+
+    /// The user moved to another Hub: nothing of the one before is shown any more, and nothing was deleted.
+    func hubMoved() {
+        dropText()
+        dropTranscript()
+        viewing.hubMoved()
+        saving.hubMoved()
+        missedSeen()
     }
 
     // MARK: the text and the transcript

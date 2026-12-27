@@ -23,6 +23,9 @@ final class WrittenInk: @unchecked Sendable {
         let deviceID: String?
         /// Of an adopt: the base epoch of the store whose page showed the original.
         let epoch: String?
+        /// Written for a Hub the user had moved away from: it goes to none until the user saves it again. nil in a note of an
+        /// app that did not tell.
+        let isOfHubLeft: Bool?
 
         /// The Mutation the user's act became.
         var mutationID: String { adopt?.mutationID ?? save.mutationID }
@@ -46,6 +49,8 @@ final class WrittenInk: @unchecked Sendable {
     private var showing: [String: Int] = [:]
     /// How many canvases may still hand something over on each page, or left what is not saved yet; guarded by lock.
     private var writing: [InkPage: Int] = [:]
+    /// How many times this process moved to another Hub; guarded by lock.
+    private var moves = 0
 
     init(directory: URL) {
         self.directory = directory
@@ -126,8 +131,24 @@ final class WrittenInk: @unchecked Sendable {
         locked { showing[target] = showing[target].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
-    func began(_ page: InkPage) {
-        locked { writing[page, default: 0] += 1 }
+    /// Returns the moves so far: what is written by it is for the Hub of that time.
+    func began(_ page: InkPage) -> Int {
+        locked {
+            writing[page, default: 0] += 1
+            return moves
+        }
+    }
+
+    /// Runs move, which gives the store to another Hub, while nothing is written: every note is of the one or the other.
+    func moving(_ move: () throws -> Void) rethrows {
+        try locked {
+            try move()
+            moves += 1
+        }
+    }
+
+    func isOfHubLeft(_ began: Int) -> Bool {
+        locked { began != moves }
     }
 
     func ended(_ page: InkPage) {

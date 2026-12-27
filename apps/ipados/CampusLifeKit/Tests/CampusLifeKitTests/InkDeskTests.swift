@@ -26,7 +26,7 @@ final class InkDeskTests: @unchecked Sendable {
     var meanwhile: (() -> Void)?
 
     lazy var desk = InkDesk<String>(
-        save: { [unowned self] ink, page, canvas in
+        save: { [unowned self] ink, page, canvas, _ in
             let hook = meanwhile
             meanwhile = nil
             hook?()

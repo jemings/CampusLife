@@ -33,7 +33,7 @@ final class InkWorks: ObservableObject {
         self.rejected = rejected
         self.time = time
         desk = InkDesk(
-            save: { drawn, page, canvas in
+            save: { drawn, page, canvas, _ in
                 try ink.save(
                     PencilInk.strokes(of: drawn.drawing, on: drawn.box), drawing: drawn.drawing.dataRepresentation(), on: page,
                     from: canvas, sends: false
