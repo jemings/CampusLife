@@ -457,6 +457,8 @@ final class ViewerAppTests {
             return
         }
 
+        // no pass runs by itself: after one every screen is read again, moved or not
+        app.parts.schedule.wentToBackground()
         try await Task.detached { try link.confirm(other) }.value
 
         #expect(try await app.eventually { (0..<3).allSatisfy { made[$0]()?.state.open == nil } })
