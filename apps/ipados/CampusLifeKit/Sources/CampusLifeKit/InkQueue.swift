@@ -38,9 +38,7 @@ struct InkQueue {
     private func taken(_ note: WrittenInk.Note) throws -> Handwriting.Canvas? {
         let strokes = note.save.layer.strokesBlob
         if let row = try db.outbox(mutationID: note.mutationID) { return Handwriting.Canvas(layerID: row.entityID, strokes: strokes) }
-        guard note.isOfHubLeft != true, let canvas = note.canvas,
-              try db.isTakenBack(note, after: db.inkSteps(on: note.page, device: note.deviceID))
-        else { return nil }
+        guard let canvas = note.canvas, try db.isTakenBack(note, after: db.inkSteps(on: note.page, device: note.deviceID)) else { return nil }
         return Handwriting.Canvas(layerID: try holder(of: canvas, note), strokes: strokes)
     }
 

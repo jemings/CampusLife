@@ -115,7 +115,6 @@ public final class ShelfModel: @unchecked Sendable {
         update { state in
             shelfReads += 1
             state.shelf = .empty
-            state.kept = []
         }
         openWindows().forEach { $0()?.hubMoved() }
     }
@@ -147,7 +146,6 @@ public final class ShelfModel: @unchecked Sendable {
     public func window() -> ViewerWindow {
         let window = ViewerWindow(shelf: self, rows: rows, files: files, run: run)
         lock.lock()
-        windows.removeAll { $0() == nil }
         windows.append { [weak window] in window }
         lock.unlock()
         return window
