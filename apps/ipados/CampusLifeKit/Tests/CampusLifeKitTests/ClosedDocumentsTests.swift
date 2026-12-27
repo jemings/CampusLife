@@ -99,6 +99,15 @@ struct ClosedDocumentsTests {
         try page(changes, hasMore: hasMore)
     }
 
+    /// A purge that is in the store, while the lists are drawn as they were.
+    private func purgeUnseen(_ change: Change) throws {
+        try store.sync.beginPull()
+        let since = try #require(try store.sync.standing()).cursor
+        try store.sync.applyPage(ChangesPage(
+            hubID: StoreFixture.hubID, epoch: StoreFixture.epoch, changes: [gone(change)], nextSince: since + 1, hasMore: false
+        ))
+    }
+
     // MARK: the windows
 
     private func entry(_ change: Change) throws -> MaterialShelf.Entry {
@@ -227,6 +236,19 @@ struct ClosedDocumentsTests {
         #expect(isShown(window))
     }
 
+    /// The window had what was purged open as the rows were read, and the user opened another before they were looked at.
+    @Test func whatTookThePlaceOfWhatWasPurgedStaysOpen() throws {
+        let window = shelf.window()
+        window.view(try entry(tree))
+        try purgeUnseen(tree)
+        let other = try entry(graph)
+        whileRead.value = { window.view(other) }
+
+        shelf.reload()
+
+        #expect(isShown(window) && window.state.open?.subject.name == "그래프.pdf")
+    }
+
     // MARK: which Blob
 
     @Test(arguments: [false, true]) func aCitedEditionIsJudgedByItsOwnBlobAndNotByTheNewest(isOldPurged: Bool) throws {
@@ -268,6 +290,42 @@ struct ClosedDocumentsTests {
         try pull([gone(tree), later])
         #expect(isShown(window))
         try pull([gone(later)])
+        #expect(window.state.open?.step == .purged)
+    }
+
+    /// As of a damaged cache.
+    @Test func anArtifactThatDoesNotReadHasTheBlobItNames() throws {
+        let window = shelf.window()
+        window.open(.page(blob: rig.sha, page: 0), name: "트리.pdf")
+        let session = try #require(window.sessions.first)
+        func holds(_ data: String) -> Bool { MaterialShelf.holds(session, in: [CachedRow(entity: "artifact", id: "a", rev: 1, data: data)]) }
+        #expect(holds("[\(rig.sha)") && !holds("[another"))
+    }
+
+    /// A note may cite it, handwriting not sent yet is on it, a file is named after it, an extraction is of it: none is it.
+    @Test(arguments: ["a note", "handwriting", "a file's name", "an artifact"])
+    func whatOnlyNamesTheBlobDoesNotHoldTheDocument(_ what: String) throws {
+        switch what {
+        case "a note":
+            let cites = JSONValue.object(["v": .integer(1), "kind": .string("pdf_page"), "blob": .string(rig.sha), "page": .integer(1)])
+            let ref = JSONValue.object(["key": .string("1"), "locators": .array([cites])])
+            try pull([Self.change(try Rows.item("note", kind: "note", title: "노트", fields: ["refs": .array([ref])]))])
+        case "handwriting":
+            let stroke = Stroke(ink: .pen, color: "#000000ff", width: 2, points: [StrokePoint(x: 0.1, y: 0.1)])
+            let strokes = Strokes(pageBox: PageBox(w: 600, h: 800, rotation: 0), strokes: [stroke])
+            _ = try store.ink.save(strokes, drawing: Data("d".utf8), on: InkPage(target: rig.sha, number: 1), from: nil)
+        case "a file's name":
+            try pull([try Self.attachment(4, rig.stored("다른 자료", size: 300), "\(rig.sha).pdf")])
+        default:
+            try pull([Self.rendition(rig.stored("본문", size: 300), of: rig.sha, at: 1)])
+        }
+        #expect(try store.sync.shelfRows().count { $0.data.contains(rig.sha) } == 2, "no other row names it")
+        let window = shelf.window()
+        window.open(.page(blob: rig.sha, page: 0), name: "트리.pdf")
+        #expect(isShown(window))
+
+        try pull([gone(tree)])
+
         #expect(window.state.open?.step == .purged)
     }
 
@@ -319,6 +377,37 @@ struct ClosedDocumentsTests {
         let window = shelf.window()
         window.open(.page(blob: rig.sha, page: 0), name: "트리.pdf")
         #expect(window.state.open?.step == .purged)
+    }
+
+    /// The list was drawn before the purge, and the pass that brought it has not had it drawn again.
+    @Test func whatAListStillOffersAfterThePurgeIsClosedAsItOpens() throws {
+        let window = shelf.window()
+        let entry = try entry(tree)
+        try purgeUnseen(tree)
+        window.view(entry)
+        #expect(window.state.open?.step == .purged)
+    }
+
+    @Test func aSaveOfWhatAListStillOffersAfterThePurgeSaysSo() throws {
+        let window = shelf.window()
+        let entry = try entry(tree)
+        try purgeUnseen(tree)
+        rig.paired.value = false
+        window.export(entry)
+        #expect(window.state.saving?.step == .purged)
+    }
+
+    @Test func theTextOfWhatIsOpenStaysAsAnotherFileIsPurgedOnItsWayElsewhere() throws {
+        let window = shelf.window()
+        window.view(try entry(graph))
+        #expect(window.state.text == .missing)
+        rig.paired.value = false
+        window.export(try entry(tree))
+
+        try pull([gone(tree)])
+
+        #expect(window.state.saving?.step == .purged)
+        #expect(isShown(window) && window.state.text == .missing)
     }
 
     // MARK: another Hub

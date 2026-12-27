@@ -624,6 +624,15 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(try sent() == [[1, 2, 3]])
     }
 
+    /// The Hub left had no part in them, and the new one is asked for nothing of them either.
+    @Test func noFileOfWhatACanvasHandsOverAfterAMoveIsUploaded() throws {
+        let canvas = try open()
+        try moveToAnotherHub()
+        write([1], on: canvas)
+        #expect(try refused() == [[1]])
+        #expect(try store.sync.uploads().isEmpty)
+    }
+
     /// They were sent to no Hub, so none refused them. What the user can do is said where it can be done.
     @Test func whatACanvasHandsOverAfterAMoveIsNotSaidToBeRefusedByAHub() throws {
         var canvas: Canvas? = try open()
