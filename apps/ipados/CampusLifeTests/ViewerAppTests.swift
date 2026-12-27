@@ -101,10 +101,12 @@ final class ViewerAppTests {
 
     // MARK: leaving the screen
 
-    private static func pdf(in view: UIView) -> PDFView? {
-        if let pdf = view as? PDFView { return pdf }
-        return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first
+    private static func first<Found: UIView>(_ type: Found.Type, in view: UIView) -> Found? {
+        if let found = view as? Found { return found }
+        return view.subviews.lazy.compactMap { Self.first(type, in: $0) }.first
     }
+
+    private static func pdf(in view: UIView) -> PDFView? { first(PDFView.self, in: view) }
 
     private static func stroke(_ y: CGFloat) -> PKStroke {
         InkAppTests.stroke([CGPoint(x: 60, y: y), CGPoint(x: 300, y: y)])
@@ -182,14 +184,18 @@ final class ViewerAppTests {
             }
         }
         #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == 0 })
-        viewer.go(to: 2)
+        // Turned to by the reader, not asked for.
+        try PDFPane.go(#require(Self.pdf(in: host.view)), to: 2)
         #expect(try await app.eventually { viewer.state.open?.page == 2 && page() == 2 })
         viewer.ink?.write()
         #expect(try await isWriting(on: 3))
         try draw([Self.stroke(100)], untoldIn: #require(viewer.ink?.canvas))
+        let laid = { [weak view = Self.first(PageInkView.self, in: host.view)] in view }
+        #expect(laid() != nil)
 
         host.rootView = Self.elsewhere
         #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == nil && viewer.ink?.mode == .reading })
+        #expect(try await app.eventually { laid() == nil }, "the ink keeps the pages of a pane that is gone")
         host.rootView = AnyView(Drawn(viewer: viewer))
 
         #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == 2 })
