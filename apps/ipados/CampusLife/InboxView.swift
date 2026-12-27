@@ -415,7 +415,7 @@ struct AcceptSheet: View {
                     Text(Self.notSent).foregroundStyle(.red)
                         .accessibilityIdentifier("accept.notSent")
                 } else if decided {
-                    Text("그 사이 이 제안이 결정됐습니다. 고친 내용은 보낼 수 없습니다.").foregroundStyle(.red)
+                    Text("그 사이 이 제안이 결정됐거나 없어졌습니다. 고친 내용은 보낼 수 없습니다.").foregroundStyle(.red)
                         .accessibilityIdentifier("accept.decided")
                 }
             }
