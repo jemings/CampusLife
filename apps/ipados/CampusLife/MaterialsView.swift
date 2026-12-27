@@ -84,6 +84,10 @@ struct MaterialsView: View {
         .onChange(of: viewer.state.open?.page) { _, turnedTo in
             if let turnedTo { page = turnedTo }
         }
+        .onChange(of: viewer.state.open == nil) { _, isClosed in
+            // closed without the user, as with a move to another Hub: not to be opened again
+            if isClosed { forget() }
+        }
         .onAppear {
             screen.reload()
             restore()
@@ -160,11 +164,13 @@ struct MaterialsView: View {
     }
 
     private func close(_ purpose: MaterialsModel.Purpose) {
-        if purpose == .view {
-            document = nil
-            page = 0
-        }
+        if purpose == .view { forget() }
         viewer.close(purpose)
+    }
+
+    private func forget() {
+        document = nil
+        page = 0
     }
 
     private var viewing: Binding<Bool> {
@@ -198,7 +204,7 @@ struct MaterialViewer: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("닫기", action: close)
                     }
-                    if case .shelved = session.subject, session.purpose == .view {
+                    if case .shelved = session.subject, session.purpose == .view, session.step != .purged {
                         ToolbarItem(placement: .principal) {
                             Picker("보기", selection: Binding(get: { session.showsText }, set: { viewer.show(text: $0) })) {
                                 Text("문서").tag(false)
@@ -257,7 +263,7 @@ struct MaterialViewer: View {
                 Button("취소", action: close)
             }
         case .purged:
-            EmptyView()
+            ContentUnavailableView("Hub에서 지워진 자료입니다", systemImage: "trash", description: Text("Hub에 더는 없는 자료라 닫았습니다."))
         case .choosing(let file):
             ExportPicker(viewer: viewer, file: file, name: session.subject.name, done: exported)
         }

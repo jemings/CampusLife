@@ -6,8 +6,8 @@ import Wire
 
 /// What one window has open of "Hub의 자료" (#178 decision 5), with the PDF, the handwriting and the player it is shown
 /// with. RootView holds it, so it lasts as long as the window does and not as a view that draws it: SwiftUI lets go of what
-/// a view off the screen holds (#280). The handwriting and the playback end when what is open is closed or another is
-/// opened (decision 6); the rules are ViewerWindow's.
+/// a view off the screen holds (#280). The handwriting and the playback end when what is open is closed, here or by
+/// the Hub (decision 10), or another is opened (decision 6); the rules are ViewerWindow's.
 @MainActor
 final class ViewerScreen: ObservableObject {
     @Published private(set) var state: ViewerWindow.State
@@ -105,7 +105,7 @@ final class ViewerScreen: ObservableObject {
     private func take() {
         let now = window.state
         if let ink = held.ink, ink.target != now.open?.paper { held.endInk() }
-        if now.open?.id != state.open?.id {
+        if now.open?.id != state.open?.id || now.open?.step == .purged {
             held.endPlayback()
             shown = nil
             document = nil
