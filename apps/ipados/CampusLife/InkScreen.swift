@@ -120,7 +120,7 @@ final class InkScreen: NSObject, ObservableObject {
     private let held: Handwriting.OpenPDF
     private let reading: InkPages
     private let window = UUID()
-    private var views: [Int64: PageInkView] = [:]
+    private(set) var views: [Int64: PageInkView] = [:]
     private var images: [String: UIImage] = [:]
     private(set) var canvas: PageCanvas?
     /// Of the canvas, also while it waits for its page.
@@ -405,8 +405,11 @@ final class InkScreen: NSObject, ObservableObject {
 
     /// pdf is off the screen for good, and PDFKit does not tell of its pages. Not told of within the update that takes it off.
     func gone(_ pdf: PDFView) {
-        let gone = views.values.filter { $0.pdf === pdf }
-        Task { for view in gone { disappear(view) } }
+        Task {
+            // A PDFView that still has its provider was at times kept by PDFKit after it went (6 of 48 on the simulator).
+            pdf.pageOverlayViewProvider = nil
+            for view in views.values where view.pdf === pdf { disappear(view) }
+        }
     }
 
     private func disappear(_ view: UIView) {
