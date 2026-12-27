@@ -106,6 +106,21 @@ final class InboxModelTests {
         #expect(model.state.captures.isEmpty)
     }
 
+    /// "이 기기에서 결정한 것" draws its cards with their evidence too.
+    @Test func whatThisDeviceDecidedIsNotOfferedAfterAMove() throws {
+        let id = try suggestion(Self.note("메모"))
+        model.reload()
+        model.accept(try card(id))
+        try store.sync.onResults(store.batch().map { MutationResult(mutationID: $0, result: .applied) })
+        _ = try suggestion(Self.note("메모"), id: id, state: "accepted")
+        model.reload()
+        #expect(model.state.decided.map(\.id) == [id])
+
+        model.hubMoved()
+
+        #expect(model.state.decided.isEmpty)
+    }
+
     /// Whoever waits for it hears once, when the Inbox shows what is there now.
     @Test func anInboxReadBeforeTheMoveShowsNothingAndTheInboxIsReadAgain() throws {
         _ = try suggestion(Self.note("이전 Hub"))

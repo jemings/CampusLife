@@ -101,6 +101,22 @@ final class UserDataScreensTests {
         #expect(screen.notes.isEmpty)
     }
 
+    /// It is the user's own and goes to the new Hub, as all that is unsent does.
+    @Test func aNoteMadeHereAndNotSentStaysListedAfterAMoveToAnotherHub() throws {
+        try pullNote("이전 Hub의 노트")
+        let made = try note()
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
+        screen.reload()
+        #expect(screen.notes.count == 2)
+
+        screen.hubMoved()
+
+        #expect(screen.notes.map(\.id) == [made.id])
+        try sync.changeHub()
+        screen.reload()
+        #expect(screen.notes.map(\.id) == [made.id])
+    }
+
     /// It was read off the main thread before the move, and what it read lands after.
     @Test func aReadOfTheNotesBeforeAMoveShowsNothingAndTheyAreReadAgain() async throws {
         try pullNote("이전 Hub의 노트")

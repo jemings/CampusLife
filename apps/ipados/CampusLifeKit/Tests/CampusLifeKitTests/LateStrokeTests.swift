@@ -656,6 +656,16 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(try told().refusal == .unanswered && !told().text.contains("어느 Hub에도"))
     }
 
+    /// The PDF went with the Hub left; the strokes are here, so they can be saved.
+    @Test func whatACanvasHandsOverAfterAMoveIsSaidToLackItsPDFWhileItCanBeSavedAgain() throws {
+        let canvas = try open()
+        try moveToAnotherHub()
+        write([1], on: canvas)
+        let told = try #require(try ink.refused().first)
+        #expect(told.lacksFiles && told.isSavable)
+        #expect(told.text.contains("이 기기에 없습니다") && told.text.contains("'다시 저장'"))
+    }
+
     @Test func whatACanvasHandedOverAfterAMoveIsNotToBeSavedAgainWithoutItsFiles() throws {
         let canvas = try open()
         try moveToAnotherHub()
