@@ -19,14 +19,18 @@ final class LateStrokeTests: @unchecked Sendable {
     /// Runs once as a save does.
     var meanwhile: (() -> Void)?
 
+    /// Finds the store held, as while a pass runs.
+    var inkOfAPass: Handwriting {
+        Handwriting(db: store.db, files: store.files, copies: store.copies, gate: HandwritingTests.PassRuns(), deviceID: { F.deviceID })
+    }
+
     lazy var desk = InkDesk<[Int]>(
         save: { [unowned self] ids, page, canvas, writing in
             let hook = meanwhile
             meanwhile = nil
             hook?()
             if let fails { throw fails }
-            let hand = aPassRuns
-                ? Handwriting(db: store.db, files: store.files, copies: store.copies, gate: HandwritingTests.PassRuns(), deviceID: { F.deviceID }) : ink
+            let hand = aPassRuns ? inkOfAPass : ink
             return try hand.save(Self.strokes(ids), drawing: Data("d\(ids)".utf8), on: page, from: canvas, by: writing as? Handwriting.Writing, sends: false)
         },
         send: {}, run: { [unowned self] in work.append($0) }, after: { _, _ in }, writing: { [ink] in ink.write(on: $0) }
@@ -660,7 +664,8 @@ final class LateStrokeTests: @unchecked Sendable {
             let saved = DispatchSemaphore(value: 0)
             var waited: DispatchTimeoutResult?
         }
-        let (ink, page, meanwhile) = (ink, page, Meanwhile())
+        // the move holds the store, as a pass does
+        let (ink, page, meanwhile) = (inkOfAPass, page, Meanwhile())
         let writing = ink.write(on: page)
         store.db.connection.ended = {
             if meanwhile.waited != nil { return }
