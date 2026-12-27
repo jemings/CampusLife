@@ -212,6 +212,35 @@ final class StudyUITests: UITestCase {
         XCTAssertEqual(page.label, "2 / 3쪽")
     }
 
+    /// #178 decision 6: a reminder tapped over a document takes the window elsewhere, and the document is open at its page on
+    /// return, no longer written on. The scene keeps no key of a document opened as evidence, so nothing opens it anew.
+    func testAReminderTappedOverADocumentLeavesItOpenAtItsPage() {
+        let app = launch(later: "tap")
+        open(app, section: "notes")
+        let note = showing(app, "가져온 트리 노트")
+        expect(app, note, "the note is not on the list")
+        note.tap()
+        let evidence = element(app, "note.evidence.1.0")
+        expect(app, evidence, "the note shows no evidence")
+        evidence.tap()
+        let page = element(app, "pdf-page"), write = button(app, "ink.write")
+        expect(app, write, "there is no way to write on the page")
+        write.tap()
+        button(app, "ink.next").tap()
+        XCTAssertTrue(eventually { page.label == "3 / 3쪽" }, "the page did not turn")
+
+        comes()
+
+        expect(app, element(app, "item.title"), "the reminder does nothing over a document")
+        XCTAssertTrue(gone(page), "the document is still over the Item")
+
+        open(app, section: "materials")
+
+        expect(app, page, "the document was closed")
+        XCTAssertEqual(page.label, "3 / 3쪽")
+        expect(app, write, "the page is still written on")
+    }
+
     /// #16 PR8d, #239 decision 9: 강의 → the session → its AI note, the model's text as written → a citation of the
     /// recording opens it there, silent, beside its transcript, the line there marked; a tap on a line plays from it, and
     /// the mark goes on with what is heard.
