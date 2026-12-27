@@ -405,7 +405,6 @@ final class InkScreen: NSObject, ObservableObject {
 
     /// pdf is off the screen for good, and PDFKit does not tell of its pages. Not told of within the update that takes it off.
     func gone(_ pdf: PDFView) {
-        if Mut.on("pagesStay") { return }
         let gone = views.values.filter { $0.pdf === pdf }
         Task { for view in gone { disappear(view) } }
     }
