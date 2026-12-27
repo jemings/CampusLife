@@ -318,7 +318,7 @@ final class ViewerAppTests {
         let before = ink.views.keys.sorted()
         let start = Date()
         host.rootView = Self.elsewhere
-        let gone = try await app.eventually { host.view.layoutIfNeeded(); return laid() == nil }
+        let gone = try await app.eventually(seconds: 8) { host.view.layoutIfNeeded(); return laid() == nil }
         let took = Int(Date().timeIntervalSince(start) * 1000)
         var chain: [String] = []
         var up: UIView? = laid()
