@@ -31,8 +31,6 @@ final class NetworkCost: @unchecked Sendable {
     }
 }
 
-enum Mut { static func on(_ name: String) -> Bool { ProcessInfo.processInfo.environment["MUT"] == name } }
-
 /// "Hub의 자료" as every window shows it alike: the shelf read from the cache and what is kept offline. ShelfModel reads off
 /// the main thread and holds its own lock only for the state in memory, so the state never waits for a reload; a keep waits
 /// at most for one listing of the copies folder a reload is making. A clear runs at once even while a kept file is fetched.
@@ -48,7 +46,6 @@ final class MaterialsScreen: ObservableObject {
     private var clearsSeen = 0
 
     init(link: DeviceLink, files: MaterialFiles, exports: URL, clearCopies: @escaping @Sendable () -> Void) {
-        self.exports = exports
         desk = ShelfModel(
             rows: { try link.shelfRows() }, files: files, exports: exports, clearCopies: clearCopies,
             run: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }
@@ -60,27 +57,7 @@ final class MaterialsScreen: ObservableObject {
     }
 
     /// What a window has open of its own, with its handwriting from works.
-    func window(works: InkWorks) -> ViewerScreen {
-        if Mut.on("clearsExports") { try? FileManager.default.removeItem(at: exports) }
-        if Mut.on("shared") {
-            let one = shared ?? ViewerScreen(window: desk.window(), works: works, sound: sound)
-            shared = one
-            return one
-        }
-        let made = ViewerScreen(window: desk.window(), works: works, sound: sound)
-        every.append { [weak made] in made?.close(.view) }
-        made.closesAll = { [weak self] in
-            guard let self, !closing else { return }
-            closing = true
-            every.forEach { $0() }
-            closing = false
-        }
-        return made
-    }
-    private var shared: ViewerScreen?
-    private var closing = false
-    private var every: [() -> Void] = []
-    private let exports: URL
+    func window(works: InkWorks) -> ViewerScreen { ViewerScreen(window: desk.window(), works: works, sound: sound) }
 
     /// Reads the shelf from the cache again, as after a pass.
     func reload() { desk.reload() }

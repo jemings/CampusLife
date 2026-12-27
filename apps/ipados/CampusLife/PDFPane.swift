@@ -44,7 +44,7 @@ struct PDFPaneView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFPane.view(document: document, page: Mut.on("opensWhereAsked") ? page.page : current, overlay: ink)
+        let view = PDFPane.view(document: document, page: current, overlay: ink)
         context.coordinator.asked = page
         context.coordinator.watch(view)
         return view
