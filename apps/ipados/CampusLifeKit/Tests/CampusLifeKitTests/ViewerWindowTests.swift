@@ -163,6 +163,29 @@ struct ViewerWindowTests {
         #expect(window.state.open?.step == .showing(rig.copy(), attempt: 1))
     }
 
+    /// The yes to a large file is for what was asked: the save, not the document open.
+    @Test func aLargeFileToSaveComesOnceTheUserSaysYesToIt() throws {
+        rig.metered.value = true
+        let rows = try [Self.attachment(1, rig.sha, "트리.pdf"), Self.attachment(2, other, "그래프.pdf")]
+        let shelf = ShelfModel(
+            rows: { rows }, files: rig.materials(largeBytes: 100), exports: exports, clearCopies: {}, run: { $0() }
+        )
+        shelf.reload()
+        let window = shelf.window()
+        window.view(try entry("트리.pdf", in: shelf))
+        window.export(try entry("그래프.pdf", in: shelf))
+        let asked = try #require(window.state.open?.step)
+        guard case .large = asked, case .large? = window.state.saving?.step else {
+            Issue.record("not asked: \(window.state)")
+            return
+        }
+
+        window.fetchLarge(.export)
+
+        #expect(window.state.saving?.step == .choosing(rig.copy(other)))
+        #expect(window.state.open?.step == asked)
+    }
+
     // MARK: a window that is gone
 
     @Test func aWindowThatIsGoneIsLetGoOfWithItsFetchesAndItsSaveSheets() throws {
@@ -188,6 +211,60 @@ struct ViewerWindowTests {
     }
 
     // MARK: what is open
+
+    /// The press returns while the cache is held, as a pass holds it: its text is read elsewhere.
+    @Test func openingADocumentWaitsForNoReadOfTheCache() throws {
+        let rows = try [Self.attachment(1, rig.sha, "트리.pdf")]
+        let held = DispatchSemaphore(value: 0), isHeld = Box(false), group = DispatchGroup()
+        let shelf = ShelfModel(
+            rows: { if isHeld.value { held.wait(); held.signal() }; return rows }, files: rig.materials(), exports: exports, clearCopies: {},
+            run: { work in if isHeld.value { DispatchQueue.global().async(group: group, execute: work) } else { work() } }
+        )
+        shelf.reload()
+        let entry = try entry("트리.pdf", in: shelf)
+        isHeld.value = true
+        let window = shelf.window(), opened = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { window.view(entry); opened.signal() }
+        #expect(opened.wait(timeout: .now() + 5) == .success)
+        held.signal()
+        #expect(group.wait(timeout: .now() + 30) == .success)
+    }
+
+    /// A clear took the copy the viewer was given: it is fetched again, another attempt at the same open.
+    @Test func aCopyFoundGoneIsFetchedAgain() throws {
+        let shelf = try shelf()
+        let window = shelf.window()
+        window.view(try entry("트리.pdf", in: shelf))
+        #expect(window.state.open?.step == .showing(rig.copy(), attempt: 1))
+        try FileManager.default.removeItem(at: rig.copy())
+
+        window.lost()
+
+        #expect(window.state.open?.step == .showing(rig.copy(), attempt: 2) && rig.exists(rig.copy()))
+    }
+
+    @Test func whyNothingOpenedIsSaidOnce() throws {
+        let window = try shelf().window()
+        window.miss("이 근거를 이 iPad에서 열지 못함")
+        #expect(window.state.missed == "이 근거를 이 iPad에서 열지 못함")
+        window.missedSeen()
+        #expect(window.state.missed == nil)
+    }
+
+    /// The page of a slide found once another document is open is not where that one goes.
+    @Test func thePageOfAnEarlierOpensSlideMovesNoOther() throws {
+        let files = rig.materials()
+        let model = MaterialsModel(open: { try files.open($0, large: $1, stopped: $2, progress: $3) }, run: { $0() })
+        model.cite(blob: rig.sha, name: nil, page: 0, at: .slide(5))
+        let first = try #require(model.session).id
+        model.cite(blob: other, name: nil, page: 0, at: .slide(2))
+        let second = try #require(model.session)
+
+        model.placed(4, in: first)
+        #expect(model.session == second)
+        model.placed(1, in: second.id)
+        #expect(model.session?.place == nil && model.session?.page == 1)
+    }
 
     /// A page the reader turned to asks nothing of the view, and one the bar asks for twice is asked for twice.
     @Test func thePageTheReaderIsOnIsKeptApartFromTheOneAskedFor() throws {
