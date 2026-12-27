@@ -71,6 +71,7 @@ final class AgendaAppTests {
     let clock: SetClock
     let presenter: AlarmPresenter
     let services: AppServices
+    let hub: UITestHub
 
     /// The seeded Hub's Items pulled, on 2026-03-05 in Seoul, the day the task is due.
     init() throws {
@@ -78,6 +79,7 @@ final class AgendaAppTests {
         directory = launch.directory
         inbox = launch.inbox
         parts = try StorageScreenTests.parts(launch)
+        hub = try #require(launch.transports.pairing as? UITestHub)
         launch.started(parts)
         _ = try parts.link.sync(allowLarge: true)
         let clock = try SetClock("2026-03-05T00:00:00.000Z")

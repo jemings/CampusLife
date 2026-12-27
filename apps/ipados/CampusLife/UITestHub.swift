@@ -137,6 +137,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
     private var rows: [String: Row] = [:]
     private var seq: Int64 = 0
     private var results: [String: JSONValue] = [:]
+    private var hubID = UITestHub.hubID
     /// The Items "misses-items" rejected, by id.
     private var missed: [String: [String: JSONValue]] = [:]
     private var takesNoLinks = false
@@ -300,7 +301,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             return ok(200, ["device_id": .string(Self.deviceID), "token": .string(Self.token)])
         case ("GET", "/v1/hub"):
             return ok(200, [
-                "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "contract_version": .integer(1),
+                "hub_id": .string(hubID), "epoch": .string(Self.epoch), "contract_version": .integer(1),
                 "min_contract_version": .integer(1),
                 "applied_ops": .array(["layer.save", "layer.adopt", "layer.resolve"].map { .string($0) }),
             ])
@@ -514,6 +515,24 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: row)
     }
 
+    /// A row that came to the Hub, or left it, since the last pull, as by another device.
+    func put(_ entity: String, _ id: String, _ data: [String: JSONValue]) { lock.withLock { write(entity, id, data) } }
+
+    func purge(_ entity: String, _ id: String) { lock.withLock { remove(entity, id) } }
+
+    /// Another Hub, which has nothing yet, answers at the same address from now on.
+    func replace(by id: String) {
+        lock.withLock {
+            hubID = id
+            rows = [:]
+            results = [:]
+            blobs = [:]
+            uploads = [:]
+        }
+    }
+
+    func has(_ entity: String) -> Bool { lock.withLock { rows.values.contains { $0.entity == entity && !$0.isDeleted } } }
+
     private func remove(_ entity: String, _ id: String) {
         seq += 1
         rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: [:], isDeleted: true)
@@ -528,7 +547,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
             ].merging(row.isDeleted ? [:] : ["data": .object(row.data)]) { $1 })
         }
         return ok(200, [
-            "hub_id": .string(Self.hubID), "epoch": .string(Self.epoch), "changes": .array(changes),
+            "hub_id": .string(hubID), "epoch": .string(Self.epoch), "changes": .array(changes),
             "next_since": .integer(page.last?.rev ?? since), "has_more": .bool(after.count > page.count),
         ])
     }
@@ -974,7 +993,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
 
     private func response(_ status: Int, _ body: Data, _ headers: [String: String] = [:]) -> HubResponse {
         var stamped = headers
-        stamped["CampusLife-Hub-Id"] = Self.hubID
+        stamped["CampusLife-Hub-Id"] = hubID
         stamped["CampusLife-Epoch"] = Self.epoch
         return HubResponse(status: status, headers: stamped, body: body)
     }
