@@ -230,19 +230,14 @@ final class ViewerAppTests {
         #expect(viewer.document == nil && viewer.ink !== before)
     }
 
-    /// Keeps data as this iPad's own file, of an Attachment the Hub has too, and returns its sha256.
+    /// Has the Hub hold data, and this iPad know of it. Returns its sha256.
     private func put(_ data: Data, _ mime: String) throws -> String {
-        let sha = try BlobFiles(directory: app.directory.appending(path: "blobs", directoryHint: .isDirectory)).put(InputStream(data: data)).sha256
-        app.hub.put("attachment", Self.own, [
-            "id": .string(Self.own), "capture_id": .string(UITestHub.capture), "blob_sha256": .string(sha),
-            "role": .string(mime == Material.pdf ? "file" : "audio_segment"), "original_filename": .null, "detected_mime": .string(mime),
-            "cloud_policy": .string("local_only"),
-        ])
+        let sha = app.hub.attach(data, as: Self.other, role: mime == Material.pdf ? "file" : "audio_segment", mime: mime)
         _ = try app.parts.link.sync(allowLarge: true)
         return sha
     }
 
-    private static let own = "5e7a9c1b-3d5f-4b7d-9f1b-3d5f7b9d1f3b"
+    private static let other = "5e7a9c1b-3d5f-4b7d-9f1b-3d5f7b9d1f3b"
 
     // MARK: the sound
 
@@ -384,7 +379,7 @@ final class ViewerAppTests {
         let (windows, target, player) = try await openInThree()
         defer { windows.forEach { $0.isHidden = true } }
 
-        app.hub.purge("attachment", Self.own)
+        app.hub.purge("attachment", Self.other)
         try pass()
         #expect(try await app.eventually { player.rate == 0 && made[1]()?.playback == nil })
         #expect(try viewer(1).state.open?.step == .purged)

@@ -515,9 +515,20 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         rows["\(entity)/\(id)"] = Row(entity: entity, id: id, rev: seq, data: row)
     }
 
-    /// A row that came to the Hub, or left it, since the last pull, as by another device.
-    func put(_ entity: String, _ id: String, _ data: [String: JSONValue]) { lock.withLock { write(entity, id, data) } }
+    /// Another device's file came to the Hub since the last pull, as the Attachment id. Returns its sha256.
+    func attach(_ data: Data, as id: String, role: String, mime: String) -> String {
+        let sha = Self.digest(data)
+        lock.withLock {
+            blobs[sha] = data
+            write("attachment", id, [
+                "id": .string(id), "capture_id": .string(Self.capture), "blob_sha256": .string(sha), "role": .string(role),
+                "original_filename": .null, "detected_mime": .string(mime), "cloud_policy": .string("local_only"),
+            ])
+        }
+        return sha
+    }
 
+    /// The Hub purged the row id of entity since the last pull.
     func purge(_ entity: String, _ id: String) { lock.withLock { remove(entity, id) } }
 
     /// Another Hub, which has nothing yet, answers at the same address from now on.
