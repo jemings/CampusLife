@@ -87,13 +87,15 @@ public final class InboxModel {
     /// The state of one window of its own.
     public func window() -> InboxWindow { InboxWindow(model: self) }
 
-    /// Reads the Inbox again; then runs once it shows.
+    /// Reads the Inbox again; then runs once it shows. A read begun before a move shows nothing and is made again: it may end
+    /// after one of the new Hub.
     public func reload(then: @escaping @MainActor () -> Void = {}) {
         let (review, moves) = (review, moves)
         work.perform({ try review.shown() }, then: { [weak self] result in
             guard let self else { return }
+            guard self.moves == moves else { return reload(then: then) }
             switch result {
-            case .success(let shown): state.shown = self.moves == moves ? shown : shown.withoutCards()
+            case .success(let shown): state.shown = shown
             // A decision that was not taken is not hidden by the read after it.
             case .failure(let error): if state.notice == nil { state.notice = .unread("\(error)") }
             }
@@ -101,7 +103,7 @@ public final class InboxModel {
         })
     }
 
-    /// No card of the Hub before is shown any more, as its evidence opens documents: a read of it still running shows nothing.
+    /// No card of the Hub before is shown any more, as its evidence opens documents.
     /// The captures open none and may be of this device, so they stay until the Inbox is read again.
     public func hubMoved() {
         moves += 1
