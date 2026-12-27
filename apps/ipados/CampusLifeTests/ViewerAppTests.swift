@@ -481,7 +481,10 @@ final class ViewerAppTests {
         services.notes.reload()
         #expect(try await app.eventually { services.notes.notes.contains { !$0.refs.isEmpty } })
         let note = try #require(services.notes.notes.first { !$0.refs.isEmpty })
-        let (shown, _) = try app.show(AnyView(NoteEditorSheet(screen: services.notes, note: note, conflicted: nil) { _ in }))
+        let (shown, _) = try app.show(AnyView(
+            NoteEditorSheet(screen: services.notes, note: note, conflicted: nil) { _ in }
+                .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
+        ))
         defer { shown.isHidden = true }
         #expect(try await app.eventually(times: 3) { (try? words(on: shown))?.contains("근거") == true })
 

@@ -123,7 +123,9 @@ final class UserDataScreensTests {
         let made = try note()
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: StoreWork(gate: gate, run: { job in
             let isRead = DispatchSemaphore(value: 0)
-            Thread.detachNewThread { job(); isRead.signal() }
+            let reader = Thread { job(); isRead.signal() }
+            reader.qualityOfService = .userInteractive
+            reader.start()
             isRead.wait()
         }))
         var seen: [String] = []
