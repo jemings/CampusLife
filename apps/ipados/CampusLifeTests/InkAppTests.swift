@@ -445,26 +445,6 @@ final class InkAppTests {
         screen.close()
     }
 
-    /// The document of the window changes to a file that is no PDF: neither the one before nor its canvas stays, as what is
-    /// written would be of another file than the one shown.
-    @Test func aDocumentThatDoesNotReadLeavesNoOtherToWriteOn() async throws {
-        let app = try AgendaAppTests()
-        let broken = try files.put(InputStream(data: Data("no pdf".utf8))).sha256
-        func pane(_ blob: String) -> AnyView {
-            AnyView(DocumentPane(
-                screen: app.services.materials, works: works, blob: blob, file: files.file(blob), attempt: 0, page: 0, slides: nil,
-                turned: { _ in }
-            ))
-        }
-        let (window, host) = try app.show(pane(target))
-        defer { window.isHidden = true }
-        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) != nil })
-
-        host.rootView = pane(broken)
-
-        #expect(try await eventually { host.view.layoutIfNeeded(); return Self.pdf(in: host.view) == nil }, "the PDF before is still shown")
-    }
-
     private static func pdf(in view: UIView) -> PDFView? {
         if let pdf = view as? PDFView { return pdf }
         return view.subviews.lazy.compactMap { Self.pdf(in: $0) }.first

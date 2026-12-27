@@ -13,7 +13,7 @@ struct WrittenPane: View {
     let turned: (Int) -> Void
 
     var body: some View {
-        PDFPaneView(document: document, page: page, ink: ink, writes: ink.mode == .writing, turned: { turnedTo in
+        PDFPaneView(document: document, page: page, current: current, ink: ink, writes: ink.mode == .writing, turned: { turnedTo in
             ink.turned(to: turnedTo)
             turned(turnedTo)
         })
@@ -151,7 +151,7 @@ enum InkWords {
     }
 }
 
-/// On the list of the documents: handwriting of a document closed since that is only in memory.
+/// On the list of the documents: handwriting that is only in memory, of pages no window writes on.
 struct UnsavedInkRow: View {
     @ObservedObject var works: InkWorks
     /// The name of the document whose PDF has a sha256.

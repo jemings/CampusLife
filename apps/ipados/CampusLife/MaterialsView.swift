@@ -9,6 +9,8 @@ import Wire
 /// the course, the document and the page open (decision 15).
 struct MaterialsView: View {
     @ObservedObject var screen: MaterialsScreen
+    /// What this window has open.
+    @ObservedObject var viewer: ViewerScreen
     @ObservedObject var works: InkWorks
     let toPairing: () -> Void
     @SceneStorage("materials.course") private var course: String?
@@ -60,28 +62,27 @@ struct MaterialsView: View {
         .alert("저장했습니다.", isPresented: $saved) {
             Button("확인") {}
         }
-        .alert(screen.missed ?? "", isPresented: Binding(get: { screen.missed != nil }, set: { if !$0 { screen.missedSeen() } })) {
+        .alert(viewer.state.missed ?? "", isPresented: Binding(get: { viewer.state.missed != nil }, set: { if !$0 { viewer.missedSeen() } })) {
             Button("확인") {}
         }
         .fullScreenCover(isPresented: viewing) {
-            if let session = screen.session {
+            if let session = viewer.state.saving ?? viewer.state.open {
                 MaterialViewer(
-                    screen: screen, works: works, session: session,
-                    close: close,
+                    viewer: viewer, session: session,
+                    close: { close(session.purpose) },
                     toPairing: {
-                        close()
+                        close(session.purpose)
                         toPairing()
                     },
                     exported: { picked in
                         saved = picked
-                        close()
-                    },
-                    turned: { turnedTo in
-                        page = turnedTo
-                        screen.turned(page: turnedTo)
+                        close(session.purpose)
                     }
                 )
             }
+        }
+        .onChange(of: viewer.state.open?.page) { _, turnedTo in
+            if let turnedTo { page = turnedTo }
         }
         .onAppear {
             screen.reload()
@@ -97,7 +98,7 @@ struct MaterialsView: View {
             course = courseID
             document = entry.id
             page = 0
-            screen.view(entry)
+            viewer.view(entry)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -123,14 +124,14 @@ struct MaterialsView: View {
                 Button(kept ? "보관 해제" : "보관") { screen.keep(entry, !kept) }
                     .tint(.orange)
             }
-            Button("저장") { screen.export(entry) }
+            Button("저장") { viewer.export(entry) }
         }
         .contextMenu {
             if Self.opens(entry.material) {
                 let kept = screen.isKept(entry)
                 Button(kept ? "보관 해제" : "오프라인으로 보관") { screen.keep(entry, !kept) }
             }
-            Button("저장") { screen.export(entry) }
+            Button("저장") { viewer.export(entry) }
         }
     }
 
@@ -152,20 +153,26 @@ struct MaterialsView: View {
 
     /// Opens again the document the scene had open, once the shelf holds it.
     private func restore() {
-        guard !restored, screen.session == nil, let document else { return }
+        guard !restored, viewer.state.open == nil, let document else { return }
         guard let entry = screen.entry(document, under: course) else { return }
         restored = true
-        screen.view(entry, page: page)
+        viewer.view(entry, page: page)
     }
 
-    private func close() {
-        document = nil
-        page = 0
-        screen.close()
+    private func close(_ purpose: MaterialsModel.Purpose) {
+        if purpose == .view {
+            document = nil
+            page = 0
+        }
+        viewer.close(purpose)
     }
 
     private var viewing: Binding<Bool> {
-        Binding(get: { screen.session != nil }, set: { if !$0 { close() } })
+        Binding(get: { viewer.state.saving != nil || viewer.state.open != nil }, set: { shows in
+            if shows { return }
+            close(.export)
+            close(.view)
+        })
     }
 
     private var clearedShown: Binding<Bool> {
@@ -175,15 +182,12 @@ struct MaterialsView: View {
 
 /// One open: its progress, the file, why it did not open, the large-file question, or where to save it.
 struct MaterialViewer: View {
-    @ObservedObject var screen: MaterialsScreen
-    let works: InkWorks
+    @ObservedObject var viewer: ViewerScreen
     let session: MaterialsModel.Session
     let close: () -> Void
     let toPairing: () -> Void
     /// Whether the user picked where to save, rather than cancelling.
     let exported: (Bool) -> Void
-    let turned: (Int) -> Void
-    @State private var showsText = false
 
     var body: some View {
         NavigationStack {
@@ -196,7 +200,7 @@ struct MaterialViewer: View {
                     }
                     if case .shelved = session.subject, session.purpose == .view {
                         ToolbarItem(placement: .principal) {
-                            Picker("보기", selection: $showsText) {
+                            Picker("보기", selection: Binding(get: { session.showsText }, set: { viewer.show(text: $0) })) {
                                 Text("문서").tag(false)
                                 Text("텍스트").tag(true)
                             }
@@ -218,18 +222,15 @@ struct MaterialViewer: View {
             } else {
                 ProgressView("Hub에서 받는 중…")
             }
-        case .showing(let file, let attempt):
-            if showsText {
-                ExtractionPane(reading: screen.text)
-            } else if case .time(let ms, let mediaType)? = screen.place {
-                MediaPane(file: file, offsetMs: ms, mediaType: mediaType, transcript: screen.transcript)
-            } else if case .picture? = screen.place {
+        case .showing(let file, _):
+            if session.showsText {
+                ExtractionPane(reading: viewer.state.text)
+            } else if let playback = viewer.playback {
+                MediaPane(playback: playback, transcript: viewer.state.transcript)
+            } else if case .picture? = session.place {
                 PicturePane(file: file)
             } else {
-                DocumentPane(
-                    screen: screen, works: works, blob: session.subject.viewedBlob, file: file, attempt: attempt, page: session.page,
-                    slides: screen.slides, turned: turned
-                )
+                DocumentPane(viewer: viewer, session: session)
             }
         case .unavailable(let reason):
             ContentUnavailableView {
@@ -241,9 +242,9 @@ struct MaterialViewer: View {
                 case .notPaired, .unauthorized, .otherHub:
                     Button("연결 화면으로", action: toPairing)
                 case .cleared:
-                    Button("다시 열기") { screen.retry() }
+                    Button("다시 열기") { viewer.retry(session.purpose) }
                 default:
-                    Button("다시 시도") { screen.retry() }
+                    Button("다시 시도") { viewer.retry(session.purpose) }
                 }
             }
         case .large(let bytes):
@@ -252,11 +253,11 @@ struct MaterialViewer: View {
             } description: {
                 Text("남은 \(Self.size(bytes))를 데이터 요금제 네트워크로 받을까요?")
             } actions: {
-                Button("받기") { screen.fetchLarge() }
+                Button("받기") { viewer.fetchLarge(session.purpose) }
                 Button("취소", action: close)
             }
         case .choosing(let file):
-            ExportPicker(screen: screen, file: file, name: session.subject.name, done: exported)
+            ExportPicker(viewer: viewer, file: file, name: session.subject.name, done: exported)
         }
     }
 
@@ -279,86 +280,29 @@ struct MaterialViewer: View {
     }
 }
 
-/// A PDF open at its page; a slide waiting for its page goes there once the deck's slide count is known. A copy fetched
-/// again after it went is read again though its path is the same.
+/// The PDF this window has open, with its handwriting. Off the screen it stays open, and only the writing stops.
 struct DocumentPane: View {
-    @ObservedObject var screen: MaterialsScreen
-    let works: InkWorks
-    /// The sha256 of the PDF, which its handwriting is on.
-    let blob: String?
-    let file: URL
-    let attempt: Int
-    let page: Int
-    let slides: Int64?
-    let turned: (Int) -> Void
-    @State private var document: PDFDocument?
-    @State private var unreadable = false
-    @State private var ink: InkScreen?
-    /// The page the bar turned to, in place of the one asked for.
-    @State private var turnedByBar: PDFPaneView.Ask?
-    /// The page the reader is on, once it turned; until then the one asked for.
-    @State private var current: Int?
+    @ObservedObject var viewer: ViewerScreen
+    let session: MaterialsModel.Session
 
     var body: some View {
-        Group {
-            if let document, let ink {
-                WrittenPane(
-                    ink: ink, document: document, page: turnedByBar ?? PDFPaneView.Ask(page: page),
-                    current: min(current ?? page, document.pageCount - 1),
-                    turn: { turnedByBar = PDFPaneView.Ask(page: $0, time: (turnedByBar?.time ?? 0) + 1) },
-                    turned: { turnedTo in
-                        current = turnedTo
-                        turned(turnedTo)
-                    }
-                )
-            } else if unreadable {
-                ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
-            } else {
-                ProgressView()
-            }
+        if let document = viewer.document, let ink = viewer.ink {
+            WrittenPane(
+                ink: ink, document: document, page: session.asked, current: min(session.page, document.pageCount - 1),
+                turn: { viewer.go(to: $0) }, turned: { viewer.turned(page: $0) }
+            )
+            .onDisappear { ink.leave() }
+        } else if viewer.isUnreadable {
+            ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
+        } else {
+            ProgressView()
         }
-        .task(id: Shown(file: file, attempt: attempt)) {
-            unreadable = false
-            current = nil
-            turnedByBar = nil
-            // The PDF before is another file, and is not to be written on as this one.
-            document = nil
-            // Held before it is read, so no cleanup takes it while it is open (#17).
-            if ink?.target != blob {
-                ink?.close()
-                ink = blob.map { works.screen($0) }
-            }
-            ink?.turned(to: page)
-            if let opened = PDFDocument(url: file) {
-                document = opened
-                screen.placeSlide(pages: opened.pageCount)
-            } else if !FileManager.default.fileExists(atPath: file.path) {
-                screen.lost()
-            } else {
-                unreadable = true
-            }
-        }
-        .onChange(of: page) { turnedByBar = nil }
-        .onDisappear {
-            ink?.close()
-            ink = nil
-        }
-        .onChange(of: slides) {
-            if let document {
-                screen.placeSlide(pages: document.pageCount)
-            }
-        }
-    }
-
-    private struct Shown: Hashable {
-        let file: URL
-        let attempt: Int
     }
 }
 
 /// The text of the file's extraction, block by block.
 struct ExtractionPane: View {
-    let reading: MaterialsScreen.Reading
+    let reading: ViewerWindow.Reading
 
     var body: some View {
         switch reading {
@@ -386,11 +330,8 @@ struct ExtractionPane: View {
 /// A recording segment, started at the time a citation names, beside the segment's transcript (#16 PR8d decision 7):
 /// the line heard now is marked, and a tap on a line plays from it.
 struct MediaPane: View {
-    let file: URL
-    let offsetMs: Int64
-    let mediaType: String?
-    let transcript: ShelfModel.TranscriptReading
-    @StateObject private var playback = Playback()
+    @ObservedObject var playback: Playback
+    let transcript: ViewerWindow.TranscriptReading
 
     var body: some View {
         HStack(spacing: 0) {
@@ -399,8 +340,7 @@ struct MediaPane: View {
             TranscriptList(reading: transcript, shownMs: playback.shownMs, play: playback.play(from:))
                 .frame(width: 380)
         }
-        .task(id: file) {
-            playback.load(file: file, mediaType: mediaType, at: offsetMs)
+        .task(id: ObjectIdentifier(playback)) {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 playback.follow()
@@ -416,46 +356,9 @@ struct MediaPane: View {
     }
 }
 
-/// The player of the recording open and where the transcript marks it: where it was sought, then where it plays.
-@MainActor
-final class Playback: ObservableObject {
-    @Published private(set) var player: AVPlayer?
-    @Published private var playhead = Playhead()
-
-    /// The time whose line the transcript marks.
-    var shownMs: Int64 { playhead.ms }
-
-    /// Shows file at ms, silent until the user plays it.
-    func load(file: URL, mediaType: String?, at ms: Int64) {
-        let next = MediaPane.player(file: file, mediaType: mediaType)
-        player = next
-        seek(ms)
-    }
-
-    /// Plays from ms, as the user asks with a tap on its line.
-    func play(from ms: Int64) {
-        seek(ms)
-        player?.play()
-    }
-
-    /// Goes to ms, playing or not as before; the transcript marks the line there at once.
-    private func seek(_ ms: Int64) {
-        let move = playhead.move(to: ms)
-        player?.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in self?.playhead.ended(move) }
-        }
-    }
-
-    /// Where the player is now, while it plays.
-    func follow() {
-        guard let player, player.rate > 0 else { return }
-        playhead.follow(Int64((player.currentTime().seconds * 1000).rounded(.down)))
-    }
-}
-
 /// The lines of a segment's transcript with the time each was heard at; the one heard now is marked "지금".
 struct TranscriptList: View {
-    let reading: ShelfModel.TranscriptReading
+    let reading: ViewerWindow.TranscriptReading
     let shownMs: Int64
     /// Plays from a time.
     let play: (Int64) -> Void
@@ -522,17 +425,17 @@ struct PicturePane: View {
 /// The system's save sheet for a copy of file under name. The copies are named by sha256, so the sheet gets a link
 /// under the file's own name, removed once the sheet ends.
 struct ExportPicker: UIViewControllerRepresentable {
-    let screen: MaterialsScreen
+    let viewer: ViewerScreen
     let file: URL
     let name: String?
     let done: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(screen: screen, done: done)
+        Coordinator(viewer: viewer, done: done)
     }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let copy = screen.exportCopy(of: file, name: name)
+        let copy = viewer.exportCopy(of: file, name: name)
         context.coordinator.copy = copy
         let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)
         picker.delegate = context.coordinator
@@ -546,19 +449,19 @@ struct ExportPicker: UIViewControllerRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let screen: MaterialsScreen
+        let viewer: ViewerScreen
         let done: (Bool) -> Void
         var copy: URL?
 
-        init(screen: MaterialsScreen, done: @escaping (Bool) -> Void) {
-            self.screen = screen
+        init(viewer: ViewerScreen, done: @escaping (Bool) -> Void) {
+            self.viewer = viewer
             self.done = done
         }
 
         func ended() {
             guard let copy else { return }
             self.copy = nil
-            screen.exported(copy)
+            viewer.exported(copy)
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

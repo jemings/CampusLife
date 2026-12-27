@@ -1,3 +1,4 @@
+import CampusLifeKit
 import PDFKit
 import SwiftUI
 
@@ -27,14 +28,12 @@ enum PDFPane {
 
 /// The pane in a SwiftUI screen: page is where it was asked to be; turned hears each page the reader moves to.
 struct PDFPaneView: UIViewRepresentable {
-    /// A page asked for; time tells one asked for again, as after the reader turned away, from the one before.
-    struct Ask: Equatable {
-        let page: Int
-        var time = 0
-    }
+    typealias Ask = MaterialsModel.Ask
 
     let document: PDFDocument
     let page: Ask
+    /// Where the reader is, from 0: a pane made anew, or of another PDF, opens there.
+    let current: Int
     var ink: (any PDFPageOverlayViewProvider)? = nil
     /// Whether the page is written on: it is alone on the screen then, and the touches are its canvas's.
     var writes = false
@@ -45,7 +44,7 @@ struct PDFPaneView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFPane.view(document: document, page: page.page, overlay: ink)
+        let view = PDFPane.view(document: document, page: current, overlay: ink)
         context.coordinator.asked = page
         context.coordinator.watch(view)
         return view
@@ -56,7 +55,8 @@ struct PDFPaneView: UIViewRepresentable {
         if view.document !== document {
             view.pageOverlayViewProvider = ink
             view.document = document
-            context.coordinator.asked = nil
+            context.coordinator.asked = page
+            PDFPane.go(view, to: current)
         }
         if context.coordinator.asked != page {
             context.coordinator.asked = page
@@ -69,6 +69,11 @@ struct PDFPaneView: UIViewRepresentable {
             view.layoutDocumentView()
             if let current { view.go(to: current) }
         }
+    }
+
+    /// The handwriting stays open as the pane goes, but not on the pages of this one.
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        (view.pageOverlayViewProvider as? InkScreen)?.gone(view)
     }
 
     @MainActor final class Coordinator: NSObject {

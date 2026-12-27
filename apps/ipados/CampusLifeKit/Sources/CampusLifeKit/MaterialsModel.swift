@@ -1,7 +1,8 @@
 import Foundation
 import Wire
 
-/// "Hub의 자료" on the iPad, as Android's ui/MaterialsModel: the one open the user started, as a Session.
+/// "Hub의 자료" on the iPad, as Android's ui/MaterialsModel: the one open the user started, as a Session. A window has two:
+/// what it views, and what it saves elsewhere (ViewerWindow).
 public final class MaterialsModel: @unchecked Sendable {
     public typealias Open = @Sendable (
         _ sha256: String, _ large: Bool, _ stopped: () -> Bool, _ progress: (MaterialFiles.Opened) -> Void
@@ -42,11 +43,48 @@ public final class MaterialsModel: @unchecked Sendable {
         case choosing(URL)
     }
 
+    /// What an open shows besides a page: a slide waiting for its page, a time in a recording of a media type, or a photo.
+    public enum Place: Sendable, Hashable {
+        case slide(Int64)
+        case time(ms: Int64, mediaType: String?)
+        case picture
+    }
+
+    /// A page asked for, from 0; time tells one asked for again, as after the reader turned away, from the one before.
+    public struct Ask: Sendable, Hashable {
+        public let page: Int
+        public let time: Int
+
+        public init(page: Int, time: Int = 0) {
+            self.page = page
+            self.time = time
+        }
+    }
+
     public struct Session: Sendable, Hashable {
+        /// Which open of the model it is: every open has another, one of the same document too.
+        public let id: Int
         public var subject: Subject
         public var purpose: Purpose
         public var step: Step
+        public var place: Place?
+        /// The page the reader is on, from 0: the one asked for, until they turn.
         public var page: Int
+        /// The page last asked for, by the open, the slide it is of or the bar.
+        public var asked: Ask
+        /// How many pages the PDF has, once it was read.
+        public var pages: Int?
+        /// Whether the text of the file shows in place of the file.
+        public var showsText = false
+
+        /// The PDF whose handwriting is this open's; nil when nothing is written on what it shows.
+        public var paper: String? {
+            guard purpose == .view else { return nil }
+            switch place {
+            case .time, .picture: return nil
+            case .slide, nil: return subject.viewedBlob
+            }
+        }
     }
 
     /// Called with each new session, nil once closed, on the thread that changed it.
@@ -59,6 +97,8 @@ public final class MaterialsModel: @unchecked Sendable {
     /// Which open is the session's: one that started before a close or another open shows nothing more.
     private var generation = 0
     private var attempts = 0
+    private var opens = 0
+    private var asks = 0
     /// Whether the open already fetched again a copy the viewer found gone: a second loss is told, not fetched again.
     private var refetched = false
     /// The Blob the user said yes to fetching over a metered network, kept through a retry or a refetch of that open.
@@ -76,20 +116,20 @@ public final class MaterialsModel: @unchecked Sendable {
         return current
     }
 
-    /// Opens what entry opens, at page; an entry that opens nothing starts no open.
-    public func view(_ entry: MaterialShelf.Entry, page: Int = 0) {
+    /// Opens what entry opens, at page or place; an entry that opens nothing starts no open.
+    public func view(_ entry: MaterialShelf.Entry, page: Int = 0, at place: Place? = nil) {
         guard Self.viewed(entry) != nil else { return }
-        begin(Session(subject: .shelved(entry), purpose: .view, step: .fetching(bytes: nil, of: nil), page: page))
+        begin(.shelved(entry), .view, page: page, at: place)
     }
 
-    /// Opens the Blob a citation names, itself, at page (#76 PR3 decision 3).
-    public func cite(blob: String, name: String?, page: Int) {
-        begin(Session(subject: .cited(blob: blob, name: name), purpose: .view, step: .fetching(bytes: nil, of: nil), page: page))
+    /// Opens the Blob a citation names, itself, at page (#76 PR3 decision 3) or place.
+    public func cite(blob: String, name: String?, page: Int, at place: Place? = nil) {
+        begin(.cited(blob: blob, name: name), .view, page: page, at: place)
     }
 
     /// Fetches what subject saves, a shelf file's original or a cited Blob itself; then the screen asks where.
     public func export(_ subject: Subject) {
-        begin(Session(subject: subject, purpose: .export, step: .fetching(bytes: nil, of: nil), page: 0))
+        begin(subject, .export)
     }
 
     /// The user's yes to a large Blob over a metered network.
@@ -112,10 +152,9 @@ public final class MaterialsModel: @unchecked Sendable {
 
     public func close() {
         lock.lock()
+        defer { lock.unlock() }
         generation += 1
         current = nil
-        let changed = changed
-        lock.unlock()
         changed?(nil)
     }
 
@@ -136,18 +175,66 @@ public final class MaterialsModel: @unchecked Sendable {
     public func turned(page: Int) {
         lock.lock()
         defer { lock.unlock() }
-        guard var now = current else { return }
+        guard var now = current, now.page != page else { return }
         now.page = page
-        current = now
+        set(now)
     }
 
-    private func begin(_ session: Session) {
+    /// The user asks for page of the document open, as with the bar; turned(page:) tells once it shows.
+    public func go(to page: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var now = current else { return }
+        now.asked = ask(page)
+        set(now)
+    }
+
+    /// The PDF open was read, and has pages pages.
+    func opened(pages: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var now = current else { return }
+        now.pages = pages
+        set(now)
+    }
+
+    /// The slide the open id waits for is on page, or on none that is known: then the open stays where it is.
+    func placed(_ page: Int?, in id: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var now = current, now.id == id, case .slide? = now.place else { return }
+        now.place = nil
+        if let page {
+            now.page = page
+            now.asked = ask(page)
+        }
+        set(now)
+    }
+
+    /// Shows the text of the file open, or the file.
+    public func show(text: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var now = current else { return }
+        now.showsText = text
+        set(now)
+    }
+
+    private func ask(_ page: Int) -> Ask {
+        asks += 1
+        return Ask(page: page, time: asks)
+    }
+
+    private func begin(_ subject: Subject, _ purpose: Purpose, page: Int = 0, at place: Place? = nil) {
         lock.lock()
         defer { lock.unlock() }
         largeYes = nil
         refetched = false
         attempts = 0
-        fetch(session)
+        opens += 1
+        fetch(Session(
+            id: opens, subject: subject, purpose: purpose, step: .fetching(bytes: nil, of: nil), place: place, page: page, asked: ask(page)
+        ))
     }
 
     /// The Blob a session fetches: what opens for viewing, the original for saving.

@@ -119,42 +119,46 @@ final class LecturesAppTests {
     @Test func aPdfPageOpensTheCitedFileByItsNameAtThatPage() async throws {
         try pullMaterial()
         let services = AppServices(parts: parts)
+        let viewer = services.materials.window(works: services.ink)
 
-        services.open(.pdfPage(blob: Self.pdf, page: 2, box: nil))
+        services.open(.pdfPage(blob: Self.pdf, page: 2, box: nil), in: viewer)
 
-        #expect(await eventually { services.materials.session?.page == 1 })
-        #expect(services.materials.session?.subject == .cited(blob: Self.pdf, name: "트리.pdf"))
-        #expect(services.materials.place == nil)
+        #expect(await eventually { viewer.state.open?.page == 1 })
+        #expect(viewer.state.open?.subject == .cited(blob: Self.pdf, name: "트리.pdf"))
+        #expect(viewer.state.open?.place == nil)
     }
 
     @Test func aPlaceInARecordingPlaysItsSegmentAsItsMediaType() async throws {
         try pullMaterial()
         let services = AppServices(parts: parts)
+        let viewer = services.materials.window(works: services.ink)
 
-        services.open(.mediaTime(anchor: .capture(Self.capture), startMs: 1000, endMs: 2500))
+        services.open(.mediaTime(anchor: .capture(Self.capture), startMs: 1000, endMs: 2500), in: viewer)
 
-        #expect(await eventually { services.materials.place == .time(ms: 1000, mediaType: "audio/mp4") })
-        #expect(services.materials.session?.subject == .cited(blob: Self.segment, name: nil))
+        #expect(await eventually { viewer.state.open?.place == .time(ms: 1000, mediaType: "audio/mp4") })
+        #expect(viewer.state.open?.subject == .cited(blob: Self.segment, name: nil))
     }
 
     @Test func aPlaceTheRecordingCannotFindSaysSoAndOpensNothing() async throws {
         try pullMaterial()
         let services = AppServices(parts: parts)
+        let viewer = services.materials.window(works: services.ink)
 
-        services.open(.mediaTime(anchor: .capture(Self.unplaced), startMs: 1000, endMs: 2500))
+        services.open(.mediaTime(anchor: .capture(Self.unplaced), startMs: 1000, endMs: 2500), in: viewer)
 
-        #expect(await eventually { services.materials.missed == "녹음에서 이 자리를 찾지 못함" })
-        #expect(services.materials.session == nil)
+        #expect(await eventually { viewer.state.missed == "녹음에서 이 자리를 찾지 못함" })
+        #expect(viewer.state.open == nil)
     }
 
     @Test func aPhotoOpensAsAPicture() async throws {
         try pullMaterial()
         let services = AppServices(parts: parts)
+        let viewer = services.materials.window(works: services.ink)
 
-        services.open(.imageRegion(blob: Self.photo, box: [.number(0.1), .number(0.1), .number(0.5), .number(0.5)]))
+        services.open(.imageRegion(blob: Self.photo, box: [.number(0.1), .number(0.1), .number(0.5), .number(0.5)]), in: viewer)
 
-        #expect(await eventually { services.materials.place == .picture })
-        #expect(services.materials.session?.subject == .cited(blob: Self.photo, name: nil))
+        #expect(await eventually { viewer.state.open?.place == .picture })
+        #expect(viewer.state.open?.subject == .cited(blob: Self.photo, name: nil))
     }
 
     // MARK: "강의"

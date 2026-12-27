@@ -10,7 +10,7 @@ final class PageInkView: UIView {
     let number: Int64
     let space: PageSpace
     private let page: PDFPage
-    private weak var pdf: PDFView?
+    private(set) weak var pdf: PDFView?
     let content = UIView()
     private var layers: [String: UIImageView] = [:]
     /// What this window wrote last here, drawn until the page shows it from the disk.

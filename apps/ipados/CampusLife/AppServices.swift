@@ -189,11 +189,10 @@ final class AppServices {
         storage.reload()
     }
 
-    /// Opens what locator cites in "Hub의 자료" (#16 decision 12), as an evidence card does; a place in a recording
-    /// the cache cannot find says so (#16 PR8d decision 4).
-    func open(_ locator: Locator) {
+    /// Opens what locator cites in viewer, the window's own (#16 decision 12), as an evidence card does; a place in a
+    /// recording the cache cannot find says so (#16 PR8d decision 4).
+    func open(_ locator: Locator, in viewer: ViewerScreen) {
         let link = link
-        let materials = materials
         work.perform({ () -> Cited in
             let rows = try link.shelfRows()
             let jump = Jump.of(locator, recording: { MaterialShelf.recording($0, in: rows) })
@@ -202,21 +201,21 @@ final class AppServices {
         }, then: { result in
             guard case .success(let cited) = result else { return }
             if let jump = cited.jump {
-                materials.open(jump, name: cited.name, mediaType: cited.mediaType)
+                viewer.open(jump, name: cited.name, mediaType: cited.mediaType)
             } else if case .mediaTime(.capture, _, _) = locator {
-                materials.miss("녹음에서 이 자리를 찾지 못함")
+                viewer.miss("녹음에서 이 자리를 찾지 못함")
             } else {
-                materials.miss("이 근거를 이 iPad에서 열지 못함")
+                viewer.miss("이 근거를 이 iPad에서 열지 못함")
             }
         })
     }
 }
 
 extension AppServices {
-    /// Plays a recording's segment from its start, beside its transcript.
-    func play(_ segment: Lectures.Segment) {
+    /// Opens a recording's segment in viewer at its start, beside its transcript.
+    func play(_ segment: Lectures.Segment, in viewer: ViewerScreen) {
         let name = segment.seq.map { "녹음 \($0 + 1)" } ?? "녹음"
-        materials.open(.media(blob: segment.blob, offsetMs: 0), name: name, mediaType: segment.mediaType)
+        viewer.open(.media(blob: segment.blob, offsetMs: 0), name: name, mediaType: segment.mediaType)
     }
 }
 

@@ -8,7 +8,7 @@ import Wire
 /// The handwriting of the whole app: where every canvas hands what it holds, and the open documents that show it (#17).
 @MainActor
 final class InkWorks: ObservableObject {
-    /// What is only in memory, as a save of it failed; the list of the documents says so once none is open.
+    /// What is only in memory, as a save of it failed, of the pages no window writes on; the list of the documents says so.
     @Published private(set) var unsaved: [UnsavedInk] = []
 
     let desk: InkDesk<DrawnInk>
@@ -60,7 +60,7 @@ final class InkWorks: ObservableObject {
 
     /// What the pages show has changed here.
     func refresh() {
-        unsaved = desk.troubles()
+        unsaved = desk.troublesLeft()
         screens.allObjects.forEach { $0.reload(again: false) }
     }
 
@@ -120,7 +120,7 @@ final class InkScreen: NSObject, ObservableObject {
     private let held: Handwriting.OpenPDF
     private let reading: InkPages
     private let window = UUID()
-    private var views: [Int64: PageInkView] = [:]
+    private(set) var views: [Int64: PageInkView] = [:]
     private var images: [String: UIImage] = [:]
     private(set) var canvas: PageCanvas?
     /// Of the canvas, also while it waits for its page.
@@ -147,7 +147,15 @@ final class InkScreen: NSObject, ObservableObject {
         reading.changed = { [weak self] number, page in Task { @MainActor in await self?.take(page, on: number) } }
     }
 
-    /// The document is closed, or shows its text: what is written is sent, and the pen is free.
+    /// The document is off the screen and stays open: what is written is sent, and the pen is free.
+    func leave() {
+        leaveMatters()
+        isUnderSheet = false
+        goesOn = nil
+        stop()
+    }
+
+    /// The document is closed, or its window is: as leave, and nothing more is read.
     func close() {
         leaveMatters()
         putAway()
@@ -393,6 +401,15 @@ final class InkScreen: NSObject, ObservableObject {
             place(waiting.drawing, on: at, waiting.turn)
         }
         return view
+    }
+
+    /// pdf is off the screen for good, and PDFKit does not tell of its pages. Not told of within the update that takes it off.
+    func gone(_ pdf: PDFView) {
+        Task {
+            // A PDFView that still has its provider was at times kept by PDFKit after it went (6 of 48 on the simulator).
+            pdf.pageOverlayViewProvider = nil
+            for view in views.values where view.pdf === pdf { disappear(view) }
+        }
     }
 
     private func disappear(_ view: UIView) {
