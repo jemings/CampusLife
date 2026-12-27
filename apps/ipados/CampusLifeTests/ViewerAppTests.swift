@@ -51,11 +51,6 @@ final class ViewerAppTests {
         return bars(in: window).contains { $0.topItem?.title == title }
     }
 
-    /// The window goes to "할 일" as a reminder tapped does, without the user closing what is open.
-    private func goElsewhere() {
-        app.presenter.tapped("reminder:\(UITestHub.task):1772496000000")
-    }
-
     private func entry() async throws -> MaterialShelf.Entry {
         services.reload()
         func found() -> MaterialShelf.Entry? {
@@ -129,30 +124,6 @@ final class ViewerAppTests {
         return try? WireJSON.decode(Strokes.self, from: data).strokes.count
     }
 
-    @Test func aWindowThatGoesElsewhereKeepsTheDocumentAndStopsTheWriting() async throws {
-        let entry = try await entry()
-        let target = try #require(entry.viewedBlob)
-        let one = try await window()
-        defer { one.isHidden = true }
-        try viewer(0).view(entry)
-        #expect(try await app.eventually { shows("트리.pdf", one) && Self.pdf(in: one) != nil })
-        let open = try #require(viewer(0).state.open)
-        let ink = try ObjectIdentifier(#require(viewer(0).ink))
-        try viewer(0).ink?.write()
-        #expect(try await app.eventually { one.layoutIfNeeded(); return made[0]()?.ink?.canvas?.view.window != nil })
-        try draw([Self.stroke(100)], untoldIn: #require(viewer(0).ink?.canvas))
-
-        goElsewhere()
-
-        #expect(try await app.eventually { made[0]()?.ink?.mode == .reading })
-        #expect(try await app.eventually { strokes(of: target, on: 1) == 1 })
-        #expect(try await app.eventually { !shows("트리.pdf", one) })
-        try await Task.sleep(for: .seconds(1))
-        #expect(try viewer(0).state.open == open)
-        #expect(try viewer(0).ink.map { ObjectIdentifier($0) } == ink)
-        #expect(try viewer(0).document != nil)
-    }
-
     /// What this window has open, drawn as MaterialsView draws it.
     struct Drawn: View {
         @ObservedObject var viewer: ViewerScreen
@@ -162,6 +133,38 @@ final class ViewerAppTests {
                 MaterialViewer(viewer: viewer, session: session, close: {}, toPairing: {}, exported: { _ in })
             }
         }
+    }
+
+    /// What the window number has open, drawn beside it: once taken off the screen, only the window holds it.
+    private func drawn(_ number: Int) throws -> (shown: UIWindow, host: UIHostingController<AnyView>) {
+        try app.show(AnyView(Drawn(viewer: viewer(number))))
+    }
+
+    private static let elsewhere = AnyView(Text("다른 화면"))
+
+    @Test func aDocumentOffTheScreenStaysOpenInItsWindowAndOnlyTheWritingStops() async throws {
+        let entry = try await entry()
+        let target = try #require(entry.viewedBlob)
+        let one = try await window(at: .link)
+        try viewer(0).view(entry)
+        let (shown, host) = try drawn(0)
+        defer { [one, shown].forEach { $0.isHidden = true } }
+        #expect(try await app.eventually { shown.layoutIfNeeded(); return Self.pdf(in: shown) != nil })
+        let open = try #require(viewer(0).state.open)
+        let ink = try ObjectIdentifier(#require(viewer(0).ink))
+        try viewer(0).ink?.write()
+        #expect(try await app.eventually { shown.layoutIfNeeded(); return made[0]()?.ink?.canvas?.view.window != nil })
+        try draw([Self.stroke(100)], untoldIn: #require(viewer(0).ink?.canvas))
+
+        host.rootView = Self.elsewhere
+
+        #expect(try await app.eventually { shown.layoutIfNeeded(); return made[0]()?.ink?.mode == .reading })
+        #expect(try await app.eventually { strokes(of: target, on: 1) == 1 })
+        try await Task.sleep(for: .seconds(1))
+        #expect(Self.pdf(in: shown) == nil)
+        #expect(try viewer(0).state.open == open)
+        #expect(try viewer(0).ink.map { ObjectIdentifier($0) } == ink)
+        #expect(try viewer(0).document != nil)
     }
 
     /// Back on the screen the document is at the page the reader was on, and is written on again.
@@ -185,7 +188,7 @@ final class ViewerAppTests {
         #expect(try await isWriting(on: 3))
         try draw([Self.stroke(100)], untoldIn: #require(viewer.ink?.canvas))
 
-        host.rootView = AnyView(Text("다른 화면"))
+        host.rootView = Self.elsewhere
         #expect(try await app.eventually { host.view.layoutIfNeeded(); return page() == nil && viewer.ink?.mode == .reading })
         host.rootView = AnyView(Drawn(viewer: viewer))
 
@@ -238,19 +241,25 @@ final class ViewerAppTests {
         return try #require(viewer(number).playback?.player)
     }
 
-    @Test func aRecordingPlaysOnAsItsWindowGoesElsewhereAndEndsOnceClosed() async throws {
+    private func isPlaying(_ player: AVPlayer) async throws -> Bool {
+        try await app.eventually { player.timeControlStatus == .playing }
+    }
+
+    @Test func aRecordingOffTheScreenPlaysOnAndEndsOnceClosed() async throws {
         await LecturesAppTests.mediaWarmUp.value
         let recording = try put(UITestHub.recordingData(seconds: 60))
-        let one = try await window()
-        defer { one.isHidden = true }
+        let one = try await window(at: .link)
         let player = try await openRecording(recording, in: 0)
+        let (shown, host) = try drawn(0)
+        defer { [one, shown].forEach { $0.isHidden = true } }
+        #expect(try await app.eventually { shows("녹음 1", shown) })
         #expect(player.rate == 0)
-        #expect(try await app.eventually { shows("녹음 1", one) })
         try viewer(0).playback?.play(from: 0)
+        #expect(try await isPlaying(player))
 
-        goElsewhere()
+        host.rootView = Self.elsewhere
 
-        #expect(try await app.eventually { !shows("녹음 1", one) })
+        #expect(try await app.eventually { !shows("녹음 1", shown) })
         try await Task.sleep(for: .seconds(1))
         #expect(player.rate == 1)
         #expect(try viewer(0).playback?.player === player)
@@ -268,14 +277,16 @@ final class ViewerAppTests {
         defer { windows.forEach { $0.isHidden = true } }
         let one = try await openRecording(recording, in: 0)
         let other = try await openRecording(recording, in: 1)
-
         try viewer(0).playback?.play(from: 0)
-        #expect(one.rate == 1)
+        #expect(try await isPlaying(one))
+
         other.play()
+        #expect(try await isPlaying(other))
         #expect(try await app.eventually { one.rate == 0 })
         #expect(other.rate == 1)
 
         try viewer(0).playback?.play(from: 0)
+        #expect(try await isPlaying(one))
         #expect(try await app.eventually { other.rate == 0 })
         #expect(one.rate == 1)
     }
