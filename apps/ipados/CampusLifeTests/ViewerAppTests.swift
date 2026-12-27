@@ -297,38 +297,6 @@ final class ViewerAppTests {
         #expect(one.rate == 1)
     }
 
-    @Test(arguments: 0..<24) func probeGone(_ turn: Int) async throws {
-        let entry = try await entry()
-        let viewer = services.materials.window(works: services.ink)
-        viewer.view(entry)
-        let (window, host) = try app.show(AnyView(Drawn(viewer: viewer)))
-        defer { window.isHidden = true }
-        func page() -> Int? { Self.pdf(in: host.view).flatMap { pdf in pdf.currentPage.flatMap { pdf.document?.index(for: $0) } } }
-        _ = try await app.eventually { host.view.layoutIfNeeded(); return page() == 0 }
-        try PDFPane.go(#require(Self.pdf(in: host.view)), to: 2)
-        _ = try await app.eventually { viewer.state.open?.page == 2 && page() == 2 }
-        if turn % 2 == 0 {
-            viewer.ink?.write()
-            _ = try await app.eventually { host.view.layoutIfNeeded(); return viewer.ink?.canvas?.view.window != nil }
-            try draw([Self.stroke(100)], untoldIn: #require(viewer.ink?.canvas))
-        }
-        let ink = try #require(viewer.ink)
-        let laid = { [weak view = Self.first(PageInkView.self, in: host.view)] in view }
-        let pane = { [weak view = Self.pdf(in: host.view)] in view }
-        let before = ink.views.keys.sorted()
-        let start = Date()
-        host.rootView = Self.elsewhere
-        let gone = try await app.eventually(seconds: 8) { host.view.layoutIfNeeded(); return laid() == nil }
-        let took = Int(Date().timeIntervalSince(start) * 1000)
-        var chain: [String] = []
-        var up: UIView? = laid()
-        while let view = up { chain.append(String(describing: type(of: view))); up = view.superview }
-        print("PROBE \(turn) writes \(turn % 2 == 0) before \(before) laid gone \(gone) \(took)ms pane \(pane() != nil) views \(ink.views.keys.sorted()) holds \(laid().map { l in ink.views.values.contains { $0 === l } } ?? false) number \(laid()?.number ?? -1) chain \(chain) mode \(ink.mode) canvas \(ink.canvas != nil)")
-        viewer.close(.view)
-        try await Task.sleep(for: .seconds(1))
-        print("PROBE \(turn) closed: laid \(laid() != nil) pane \(pane() != nil)")
-    }
-
     // MARK: a window that is closed
 
     private func close(_ window: UIWindow) {
