@@ -76,6 +76,9 @@ public final class Handwriting: @unchecked Sendable {
             switch refusal {
             case .reason(.linkTargetMissing), .reason(.deleted):
                 "Hub가 이 필기를 받지 않았습니다. 필기한 PDF가 Hub에서 완전히 지워졌습니다. 필기는 이 기기에만 있습니다."
+            case .ofHubLeft:
+                "\(refusal.text)" + (lacksFiles ? " 필기한 PDF나 필기 파일이 이 기기에 없습니다." : "")
+                    + (isSavable ? " '다시 저장'을 누르면 지금 Hub로 보내고, '버리기'를 누르면 지웁니다." : "") + " 필기는 이 기기에만 있습니다."
             case .blobs, .unanswered:
                 lacksFiles
                     ? "Hub가 이 필기를 받지 못했습니다. 필기한 PDF나 필기 파일이 이 기기에 없습니다. 필기는 이 기기에만 있습니다."

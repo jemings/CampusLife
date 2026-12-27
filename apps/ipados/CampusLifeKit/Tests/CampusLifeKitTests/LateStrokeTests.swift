@@ -624,6 +624,38 @@ final class LateStrokeTests: @unchecked Sendable {
         #expect(try sent() == [[1, 2, 3]])
     }
 
+    /// They were sent to no Hub, so none refused them. What the user can do is said where it can be done.
+    @Test func whatACanvasHandsOverAfterAMoveIsNotSaidToBeRefusedByAHub() throws {
+        var canvas: Canvas? = try open()
+        try moveToAnotherHub()
+        write([1], on: try #require(canvas))
+        func told() throws -> Handwriting.Refused { try #require(ink.refused().first) }
+        let kept = try told()
+        #expect(kept.refusal == .ofHubLeft && kept.isSavable)
+        #expect(kept.text.contains("어느 Hub에도 보내지 않았습니다"))
+        #expect(kept.text.contains("'다시 저장'") && kept.text.contains("'버리기'") && !kept.text.contains("받지"))
+        #expect(try Rejected(db: store.db, ink: ink).shown().map(\.why) == [kept.text])
+
+        try moveToAnotherHub()
+        #expect(try told().text == kept.text, "one more move says something else")
+
+        // Sent again, it is refused with the batch it was in.
+        canvas = nil
+        #expect(try ink.saveAgain(told().seq).canvas != nil)
+        for blob in try store.sync.uploads() { try store.storeBlob(blob.sha256) }
+        try store.sync.refuse(mutationID: #require(store.batch().first))
+        #expect(try told().refusal == .unanswered && !told().text.contains("어느 Hub에도"))
+    }
+
+    @Test func whatACanvasHandedOverAfterAMoveIsNotToBeSavedAgainWithoutItsFiles() throws {
+        let canvas = try open()
+        try moveToAnotherHub()
+        write([1], on: canvas)
+        try store.deleteBlobFile(#require(ink.refused().first).strokes)
+        let told = try #require(try ink.refused().first)
+        #expect(!told.isSavable && !told.text.contains("다시 저장") && told.text.contains("기기에 없습니다"))
+    }
+
     /// The process ended before the store was free to queue it.
     @Test func whatWasWrittenForTheHubBeforeIsKnownAsThatInANewProcess() throws {
         let canvas = try open()
