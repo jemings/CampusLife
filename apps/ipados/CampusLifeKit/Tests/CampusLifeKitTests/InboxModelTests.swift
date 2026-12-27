@@ -88,6 +88,37 @@ final class InboxModelTests {
         #expect(try model.state.decides(card(unknown)))
     }
 
+    /// A card cites documents of the Hub before; a capture made here is the user's, whatever Hub there is.
+    @Test func afterAMoveToAnotherHubNoCardIsOfferedAndTheCapturesStay() throws {
+        let decided = try suggestion(Self.note("메모 1"))
+        _ = try suggestion(Self.note("메모 2"))
+        let made = try capture()
+        model.reload()
+        model.accept(try card(decided))
+        #expect(model.state.cards.count + model.state.decided.count == 2)
+
+        model.hubMoved()
+
+        #expect(model.state.cards.isEmpty && model.state.decided.isEmpty && model.state.shown?.card(decided) == nil)
+        #expect(model.state.captures.map(\.id) == [made])
+        try store.sync.changeHub()
+        model.reload()
+        #expect(model.state.captures.isEmpty)
+    }
+
+    @Test func anInboxReadBeforeTheMoveIsNotShownAfterIt() throws {
+        _ = try suggestion(Self.note("메모"))
+        let back = Box<[@MainActor @Sendable () -> Void]>([])
+        let model = InboxModel(review: review, work: StoreWork(gate: Ungated(), run: { $0() }, back: { back.value.append($0) }))
+        var isRead = false
+        model.reload { isRead = true }
+
+        model.hubMoved()
+        back.value.forEach { $0() }
+
+        #expect(model.state.cards.isEmpty && isRead)
+    }
+
     @Test func theBadgeCountsTheCardsAndCapturesThatWaitOnTheUserNotThoseOnTheirWay() throws {
         let decided = try suggestion(Self.note("메모 1"))
         _ = try suggestion(Self.note("메모 2"))

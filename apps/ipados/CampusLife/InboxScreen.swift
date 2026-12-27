@@ -30,6 +30,9 @@ final class InboxScreen: ObservableObject {
     /// Reads the Inbox again, as after a pass.
     func reload() { model.reload() }
 
+    /// No card of the Hub before is offered any more.
+    func hubMoved() { model.hubMoved() }
+
     func noticeSeen() { model.noticeSeen() }
 
     func decideAgain(_ card: Review.Card) { model.decideAgain(card) }

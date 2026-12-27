@@ -76,6 +76,8 @@ public final class InboxModel {
 
     private let review: Review
     private let work: StoreWork
+    /// How many times this process moved to another Hub.
+    private var moves = 0
 
     public init(review: Review, work: StoreWork) {
         self.review = review
@@ -87,16 +89,23 @@ public final class InboxModel {
 
     /// Reads the Inbox again; then runs once it shows.
     public func reload(then: @escaping @MainActor () -> Void = {}) {
-        let review = review
+        let (review, moves) = (review, moves)
         work.perform({ try review.shown() }, then: { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let shown): state.shown = shown
+            case .success(let shown): state.shown = self.moves == moves ? shown : shown.withoutCards()
             // A decision that was not taken is not hidden by the read after it.
             case .failure(let error): if state.notice == nil { state.notice = .unread("\(error)") }
             }
             then()
         })
+    }
+
+    /// No card of the Hub before is shown any more, as its evidence opens documents: a read of it still running shows nothing.
+    /// The captures open none and may be of this device, so they stay until the Inbox is read again.
+    public func hubMoved() {
+        moves += 1
+        state.shown = state.shown?.withoutCards()
     }
 
     public func noticeSeen() { state.notice = nil }

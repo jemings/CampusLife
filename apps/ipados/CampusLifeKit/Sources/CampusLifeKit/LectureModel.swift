@@ -111,6 +111,18 @@ public final class LectureModel: @unchecked Sendable {
         }
     }
 
+    /// Nothing of the Hub before is offered any more: a read of it still running shows nothing.
+    public func hubMoved() {
+        _ = bump(\.listReads)
+        _ = bump(\.noteReads)
+        update { state in
+            state.courses = []
+            state.forks = [:]
+            state.detail = nil
+            if state.note != nil { state.note = .gone }
+        }
+    }
+
     /// Reads open: its detail, then the note's body unless quietly finds that note shown already.
     private func read(_ open: Opened, quietly: Bool) {
         let mine = bump(\.noteReads)

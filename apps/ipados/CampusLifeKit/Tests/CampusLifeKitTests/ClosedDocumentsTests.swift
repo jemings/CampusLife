@@ -77,6 +77,10 @@ struct ClosedDocumentsTests {
         Change(entity: EntityName(rawValue: entity), id: id, rev: 1, deleted: false, data: data)
     }
 
+    private static func change(_ row: CachedRow) throws -> Change {
+        change(row.entity, row.id, try WireJSON.decode([String: JSONValue].self, from: Data(row.data.utf8)))
+    }
+
     private func gone(_ change: Change) -> Change {
         Change(entity: change.entity, id: change.id, rev: 2, deleted: true, data: nil)
     }
@@ -350,6 +354,61 @@ struct ClosedDocumentsTests {
 
         #expect(window.state == ViewerWindow.State())
         #expect(shelf.state.shelf == .empty)
+    }
+
+    /// "강의" of the store's session, which has the tree among its files, told of a move as the app tells it.
+    private func lectures() throws -> LectureModel {
+        let session = LecturesTests.s1
+        try pull([
+            try Self.change(LecturesTests.session(session, "2주차", date: "2026-03-09")),
+            try Self.change(Rows.relation("attachment:\(tree.id)", "item:\(session)")),
+            try Self.change(LecturesTests.note(LecturesTests.n1, of: session, content: "c", at: "2026-03-09T01:00:00.000Z")),
+            try Self.change(LecturesTests.fork("fork", from: LecturesTests.n1)),
+        ])
+        let (sync, whileRead) = (Box(store.sync), whileRead)
+        let lectures = LectureModel(
+            rows: {
+                let rows = try sync.value.shelfRows()
+                let hook = whileRead.value
+                whileRead.value = nil
+                try hook?()
+                return rows
+            },
+            files: rig.materials(), run: { $0() }
+        )
+        store.sync.feed.followMoves { [weak lectures] in lectures?.hubMoved() }
+        return lectures
+    }
+
+    /// Not only once the first pass at the new Hub has ended, which reads every screen again.
+    @Test func theLecturesOfTheHubBeforeAreOfferedNoMoreAfterTheMove() throws {
+        let lectures = try lectures()
+        lectures.reload()
+        lectures.open(session: LecturesTests.s1)
+        #expect(lectures.state.detail?.materials.map(\.id) == [tree.id])
+        #expect(!lectures.state.courses.isEmpty && !lectures.state.forks.isEmpty)
+
+        try store.sync.changeHub()
+
+        #expect(lectures.state.detail == nil && lectures.state.note == .gone)
+        #expect(lectures.state.courses.isEmpty && lectures.state.forks.isEmpty)
+        #expect(shelf.state.shelf == .empty, "the shelf is not told")
+    }
+
+    @Test func lecturesReadBeforeTheMoveAreNotShownAfterIt() throws {
+        let lectures = try lectures()
+        let sync = Box(store.sync)
+        whileRead.value = { try sync.value.changeHub() }
+        lectures.reload()
+        #expect(lectures.state == LectureModel.State())
+    }
+
+    @Test func aLectureReadBeforeTheMoveIsNotShownAfterIt() throws {
+        let lectures = try lectures()
+        let sync = Box(store.sync)
+        whileRead.value = { try sync.value.changeHub() }
+        lectures.open(session: LecturesTests.s1)
+        #expect(lectures.state.detail == nil && lectures.state.note == .gone)
     }
 
     @Test func aShelfReadBeforeTheMoveIsNotShownAfterIt() throws {

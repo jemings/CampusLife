@@ -10,6 +10,8 @@ final class NotesScreen: ObservableObject {
     @Published var failure: String?
     private let model: Notes
     private let work: StoreWork
+    /// How many times this process moved to another Hub.
+    private var moves = 0
 
     init(notes: Notes, work: StoreWork) {
         model = notes
@@ -17,14 +19,28 @@ final class NotesScreen: ObservableObject {
     }
 
     func reload() {
-        let model = model
+        let (model, moves) = (model, moves)
         work.perform({ try model.list() }, then: { [weak self] result in
+            guard let self else { return }
             switch result {
-            case .success(let notes): self?.notes = notes
-            case .failure(let error): self?.failure = "\(error)"
+            case .success(let notes): self.notes = self.moves == moves ? notes : Self.madeHere(notes)
+            case .failure(let error): failure = "\(error)"
             }
         })
     }
+
+    /// No note of the Hub before is offered any more, as its evidence opens documents: a read of them still running shows none.
+    func hubMoved() {
+        moves += 1
+        notes = Self.madeHere(notes)
+    }
+
+    /// Not of one open in an editor that has left this iPad, as with a move to another Hub.
+    func offersEvidence(of note: Notes.Note) -> Bool {
+        !note.refs.isEmpty && notes.contains { $0.id == note.id }
+    }
+
+    private static func madeHere(_ notes: [Notes.Note]) -> [Notes.Note] { notes.filter { $0.rev == nil } }
 
     /// Makes a note; done hears whether it was queued. The same new note saved again makes nothing more.
     func create(_ new: NewNote, done: @escaping @MainActor (Bool) -> Void) {

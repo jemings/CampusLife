@@ -127,6 +127,7 @@ final class AppServices {
                 self.reload()
             }
         }
+        parts.feed.followMoves { [weak self] in Task { @MainActor in self?.hubMoved() } }
         parts.schedule.use(pass: { try pass({ false }) }, ended: ended)
         wake.use { stopping, done in
             DispatchQueue.global(qos: .utility).async {
@@ -188,6 +189,14 @@ final class AppServices {
         rejected.reload()
         capture.reload()
         storage.reload()
+    }
+
+    /// Nothing of the Hub before is offered any more, though the first pass at the new one, after which every screen is read
+    /// again, has yet to end. ShelfModel follows the moves itself, and "카드 복습" shows no card while the feed is read anew.
+    private func hubMoved() {
+        lectures.hubMoved()
+        inbox.hubMoved()
+        notes.hubMoved()
     }
 
     /// Opens what locator cites in viewer, the window's own (#16 decision 12), as an evidence card does; a place in a

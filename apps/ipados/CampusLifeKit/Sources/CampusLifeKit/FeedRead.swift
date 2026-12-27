@@ -18,7 +18,7 @@ public final class Feed: @unchecked Sendable {
     private var current = FeedRead.unknown
     private var changes = 0
     private var follower: (@Sendable () -> Void)?
-    private var moveFollower: (@Sendable () -> Void)?
+    private var moveFollowers: [@Sendable () -> Void] = []
 
     public init() {}
 
@@ -27,12 +27,12 @@ public final class Feed: @unchecked Sendable {
     /// Has changed called after each change of read, on the thread of the pass that made it.
     func follow(_ changed: @escaping @Sendable () -> Void) { lock.withLock { follower = changed } }
 
-    /// Has moved called each time this process moved to another Hub, on the thread that did: what a screen has open of the one
-    /// before is not the new one's, and was not deleted.
-    func followMoves(_ moved: @escaping @Sendable () -> Void) { lock.withLock { moveFollower = moved } }
+    /// Has moved called too each time this process moved to another Hub, on the thread that did: what a screen has open of the
+    /// one before, or offers of it, is not the new one's, and was not deleted.
+    public func followMoves(_ moved: @escaping @Sendable () -> Void) { lock.withLock { moveFollowers.append(moved) } }
 
     /// The cache of the Hub before is empty.
-    func moved() { lock.withLock { moveFollower }?() }
+    func moved() { lock.withLock { moveFollowers }.forEach { $0() } }
 
     /// again is set before the cache is emptied, and whole after the last page is in it.
     func set(_ read: FeedRead) {

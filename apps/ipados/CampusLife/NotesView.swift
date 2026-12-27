@@ -210,7 +210,7 @@ struct NoteEditorSheet: View {
     }
 
     @ViewBuilder private var evidence: some View {
-        if !note.refs.isEmpty {
+        if screen.offersEvidence(of: note) {
             Section("근거") {
                 ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
                     ForEach(Array(ref.locators.enumerated()), id: \.offset) { index, locator in

@@ -83,6 +83,8 @@ public final class Review: @unchecked Sendable {
             seqs[id] ?? 0
         }
 
+        func withoutCards() -> Shown { Shown(cards: [], captures: captures, decided: [], seqs: seqs, others: [:]) }
+
         /// The card of a Suggestion shown, or of one this device decided.
         public func card(_ id: String) -> Card? {
             cards.first { $0.id == id } ?? decided.first { $0.id == id } ?? others[id]

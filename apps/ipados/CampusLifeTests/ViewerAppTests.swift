@@ -422,6 +422,12 @@ final class ViewerAppTests {
     @Test func aMoveToAnotherHubClosesEveryWindowAndItsStrokesWaitForTheUser() async throws {
         let (windows, target, player) = try await openInThree()
         defer { windows.forEach { $0.isHidden = true } }
+        let lecture = services.lectures.detailScreen()
+        lecture.open(session: UITestHub.session)
+        #expect(try await app.eventually { lecture.detail?.recordings.isEmpty == false && !services.lectures.courses.isEmpty })
+        #expect(try await app.eventually { !services.inbox.state.cards.isEmpty && !services.notes.notes.isEmpty })
+        let cites = try #require(services.notes.notes.first { !$0.refs.isEmpty })
+        #expect(services.notes.offersEvidence(of: cites))
         let another = "1c3e5a7b-9d1f-4b3d-8f5b-7d9f1b3d5f7b"
         app.hub.replace(by: another)
         let link = app.parts.link
@@ -439,6 +445,9 @@ final class ViewerAppTests {
         #expect((0..<3).allSatisfy { made[$0]()?.ink == nil && made[$0]()?.document == nil && made[$0]()?.playback == nil })
         #expect(try await app.eventually { !shows("트리.pdf", windows[2]) })
         #expect(try await app.eventually { services.materials.shelf == .empty })
+        #expect(try await app.eventually { lecture.detail == nil && services.lectures.courses.isEmpty }, "a lecture of the Hub before is offered")
+        #expect(services.inbox.state.cards.isEmpty && services.notes.notes.isEmpty)
+        #expect(!services.notes.offersEvidence(of: cites), "the editor open on a note of the Hub before offers its evidence")
         #expect(try await app.eventually { (try? app.parts.ink.refused().map(\.page)) == [InkPage(target: target, number: 1)] })
         try pass()
         #expect(!app.hub.has("annotation_layer"), "the new Hub got what was drawn for the one before")
