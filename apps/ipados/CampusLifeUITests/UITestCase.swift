@@ -64,6 +64,21 @@ class UITestCase: XCTestCase {
         eventually { !element.exists }
     }
 
+    /// Whether element is not before the user, or goes in time. XCUITest lists what is behind the document too, though it is
+    /// hidden from VoiceOver.
+    func behind(_ element: XCUIElement) -> Bool {
+        eventually { !element.exists || !element.isHittable }
+    }
+
+    /// element of the screen beside the document, scrolled to: a swipe of the app is on the document.
+    func revealBeside(_ app: XCUIApplication, _ element: XCUIElement) -> XCUIElement {
+        func place(_ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: y)) }
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            place(0.7).press(forDuration: 0.05, thenDragTo: place(0.35))
+        }
+        return element
+    }
+
     /// A sidebar row: its label's text, as the identifier reaches the label's icon too and the icon takes no tap.
     func open(_ app: XCUIApplication, section: String) {
         let row = app.staticTexts.matching(identifier: "sidebar.\(section)").firstMatch
@@ -74,20 +89,19 @@ class UITestCase: XCTestCase {
     /// One stroke of a finger between two places of the page on the screen, counted from its top left. PDFKit tells only of
     /// its own pages, so the canvas is known to be there by its tools, and its place by the page's frame.
     func draw(_ app: XCUIApplication, from: CGVector, to: CGVector) {
-        let page = app.textViews.firstMatch.children(matching: .other).firstMatch
-        func need(_ element: XCUIElement, _ missing: String) {
-            if element.waitForExistence(timeout: Self.wait) { return }
-            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
-            XCTFail(missing)
-        }
-        need(page, "no page is on the screen")
-        need(element(app, "Drawing-Palette"), "the writing tools did not come up")
+        expect(app, element(app, "Drawing-Palette"), "the writing tools did not come up")
+        place(app, from).press(forDuration: 0.1, thenDragTo: place(app, to))
+    }
+
+    /// A tap of a finger on the page, which draws nothing while the tools are down.
+    func touch(_ app: XCUIApplication, _ at: CGVector) { place(app, at).tap() }
+
+    private func place(_ app: XCUIApplication, _ at: CGVector) -> XCUICoordinate {
+        let page = element(app, "pdf-pane").descendants(matching: .textView).firstMatch.children(matching: .other).firstMatch
+        expect(app, page, "no page is on the screen")
         let frame = page.frame
-        func place(_ at: CGVector) -> XCUICoordinate {
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: frame.minX + at.dx * frame.width, dy: frame.minY + at.dy * frame.height))
-        }
-        place(from).press(forDuration: 0.1, thenDragTo: place(to))
+        return app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + at.dx * frame.width, dy: frame.minY + at.dy * frame.height))
     }
 
     /// Opens 강의, its session, and waits for the session's AI note.
