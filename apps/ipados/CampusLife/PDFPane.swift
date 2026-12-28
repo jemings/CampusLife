@@ -11,6 +11,7 @@ enum PDFPane {
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.pageOverlayViewProvider = overlay
+        view.accessibilityIdentifier = "pdf-pane"
         view.document = document
         view.layoutDocumentView()
         go(view, to: page)

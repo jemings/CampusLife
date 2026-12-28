@@ -38,10 +38,12 @@ struct LecturesView: View {
                 }
             }
             .navigationTitle("강의")
+            .pageOfTheScreen()
             .navigationDestination(for: String.self) { session in
                 LectureDetailView(
                     screen: screen, session: session, jump: jump, toNote: toNote, toMaterial: toMaterial, play: play
                 )
+                .pageOfTheScreen()
             }
         }
         .onAppear(perform: take)

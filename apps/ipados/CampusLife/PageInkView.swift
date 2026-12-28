@@ -51,8 +51,14 @@ final class PageInkView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         setNeedsLayout()
-        // Its tools show for the canvas that takes the input.
-        if window != nil { canvas?.becomeFirstResponder() }
+        // Its tools show for the canvas that takes the input. Someone typing in the other pane keeps it, as this page may
+        // come again only since the window changed its size.
+        if let window, let canvas, !hasInput(in: window) { canvas.becomeFirstResponder() }
+    }
+
+    /// Whether anything in view but the PDF of this page has the input.
+    private func hasInput(in view: UIView) -> Bool {
+        view !== pdf && (view.isFirstResponder || view.subviews.contains(where: hasInput(in:)))
     }
 
     /// Lays content over the page where PDFKit shows it: its three corners say how it is turned and scaled there.
@@ -142,6 +148,8 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
     private let changed: (DrawnInk) -> Void
     private var handed: PKDrawing
     private(set) var isDrawing = false
+    /// The pen came down.
+    var began: () -> Void = {}
 
     /// How much larger the canvas is laid out than the page's points, for a sharp line: PencilKit counts the drawing in
     /// points of the page all the same.
@@ -170,6 +178,10 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
         view.contentOffset = .zero
         view.drawing = drawing
         view.delegate = self
+        // Without its tools PencilKit draws with the Pencil only, so a finger tells of itself by a tap.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(takeInput))
+        tap.cancelsTouchesInView = false
+        view.addGestureRecognizer(tap)
     }
 
     var ink: DrawnInk { DrawnInk(drawing: view.drawing, box: box) }
@@ -182,7 +194,17 @@ final class PageCanvas: NSObject, PKCanvasViewDelegate {
         changed(ink)
     }
 
-    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { isDrawing = true }
+    /// The input comes back from where something was typed meanwhile, as in the other pane (#178 decision 8): only then do
+    /// the tools show, and the keyboard is gone.
+    @objc private func takeInput() {
+        if !view.isFirstResponder { view.becomeFirstResponder() }
+    }
+
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        isDrawing = true
+        takeInput()
+        began()
+    }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { isDrawing = false }
 

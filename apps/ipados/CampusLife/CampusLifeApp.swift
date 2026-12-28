@@ -1,6 +1,7 @@
 import CampusLifeKit
 import SwiftUI
 import UserNotifications
+import Wire
 
 @main
 struct CampusLifeApp: App {
@@ -138,6 +139,15 @@ struct RootView: View {
     @State private var conflictFocus: String?
     /// The lecture session another screen asked to open.
     @State private var lectureFocus: String?
+    /// The document of the shelf this window has open and its page, for when the system makes the window again.
+    @SceneStorage("materials.course") private var keptCourse: String?
+    @SceneStorage("materials.document") private var keptDocument: String?
+    @SceneStorage("materials.page") private var keptPage = 0
+    /// Whether the window has the sidebar beside the detail or before it, as NavigationSplitView goes by.
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var columns = NavigationSplitViewVisibility.automatic
+    /// The column of a window with room for one, where the sidebar is a page of its own.
+    @State private var compactColumn = NavigationSplitViewColumn.detail
     /// What is typed here to pair with a Hub.
     @State private var pairing = PairingDraft()
     /// The unsaved text of this window's editors.
@@ -165,103 +175,35 @@ struct RootView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(SidebarSection.allCases, selection: selection) { section in
-                Label(section.title, systemImage: section.symbol)
-                    .badge(section.badge(
-                        inbox: inbox.state.waiting, cards: cards.state.dueToday, conflicts: conflicts.records.count, rejected: rejected.entries.count
-                    ))
-                    .accessibilityIdentifier("sidebar.\(section.rawValue)")
+        PanesView(stand: viewer.state.stand, isSidebarAlone: width == .compact && compactColumn == .sidebar, toSidebar: showSidebar) {
+            NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+                List(SidebarSection.allCases, selection: selection) { section in
+                    Label(section.title, systemImage: section.symbol)
+                        .badge(section.badge(
+                            inbox: inbox.state.waiting, cards: cards.state.dueToday, conflicts: conflicts.records.count, rejected: rejected.entries.count
+                        ))
+                        .accessibilityIdentifier("sidebar.\(section.rawValue)")
+                }
+                .navigationTitle("CampusLife")
+            } detail: {
+                screen
             }
-            .navigationTitle("CampusLife")
-        } detail: {
-            switch SidebarSection(rawValue: chosen) ?? .link {
-            case .inbox:
-                InboxView(screen: services.inbox, window: inboxWindow, announcer: services.announcer, jump: { locator in
-                    services.open(locator, in: viewer)
-                    go(.materials)
-                }, toItem: open(item:))
-            case .agenda:
-                AgendaView(
-                    screen: services.agenda, window: agenda, conflicts: services.conflicts, announcer: services.announcer,
-                    toConflict: { id in
-                        conflictFocus = id
-                        go(.conflicts)
+        } document: { panes, toSidebar in
+            if let open = viewer.state.open {
+                MaterialViewer(
+                    viewer: viewer, session: open, panes: panes, toSidebar: toSidebar, close: { viewer.close(.view) },
+                    toPairing: {
+                        viewer.close(.view)
+                        go(.link)
                     }
                 )
-            case .cards:
-                CardsView(
-                    screen: services.cards, window: review, announcer: services.announcer,
-                    jump: { locator in
-                        services.open(locator, in: viewer)
-                        go(.materials)
-                    },
-                    toItem: open(item:), toRejected: { go(.rejected) }
-                )
-            case .lectures:
-                LecturesView(
-                    screen: services.lectures, focus: $lectureFocus,
-                    jump: { locator in
-                        services.open(locator, in: viewer)
-                        go(.materials)
-                    },
-                    toNote: { id in
-                        noteFocus = id
-                        go(.notes)
-                    },
-                    toMaterial: { entry in
-                        viewer.view(entry)
-                        go(.materials)
-                    },
-                    play: { segment in
-                        services.play(segment, in: viewer)
-                        go(.materials)
-                    }
-                )
-            case .capture:
-                CaptureView(screen: services.capture)
-            case .materials:
-                MaterialsView(screen: services.materials, viewer: viewer, works: services.ink, toPairing: { go(.link) })
-            case .notes:
-                NotesView(
-                    screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
-                    toConflict: { id in
-                        conflictFocus = id
-                        go(.conflicts)
-                    },
-                    jump: { locator in
-                        services.open(locator, in: viewer)
-                        go(.materials)
-                    },
-                    toLecture: { session in
-                        lectureFocus = session
-                        go(.lectures)
-                    }
-                )
-            case .conflicts:
-                ConflictsView(screen: services.conflicts, focus: $conflictFocus)
-            case .rejected:
-                RejectedView(
-                    screen: services.rejected, notes: Set(notes.notes.map(\.id)), records: Set(conflicts.records.map(\.id)),
-                    toConflict: { id in
-                        conflictFocus = id
-                        go(.conflicts)
-                    },
-                    toNote: { id in
-                        noteFocus = id
-                        go(.notes)
-                    }
-                )
-            case .alarms:
-                AlarmsView(screen: services.alarms)
-            case .link:
-                PairingView(screen: services.pairing, draft: $pairing)
-            case .sync:
-                SyncView(status: services.status)
-            case .storage:
-                StorageView(screen: services.storage)
+            }
+        } behind: {
+            if let open = viewer.state.open {
+                BehindBar(session: open, toDocument: { viewer.showDocument() }, close: { viewer.close(.view) })
             }
         }
+        .modifier(ViewerDialogs(viewer: viewer, toPairing: { go(.link) }))
         .environmentObject(text)
         .overlay(alignment: .bottomLeading) {
             // Read as RootView draws again, which it does as the Inbox reads again after a pass.
@@ -281,6 +223,7 @@ struct RootView: View {
         .onChange(of: agenda.state.openItem) { _, itemID in keptItem = itemID }
         .onChange(of: agenda.state.kept) { _, kept in keptNew = kept }
         .onChange(of: review.state.kept) { _, kept in keptCards = kept }
+        .onChange(of: viewer.state.open) { _, open in keep(open) }
         .onChange(of: chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
@@ -294,6 +237,97 @@ struct RootView: View {
             if let url = note.object as? URL { arrived(url) }
         }
         #endif
+    }
+
+    private func showSidebar() {
+        columns = .all
+        compactColumn = .sidebar
+    }
+
+    @ViewBuilder private var screen: some View {
+        switch SidebarSection(rawValue: chosen) ?? .link {
+        case .agenda:
+            AgendaView(
+                screen: services.agenda, window: agenda, conflicts: services.conflicts, announcer: services.announcer, toConflict: open(conflict:)
+            )
+        case .lectures:
+            LecturesView(
+                screen: services.lectures, focus: $lectureFocus, jump: open(evidence:), toNote: open(note:),
+                toMaterial: { viewer.view($0) }, play: { services.play($0, in: viewer) }
+            )
+        case let section:
+            root(of: section).pageOfTheScreen()
+        }
+    }
+
+    @ViewBuilder private func root(of section: SidebarSection) -> some View {
+        switch section {
+        case .inbox:
+            InboxView(
+                screen: services.inbox, window: inboxWindow, announcer: services.announcer, jump: open(evidence:), toItem: open(item:)
+            )
+        case .cards:
+            CardsView(
+                screen: services.cards, window: review, announcer: services.announcer, jump: open(evidence:), toItem: open(item:),
+                toRejected: { go(.rejected) }
+            )
+        case .capture:
+            CaptureView(screen: services.capture)
+        case .materials:
+            MaterialsView(
+                screen: services.materials, viewer: viewer, works: services.ink,
+                open: { entry, course in
+                    keptCourse = course
+                    viewer.view(entry)
+                },
+                restore: restoreDocument
+            )
+        case .notes:
+            NotesView(
+                screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
+                toConflict: open(conflict:), jump: open(evidence:),
+                toLecture: { session in
+                    lectureFocus = session
+                    go(.lectures)
+                }
+            )
+        case .conflicts:
+            ConflictsView(screen: services.conflicts, focus: $conflictFocus)
+        case .rejected:
+            RejectedView(
+                screen: services.rejected, notes: Set(notes.notes.map(\.id)), records: Set(conflicts.records.map(\.id)),
+                toConflict: open(conflict:), toNote: open(note:)
+            )
+        case .alarms:
+            AlarmsView(screen: services.alarms)
+        case .link:
+            PairingView(screen: services.pairing, draft: $pairing)
+        case .sync:
+            SyncView(status: services.status)
+        case .storage:
+            StorageView(screen: services.storage)
+        case .agenda, .lectures:
+            EmptyView()
+        }
+    }
+
+    /// Keeps the document of the shelf open; one opened as evidence is not kept, and one closed is forgotten.
+    private func keep(_ open: MaterialsModel.Session?) {
+        guard case .shelved(let entry)? = open?.subject else {
+            keptDocument = nil
+            keptPage = 0
+            return
+        }
+        keptDocument = entry.id
+        keptPage = open?.page ?? 0
+    }
+
+    /// Opens again the document the window had open, once the shelf holds it.
+    private func restoreDocument() {
+        guard viewer.state.open == nil, let keptDocument,
+              let entry = services.materials.entry(keptDocument, under: keptCourse)
+        else { return }
+        viewer.view(entry, page: keptPage)
     }
 
     private func arrived(_ url: URL) {
@@ -312,6 +346,21 @@ struct RootView: View {
         go(.agenda)
     }
 
+    private func open(conflict id: String) {
+        conflictFocus = id
+        go(.conflicts)
+    }
+
+    private func open(note id: String) {
+        noteFocus = id
+        go(.notes)
+    }
+
+    /// Opens what is cited beside the screen that cites it, which stays.
+    private func open(evidence locator: Locator) {
+        services.open(locator, in: viewer)
+    }
+
     /// The user goes to section on their own: a way that waited is no longer theirs.
     private func go(_ section: SidebarSection) {
         routes.drop()
@@ -320,6 +369,7 @@ struct RootView: View {
 
     private func show(_ section: SidebarSection) {
         chosen = section.rawValue
+        viewer.showScreen()
     }
 
     private var selection: Binding<String?> {

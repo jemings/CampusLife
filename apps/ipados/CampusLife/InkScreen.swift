@@ -116,6 +116,8 @@ final class InkScreen: NSObject, ObservableObject {
     @Published private(set) var number: Int64 = 1
 
     let target: String
+    /// The pen came down on the page.
+    var began: () -> Void = {}
     private let works: InkWorks
     private let held: Handwriting.OpenPDF
     private let reading: InkPages
@@ -343,6 +345,7 @@ final class InkScreen: NSObject, ObservableObject {
         }
         let desk = works.desk
         let canvas = PageCanvas(page: page, box: view.space.pageBox, drawing: drawing) { desk.keep($0, by: turn) }
+        canvas.began = { [weak self] in self?.began() }
         self.canvas = canvas
         view.write(with: canvas.view)
         picker.addObserver(canvas.view)

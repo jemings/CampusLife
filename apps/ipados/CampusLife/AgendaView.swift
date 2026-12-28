@@ -22,6 +22,7 @@ struct AgendaView: View {
                 onReopen: { window.reopen($0) }, onDrop: { window.drop($0) }
             )
             .navigationTitle("할 일")
+            .pageOfTheScreen()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("새 항목", systemImage: "plus") { window.startNew() }
@@ -30,6 +31,7 @@ struct AgendaView: View {
             }
             .navigationDestination(for: String.self) { id in
                 ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
+                    .pageOfTheScreen(title: .inline)
             }
         }
         // On the stack, not on the Item's screen: it stays as the Item under it goes.

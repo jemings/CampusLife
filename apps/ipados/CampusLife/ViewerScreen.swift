@@ -82,6 +82,16 @@ final class ViewerScreen: ObservableObject {
 
     func missedSeen() { window.missedSeen() }
 
+    /// The user goes to a screen; the sheet of the document would be over it.
+    func showScreen() {
+        held.ink?.leaveMatters()
+        window.showScreen()
+    }
+
+    func showDocument() { window.showDocument() }
+
+    func showAlone(_ alone: Bool) { window.showAlone(alone) }
+
     func turned(page: Int) { window.turned(page: page) }
 
     func go(to page: Int) { window.go(to: page) }
@@ -132,6 +142,8 @@ final class ViewerScreen: ObservableObject {
         // Held before it is read, so no cleanup takes it while it is open (#17).
         let ink = held.ink ?? works.screen(paper)
         held.ink = ink
+        // Where the pen is stays before the user, though the window becomes too narrow for both in the middle of a stroke.
+        ink.began = { [weak self] in self?.showDocument() }
         ink.turned(to: open.page)
         if let read = PDFDocument(url: file) {
             document = read
