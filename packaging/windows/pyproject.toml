@@ -1,0 +1,19 @@
+[project]
+name = "campuslife-windows-setup"
+version = "0"
+description = "Builds CampusLife-Setup.exe, the Windows installer of the Hub"
+requires-python = "==3.12.*"
+dependencies = [
+    "hatchling==1.27.0",
+    "zstandard==0.25.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.4"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

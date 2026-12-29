@@ -1,0 +1,404 @@
+"""The setup itself, on a Windows of its own: it makes a Windows user, installs, updates and removes as that user.
+
+It runs only when CAMPUSLIFE_TRY_SETUP is 1, as it does in hub.yml, and needs an administrator who can make that user. The
+tests are one story and run in their order. The user is a standard one with a Korean name with a space in it, so everything
+the setup does is tried without administrator rights and in such a path.
+"""
+
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+
+import build
+import pytest
+
+pytestmark = pytest.mark.skipif(os.environ.get("CAMPUSLIFE_TRY_SETUP") != "1", reason="installs CampusLife on this PC, as a Windows user it makes")
+
+if sys.platform == "win32":
+    from windows_user import WindowsUser, powershell, programs_from, until
+
+AGENT_TESTS = build.REPOSITORY / "services" / "agent" / "tests"
+TASK = "CampusLife Hub"
+UNINSTALL_KEY = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CampusLife_is1"
+
+
+def higher(version):
+    major, minor, patch = map(int, version.split("."))
+    return f"{major}.{minor}.{patch + 1}"
+
+
+@pytest.fixture(scope="module")
+def setups(tmp_path_factory):
+    """The setup of this commit, and one of the next version made from a copy of it; the folder each installs, too."""
+    folder = tmp_path_factory.mktemp("setups")
+    copied = folder / "next"
+    for part in ("services/agent", "packages/api-contracts", "packaging/windows", "apps/android/app/src/main/res"):
+        shutil.copytree(build.REPOSITORY / part, copied / part, ignore=shutil.ignore_patterns(".venv", "__pycache__", "build", "dist", ".pytest_cache"))
+    (copied / "VERSION").write_text(f"{higher(build.version())}\n", encoding="utf-8")
+    made = {}
+    for name, repository, version in (("this", build.REPOSITORY, build.version()), ("next", copied, higher(build.version()))):
+        work, dist = folder / f"work-{name}", folder / f"dist-{name}"
+        began = time.monotonic()
+        finished = subprocess.run(
+            [sys.executable, str(repository / "packaging" / "windows" / "build.py"), "--work", str(work), "--dist", str(dist)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        assert finished.returncode == 0, finished.stdout + finished.stderr
+        print(f"built {version} in {time.monotonic() - began:.0f} s: {finished.stdout.strip()}")
+        made[name] = (dist / "CampusLife-Setup.exe", work / "program", version)
+    return made
+
+
+class Pc:
+    """A user's PC, as far as the setup has to do with it."""
+
+    def __init__(self, user):
+        self.user = user
+        self.app = user.profile / "AppData" / "Local" / "Programs" / "CampusLife"
+        self.root = user.profile / "AppData" / "Local" / "CampusLife"
+        self.log = ""
+
+    def install(self, setup):
+        """Runs the setup without a word on the screen; its exit code. What it logged is in log."""
+        exe = self.user.shared / "CampusLife-Setup.exe"
+        shutil.copyfile(setup[0], exe)
+        return self._logged(exe)
+
+    def uninstall(self):
+        return self._logged(self.app / "unins000.exe")
+
+    def _logged(self, exe):
+        log = self.user.shared / "setup.log"
+        log.unlink(missing_ok=True)
+        began = time.monotonic()
+        code = self.user.run(exe, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}").code
+        self.log = log.read_text(encoding="utf-8-sig", errors="replace") if log.is_file() else ""
+        print(f"{exe.name} exited {code} after {time.monotonic() - began:.0f} s")
+        return code
+
+    def hub(self, *arguments):
+        return self.user.run(self.app / "python" / "python.exe", "-X", "utf8", "-I", "-m", "campuslife_hub.cli", *arguments)
+
+    def hub_does(self, *arguments):
+        finished = self.hub(*arguments)
+        assert finished.code == 0, finished.said
+        return finished.said
+
+    def jobs(self):
+        said = re.search(r"^jobs (.*)$", self.hub_does("status"), re.MULTILINE).group(1)
+        return Counter({state: int(count) for state, count in (each.split("=") for each in said.split())})
+
+    def hubs(self, folder=None):
+        return [pid for pid, command in programs_from(folder or self.app).items() if command.rstrip().endswith("serve") or " serve " in command]
+
+    def task(self, name=TASK):
+        """What the task runs and whether it is on; None when there is none."""
+        said = self.user.powershell(
+            f"$task = Get-ScheduledTask | Where-Object TaskName -eq '{name}'\n"
+            "if ($task) { \"$($task.Actions[0].Execute)`t$($task.Actions[0].Arguments)`t$($task.Settings.Enabled)\" }"
+        )
+        return said.split("\t") if said else None
+
+    def installed(self):
+        return {path.relative_to(self.app).as_posix(): path.stat() for path in self.app.rglob("*") if path.is_file() and not path.name.startswith("unins")}
+
+
+def files_of(program):
+    return {path.relative_to(program).as_posix(): path.stat().st_size for path in program.rglob("*") if path.is_file()}
+
+
+def bytes_of(folder):
+    return {
+        path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None for path in folder.rglob("*")
+    }
+
+
+@pytest.fixture(scope="module")
+def pc():
+    return Pc(WindowsUser("캠퍼스 학생"))
+
+
+def make(script, folder):
+    """script with the Hub's own makers of synthetic files."""
+    start = "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import pdf_files, office_files; folder = Path(sys.argv[2]);"
+    subprocess.run([sys.executable, "-c", start + script, str(AGENT_TESTS), str(folder)], check=True)
+
+
+@pytest.fixture
+def synthetic(pc):
+    """Files with a word each to find, of kinds that the Hub reads in a child process."""
+    made = pc.user.shared / "합성 자료"
+    made.mkdir(exist_ok=True)
+    make(
+        "pdf_files.pdf(folder / '강의 1.pdf', ['합성 강의 첫째 쪽', '합성 강의 둘째 쪽']);"
+        "office_files.docx(folder / '과제.docx', office_files.paragraph('합성 과제'));"
+        "(folder / '메모.md').write_text('# 합성 메모\\n\\n본문입니다.\\n', encoding='utf-8')",
+        made,
+    )
+    return sorted(made.iterdir())
+
+
+def test_an_installation_without_a_word_makes_a_hub_that_serves(pc, setups):
+    assert pc.install(setups["this"]) == 0, pc.log
+
+    assert {name: held.st_size for name, held in pc.installed().items()} == files_of(setups["this"][1])
+    execute, arguments, on = pc.task()
+    assert Path(execute) == pc.app / "python" / "pythonw.exe" and on == "True"
+    assert arguments == f'-I -m campuslife_hub.cli --root "{pc.root}" serve'
+    assert len(pc.hubs()) == 1 and str(pc.root) in pc.hub_does("status")
+    assert "code=" not in pc.log
+
+
+def test_the_user_who_installed_it_is_no_administrator(pc):
+    assert pc.user.powershell("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')") == "False"
+
+
+def test_windows_shows_it_with_its_icon_and_version(pc, setups):
+    setup, _, version = setups["this"]
+    name, shown, icon, command = pc.user.powershell(
+        f"$entry = Get-ItemProperty '{UNINSTALL_KEY}'; \"$($entry.DisplayName)|$($entry.DisplayVersion)|$($entry.DisplayIcon)|$($entry.QuietUninstallString)\""
+    ).split("|")
+    assert (name, shown, Path(icon)) == ("CampusLife", version, pc.app / "campuslife.ico") and "unins000.exe" in command
+    assert powershell(f"(Get-Item '{setup}').VersionInfo.FileVersion").startswith(version)
+
+    menu = pc.user.profile / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    target, arguments, directory, icon = pc.user.powershell(
+        f"$link = (New-Object -ComObject Shell.Application).Namespace('{menu}').ParseName('CampusLife.lnk').GetLink; $icon = ''\n"
+        "$null = $link.GetIconLocation([ref]$icon); \"$($link.Path)|$($link.Arguments)|$($link.WorkingDirectory)|$icon\""
+    ).split("|")
+    assert Path(target) == pc.app / "python" / "pythonw.exe" and arguments == "-I -m campuslife_hub.cli open"
+    assert Path(directory) == pc.user.profile and Path(icon) == pc.app / "campuslife.ico"
+
+
+def test_an_import_is_read_by_the_hubs_child_processes_and_writes_nothing_into_the_program(pc, synthetic):
+    before = pc.installed()
+
+    pc.hub_does("import", *synthetic)
+    until(lambda: (jobs := pc.jobs())["succeeded"] >= len(synthetic) and jobs["queued"] == jobs["running"] == 0, 180)
+
+    assert pc.jobs()["failed"] == 0
+    assert {name: (held.st_size, held.st_mtime_ns) for name, held in pc.installed().items()} == {
+        name: (held.st_size, held.st_mtime_ns) for name, held in before.items()
+    }
+
+
+@pytest.mark.parametrize("flags", [["-I"], []], ids=["as the Hub runs it", "without -I"])
+def test_python_looks_for_modules_only_in_the_installation(pc, flags):
+    """Whatever another Python left in the registry or the environment; the runner has some."""
+    pc.user.powershell(r"New-Item -Force 'HKCU:\Software\Python\PythonCore\3.12\PythonPath' -Value 'C:\elsewhere' | Out-Null")
+    script = pc.user.shared / "paths.py"
+    script.write_text("import sys, json; print(json.dumps([sys.path, sys.prefix]))", encoding="utf-8")
+
+    said = pc.user.powershell(f"$env:PYTHONPATH = 'C:\\elsewhere'; $env:PYTHONHOME = 'C:\\elsewhere'; & '{pc.app}\\python\\python.exe' -X utf8 {' '.join(flags)} '{script}'")
+
+    paths, prefix = json.loads(said)
+    outside = [path for path in [*paths, prefix] if not Path(path).is_relative_to(pc.app)]
+    assert outside in ([], [str(pc.user.shared)]) and paths
+
+
+def test_an_update_over_a_working_hub_keeps_data_settings_and_the_switched_off_task(pc, setups):
+    pc.hub_does("settings", "set", "--trash-days", "365")
+    pc.user.powershell(f"Disable-ScheduledTask -TaskName '{TASK}' | Out-Null")
+    settings, captures = (pc.root / "serve.json").read_bytes(), pc.hub_does("ls")
+    many = [pc.user.shared / f"{number}.pdf" for number in range(30)]
+    make("pdf_files.pdf(folder / '0.pdf', [f'합성 쪽 {number}' for number in range(1500)])", pc.user.shared)
+    for number, path in enumerate(many[1:], 1):
+        path.write_bytes(many[0].read_bytes() + b"\n" * number)
+    pc.hub_does("import", *(path.name for path in many))
+    jobs = pc.jobs()
+    assert jobs["queued"] + jobs["running"] > 0, "the Hub was done before the update began"
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert {name: held.st_size for name, held in pc.installed().items()} == files_of(setups["next"][1])
+    assert [path.name for path in pc.app.iterdir() if path.is_dir()].count("python.old") == 0
+    assert (pc.root / "serve.json").read_bytes() == settings and set(captures.splitlines()) <= set(pc.hub_does("ls").splitlines())
+    assert len(pc.hubs()) == 1
+    until(lambda: (jobs := pc.jobs())["queued"] == jobs["running"] == 0, 300)
+    assert pc.jobs()["failed"] == 0
+    assert pc.task()[2] == "False" and "전에 꺼 둔 자동 시작은 그대로 꺼 두었습니다" in pc.log
+    pc.user.powershell(f"Enable-ScheduledTask -TaskName '{TASK}' | Out-Null")
+
+
+def test_an_older_setup_is_refused(pc, setups):
+    before = {name: held.st_mtime_ns for name, held in pc.installed().items()}
+
+    assert pc.install(setups["this"]) == 1
+
+    assert "더 새로운 CampusLife" in pc.log
+    assert {name: held.st_mtime_ns for name, held in pc.installed().items()} == before and len(pc.hubs()) == 1
+
+
+def test_a_hub_that_does_not_stop_is_left_as_it_is(pc, setups):
+    """Held still by Windows, it neither ends nor answers."""
+    before = {name: held.st_mtime_ns for name, held in pc.installed().items()}
+    with frozen(pc.hubs()[0]):
+        assert pc.install(setups["next"]) == 7
+
+    assert "돌고 있는 CampusLife가 끝나지 않습니다" in pc.log
+    assert {name: held.st_mtime_ns for name, held in pc.installed().items()} == before
+    assert pc.hub("open", "--no-browser").code == 0 and len(pc.hubs()) == 1
+
+
+class frozen:
+    def __init__(self, pid):
+        self._handle = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)
+
+    def __enter__(self):
+        assert ctypes.windll.ntdll.NtSuspendProcess(self._handle) == 0
+
+    def __exit__(self, *exc_info):
+        assert ctypes.windll.ntdll.NtResumeProcess(self._handle) == 0
+
+
+def test_a_file_that_is_held_stops_the_update_before_anything_is_deleted(pc, setups):
+    before = {name: held.st_mtime_ns for name, held in pc.installed().items()}
+    with (pc.app / "python" / "LICENSE.txt").open("rb"):
+        assert pc.install(setups["next"]) == 7
+
+    assert "아무것도 지우지 않았습니다" in pc.log
+    assert {name: held.st_mtime_ns for name, held in pc.installed().items()} == before
+    assert pc.hub("open", "--no-browser").code == 0
+
+
+def test_a_program_of_the_users_own_is_named_and_not_ended(pc, setups):
+    script = pc.user.shared / "내 일.py"
+    script.write_text("import time; time.sleep(600)", encoding="utf-8")
+    pc.user.start(pc.app / "python" / "python.exe", script)
+    [mine] = until(lambda: [pid for pid, command in programs_from(pc.app).items() if "내 일.py" in command])
+
+    assert pc.install(setups["next"]) == 7
+
+    assert f"(PID {mine})" in pc.log and "내 일.py" in pc.log and mine in programs_from(pc.app)
+    subprocess.run(["taskkill", "/F", "/PID", str(mine)], check=True, capture_output=True)
+
+
+def test_a_program_that_windows_does_not_tell_the_user_about_stops_the_update_too(pc, setups):
+    """It is another user's, here the runner's: its path is hidden from the user who installs."""
+    before = {name: held.st_mtime_ns for name, held in pc.installed().items()}
+    other = subprocess.Popen([str(pc.app / "python" / "python.exe"), "-I", "-c", "import time; time.sleep(600)"])
+    try:
+        assert pc.install(setups["next"]) == 7
+    finally:
+        other.kill()
+        other.wait()
+
+    assert "프로그램이 아직 돌고 있습니다" in pc.log
+    assert {name: held.st_mtime_ns for name, held in pc.installed().items()} == before
+    assert pc.hub("open", "--no-browser").code == 0
+
+
+def a_window_of_a_failed_open(pc):
+    """The window of the Start menu's CampusLife whose Hub could not start, as another program has its port."""
+    pc.hub_does("stop", "--wait")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 8731))
+        taken.listen()
+        pc.user.start(pc.app / "python" / "pythonw.exe", "-I", "-m", "campuslife_hub.cli", "open", heard=False)
+        [pid] = until(lambda: [pid for pid, command in programs_from(pc.app).items() if command.endswith(" open")])
+        until(lambda: has_a_window(pid), 120)
+    return pid
+
+
+def has_a_window(pid):
+    found = []
+    each = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def look(window, _):
+        owner = ctypes.c_ulong()
+        ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(owner))
+        if owner.value == pid and ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window)):
+            found.append(window)
+        return True
+
+    ctypes.windll.user32.EnumWindows(each(look), None)
+    return bool(found)
+
+
+def test_an_update_closes_the_window_that_told_the_user_to_install_again(pc, setups):
+    pid = a_window_of_a_failed_open(pc)
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert pid not in programs_from(pc.app) and len(pc.hubs()) == 1
+
+
+def test_a_failing_init_is_said_and_the_setup_goes_on_when_it_is_run_again(pc, setups):
+    pc.hub_does("stop", "--wait")
+    database = pc.root / "database" / "campuslife.sqlite3"
+    with closing(sqlite3.connect(database)) as conn:
+        [version] = conn.execute("PRAGMA user_version").fetchone()
+        conn.execute("PRAGMA user_version = 999")
+
+    assert pc.install(setups["next"]) == 103
+    assert "자료 폴더를 준비하지 못해" in pc.log and "더 새로운 버전" in pc.log and "schema version 999" in pc.log
+
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"PRAGMA user_version = {version}")
+    assert pc.install(setups["next"]) == 0, pc.log
+    assert len(pc.hubs()) == 1
+
+
+def test_a_setup_that_was_cut_off_is_finished_by_the_next(pc, setups):
+    """As far as the old program was moved away and half of the new one copied."""
+    pc.hub_does("stop", "--wait")
+    shutil.copytree(pc.app / "python" / "DLLs", pc.app / "python.old" / "DLLs")
+    shutil.rmtree(pc.app / "python" / "Lib")
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert {name: held.st_size for name, held in pc.installed().items()} == files_of(setups["next"][1]) and len(pc.hubs()) == 1
+
+
+def test_a_removal_leaves_the_data_as_it_is_and_nothing_else(pc):
+    a_window_of_a_failed_open(pc)
+    before = bytes_of(pc.root)
+
+    assert pc.uninstall() == 0, pc.log
+
+    until(lambda: not pc.app.exists())
+    assert bytes_of(pc.root) == before and before
+    assert pc.task() is None
+    assert pc.user.powershell(f"Test-Path '{UNINSTALL_KEY}'") == "False"
+    assert not list((pc.user.profile / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu").rglob("CampusLife*"))
+    assert str(pc.root) in pc.log and "tailscale serve --https=443 off" in pc.log
+
+
+def test_a_git_checkout_gives_way_with_its_data_and_its_tasks_options(pc, setups):
+    """The Hub of a checkout runs, and its task holds the options, as before serve.json."""
+    checkout = Path(os.environ["CAMPUSLIFE_CHECKOUT_VENV"])
+    launcher = checkout / "Scripts" / "campuslife-hubw.exe"
+    options = '--trash-days 365 --no-web-snapshots'
+    pc.user.powershell(
+        f"$action = New-ScheduledTaskAction -Execute '{launcher}' -Argument '--root \"{pc.root}\" serve {options}' -WorkingDirectory '{pc.root}'\n"
+        "$trigger = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"\n"
+        f"Register-ScheduledTask -TaskName '{TASK}' -Action $action -Trigger $trigger | Out-Null\n"
+        f"Register-ScheduledTask -TaskName '내 Hub' -Action $action -Trigger $trigger | Out-Null"
+    )
+    (pc.root / "serve.json").unlink()
+    pc.user.start(launcher, "--root", pc.root, "serve", *options.split())
+    python = checkout / "Scripts" / "python.exe"
+    ask = (python, "-X", "utf8", "-I", "-m", "campuslife_hub.cli")
+    until(lambda: pc.user.run(*ask, "status").code == 0, 120)
+    captures = pc.user.run(*ask, "ls").said
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert json.loads((pc.root / "serve.json").read_text(encoding="utf-8")) == {"trash-days": 365, "web-snapshots": False}
+    assert Path(pc.task()[0]) == pc.app / "python" / "pythonw.exe" and pc.task()[1].endswith(" serve")
+    assert len(pc.hubs()) == 1 and not pc.hubs(checkout) and pc.hub_does("ls") == captures
+    assert "'내 Hub' 작업은 그대로 두었습니다" in pc.log and pc.task("내 Hub") is not None
+
+    assert pc.uninstall() == 0, pc.log
+    assert pc.task() is None and pc.task("내 Hub") is not None
