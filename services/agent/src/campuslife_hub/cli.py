@@ -51,8 +51,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, ingest, office_tool, pipelines, serve_settings, sync_devices, tailscale_check
-from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, NotTheHub
+from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, pipelines, serve_settings, sync_devices, tailscale_check
+from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, HubStillRuns, NotTheHub
 from .admin_token import AdminTokenUnusable
 from .autostart import AutostartFailed, LogonTask
 from .backup import BackupRefused, BackupSettings, RestoreRefused
@@ -74,7 +74,7 @@ from .tailscale_check import TailscaleUnavailable
 ROOT_ENV = "CAMPUSLIFE_ROOT"
 EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
-    HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
+    HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, HubStillRuns, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
     AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture, NotAKey, KeyUnusable,
     SettingsUnusable,
     OSError, UnicodeError, sqlite3.Error,
@@ -139,7 +139,11 @@ def _parser() -> argparse.ArgumentParser:
     restoring.add_argument("--generation", help="the generation to restore (default: the newest finished one)")
     commands.add_parser("fsck", help="check the Blob store against the database")
     commands.add_parser("status", help="what the serving Hub reports")
-    commands.add_parser("stop", help="ask the serving Hub to stop")
+    stopping = commands.add_parser("stop", help="ask the serving Hub to stop")
+    stopping.add_argument(
+        "--wait", action="store_true",
+        help=f"return once the Hub and what it started have ended, or fail after {admin_client.STOP_WAIT_S:.0f} s; done at once when none serves",
+    )
     commands.add_parser("ls", help="list Captures")
     starting = commands.add_parser("autostart", help="start the Hub at logon through Windows Task Scheduler")
     actions = starting.add_subparsers(dest="action", required=True)
@@ -392,8 +396,12 @@ def _status(root: Path) -> None:
         print(f"tool {name} {'ready' if tool['ready'] else 'not ready'}: {tool['said']}")
 
 
-def _stop(root: Path) -> None:
-    admin_client.call(_layout(root), "POST", "/api/stop")
+def _stop(root: Path, wait: bool) -> None:
+    layout = _layout(root)
+    if wait:
+        print("stopped" if admin_client.stop_and_wait(layout) else f"no Hub is serving {layout.root}")
+        return
+    admin_client.call(layout, "POST", "/api/stop")
     print("stopping")
 
 
@@ -609,11 +617,21 @@ def _settings(root: Path, arguments: argparse.Namespace) -> None:
             _change_settings(layout, {}, arguments.options)
 
 
+def _join_as_hub(root: Path) -> None:
+    layout = _layout(root)
+    if host.holds_hub(layout):
+        try:
+            hub_process.join(layout.root)
+        except OSError as error:
+            logging.getLogger(__name__).warning("`stop --wait` will not see this Hub's process, only its lock: %s", error)
+
+
 def _run(arguments: argparse.Namespace, root: Path) -> None:
     match arguments.command:
         case "init":
             asyncio.run(_init(root))
         case "serve":
+            _join_as_hub(root)
             options = serve_settings.resolve(_layout(root).serve_settings, _given(arguments))
             config = HostConfig(
                 admin_port=options.admin_port, sync_port=options.sync_port,
@@ -640,7 +658,7 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
         case "status":
             _status(root)
         case "stop":
-            _stop(root)
+            _stop(root, arguments.wait)
         case "ls":
             asyncio.run(_ls(root))
         case "autostart":
