@@ -13,7 +13,7 @@ WAITING_APPROVALS: ContextVar[int] = ContextVar("waiting_approvals", default=0)
 """How many jobs wait for a provider send to be approved, read the same way (#8 decision 27)."""
 
 
-def page(title: str, body: str, *, status: int = 200, signed_in: bool = True) -> HTMLResponse:
+def page(title: str, body: str, *, status: int = 200, signed_in: bool = True, lang: str = "en") -> HTMLResponse:
     """A local UI page: body is HTML the caller has escaped; title is escaped here."""
     count = OPEN_CONFLICTS.get()
     conflicts = f'<a href="/conflicts">Conflicts ({count})</a>' if count else '<a href="/conflicts">Conflicts</a>'
@@ -26,7 +26,7 @@ def page(title: str, body: str, *, status: int = 200, signed_in: bool = True) ->
         else ""
     )
     return HTMLResponse(
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{escape(title)} · CampusLife Hub</title><link rel="stylesheet" href="/static/admin.css"></head>'
         f"<body>{nav}<main><h1>{escape(title)}</h1>{body}</main></body></html>",

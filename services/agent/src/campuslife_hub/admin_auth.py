@@ -56,6 +56,16 @@ SESSION_LIFETIME = timedelta(hours=12)
 SECRET_BYTES = 32
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 HELLO_PATH = "/api/hello"
+OPEN_AGAIN = (
+    "<p>시작 메뉴에서 <strong>CampusLife</strong>를 열면 다시 로그인된 화면이 나옵니다.</p>"
+    "<p><small>git checkout으로 설치했다면 <code>campuslife-hub open</code>을 실행합니다.</small></p>"
+)
+"""How a person comes back in, for one who knows no commands (#286 decision 8)."""
+NOT_LOGGED_IN = (
+    '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<title>로그인이 필요합니다 · CampusLife Hub</title><link rel="stylesheet" href="/static/admin.css"></head>'
+    f"<body><main><h1>로그인이 필요합니다</h1><p>로그인하지 않았거나 로그인한 지 오래되어 끝났습니다.</p>{OPEN_AGAIN}</main></body></html>"
+)
 PUBLIC_PATHS = frozenset({"/login", "/static/admin.css", HELLO_PATH})
 API_PREFIX = "/api/"
 AUTH_SCOPE_KEY = "campuslife.admin"
@@ -228,7 +238,11 @@ def _target(scope: Scope) -> str:
 
 
 async def _refuse(send: Send, status: int, reason: str, *, api: bool) -> None:
-    body = json.dumps({"error": reason}).encode() if api else f"<!doctype html><title>{status}</title><p>{reason}</p>".encode()
+    await _answer(send, status, json.dumps({"error": reason}) if api else f"<!doctype html><title>{status}</title><p>{reason}</p>", api=api)
+
+
+async def _answer(send: Send, status: int, text: str, *, api: bool) -> None:
+    body = text.encode()
     headers = {**PAGE_HEADERS, "content-type": "application/json" if api else "text/html; charset=utf-8", "content-length": str(len(body))}
     await send({"type": "http.response.start", "status": status, "headers": [(k.encode(), v.encode()) for k, v in headers.items()]})
     await send({"type": "http.response.body", "body": body})
@@ -275,7 +289,7 @@ class AdminGuard:
                 if api:
                     await _refuse(send, 401, "the admin API takes requests signed with the admin token", api=True)
                 else:
-                    await _refuse(send, 401, "not logged in: open the local UI with <code>campuslife-hub open</code>", api=False)
+                    await _answer(send, 401, NOT_LOGGED_IN, api=False)
                 return
             body = await _body(receive, MAX_PUBLIC_BODY_BYTES)
             if body is None:

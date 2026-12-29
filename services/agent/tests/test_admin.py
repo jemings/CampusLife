@@ -142,7 +142,20 @@ async def test_a_page_without_a_session_or_the_token_is_refused_though_it_comes_
             response = await client.request(method, path, headers={**ORIGIN, **headers})
 
             assert response.status_code == 401
-            assert "campuslife-hub open" in response.text
+            assert 'lang="ko"' in response.text and "로그인" in response.text
+            assert "시작 메뉴" in response.text and "campuslife-hub open" in response.text
+
+
+async def test_a_login_link_that_ended_and_a_logout_say_in_korean_how_to_open_the_hub_again(tmp_path):
+    async with hub(tmp_path) as (client, _):
+        used = await client.get("/login", params={"code": "used"})
+        await log_in(client)
+        left = await client.post("/logout", headers=ORIGIN)
+
+    assert (used.status_code, left.status_code) == (401, 200)
+    for page in (used, left):
+        assert 'lang="ko"' in page.text and "시작 메뉴에서" in page.text and "CampusLife" in page.text
+        assert "<code>campuslife-hub open</code>" in page.text
 
 
 @pytest.mark.parametrize("path", ["/api/status", "/api/login"])
