@@ -15,12 +15,10 @@ from pathlib import PurePosixPath
 
 FIXTURE_SIZE_LIMIT = 5 * 1024 * 1024
 
-SECRET_SUFFIXES = (
-    ".pem", ".key", ".p12", ".pfx", ".p8", ".cer", ".mobileprovision",
-    ".jks", ".keystore", "keystore.properties", "signing.properties",
-)
-# A copy still holds the key: keytool leaves x.jks.old, and a CI secret is made from x.jks.base64.
-KEYSTORE_COPIES = (".jks.", ".keystore.")
+SIGNING_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", "keystore.properties", "signing.properties")
+SECRET_SUFFIXES = (".pem", ".key", ".p8", ".cer", ".mobileprovision", *SIGNING_SUFFIXES)
+# A copy still holds the key or its password: an editor leaves x~, keytool x.jks.old, and a CI secret is made from x.p12.base64.
+SIGNING_COPIES = tuple(suffix + mark for suffix in SIGNING_SUFFIXES for mark in ".~")
 SECRET_DIRECTORIES = frozenset({"secrets", "credentials"})
 ENV_EXAMPLE = ".env.example"
 DATA_SUFFIXES = (
@@ -55,7 +53,7 @@ def _is_secret(path: PurePosixPath) -> bool:
         return False
     if name == ".env" or name.startswith(".env."):
         return True
-    if name.endswith(SECRET_SUFFIXES) or any(copy in name for copy in KEYSTORE_COPIES):
+    if name.endswith(SECRET_SUFFIXES) or any(copy in name for copy in SIGNING_COPIES):
         return True
     return any(part.lower() in SECRET_DIRECTORIES for part in path.parts[:-1])
 

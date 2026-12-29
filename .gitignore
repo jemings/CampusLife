@@ -10,11 +10,16 @@
 *.cer
 *.mobileprovision
 *.jks
-*.jks.*
 *.keystore
-*.keystore.*
 *keystore.properties
 *signing.properties
+# copies of a signing key or of its password
+*.jks[.~]*
+*.keystore[.~]*
+*.p12[.~]*
+*.pfx[.~]*
+*keystore.properties[.~]*
+*signing.properties[.~]*
 secrets/
 credentials/
 
