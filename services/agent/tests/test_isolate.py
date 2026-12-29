@@ -111,6 +111,19 @@ async def test_a_program_past_its_time_is_killed_and_what_it_wrote_comes_back(tm
     assert not await appears(marker, within_s=3.0)
 
 
+async def test_a_program_that_printed_enough_is_killed_with_what_it_started_and_that_comes_back(tmp_path):
+    marker = tmp_path / "grandchild"
+    started = time.monotonic()
+
+    result = await run(
+        leave_a_marker(marker) + "sys.stdout.write('a link'); sys.stdout.flush(); import time; time.sleep(60)", enough=lambda printed: b"link" in printed,
+    )
+
+    assert time.monotonic() - started < 20
+    assert (result.stdout, result.timed_out, result.stdout_exceeded) == (b"a link", False, False)
+    assert not await appears(marker, within_s=3.0)
+
+
 async def test_what_a_program_started_ends_with_it(tmp_path):
     marker = tmp_path / "grandchild"
     started = time.monotonic()
