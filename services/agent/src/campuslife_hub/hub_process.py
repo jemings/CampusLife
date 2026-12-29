@@ -61,7 +61,8 @@ if sys.platform == "win32":
 
     class Watch:
         """The processes of the Hub of root. Each one seen is held by a handle until it has ended whole: the job counts
-        a process out before Windows lets go of the files it ran from."""
+        a process out before Windows lets go of the files it ran from. The job loses its name with the last handle to it,
+        so a Watch first looked at after the Hub ended sees nothing; isolate's jobs end the Hub's programs with it."""
 
         def __init__(self, root: Path) -> None:
             self._name = _job_name(root)

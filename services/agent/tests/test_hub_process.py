@@ -165,3 +165,37 @@ def test_after_stop_wait_the_folder_the_hub_ran_from_can_be_deleted_though_it_wa
     finally:
         process.kill()
         process.wait()
+
+
+LEAVES_A_CHILD = """
+import pathlib, subprocess, sys, time
+from campuslife_hub import hub_process
+folder = pathlib.Path(sys.argv[1])
+hub_process.join(folder)
+until = "import pathlib, sys, time\\nwhile not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.05)\\npathlib.Path(sys.argv[2]).touch()"
+subprocess.Popen([sys.executable, "-c", until, str(folder / "child may end"), str(folder / "child went on")])
+(folder / "started").touch()
+while not (folder / "hub may end").exists(): time.sleep(0.05)
+"""
+
+
+@windows_only
+def test_a_program_that_outlives_the_hub_that_started_it_is_waited_for(tmp_path):
+    """Started by the python itself: that of a virtual environment ends with it whatever it started."""
+    process = subprocess.Popen([sys._base_executable, "-c", LEAVES_A_CHILD, str(tmp_path)], env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    try:
+        until((tmp_path / "started").exists, "nothing started")
+        with hub_process.Watch(tmp_path) as watched:
+            assert not watched.ended()
+
+            (tmp_path / "hub may end").touch()
+            assert process.wait(timeout=60) == 0
+            time.sleep(0.5)
+            assert not watched.ended()
+
+            (tmp_path / "child may end").touch()
+            until(watched.ended, "the program ended and is still waited for", within_s=30)
+            assert (tmp_path / "child went on").exists()
+    finally:
+        (tmp_path / "hub may end").touch()
+        (tmp_path / "child may end").touch()
