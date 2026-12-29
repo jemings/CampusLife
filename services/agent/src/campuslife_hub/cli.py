@@ -130,7 +130,8 @@ def _parser() -> argparse.ArgumentParser:
     stopping = commands.add_parser("stop", help="ask the serving Hub to stop")
     stopping.add_argument(
         "--wait", action="store_true",
-        help=f"return once the Hub and what it started have ended, or fail after {admin_client.STOP_WAIT_S:.0f} s; done at once when none serves",
+        help=f"return once the Hub and what it started have ended, or fail after {admin_client.STOP_WAIT_S:.0f} s; done at once when no Hub"
+        " runs. An `open` whose window is still there is not waited for",
     )
     commands.add_parser("ls", help="list Captures")
     starting = commands.add_parser("autostart", help="start the Hub at logon through Windows Task Scheduler")

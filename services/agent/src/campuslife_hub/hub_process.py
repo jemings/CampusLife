@@ -2,7 +2,8 @@
 
 hub.lock says who may write the data root: a Hub takes it only after asking its tools their version, and lets it go
 before its process ends. Until the process and every program it started have ended, Windows keeps the files they run from,
-so whoever deletes the program's folder waits for this instead. serve joins as it starts and never leaves:
+so whoever deletes the program's folder waits for this instead. It speaks of the Hub only: an `open` that waits for a Hub or
+shows its window runs from that folder too, and so may what a Hub that died left. serve joins as it starts and never leaves:
 - on Windows a Job Object named after the data root, which every program the Hub starts is in as well (isolate's own jobs
   nest in it);
 - elsewhere, where the Hub runs only under test, a shared lock on the data root's directory, which ends with the process

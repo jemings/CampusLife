@@ -14,7 +14,6 @@ import pytest
 
 from campuslife_hub import admin_client, autostart, hub_process
 from campuslife_hub.cli import main
-from campuslife_hub.data_root import Layout
 from campuslife_hub.lock import HubLock
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="only Windows keeps a file a process runs from being deleted")

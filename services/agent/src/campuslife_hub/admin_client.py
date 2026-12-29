@@ -150,7 +150,7 @@ def login_url(layout: Layout, *, timeout_s: float | None = None) -> str:
 
 def stop_and_wait(layout: Layout) -> bool:
     """Ask the Hub to stop and return once it, and every program it started, has ended and its lock is free (hub_process);
-    whether there was one to wait for. A Hub that is still starting is asked as soon as it listens. HubStillRuns after
+    whether there was one to wait for. An `open` that still runs is not waited for. A Hub that is still starting is asked as soon as it listens. HubStillRuns after
     STOP_WAIT_S."""
     deadline, asked = time.monotonic() + STOP_WAIT_S, None
     found = False
