@@ -3,7 +3,7 @@
   init     create the data root, database and Hub identity (safe to repeat)
   serve    run the Hub: the sync listener tailscale serve exposes and the admin listener with the local UI,
            both on 127.0.0.1, the job runner, maintenance
-  open     open the local UI in the browser through a one-time login link
+  open     open the local UI in the browser through a one-time login link, starting the Hub first when none serves
   import   store files as Blobs and commit them as one Capture
   reprocess  read the files of one Capture, or of all, again with the extractors this Hub runs now
   backup   write a backup generation to a folder on a backup drive and keep the newest ones
@@ -24,8 +24,8 @@
 
 While a Hub serves the data root it holds the data root's hub.lock, and init, import, reprocess, backup, devices,
 revoke and approve go through its admin API (E11); otherwise they take the lock themselves. restore takes the lock of the
-empty root it fills. open, status and stop need a serving Hub. ls and fsck take no lock and write no data. provider-key
-takes no lock: a serving Hub reads the key file at each call.
+empty root it fills. status and stop need a serving Hub; open starts one. ls and fsck take no lock and write no data.
+settings and provider-key take no lock: a Hub reads the settings when it starts and the key file at each call.
 tailscale-check reads what the tailscale command reports and, unless given --public-url, the public_url of
 the Hub serving the data root, if one does.
 Every command refuses to run on a Microsoft Store Python (E21).
@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, pipelines, serve_settings, sync_devices, tailscale_check
+from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, opening, pipelines, serve_settings, sync_devices, tailscale_check
 from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, HubStillRuns, NotTheHub
 from .admin_token import AdminTokenUnusable
 from .autostart import AutostartFailed, LogonTask
@@ -67,6 +67,7 @@ from .local_import import UnimportableFile, import_files
 from .lock import AlreadyRunning
 from .migration_copy import MigrationCopyFailed
 from .migrations import DatabaseTooNew
+from .opening import HubDidNotStart, NoBrowser
 from .providers.keys import KeyStore, KeyUnusable, NotAKey
 from .redaction import Redactor, file_handler
 from .serve_settings import Refused, SettingsUnusable
@@ -77,7 +78,7 @@ EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
     HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, HubStillRuns, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
     AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture, NotAKey, KeyUnusable,
-    SettingsUnusable, MigrationCopyFailed,
+    SettingsUnusable, MigrationCopyFailed, HubDidNotStart, NoBrowser,
     OSError, UnicodeError, sqlite3.Error,
 )
 
@@ -121,9 +122,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, help=f"data root (default: ${ROOT_ENV}, else the platform default)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create the data root and database")
-    _serve_options(commands.add_parser("serve", help="run the Hub until Ctrl+C, a terminate request or `stop`"))
-    opening = commands.add_parser("open", help="open the local UI of the serving Hub")
-    opening.add_argument("--no-browser", action="store_true", help="only print the one-time login link")
+    serving = _serve_options(commands.add_parser("serve", help="run the Hub until Ctrl+C, a terminate request or `stop`"))
+    serving.add_argument(opening.SAY_WHY_TO, type=Path, dest="say_why_to", help=argparse.SUPPRESS)
+    opened = commands.add_parser("open", help="open the local UI, starting the Hub when none serves")
+    opened.add_argument("--no-browser", action="store_true", help="only print the one-time login link; the Hub is started all the same")
     importing = commands.add_parser("import", help="import files as one Capture")
     importing.add_argument("files", nargs="+", type=Path)
     importing.add_argument("--link", action="append", default=[], metavar="item:<id>", help="course or lecture session Item to link")
@@ -375,10 +377,10 @@ async def _fsck(root: Path) -> None:
 
 
 def _open(root: Path, browser: bool) -> None:
-    url = admin_client.login_url(_layout(root))
+    url = opening.login_url(_layout(root))
     print(url)
-    if browser:
-        webbrowser.open(url)
+    if browser and webbrowser.open(url) is False and sys.stderr is None:
+        raise opening.NoBrowser("no browser could be started")
 
 
 def _status(root: Path) -> None:
@@ -400,7 +402,7 @@ def _status(root: Path) -> None:
 def _stop(root: Path, wait: bool) -> None:
     layout = _layout(root)
     if wait:
-        print("stopped" if admin_client.stop_and_wait(layout) else f"no Hub is serving {layout.root}")
+        print("stopped" if admin_client.stop_and_wait(layout) else "no Hub is serving")
         return
     admin_client.call(layout, "POST", "/api/stop")
     print("stopping")
@@ -596,7 +598,7 @@ def _change_settings(layout: Layout, given: dict[str, serve_settings.Value], uns
             held = None
     before = {name: value for name, value in (held.options if held else {}).items() if name not in unset}
     serve_settings.change(layout.serve_settings, given={**before, **given}, unset=unset)
-    print(f"kept in {layout.serve_settings}; a running Hub takes it at its next start")
+    print("kept; a running Hub takes it at its next start")
     if held is not None and held.options:
         print(
             f"the task {autostart.TASK_NAME!r} still gives serve options of its own ({' '.join(held.options)}), and they come first:"
@@ -695,6 +697,25 @@ def _leave_in_the_log(root: Path, said: str) -> None:
         handler.close()
 
 
+def _say_failure(arguments: argparse.Namespace, root: Path, error: Exception) -> None:
+    """Where who ran the command can read why it failed: the terminal; for a Hub open started, the file open gave it; for
+    open without a terminal, a window. Without a terminal the log has it too, once."""
+    said = f"campuslife-hub: {error}"
+    log = Layout(root).logs / host.LOG_FILE if host.holds_hub(Layout(root)) else None
+    started_by_open = getattr(arguments, "say_why_to", None)
+    if started_by_open is not None:
+        opening.leave_why(started_by_open, error)
+    elif sys.stderr is not None:
+        print(said, file=sys.stderr)
+        if arguments.command == "open" and log is not None:
+            print(f"campuslife-hub: the Hub's log is {log}", file=sys.stderr)
+        return
+    if host.LOGGED not in getattr(error, "__notes__", ()):
+        _leave_in_the_log(root, said)
+    if arguments.command == "open":
+        opening.show(opening.window_text(error, log))
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     root = arguments.root or Path(os.environ.get(ROOT_ENV) or default_data_root())
@@ -702,12 +723,12 @@ def main(argv: list[str] | None = None) -> int:
         autostart.refuse_store_python()
         _run(arguments, root)
     except (*EXPECTED_FAILURES, CommandFailed) as error:
-        said = f"campuslife-hub: {error}"
-        if sys.stderr is not None:
-            print(said, file=sys.stderr)
-        elif host.LOGGED not in getattr(error, "__notes__", ()):
-            _leave_in_the_log(root, said)
+        _say_failure(arguments, root, error)
         return 1
+    except Exception as error:
+        if getattr(arguments, "say_why_to", None) is not None or (arguments.command == "open" and sys.stderr is None):
+            _say_failure(arguments, root, error)
+        raise
     return 0
 
 

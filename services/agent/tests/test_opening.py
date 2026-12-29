@@ -1,0 +1,315 @@
+"""`campuslife-hub open` starts the Hub when none serves (#286 decision 9)."""
+
+import json
+import os
+import re
+import shlex
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+
+import httpx
+import pytest
+
+from campuslife_hub import autostart, opening
+from campuslife_hub.cli import main
+from campuslife_hub.lock import HubLock
+from campuslife_hub.migrations import MIGRATIONS
+
+LINK = re.compile(r"http://127\.0\.0\.1:\d+/login\?code=[A-Za-z0-9_-]+")
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the window and the console are Windows'")
+
+
+def hub(root, *args):
+    return main(["--root", str(root), *args])
+
+
+def keep(root, **settings):
+    held = {"admin-port": 0, "sync-port": 0, **{name.replace("_", "-"): value for name, value in settings.items()}}
+    (root / "serve.json").write_text(json.dumps(held), encoding="utf-8")
+
+
+@pytest.fixture
+def root(tmp_path):
+    root = (tmp_path / "캠퍼스 라이프").resolve()
+    assert hub(root, "init") == 0
+    keep(root)
+    yield root
+    assert hub(root, "stop", "--wait") == 0
+
+
+def open_command(root, *options):
+    """In UTF-8, so that a console's code page does not change the letters of the paths it says."""
+    return [sys.executable, "-X", "utf8", "-I", "-m", "campuslife_hub.cli", "--root", str(root), "open", *options]
+
+
+def opened(root, *options, **kwargs):
+    return subprocess.run(open_command(root, *options), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, **kwargs)
+
+
+def hubs_started(root):
+    return (root / "logs" / "hub.log").read_text(encoding="utf-8").count("serving the admin listener")
+
+
+def test_open_starts_the_hub_and_the_hub_outlives_it(root, capsys):
+    finished = opened(root, "--no-browser")
+
+    assert finished.returncode == 0, finished.stderr
+    link = finished.stdout.strip()
+    assert LINK.fullmatch(link)
+    assert hub(root, "status") == 0
+    with httpx.Client(follow_redirects=True, trust_env=False) as browser:
+        page = browser.get(link)
+    assert page.status_code == 200 and "Captures" in page.text
+
+    again = opened(root, "--no-browser")
+    assert again.returncode == 0 and LINK.fullmatch(again.stdout.strip())
+    assert hubs_started(root) == 1
+
+
+def test_open_opens_the_link_in_the_browser(root, tmp_path):
+    browser, seen = tmp_path / "browser.py", tmp_path / "seen"
+    browser.write_text("import pathlib, sys\npathlib.Path(sys.argv[1]).write_text(sys.argv[2])\n", encoding="utf-8")
+    command = " ".join(shlex.quote(part.replace("\\", "/")) for part in (sys.executable, str(browser), str(seen))) + " %s"
+
+    finished = opened(root, env={**os.environ, "BROWSER": command})
+
+    assert finished.returncode == 0, finished.stderr
+    deadline = time.monotonic() + 30
+    while not (seen.exists() and seen.read_text()):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert seen.read_text() == finished.stdout.strip()
+
+
+def test_opens_at_once_and_the_logon_task_end_with_one_hub_and_every_link(root):
+    task = subprocess.Popen(
+        [str(autostart.launcher()), *autostart.serving(root)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    opens = [subprocess.Popen(open_command(root, "--no-browser"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(3)]
+    try:
+        for each in opens:
+            out, err = each.communicate(timeout=120)
+            assert each.returncode == 0, err
+            assert LINK.fullmatch(out.strip())
+        assert hubs_started(root) == 1
+    finally:
+        for each in opens:
+            each.kill()
+            each.wait()
+        assert hub(root, "stop", "--wait") == 0
+        task.wait(timeout=60)
+
+
+def test_open_waits_for_a_hub_that_is_stopping_and_starts_another(root):
+    """The lock is held and no port is left: the same as a Hub on its way, until the lock is free."""
+    held = HubLock.acquire(root / "hub.lock")
+    opening_it = subprocess.Popen(open_command(root, "--no-browser"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        time.sleep(1.5)
+        assert opening_it.poll() is None
+        held.release()
+
+        out, err = opening_it.communicate(timeout=120)
+
+        assert opening_it.returncode == 0, err
+        assert LINK.fullmatch(out.strip())
+    finally:
+        held.release()
+        opening_it.kill()
+        opening_it.wait()
+
+
+def broken_by(root, what):
+    """Make serve fail for what; a word of the reason the Hub gives."""
+    database = root / "database" / "campuslife.sqlite3"
+    match what:
+        case "settings":
+            (root / "serve.json").write_text('{"admin-port": 70000}', encoding="utf-8")
+            return "settings unset admin-port"
+        case "newer":
+            with closing(sqlite3.connect(database)) as conn:
+                conn.execute("PRAGMA user_version = 999")
+            return "schema version 999"
+        case "migration":
+            with closing(sqlite3.connect(database)) as conn:
+                conn.execute(f"PRAGMA user_version = {len(MIGRATIONS) - 1}")
+            return f"migration {MIGRATIONS[-1].number:04d}_{MIGRATIONS[-1].name} failed"
+        case "copy":
+            with closing(sqlite3.connect(database)) as conn:
+                conn.execute(f"PRAGMA user_version = {len(MIGRATIONS) - 1}")
+            (root / "database" / f"campuslife-schema-{len(MIGRATIONS) - 1}.sqlite3.part").mkdir()
+            return "was not migrated"
+    raise AssertionError(what)
+
+
+@pytest.mark.parametrize("what", ["settings", "newer", "migration", "copy"])
+def test_the_reason_the_hub_gave_is_said_when_it_does_not_start(root, what):
+    reason = broken_by(root, what)
+
+    finished = opened(root, "--no-browser")
+
+    assert finished.returncode == 1
+    assert reason in finished.stderr and "Traceback" not in finished.stderr
+    assert str(root / "logs" / "hub.log") in finished.stderr
+    assert (root / "logs" / "hub.log").read_text(encoding="utf-8").count(reason) == 1
+
+
+@pytest.fixture
+def taken():
+    """A port another program listens on."""
+    with socket.socket() as listening:
+        listening.bind(("127.0.0.1", 0))
+        listening.listen()
+        yield listening.getsockname()[1]
+
+
+def test_a_port_another_program_holds_is_said(root, taken):
+    keep(root, admin_port=taken)
+
+    finished = opened(root, "--no-browser")
+
+    assert finished.returncode == 1
+    assert f"127.0.0.1:{taken} cannot be listened on" in finished.stderr
+
+
+def test_a_data_root_that_is_not_there_is_said_and_not_made(tmp_path):
+    finished = opened(tmp_path / "Nowhere", "--no-browser")
+
+    assert finished.returncode == 1
+    assert "campuslife-hub init" in finished.stderr
+    assert not (tmp_path / "Nowhere").exists()
+
+
+def test_a_hub_that_takes_too_long_is_said_to_be_starting_and_is_left_to_it(root, capsys, monkeypatch):
+    monkeypatch.setattr(opening, "START_WAIT_S", 0.5)
+
+    with HubLock.acquire(root / "hub.lock"):
+        assert hub(root, "open", "--no-browser") == 1
+
+    assert "still be starting" in capsys.readouterr().err
+
+
+def test_the_window_says_in_korean_what_to_do_with_the_reason_and_the_log(root):
+    said = opening.window_text(opening.HubDidNotStart("127.0.0.1:8731 cannot be listened on", kind="PortTaken"), root / "logs" / "hub.log")
+
+    assert "CampusLife를 열지 못했습니다" in said and "포트" in said
+    assert "127.0.0.1:8731 cannot be listened on" in said and str(root / "logs" / "hub.log") in said
+    assert "이유" in opening.window_text(RuntimeError("no such kind"), None)
+
+
+HUB_PROCESSES = """
+$ErrorActionPreference = 'Stop'
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:SOUGHT) -and $_.CommandLine.Contains(' serve') } |
+    ForEach-Object { "$($_.ProcessId) $($_.Name)" }
+"""
+HAS_CONSOLE = """
+import ctypes, sys
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.FreeConsole()
+sys.exit(0 if kernel32.AttachConsole(int(sys.argv[1])) else ctypes.get_last_error())
+"""
+ERROR_INVALID_HANDLE = 6
+"""AttachConsole: the process named has no console."""
+
+
+def hub_processes(root):
+    """The processes that serve root, by id: the python of a virtual environment starts the one it stands for."""
+    found = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", HUB_PROCESSES], capture_output=True, text=True, timeout=120,
+        env={**os.environ, "SOUGHT": root.parent.name},
+    )
+    assert found.returncode == 0, found.stderr
+    return {int(pid): name for pid, name in (line.split(" ", 1) for line in found.stdout.splitlines())}
+
+
+@windows_only
+@pytest.mark.parametrize("through", ["a job", "uv run"])
+def test_the_hub_open_started_has_no_console_and_outlives_what_started_it(root, through):
+    """a job: what a terminal or an installer keeps the programs it starts in, and ends with it."""
+    if through == "uv run":
+        command = ["uv", "run", "--no-sync", "campuslife-hub", "--root", str(root), "open", "--no-browser"]
+        assert subprocess.run(command, capture_output=True, timeout=120).returncode == 0
+    else:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+        job = ctypes.c_void_p(kernel32.CreateJobObjectW(None, None))
+        limits = (ctypes.c_uint64 * 18)()
+        job_object_limit_breakaway_ok, extended_limit_information = 0x800, 9
+        ctypes.cast(ctypes.byref(limits, 16), ctypes.POINTER(ctypes.c_uint32))[0] = job_object_limit_breakaway_ok
+        assert kernel32.SetInformationJobObject(job, extended_limit_information, limits, ctypes.sizeof(limits))
+        opening_it = subprocess.Popen(open_command(root, "--no-browser"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        assert kernel32.AssignProcessToJobObject(job, ctypes.c_void_p(int(opening_it._handle)))
+        _, err = opening_it.communicate(timeout=120)
+        assert opening_it.returncode == 0, err
+        assert kernel32.TerminateJobObject(job, 1)
+        kernel32.CloseHandle(job)
+
+    serving = hub_processes(root)
+
+    assert hub(root, "status") == 0
+    assert serving and set(serving.values()) == {"pythonw.exe"}
+    for pid in serving:
+        assert subprocess.run([sys.executable, "-c", HAS_CONSOLE, str(pid)], timeout=60).returncode == ERROR_INVALID_HANDLE
+
+
+def text_of_the_window(pid, within_s=60.0):
+    """The text of the message box process pid shows, which is then closed."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes, user32.EnumChildWindows.argtypes = (each, wintypes.LPARAM), (wintypes.HWND, each, wintypes.LPARAM)
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    def text(window):
+        buffer = ctypes.create_unicode_buffer(4096)
+        user32.GetWindowTextW(wintypes.HWND(window), buffer, 4096)
+        return buffer.value
+
+    def of_the_process(window):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+        return owner.value in pids
+
+    def found(enumerate_windows, wanted):
+        windows = []
+        enumerate_windows(each(lambda window, _: windows.append(window) or True), 0)
+        return [window for window in windows if wanted(window)]
+
+    deadline = time.monotonic() + within_s
+    while True:
+        pids = {pid, *children_of(pid)}
+        for window in found(user32.EnumWindows, lambda window: of_the_process(window) and text(window) == opening.TITLE):
+            said = [text(part) for part in found(lambda fn, arg: user32.EnumChildWindows(window, fn, arg), lambda part: True)]
+            user32.PostMessageW(window, 0x0010, 0, 0)
+            return "\n".join(said)
+        assert time.monotonic() < deadline, "no window"
+        time.sleep(0.2)
+
+
+def children_of(pid):
+    script = f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}' | ForEach-Object {{ $_.ProcessId }}"
+    listed = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=120)
+    return [int(line) for line in listed.stdout.split()]
+
+
+@windows_only
+def test_from_the_start_menu_a_hub_that_does_not_start_says_why_in_a_window(root, taken):
+    keep(root, admin_port=taken)
+    clicked = subprocess.Popen([str(autostart.launcher()), *autostart.serving(root)[:-1], "open"])
+    try:
+        said = text_of_the_window(clicked.pid)
+
+        assert clicked.wait(timeout=60) == 1
+        assert "CampusLife를 열지 못했습니다" in said and "포트를 다른 프로그램이" in said
+        assert f"127.0.0.1:{taken} cannot be listened on" in said and str(root / "logs" / "hub.log") in said
+    finally:
+        clicked.kill()
+        clicked.wait()

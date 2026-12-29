@@ -184,8 +184,7 @@ def test_serve_runs_with_what_settings_kept_and_a_flag_wins_for_that_run(root, s
 
 def test_settings_shows_every_option_and_what_is_the_default(root, capsys):
     hub(root, "settings", "set", "--admin-port", "8800", "--no-web-snapshots")
-    said = capsys.readouterr().out
-    assert "next start" in said and str(root / "serve.json") in said
+    assert "next start" in capsys.readouterr().out
 
     assert hub(root, "settings", "show") == 0
     shown = capsys.readouterr().out.splitlines()

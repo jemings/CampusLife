@@ -56,7 +56,7 @@ class HubStillRuns(Exception):
     pass
 
 
-def _no_hub_holds_the_lock(layout: Layout) -> bool:
+def no_hub_holds_the_lock(layout: Layout) -> bool:
     """Whether no Hub holds the lock; the port a Hub left is then removed while the lock is held, so a Hub that takes
     the lock next keeps the port it leaves."""
     try:
@@ -72,7 +72,7 @@ def _no_hub_holds_the_lock(layout: Layout) -> bool:
 
 def admin_address(layout: Layout) -> str:
     """The admin listener of the Hub that holds the lock; HubNotServing when none does, or it left no port."""
-    if _no_hub_holds_the_lock(layout):
+    if no_hub_holds_the_lock(layout):
         raise HubNotServing(f"no Hub is serving {layout.root}; start it with `campuslife-hub serve`")
     try:
         port = int(layout.admin_port.read_text(encoding="ascii").strip())
@@ -155,7 +155,7 @@ def stop_and_wait(layout: Layout) -> bool:
     deadline, asked = time.monotonic() + STOP_WAIT_S, None
     found = False
     with hub_process.Watch(layout.root) as hub:
-        while not (hub.ended() and _no_hub_holds_the_lock(layout)):
+        while not (hub.ended() and no_hub_holds_the_lock(layout)):
             found = True
             now = time.monotonic()
             if now >= deadline:
