@@ -64,7 +64,7 @@ def newest_aapt2() -> Path:
 def main(argv: list[str]) -> int:
     apk, version = Path(argv[0]), argv[1]
     badging = subprocess.run([newest_aapt2(), "dump", "badging", apk], check=True, capture_output=True, text=True).stdout
-    print("\n".join(line for line in badging.splitlines() if line.startswith(("package:", "application"))))
+    print("\n".join(line for line in badging.splitlines() if line.startswith(("package:", "application:", "application-debuggable"))))
     wrong = problems(badging, is_signed(apk), version)
     for problem in wrong:
         print(f"{apk.name}: {problem}", file=sys.stderr)
