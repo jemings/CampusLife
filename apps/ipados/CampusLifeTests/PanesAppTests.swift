@@ -17,7 +17,7 @@ import Wire
 final class PanesAppTests {
     typealias Viewers = ViewerAppTests
 
-    let viewers: ViewerAppTests
+    private(set) var viewers: ViewerAppTests
     var app: AgendaAppTests { viewers.app }
 
     private static let wide = CGSize(width: 1376, height: 1032)
@@ -241,6 +241,8 @@ final class PanesAppTests {
     /// The narrowest pane and the largest text: what the header has no room for is in its menu. A compact window has the more
     /// room as nothing leads to the sidebar there.
     @Test(arguments: [false, true]) func theHeaderOffersAllItHasInTheNarrowestPane(isCompact: Bool) async throws {
+        // The page has handwriting to choose between.
+        viewers = try ViewerAppTests(trouble: "two-inks")
         try turnAccessibilityOn()
         let window = try await viewers.window(at: .notes, size: CGSize(width: 420, height: 1000))
         defer { window.isHidden = true }
@@ -249,18 +251,77 @@ final class PanesAppTests {
         window.makeKeyAndVisible()
         let pdf = try await openTree(in: window)
         let more = isCompact ? [] : ["사이드바 보기", "더 보기"]
+        let viewer = try viewers.viewer(0), ink = try #require(viewer.ink)
+        #expect(try await app.eventually { ink.pages[1].map { $0.conflicts > 0 } == true })
+        func isInTheMenu() -> Bool { told(in: window).contains("더 보기") }
+        #expect(try await app.eventually { isInTheMenu() || told(in: window).contains("이 쪽의 필기") })
         #expect(try await app.eventually { (["닫기"] + more).allSatisfy(told(in: window).contains) }, "\(told(in: window))")
         #expect(frame(pdf).width == 420)
-        let all = ["화면으로", "필기", "문서", "텍스트"]
+        let all = ["화면으로", "필기", "이 쪽의 필기", "문서", "텍스트"]
         for element in elements(in: window) where (["닫기", "트리.pdf"] + more + all).contains(element.accessibilityLabel ?? "") {
             let place = element.accessibilityFrame
             #expect(place.minX >= 0 && place.maxX <= 420, "\(element.accessibilityLabel ?? "") \(place)")
         }
 
-        if !isCompact { try await press("더 보기", in: window) }
+        if isInTheMenu() { try await press("더 보기", in: window) }
 
         func offered() -> [String] { (window.windowScene?.windows ?? []).flatMap(told) }
         #expect(try await app.eventually { all.allSatisfy(offered().contains) }, "\(offered())")
+    }
+
+    // MARK: what a page behind the document leaves
+
+    /// Two pages under one controller, each shown or not, or gone (nil): their view takes no touch while one of them is not
+    /// shown, and is given back though the page that was not shown is gone.
+    @Test func aPageThatGoesBehindTheDocumentGivesItsViewBack() async throws {
+        func page(_ isShown: Bool) -> some View {
+            let panes = StudyPanes.of(width: 700, largeText: false, document: isShown ? .behind : .beside)
+            return Color.clear.pageOfTheScreen()
+                .environment(\.pane, ScreenPane(panes: panes, isCompact: false, isLeft: false, under: 0, measured: { _ in }))
+        }
+        func pages(_ one: Bool?, _ other: Bool?) -> AnyView {
+            AnyView(ZStack {
+                if let one { page(one) }
+                if let other { page(other) }
+            })
+        }
+        let (window, host) = try app.show(pages(true, true))
+        defer { window.isHidden = true }
+        for (one, other) in [(true, true), (false, true), (false, false), (nil, false), (nil, nil), (false, false), (true, false), (true, true)] as [(Bool?, Bool?)] {
+            host.rootView = pages(one, other)
+            for _ in 0..<6 {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(host.view.isUserInteractionEnabled == (one != false && other != false), "\(String(describing: one)) \(String(describing: other))")
+        }
+    }
+
+    /// #176 decision 3: the text typed on the screen the document hides still keeps the window, which says so where the user is.
+    @Test func thatAnItemWaitsIsSaidUnderTheDocumentThatHidesTheScreen() async throws {
+        try turnAccessibilityOn()
+        let text = WindowText(routes: app.services.routes, announcer: app.services.announcer)
+        text.changed(UUID())
+        let window = try await viewers.window(at: .notes, size: Self.narrow, text: text)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let pdf = try await openTree(in: window, page: 1)
+        let height = frame(pdf).height
+
+        app.presenter.tapped("reminder:\(AgendaAppTests.task):1772496000000")
+
+        func line() -> NSObject? { elements(in: window).first { $0.accessibilityLabel == WindowText.waiting } }
+        #expect(try await app.eventually { line() != nil }, "\(told(in: window))")
+        #expect(try await app.eventually { window.layoutIfNeeded(); return frame(pdf).height < height })
+        let place = try #require(line()).accessibilityFrame
+        #expect(place.minY >= frame(pdf).maxY - 1 && place.maxY <= window.bounds.maxY, "\(place) \(frame(pdf))")
+        #expect(isBeforeTheUser(pdf, in: window) && page(of: pdf) == 1)
+        try await resize(window, to: Self.wide)
+        #expect(line() == nil, "the screen beside the document says it itself")
+        try await resize(window, to: Self.narrow)
+
+        try await press("열지 않기", in: window)
+        #expect(try await app.eventually { line() == nil })
     }
 
     // MARK: other sizes

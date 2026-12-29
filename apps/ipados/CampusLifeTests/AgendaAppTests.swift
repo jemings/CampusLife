@@ -74,8 +74,10 @@ final class AgendaAppTests {
     let hub: UITestHub
 
     /// The seeded Hub's Items pulled, on 2026-03-05 in Seoul, the day the task is due.
-    init() throws {
-        let launch = try UITestHub.launch("seeded", trouble: nil)
+    convenience init() throws { try self.init(trouble: nil) }
+
+    init(trouble: String?) throws {
+        let launch = try UITestHub.launch("seeded", trouble: trouble)
         directory = launch.directory
         inbox = launch.inbox
         parts = try StorageScreenTests.parts(launch)
@@ -561,8 +563,9 @@ final class AgendaAppTests {
         return (shown, host)
     }
 
-    /// The line of a check not stored that comes while the document is before the list is not taken for seen.
-    @Test func aFailureBehindTheDocumentIsToldOnceTheListIsBack() async throws {
+    /// The line of a check not stored that comes while the document is before the list, or the user went back from it to the
+    /// sidebar of a compact window, is not taken for seen.
+    @Test(arguments: [false, true]) func aFailureOffTheScreenIsToldOnceTheListIsBack(isLeft: Bool) async throws {
         services.agenda.reload()
         #expect(try await eventually { bucket() == .today })
         let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
@@ -570,8 +573,9 @@ final class AgendaAppTests {
         let window = services.agenda.window()
         window.enter()
         func drawn(before user: Bool) -> AnyView {
-            let panes = StudyPanes.of(width: 700, largeText: false, document: user ? .behind : .beside)
-            return AnyView(draw(window, in: .active).environment(\.pane, ScreenPane(panes: panes, isCompact: false, under: 0, measured: { _ in })))
+            let panes = StudyPanes.of(width: 700, largeText: false, document: user || isLeft ? .behind : .beside)
+            let pane = ScreenPane(panes: panes, isCompact: isLeft, isLeft: isLeft && !user, under: 0, measured: { _ in })
+            return AnyView(draw(window, in: .active).environment(\.pane, pane))
         }
         let (shown, host) = try show(drawn(before: false))
         defer { shown.isHidden = true }

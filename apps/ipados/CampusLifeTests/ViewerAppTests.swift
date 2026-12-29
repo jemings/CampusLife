@@ -23,16 +23,18 @@ final class ViewerAppTests {
     /// holds it does not see SwiftUI let go of it (#280).
     private var made: [() -> ViewerScreen?] = []
 
-    init() throws {
-        app = try AgendaAppTests()
+    convenience init() throws { try self.init(trouble: nil) }
+
+    init(trouble: String?) throws {
+        app = try AgendaAppTests(trouble: trouble)
     }
 
     // MARK: windows
 
     /// A window of the app on the simulator's screen, which shows section, as large as the screen or of size.
-    func window(at section: SidebarSection = .materials, size: CGSize? = nil) async throws -> UIWindow {
+    func window(at section: SidebarSection = .materials, size: CGSize? = nil, text: WindowText? = nil) async throws -> UIWindow {
         let number = made.count
-        let (shown, _) = try app.show(AnyView(RootView(services: services, section: section, viewer: { [unowned self] in
+        let (shown, _) = try app.show(AnyView(RootView(services: services, section: section, text: text, viewer: { [unowned self] in
             let viewer = services.materials.window(works: services.ink)
             made.append { [weak viewer] in viewer }
             return viewer
