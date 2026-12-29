@@ -1,9 +1,13 @@
+import contextlib
+import io
+import os
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
-from apk_check import is_signed, problems, version_code
+from apk_check import is_signed, main, problems, version_code
 
 RELEASE = """\
 package: name='campuslife.android' versionCode='1002003' versionName='1.2.3' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
@@ -73,6 +77,35 @@ class SignatureTest(unittest.TestCase):
 
     def test_a_signing_block_of_scheme_v2_or_later(self):
         self.assertTrue(is_signed(self.apk(block=b"\x18" + b"\0" * 15 + b"APK Sig Block 42")))
+
+
+class MainTest(unittest.TestCase):
+    """The whole script, with an aapt2 that prints a file: its exit code is what CI's step goes by."""
+
+    def exit_code(self, badging: str = RELEASE, version: str = "1.2.3", signed: bool = False) -> int:
+        with tempfile.TemporaryDirectory() as folder:
+            apk = Path(folder, "app.apk")
+            with zipfile.ZipFile(apk, "w") as out:
+                out.writestr("META-INF/CERT.RSA" if signed else "classes.dex", b"x")
+            Path(folder, "badging").write_text(badging, encoding="utf-8")
+            for name, does in {"9.0.0": "exit 3", "36.0.0": f"cat '{folder}/badging'"}.items():
+                aapt2 = Path(folder, "build-tools", name, "aapt2")
+                aapt2.parent.mkdir(parents=True)
+                aapt2.write_text(f"#!/bin/sh\n{does}\n")
+                aapt2.chmod(0o755)
+            quiet = io.StringIO()
+            with mock.patch.dict(os.environ, ANDROID_HOME=folder), contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+                return main([str(apk), version])
+
+    def test_the_release_apk_as_it_should_be_passes(self):
+        self.assertEqual(self.exit_code(), 0)
+
+    def test_what_is_wrong_fails(self):
+        self.assertEqual(self.exit_code(version="1.2.4"), 1)
+        self.assertEqual(self.exit_code(RELEASE + "application-debuggable\n"), 1)
+
+    def test_a_signed_apk_fails(self):
+        self.assertEqual(self.exit_code(signed=True), 1)
 
 
 if __name__ == "__main__":
