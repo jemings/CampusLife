@@ -514,6 +514,17 @@ def test_from_open_to_the_next_logon_every_command_says_whose_options_count(regi
     assert (logon(), opened()) == ((200, True), (200, True))
 
 
+@pytest.mark.parametrize("command", [["show"], ["set", "--trash-days", "14"], ["unset", "ffmpeg"]], ids=["show", "set", "unset"])
+def test_settings_that_come_first_say_too_that_the_task_counts_at_logon(registered, capsys, command):
+    root, _ = registered
+    capsys.readouterr()
+
+    assert hub(root, "settings", *command) == 0
+
+    said = capsys.readouterr().out
+    assert "'CampusLife Hub'" in said and "at logon they come first" in said
+
+
 @pytest.mark.parametrize("first", [["open", "--no-browser"], ["settings", "show"], ["settings", "set", "--backup-keep", "9"]], ids=["open", "show", "set"])
 def test_register_names_no_option_that_the_settings_hold(registered, capsys, no_hub_starts, first):
     root, _ = registered
