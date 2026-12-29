@@ -73,6 +73,20 @@ class HubChangeFilterTest(unittest.TestCase):
         head = self.commit("add")
         self.assertIn("services/agent/강의.py", self.changed_paths(base, head))
 
+    def test_a_change_of_the_version_alone_runs_the_hub_workflow(self):
+        (watched,) = re.findall(r"\bgrep -qE '([^']+)'", (WORKFLOWS / "hub.yml").read_text(encoding="utf-8"))
+        self.assertTrue(re.search(watched, "VERSION"))
+        self.assertFalse(re.search(watched, "docs/VERSION.md"))
+
+
+class AndroidPathsTest(unittest.TestCase):
+    def test_a_change_of_the_version_alone_runs_the_android_workflow(self):
+        text = (WORKFLOWS / "android.yml").read_text(encoding="utf-8")
+        lists = re.findall(r"^ +paths:\n((?: +- .+\n)+)", text, re.MULTILINE)
+        self.assertEqual(len(lists), 2, "one list for push, one for pull_request")
+        for watched in lists:
+            self.assertIn('- "VERSION"\n', watched)
+
 
 if __name__ == "__main__":
     unittest.main()

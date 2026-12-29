@@ -1,6 +1,6 @@
 [project]
 name = "campuslife-hub"
-version = "0.1.0"
+dynamic = ["version"]
 description = "CampusLife Windows Hub: data root, SQLite, change feed, Blob store and the Mutation applier"
 requires-python = ">=3.12"
 dependencies = [
@@ -30,12 +30,21 @@ dev = [
     "pyyaml>=6",
 ]
 
+# Without the second key an environment keeps the version it was synced with when only VERSION changes.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
+
 [tool.uv.sources]
 campuslife-contracts = { path = "../../packages/api-contracts", editable = true }
 
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "code"
+path = "hatch_version.py"
+expression = "version()"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/campuslife_hub"]
@@ -45,4 +54,5 @@ testpaths = ["tests"]
 markers = [
   "libreoffice: needs a real LibreOffice, soffice on PATH (skipped without one; CI's ubuntu job installs it)",
   "ffmpeg: needs a real ffmpeg on PATH (skipped without one; CI's ubuntu job installs it)",
+  "gradle: needs Gradle and an Android SDK (skipped without CAMPUSLIFE_GRADLE=1; CI's android job sets it)",
 ]

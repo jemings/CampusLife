@@ -4,12 +4,14 @@ on:
   push:
     branches: [main]
     paths:
+      - "VERSION"
       - "apps/android/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
+      - "VERSION"
       - "apps/android/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
@@ -65,3 +67,9 @@ jobs:
       - name: The sync engine against a Hub served on 127.0.0.1 (decision 4)
         if: ${{ !cancelled() }}
         run: uv run --frozen --project ../../services/agent python ../../services/agent/e2e/hub_session.py -- gradle --warning-mode all :app:testDebugUnitTest
+      - name: Gradle and the Hub's build read one VERSION and refuse the same (#286 decision 12)
+        if: ${{ !cancelled() }}
+        working-directory: services/agent
+        env:
+          CAMPUSLIFE_GRADLE: "1"
+        run: uv run --frozen pytest -m gradle -v --durations=5 tests/test_version.py
