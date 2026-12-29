@@ -42,10 +42,15 @@ class TooSlow(HubDidNotStart):
     pass
 
 
+def said(error: BaseException) -> str:
+    """The words of error, or its kind when it has none."""
+    return str(error) or type(error).__name__
+
+
 def leave_why(path: Path, error: BaseException) -> None:
     """What the Hub started with SAY_WHY_TO leaves for who started it, who may be gone by now, and the file's folder too."""
     try:
-        path.write_text(json.dumps({"kind": type(error).__name__, "said": str(error)}), encoding="utf-8")
+        path.write_text(json.dumps({"kind": type(error).__name__, "said": said(error)}), encoding="utf-8")
     except OSError:
         pass
 
@@ -119,17 +124,27 @@ def login_url(layout: Layout, *, taken: Callable[[task_settings.Held | None], No
 
 
 TITLE = "CampusLife"
-_WHAT_TO_DO = {
-    "PortTaken": "CampusLife가 쓰는 포트를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄거나 PC를 다시 시작한 뒤 다시 열어 주세요.",
-    "NotInitialized": "이 PC에 CampusLife의 자료 폴더가 없습니다. CampusLife를 다시 설치해 주세요.",
-    "UnsafeDataRoot": "자료 폴더가 OneDrive나 Dropbox 같은 동기화 폴더 안에 있습니다. 동기화 폴더 밖으로 옮겨야 합니다.",
-    "SettingsUnusable": "CampusLife의 설정 파일을 읽을 수 없거나 잘못된 값이 들어 있습니다. 그 파일을 지우면 기본 설정으로 시작합니다.",
+WHAT_TO_DO = {
+    "AlreadyRunning": "다른 CampusLife 작업이 자료 폴더를 쓰고 있습니다. 잠시 뒤 다시 열어 주세요.",
+    "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 다시 열면 새로 만듭니다.",
+    "CopyDamaged": "자료의 사본이 검사를 통과하지 못했습니다. 자료 파일이 손상되었을 수 있습니다. 자료는 바꾸지 않았습니다. 이전 버전을 계속 쓰거나 백업에서 복원해 주세요.",
     "DatabaseTooNew": "자료가 더 새로운 버전의 CampusLife로 바뀌어 있습니다. 최신 버전을 설치해 주세요.",
-    "MigrationCopyFailed": "새 버전에 맞게 바꾸기 전에 자료의 사본을 만들지 못했습니다. 자료는 그대로입니다. 디스크 공간을 늘린 뒤 다시 열어 주세요.",
+    "HubDidNotAnswer": "CampusLife가 돌고 있지만 답하지 않습니다. 잠시 뒤 다시 열어 주세요.",
+    "MigrationCopyFailed": "새 버전에 맞게 바꾸기 전에 자료의 사본을 쓰지 못했습니다. 자료는 그대로입니다. 자료 폴더에 쓸 수 있는지 확인한 뒤 다시 열어 주세요.",
     "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있습니다.",
-    "TooSlow": "아직 시작하는 중일 수 있습니다. 잠시 뒤 다시 열어 주세요.",
     "NoBrowser": "인터넷 브라우저를 열지 못했습니다. Windows 설정에서 기본 브라우저를 정한 뒤 다시 열어 주세요.",
+    "NoRoomForCopy": "새 버전에 맞게 바꾸기 전에 자료의 사본을 둘 자리가 없습니다. 자료는 그대로입니다. 디스크 공간을 늘린 뒤 다시 열어 주세요.",
+    "NotInitialized": "이 PC에 CampusLife의 자료 폴더가 없습니다. CampusLife를 다시 설치해 주세요.",
+    "PortTaken": "CampusLife가 쓰는 포트를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄거나 PC를 다시 시작한 뒤 다시 열어 주세요.",
+    "SettingsBusy": "다른 프로그램이 CampusLife의 설정을 바꾸고 있습니다. 잠시 뒤 다시 열어 주세요.",
+    "SettingsUnusable": "CampusLife의 설정 파일을 읽을 수 없거나 잘못된 값이 들어 있습니다. 그 파일을 지우면 기본 설정으로 시작합니다.",
+    "TasksDiffer": "이전 버전이 등록한 작업이 여럿이고 설정이 서로 달라 시작하지 않았습니다. 아래에 적힌 작업 가운데 쓰지 않는 것을 작업 스케줄러에서 지운 뒤 다시 열어 주세요.",
+    "TasksUnread": "이전 버전이 작업 스케줄러에 남긴 설정을 읽지 못해 시작하지 않았습니다. 아래에 적힌 명령으로 설정을 정한 뒤 다시 열어 주세요.",
+    "TooSlow": "아직 시작하는 중일 수 있습니다. 잠시 뒤 다시 열어 주세요.",
+    "UnsafeDataRoot": "자료 폴더가 OneDrive나 Dropbox 같은 동기화 폴더 안에 있습니다. 동기화 폴더 밖으로 옮겨야 합니다.",
 }
+"""By the name of the exception, which is all the Hub that ended leaves of it."""
+OTHERWISE = "PC를 다시 시작한 뒤 다시 열어 보세요. 그래도 열리지 않으면 아래에 적힌 것이 원인을 찾는 단서입니다."
 
 
 class NoBrowser(Exception):
@@ -139,8 +154,8 @@ class NoBrowser(Exception):
 def window_text(error: BaseException, log: Path | None) -> str:
     """What the window says of error: what to do in Korean, the reason as the Hub gave it, and where its log is."""
     kind = getattr(error, "kind", None) or type(error).__name__
-    parts = ["CampusLife를 열지 못했습니다.", _WHAT_TO_DO.get(kind), f"이유: {error or kind}", None if log is None else f"기록: {log}"]
-    return "\n\n".join(part for part in parts if part)
+    parts = ["CampusLife를 열지 못했습니다.", WHAT_TO_DO.get(kind, OTHERWISE), f"이유: {str(error) or kind}"]
+    return "\n\n".join(parts if log is None else [*parts, f"기록: {log}"])
 
 
 def show(text: str) -> None:

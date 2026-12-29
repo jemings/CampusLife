@@ -633,7 +633,7 @@ def _leave_in_the_log(root: Path, said: str) -> None:
 def _say_failure(arguments: argparse.Namespace, root: Path, error: Exception) -> None:
     """Where who ran the command can read why it failed: the terminal; for a Hub open started, the file open gave it; for
     open without a terminal, a window. Without a terminal the log has it too, once."""
-    said = f"campuslife-hub: {error}"
+    said = f"campuslife-hub: {opening.said(error)}"
     log = Layout(root).logs / host.LOG_FILE if host.holds_hub(Layout(root)) else None
     started_by_open = getattr(arguments, "say_why_to", None)
     if started_by_open is not None:

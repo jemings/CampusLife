@@ -8,13 +8,14 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
 
 import httpx
 import pytest
 
-from campuslife_hub import autostart, opening
+from campuslife_hub import admin_client, autostart, cli, opening
 from campuslife_hub.cli import main
 from campuslife_hub.lock import HubLock
 from campuslife_hub.migrations import MIGRATIONS
@@ -123,6 +124,43 @@ def test_open_waits_for_a_hub_that_is_stopping_and_starts_another(root):
         opening_it.wait()
 
 
+def test_an_open_whose_hub_lost_the_lock_goes_on_with_the_one_that_won(root, monkeypatch):
+    held = HubLock.acquire(root / "hub.lock")
+    look, looks = admin_client.no_hub_holds_the_lock, []
+
+    def free_when_first_looked_at(layout):
+        looks.append(layout)
+        return True if len(looks) <= 2 else look(layout)
+
+    monkeypatch.setattr(admin_client, "no_hub_holds_the_lock", free_when_first_looked_at)
+    release = threading.Timer(4.0, held.release)
+    release.start()
+    try:
+        assert hub(root, "open", "--no-browser") == 0
+    finally:
+        release.join()
+        monkeypatch.undo()
+
+
+def test_the_hub_open_starts_has_the_options_of_the_task_an_older_version_registered(root, capsys, monkeypatch):
+    (root / "serve.json").unlink()
+    url = "https://campus-laptop.tail0a1b2c.ts.net"
+    options = ("--trash-days", "365", "--admin-port", "0", "--sync-port", "0", "--public-url", url, "--no-web-snapshots")
+    task = autostart.RegisteredTask("My Hub", "campuslife-hubw.exe", ("--root", str(root), "serve", *options), str(root))
+    monkeypatch.setattr(autostart, "registered_tasks", lambda: [task])
+    capsys.readouterr()
+
+    assert hub(root, "open", "--no-browser") == 0
+
+    said = capsys.readouterr()
+    assert LINK.fullmatch(said.out.strip()) and "--trash-days 365" in said.err and "'My Hub'" in said.err
+    assert json.loads((root / "serve.json").read_text(encoding="utf-8")) == {
+        "admin-port": 0, "sync-port": 0, "public-url": url, "trash-days": 365, "web-snapshots": False,
+    }
+    assert hub(root, "status") == 0
+    assert f"public_url {url}" in capsys.readouterr().out
+
+
 def broken_by(root, what):
     """Make serve fail for what; a word of the reason the Hub gives."""
     database = root / "database" / "campuslife.sqlite3"
@@ -198,7 +236,36 @@ def test_the_window_says_in_korean_what_to_do_with_the_reason_and_the_log(root):
 
     assert "CampusLife를 열지 못했습니다" in said and "포트" in said
     assert "127.0.0.1:8731 cannot be listened on" in said and str(root / "logs" / "hub.log") in said
-    assert "이유" in opening.window_text(RuntimeError("no such kind"), None)
+
+
+def exceptions_named(name, base=BaseException):
+    return [found for below in base.__subclasses__() for found in ([below] if below.__name__ == name else []) + exceptions_named(name, below)]
+
+
+@pytest.mark.parametrize("ended", [*cli.EXPECTED_FAILURES, MemoryError, PermissionError, TimeoutError], ids=lambda ended: ended.__name__)
+def test_whatever_ends_a_start_the_window_says_what_to_do_and_why(ended):
+    for error in (ended.__new__(ended), opening.HubDidNotStart("", kind=ended.__name__)):
+        _, to_do, why = opening.window_text(error, None).split("\n\n")
+
+        assert re.search("[가-힣]", to_do) and "이유:" not in to_do
+        assert why.startswith("이유: ") and why != "이유: "
+
+
+def test_everything_the_window_has_words_for_is_an_exception_there_is():
+    assert [kind for kind in opening.WHAT_TO_DO if not exceptions_named(kind)] == []
+
+
+@pytest.mark.parametrize(
+    ("ended", "room"), [("NoRoomForCopy", True), ("CopyDamaged", False), ("MigrationCopyFailed", False)],
+)
+def test_the_window_speaks_of_room_only_when_there_was_none(ended, room):
+    assert ("디스크 공간" in opening.window_text(opening.HubDidNotStart("reason", kind=ended), None)) is room
+
+
+def test_a_hub_that_ended_without_a_word_is_said_by_its_kind(tmp_path):
+    opening.leave_why(tmp_path / "why.json", MemoryError())
+
+    assert json.loads((tmp_path / "why.json").read_text(encoding="utf-8")) == {"kind": "MemoryError", "said": "MemoryError"}
 
 
 HUB_PROCESSES = """
