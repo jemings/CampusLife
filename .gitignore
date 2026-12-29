@@ -9,6 +9,12 @@
 *.p8
 *.cer
 *.mobileprovision
+*.jks
+*.jks.*
+*.keystore
+*.keystore.*
+*keystore.properties
+*signing.properties
 secrets/
 credentials/
 

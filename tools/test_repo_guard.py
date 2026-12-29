@@ -21,6 +21,13 @@ def kinds(files: dict[str, int]) -> dict[str, ViolationKind]:
     return {v.path: v.kind for v in find_violations(files)}
 
 
+def ignored(paths: list[str]) -> set[str]:
+    return set(subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--stdin"],
+        input="\n".join(paths), capture_output=True, text=True,
+    ).stdout.splitlines())
+
+
 class SecretPathTest(unittest.TestCase):
     def test_env_files_are_violations(self):
         found = kinds({".env": 1, "apps/hub/.env.local": 1, ".env.production": 1})
@@ -45,13 +52,27 @@ class SecretPathTest(unittest.TestCase):
         self.assertEqual(set(found), set(paths))
         self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
 
+    def test_android_signing_material_is_a_violation(self):
+        paths = [
+            "release.jks", "apps/android/app/Release.JKS", "debug.keystore", "a/Upload.KeyStore",
+            "release.jks.bak", "release.jks.old", "release.JKS.base64", "upload.keystore.b64",
+            "apps/android/keystore.properties", "apps/android/Release-Keystore.properties", "apps/android/signing.properties",
+        ]
+        found = kinds({p: 1 for p in paths})
+        self.assertEqual(set(found), set(paths))
+        self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
+
+    def test_code_and_settings_that_only_speak_of_a_keystore_are_allowed(self):
+        paths = ["apps/android/app/src/main/kotlin/KeyStore.kt", "docs/keystore.md", "docs/jks.md",
+                 "apps/android/gradle.properties"]
+        self.assertEqual(kinds({p: 1 for p in paths}), {})
+
+    def test_gitignore_ignores_copies_of_a_keystore(self):
+        self.assertEqual(ignored(["a/x.jks.bak", "a/x.keystore.old", "docs/keystore.md"]), {"a/x.jks.bak", "a/x.keystore.old"})
+
     def test_gitignore_ignores_every_secret_suffix(self):
         names = [f"apps/x/sample{suffix}" for suffix in SECRET_SUFFIXES]
-        ignored = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--stdin"],
-            input="\n".join(names), capture_output=True, text=True,
-        ).stdout.splitlines()
-        self.assertEqual(sorted(ignored), sorted(names))
+        self.assertEqual(ignored(names), set(names))
 
     def test_secrets_and_credentials_directories_are_violations(self):
         paths = ["secrets/token.txt", "apps/hub/credentials/a.json", "x/secrets/y/z"]
