@@ -1,0 +1,627 @@
+"""The page 휴대폰 연결 (#286, D46) over HTTP, on a Hub that serves both listeners, against a stand-in for the tailscale
+command that is a process of its own (fake_tailscale)."""
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import time
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from html import unescape
+
+import httpx
+import pytest
+from conftest import SignedAs
+from fake_tailscale import CONSENT, NAME, NOT_RUNNING, Tailscale, web
+from task_scheduler import Scheduler
+from test_tailscale_tool import alive
+
+from campuslife_hub import autostart, host, phone_admin, phone_setup, serve_settings, sync_devices
+from campuslife_hub.core import open_core
+from campuslife_hub.data_root import Layout
+from campuslife_hub.devices import DeviceSettings
+from campuslife_hub.host import HostConfig
+from campuslife_hub.job_runner import JobRegistry
+from campuslife_hub.phone_setup import Step
+from campuslife_hub.redaction import Redactor
+
+TOKEN = secrets.token_urlsafe(32)
+SIGNED = SignedAs(TOKEN)
+URL = f"https://{NAME}"
+OLD_URL = "https://old-name.tail1234.ts.net"
+STAGE = re.compile(r'<h2 id="([a-z_]+)">')
+
+
+class Browser:
+    """The local UI as a signed-in browser on this PC uses it."""
+
+    def __init__(self, client, listening, layout):
+        self.client, self.layout = client, layout
+        self.admin_port, self.sync_port = listening.admin[1], listening.sync[1]
+        self.origin = {"origin": f"http://127.0.0.1:{self.admin_port}"}
+
+    @property
+    def sync(self):
+        return f"http://127.0.0.1:{self.sync_port}"
+
+    async def get(self, path="/phone"):
+        return await self.client.get(path)
+
+    async def post(self, path, **data):
+        return await self.client.post(path, data=data, headers=self.origin, follow_redirects=True)
+
+    async def confirm(self):
+        """Press the button on the name the page shows, as it was sent with the page."""
+        [name] = re.findall(r'name="name" value="([^"]*)"', (await self.get()).text)
+        return await self.post("/phone/name", name=unescape(name))
+
+    async def connect(self):
+        return await self.post("/phone/connect")
+
+    def kept(self):
+        return serve_settings.read(self.layout.serve_settings).values
+
+
+def step(response):
+    [found] = STAGE.findall(response.text)
+    return Step(found)
+
+
+@asynccontextmanager
+async def serving(tmp_path, *, devices=DeviceSettings(), create=True, sync_port=0):
+    async with open_core(tmp_path / "root", create=create, sync_roots=[]) as core:
+        stop, ready = asyncio.Event(), asyncio.get_running_loop().create_future()
+        config = HostConfig(admin_port=0, sync_port=sync_port, stop_grace=timedelta(seconds=0.2), runner_idle_s=0.05, devices=devices)
+        served = asyncio.create_task(host.serve(
+            core, JobRegistry(), stop, admin_token=TOKEN, redactor=Redactor(), config=config, sync_app=sync_devices.sync_app, listening=ready.set_result,
+        ))
+        await asyncio.wait({served, ready}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+        if served.done():
+            served.result()
+        try:
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{ready.result().admin[1]}", trust_env=False, timeout=90) as client:
+                login = (await client.post("/api/login", auth=SIGNED)).json()["url"]
+                await client.get(login)
+                yield Browser(client, ready.result(), core.layout)
+        finally:
+            stop.set()
+            await asyncio.wait_for(served, 30)
+
+
+@pytest.fixture
+def tailscale(tmp_path, monkeypatch):
+    found = Tailscale(tmp_path / "tailscale folder")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(found.folder), os.environ["PATH"]]))
+    return found
+
+
+async def test_without_tailscale_the_page_says_what_it_is_and_where_to_get_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+
+    assert (page.status_code, step(page)) == (200, Step.NOT_INSTALLED)
+    assert 'href="https://tailscale.com/download/windows"' in page.text and "다시 확인" in page.text
+    assert '<html lang="ko">' in page.text
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ({"behave": {"status --json": {"fails": NOT_RUNNING}}}, Step.NOT_RUNNING),
+        ({"behave": {"status --json": {"fails": "로컬 서비스에 연결할 수 없습니다."}}}, Step.NOT_RUNNING),
+        ({"behave": {"status --json": {"fails": "Tailscale already in use by PC\\other, pid 77"}}}, Step.USED_BY_ANOTHER),
+        ({"behave": {"status --json": {"fails": "open pipe: 액세스가 거부되었습니다."}}}, Step.NO_RIGHTS),
+        ({"behave": {"status --json": {"prints": "Tailscale is stopped."}}}, Step.ODD),
+        ({"behave": {"status --json": {"prints": "\x00\xff\xfe<script>"}}}, Step.ODD),
+        ({"behave": {"status --json": {"prints": ""}}}, Step.ODD),
+        ({"behave": {"status --json": {"prints": '{"BackendState": ["Running"]}'}}}, Step.ODD),
+        ({"behave": {"serve status --json": {"prints": '{"TCP": "none"}'}}}, Step.ODD),
+        ({"behave": {"serve status --json": {"fails": "error getting serve config"}}}, Step.NOT_RUNNING),
+        ({"backend": "NeedsLogin"}, Step.SIGN_IN),
+        ({"backend": "Stopped"}, Step.SWITCHED_OFF),
+        ({"backend": "Starting"}, Step.STARTING),
+        ({"backend": "NoState"}, Step.STARTING),
+        ({"backend": "NeedsMachineAuth"}, Step.WAITS_FOR_APPROVAL),
+        ({"backend": "SomethingNew"}, Step.ODD),
+        ({"name": ""}, Step.STARTING),
+        ({"version": "1.50.1-t0123"}, Step.TOO_OLD),
+        ({"version": "1.8.0"}, Step.TOO_OLD),
+    ],
+)
+async def test_what_tailscale_answers_decides_the_one_thing_to_do_and_nothing_is_changed(tmp_path, tailscale, state, expected):
+    tailscale.set(**state)
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+        pressed = await browser.connect()
+
+    assert (page.status_code, step(page), step(pressed)) == (200, expected, expected)
+    assert "다시 확인" in page.text and "휴대폰 연결 켜기" not in page.text
+    assert "<script" not in page.text
+    assert tailscale.changes() == []
+
+
+async def test_an_older_tailscale_is_not_asked_for_a_serve_it_does_not_have(tmp_path, tailscale):
+    tailscale.set(version="1.50.1", behave={"serve status --json": {"fails": "unknown subcommand: serve"}})
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+
+    assert step(page) is Step.TOO_OLD and "1.50.1" in page.text
+
+
+async def test_a_tailscale_that_does_not_answer_is_given_up(tmp_path, tailscale, monkeypatch):
+    monkeypatch.setattr(phone_setup, "ANSWER_S", 2.0)
+    tailscale.set(behave={"status --json": {"never_ends": True}})
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+
+    assert step(page) is Step.SILENT
+    assert not alive(tailscale.calls()[0]["pid"])
+
+
+async def test_the_login_link_of_tailscale_is_offered_and_no_other(tmp_path, tailscale):
+    tailscale.set(backend="NeedsLogin", auth_url="https://login.tailscale.com/a/0123456789ab")
+    async with serving(tmp_path) as browser:
+        offered = await browser.get()
+        tailscale.set(auth_url="https://login.evil.example/a/0123456789ab")
+        other = await browser.get()
+
+    assert 'href="https://login.tailscale.com/a/0123456789ab"' in offered.text
+    assert "evil" not in other.text and step(other) is Step.SIGN_IN
+
+
+async def test_the_name_is_shown_whole_and_agreed_to_before_https_is_switched_on(tmp_path, tailscale):
+    tailscale.set(https=False)
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+        agreed = await browser.confirm()
+        again = await browser.get()
+
+    assert step(page) is Step.NAME
+    assert f"<code>{NAME}</code>" in page.text and "영구히" in page.text and "이미" not in re.sub("<nav.*</nav>", "", page.text)
+    assert 'href="https://console.tailscale.com/admin/machines"' in page.text and "휴대폰 연결 켜기" not in page.text
+    assert step(agreed) is step(again) is Step.HTTPS
+    assert 'href="https://console.tailscale.com/admin/dns"' in again.text
+
+
+async def test_the_agreement_holds_for_that_name_only(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        assert step(await browser.confirm()) is Step.READY
+        tailscale.set(name="other-name.tail1234.ts.net")
+        renamed = await browser.get()
+        pressed = await browser.connect()
+        tailscale.set(name=NAME)
+        back = await browser.get()
+
+    assert step(renamed) is step(pressed) is Step.NAME and "<code>other-name.tail1234.ts.net</code>" in renamed.text
+    assert step(back) is Step.READY
+    assert tailscale.changes() == []
+
+
+@pytest.mark.parametrize(
+    ("serve", "words"),
+    [({}, "이미 켜져 있습니다"), (web(("/", "http://127.0.0.1:1")), "인증서가 이미 있고")],
+    ids=["https is on", "https is in use"],
+)
+async def test_a_name_that_may_be_public_already_is_not_promised_to_stay_private(tmp_path, tailscale, serve, words):
+    async with serving(tmp_path) as browser:
+        if serve:
+            serve = web(("/", browser.sync))
+        tailscale.set(serve=serve)
+        page = await browser.get()
+
+    assert step(page) is Step.NAME and words in page.text
+
+
+async def test_magicdns_comes_after_the_name_and_before_https(tmp_path, tailscale):
+    tailscale.set(magicdns=False, https=False)
+    async with serving(tmp_path) as browser:
+        page = await browser.confirm()
+
+    assert step(page) is Step.MAGICDNS and 'href="https://console.tailscale.com/admin/dns"' in page.text
+
+
+async def test_the_button_passes_the_sync_port_only_and_a_device_can_be_added_at_once_and_after_a_restart(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        before = await browser.get("/devices")
+        assert 'href="/phone"' in before.text and "pairing-offer" not in before.text
+        assert (await browser.post("/devices/pairing-offer")).status_code == 409
+        await browser.confirm()
+
+        done = await browser.connect()
+
+        assert (done.status_code, step(done)) == (200, Step.DONE)
+        assert URL in done.text and 'action="/devices/pairing-offer"' in done.text and "같은 계정" in done.text
+        assert tailscale.changes() == [f"serve --bg {browser.sync}"]
+        assert tailscale.serve == web(("/", browser.sync))
+        assert str(browser.admin_port) not in json.dumps(tailscale.serve)
+        assert browser.kept() == {"public-url": URL}
+        offered = await browser.post("/devices/pairing-offer")
+        assert offered.status_code == 200 and f"<code>{URL}</code>" in offered.text
+        assert "Add a device" in (await browser.get("/devices")).text
+        assert step(await browser.get()) is Step.DONE
+        sync_port, layout = browser.sync_port, browser.layout
+
+    kept = serve_settings.resolve(layout.serve_settings, {})
+    async with serving(tmp_path, create=False, sync_port=sync_port, devices=DeviceSettings(kept.public_url)) as browser:
+        assert step(await browser.get()) is Step.DONE
+        assert (await browser.post("/devices/pairing-offer")).status_code == 200
+
+
+async def test_what_is_served_by_hand_already_only_has_its_address_kept(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        tailscale.set(serve=web(("/", browser.sync)))
+        ready = await browser.confirm()
+        done = await browser.connect()
+
+        assert (step(ready), step(done)) == (Step.READY, Step.DONE)
+        assert "이미 휴대폰을 CampusLife로 넘기고" in ready.text
+        assert tailscale.changes() == [] and browser.kept() == {"public-url": URL}
+
+
+async def test_other_ports_someone_serves_stay_as_they_are(tmp_path, tailscale):
+    other = web(("/", "http://127.0.0.1:3000"), port=8443)
+    tailscale.set(serve=other)
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        done = await browser.connect()
+
+    assert step(done) is Step.DONE
+    assert tailscale.serve["Web"][f"{NAME}:8443"] == other["Web"][f"{NAME}:8443"]
+
+
+FOREGROUND = {"Foreground": {"session-1": web(("/", "http://127.0.0.1:3000"))}}
+
+
+@pytest.mark.parametrize(
+    ("serve", "shown"),
+    [
+        (web(("/", "http://127.0.0.1:3000")), "http://127.0.0.1:3000"),
+        (web(("/", {"Path": "C:\\Users\\me"})), "폴더나 글"),
+        (web(("/", "http://127.0.0.1:3000"), ("/files", "http://127.0.0.1:3001")), "/files"),
+        ({"TCP": {"443": {"TCPForward": "127.0.0.1:22"}}}, "127.0.0.1:22"),
+        ({"TCP": {"443": {"HTTP": True}}}, "HTTPS가 아닌 연결"),
+        (FOREGROUND, "명령 창에서 실행 중"),
+    ],
+    ids=["a site", "a folder", "two paths", "a TCP forward", "http", "a session in some window"],
+)
+async def test_what_someone_serves_on_443_is_shown_and_left_alone(tmp_path, tailscale, serve, shown):
+    tailscale.set(serve=serve)
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+        pressed = await browser.connect()
+
+        assert step(page) is step(pressed) is Step.TAKEN and shown in unescape(page.text)
+        assert pressed.status_code == 409 and browser.kept() == {}
+    assert tailscale.changes() == [] and tailscale.serve == serve
+
+
+async def test_a_path_beside_ours_is_someone_elses_too(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        tailscale.set(serve=web(("/", browser.sync), ("/files", "http://127.0.0.1:3001")))
+        page = await browser.get()
+
+    assert step(page) is Step.TAKEN and "3001" in page.text and f"<code>{browser.sync}</code>" not in page.text
+
+
+async def test_our_own_address_served_from_some_window_is_not_taken_for_a_lasting_one(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        serve = {"Foreground": {"session-1": web(("/", browser.sync))}}
+        tailscale.set(serve=serve)
+        page, pressed = await browser.get(), await browser.connect()
+
+        assert step(page) is step(pressed) is Step.TAKEN and "명령 창에서 실행 중" in page.text and browser.kept() == {}
+    assert tailscale.changes() == []
+
+
+async def test_an_earlier_setting_of_this_page_gives_way_to_another_sync_port(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        await browser.connect()
+        first = browser.sync
+    async with serving(tmp_path, create=False, devices=DeviceSettings(URL)) as browser:
+        assert browser.sync != first
+        page = await browser.get()
+        done = await browser.connect()
+
+        assert (step(page), step(done)) == (Step.READY, Step.DONE)
+        assert tailscale.serve == web(("/", browser.sync))
+        second = browser.sync
+    async with serving(tmp_path, create=False, devices=DeviceSettings(URL)) as browser:
+        assert browser.sync not in (first, second)
+        assert step(await browser.connect()) is Step.DONE
+        assert tailscale.serve == web(("/", browser.sync))
+
+
+@pytest.mark.parametrize("passed", [None, {"name": "other.tail1234.ts.net", "target": "http://127.0.0.1:8730"}, {"name": NAME, "target": "http://127.0.0.1:9999"}, "garbage"])
+async def test_an_earlier_setting_that_is_not_certainly_ours_is_left_alone(tmp_path, tailscale, passed):
+    tailscale.set(serve=web(("/", "http://127.0.0.1:8730")))
+    async with serving(tmp_path) as browser:
+        browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": passed}))
+        page = await browser.connect()
+
+    assert step(page) is Step.TAKEN and tailscale.changes() == []
+
+
+@pytest.mark.parametrize("held", ["", "[]", "{broken", '{"confirmed_name": 7}'])
+async def test_a_file_of_ours_that_cannot_be_read_only_asks_again(tmp_path, tailscale, held):
+    async with serving(tmp_path) as browser:
+        browser.layout.tailscale_setup.write_text(held)
+        asked = await browser.get()
+        agreed = await browser.confirm()
+
+    assert (step(asked), step(agreed)) == (Step.NAME, Step.READY)
+
+
+async def test_an_exposed_admin_port_comes_first_and_is_not_touched(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        serve = {"TCP": {"8443": {"TCPForward": f"127.0.0.1:{browser.admin_port}"}}}
+        tailscale.set(serve=serve)
+        page, pressed = await browser.get(), await browser.connect()
+
+        assert step(page) is step(pressed) is Step.ADMIN_EXPOSED and browser.kept() == {}
+    assert tailscale.serve == serve and tailscale.changes() == []
+
+
+async def test_funnel_stops_the_page_which_never_touches_it(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        serve = {**web(("/", browser.sync)), "AllowFunnel": {f"{NAME}:443": True}}
+        tailscale.set(serve=serve)
+        page, pressed = await browser.get(), await browser.connect()
+
+    assert step(page) is step(pressed) is Step.FUNNEL_ON
+    assert tailscale.serve == serve and tailscale.changes() == []
+
+
+async def test_a_consent_tailscale_asks_for_is_a_link_at_once_and_the_button_works_afterwards(tmp_path, tailscale):
+    """The tailnet lets https be used by CertDomains, and serve asks for a consent all the same."""
+    waits = f"\nServe is not enabled on your tailnet.\nTo enable, visit:\n\n         {CONSENT}\n\n"
+    tailscale.set(behave={"serve": {"prints": waits, "never_ends": True}})
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        started = time.monotonic()
+        asked = await browser.connect()
+        took = time.monotonic() - started
+        waiting = tailscale.calls()[-2 if tailscale.calls()[-1]["arguments"][0] == "status" else -3]
+        assert browser.kept() == {} and "pairing-offer" not in (await browser.get("/devices")).text
+        tailscale.set(behave={})
+        done = await browser.connect()
+
+    assert (asked.status_code, step(asked)) == (409, Step.CONSENT) and f'href="{CONSENT}"' in asked.text and took < 20
+    assert waiting["arguments"][:2] == ["serve", "--bg"] and not alive(waiting["pid"])
+    assert step(done) is Step.DONE
+
+
+async def test_a_consent_tailscale_does_not_wait_for_is_the_same_link(tmp_path, tailscale):
+    tailscale.set(behave={"serve": {"prints": f"To enable, visit:\n\n   {CONSENT}\n"}})
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        asked = await browser.connect()
+
+    assert step(asked) is Step.CONSENT and f'href="{CONSENT}"' in asked.text
+
+
+async def test_a_consent_link_to_another_host_is_not_shown(tmp_path, tailscale, monkeypatch):
+    monkeypatch.setattr(phone_setup, "CHANGE_S", 3.0)
+    tailscale.set(behave={"serve": {"prints": "visit https://login.tailscale.com.evil.example/f/serve\n", "never_ends": True}})
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        page = await browser.connect()
+
+        assert step(page) is Step.NOT_PASSED and "evil" not in page.text and browser.kept() == {}
+
+
+@pytest.mark.parametrize(
+    ("behaves", "expected"),
+    [
+        ({"fails": "sending serve config: Access denied: serve config denied\n\nUse 'sudo tailscale serve'."}, Step.NO_RIGHTS),
+        ({"fails": "want to serve \"https\", but <b>port</b> 443 is busy, see http://evil.example/x"}, Step.NOT_PASSED),
+        ({"prints": "done\n"}, Step.NOT_PASSED),
+        ({"never_ends": True}, Step.NOT_PASSED),
+    ],
+    ids=["no rights", "fails", "says done and did nothing", "silent"],
+)
+async def test_a_change_serve_did_not_take_keeps_no_address_and_says_so(tmp_path, tailscale, monkeypatch, behaves, expected):
+    monkeypatch.setattr(phone_setup, "CHANGE_S", 3.0)
+    tailscale.set(behave={"serve": behaves})
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        page = await browser.connect()
+
+        assert (page.status_code, step(page)) == (409, expected)
+        assert "<b>port" not in page.text and "evil" not in page.text
+        assert browser.kept() == {} and "pairing-offer" not in (await browser.get("/devices")).text
+    assert not any(alive(call["pid"]) for call in tailscale.calls())
+
+
+async def test_a_change_that_ends_up_elsewhere_keeps_no_address_and_shows_what_stands(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": {"after_s": 1.5, "prints": "done\n"}})
+        pressing = asyncio.create_task(browser.connect())
+        while not tailscale.changes():
+            await asyncio.sleep(0.02)
+        tailscale.set(serve=web(("/", "http://127.0.0.1:3000")), behave={})
+        page = await pressing
+
+        assert step(page) is Step.TAKEN and "http://127.0.0.1:3000" in page.text and browser.kept() == {}
+
+
+async def test_two_presses_at_once_do_one_thing(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        pages = await asyncio.gather(browser.connect(), browser.connect(), browser.connect())
+
+    assert [step(page) for page in pages] == [Step.DONE] * 3
+    assert len(tailscale.changes()) == 1
+
+
+async def test_devices_are_answered_while_tailscale_takes_its_time(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": {"after_s": 3}})
+        pressing = asyncio.create_task(browser.connect())
+        while not tailscale.changes():
+            await asyncio.sleep(0.02)
+        async with httpx.AsyncClient(base_url=browser.sync, trust_env=False) as device:
+            started = time.monotonic()
+            answer = await device.get("/v1/hub", headers={"campuslife-contract": "1"})
+            took = time.monotonic() - started
+        still_running = not pressing.done()
+        await pressing
+
+    assert answer.status_code == 401 and "campuslife-hub-id" in answer.headers
+    assert took < 1.5 and still_running
+
+
+async def test_a_hub_that_stops_leaves_no_tailscale_behind(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": {"never_ends": True}})
+        pressing = asyncio.create_task(browser.connect())
+        while not tailscale.changes():
+            await asyncio.sleep(0.02)
+        started = time.monotonic()
+    await asyncio.gather(pressing, return_exceptions=True)
+
+    assert time.monotonic() - started < 15
+    assert not any(alive(call["pid"]) for call in tailscale.calls())
+
+
+async def test_a_changed_name_is_noticed_and_said_on_the_page_and_on_devices(tmp_path, tailscale):
+    async with serving(tmp_path, devices=DeviceSettings(OLD_URL)) as browser:
+        unseen = await browser.get("/devices")
+        page = await browser.get()
+        noticed = await browser.get("/devices")
+        await browser.confirm()
+        done = await browser.connect()
+        settled = await browser.get("/devices")
+
+    assert "Add a device" in unseen.text
+    assert step(page) is Step.NAME
+    for shown in (page, noticed):
+        assert OLD_URL in shown.text and URL in shown.text and "다시 연결" in shown.text
+    assert "pairing-offer" not in noticed.text and 'href="/phone"' in noticed.text
+    assert step(done) is Step.DONE and OLD_URL not in done.text and "전에 연결한 기기도" in done.text
+    assert "Add a device" in settled.text and OLD_URL not in settled.text
+
+
+async def test_only_the_page_and_its_buttons_ask_tailscale(tmp_path, tailscale):
+    async with serving(tmp_path, devices=DeviceSettings(OLD_URL)) as browser:
+        for path in ("/", "/devices", "/jobs"):
+            assert (await browser.get(path)).status_code == 200
+        await browser.post("/devices/pairing-offer")
+
+    assert tailscale.calls() == []
+
+
+async def test_an_address_a_flag_gave_is_said_to_come_first_and_nothing_is_saved(tmp_path, tailscale):
+    async with serving(tmp_path, devices=DeviceSettings(OLD_URL, public_url_given=True)) as browser:
+        page, pressed = await browser.get(), await browser.connect()
+
+        assert step(page) is step(pressed) is Step.ADDRESS_GIVEN and OLD_URL in page.text and URL in page.text
+        assert browser.kept() == {} and tailscale.changes() == []
+        assert "Add a device" in (await browser.get("/devices")).text
+
+
+async def test_the_same_address_from_a_flag_is_no_obstacle(tmp_path, tailscale):
+    async with serving(tmp_path, devices=DeviceSettings(URL, public_url_given=True)) as browser:
+        await browser.confirm()
+        done = await browser.connect()
+
+        assert step(done) is Step.DONE and browser.kept() == {"public-url": URL}
+        assert "전에 연결한 기기도" not in done.text
+
+
+async def test_the_address_is_kept_beside_the_options_a_task_of_an_older_version_gave(tmp_path, tailscale, monkeypatch):
+    scheduler = Scheduler(monkeypatch)
+    async with serving(tmp_path) as browser:
+        scheduler.tasks[autostart.TASK_NAME] = ["--root", str(browser.layout.root), "serve", "--trash-days", "365"]
+        await browser.confirm()
+        done = await browser.connect()
+
+        assert step(done) is Step.DONE and browser.kept() == {"public-url": URL, "trash-days": 365}
+
+
+async def test_an_address_that_cannot_be_saved_is_said_and_is_not_handed_out(tmp_path, tailscale, monkeypatch):
+    scheduler = Scheduler(monkeypatch)
+    async with serving(tmp_path) as browser:
+        root = str(browser.layout.root)
+        scheduler.tasks |= {"하나": ["--root", root, "serve", "--trash-days", "365"], "둘": ["--root", root, "serve"]}
+        await browser.confirm()
+        page = await browser.connect()
+        again = await browser.get()
+
+        assert (page.status_code, step(page)) == (409, Step.NOT_SAVED) and "작업 스케줄러" in page.text and "하나" in page.text
+        assert not browser.layout.serve_settings.exists()
+        assert "pairing-offer" not in (await browser.get("/devices")).text
+        assert step(again) is Step.READY
+        del scheduler.tasks["둘"]
+        assert step(await browser.connect()) is Step.DONE
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        (serve_settings.SettingsBusy("busy"), "다른 프로그램이"), (serve_settings.SettingsUnusable("mend serve.json"), "설정 파일"),
+        (OSError(28, "No space left on device"), "디스크"),
+    ],
+)
+async def test_each_reason_an_address_is_not_saved_says_what_to_do(tmp_path, tailscale, monkeypatch, error, words):
+    def fails(*args, **kwargs):
+        raise error
+
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        monkeypatch.setattr(serve_settings, "change", fails)
+        page = await browser.connect()
+
+    assert step(page) is Step.NOT_SAVED and words in page.text
+
+
+@pytest.mark.parametrize("path", ["/phone/name", "/phone/connect"])
+async def test_a_change_comes_only_by_post_from_this_ui(tmp_path, tailscale, path):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        asked = len(tailscale.calls())
+        assert (await browser.client.get(path)).status_code == 405
+        assert (await browser.client.post(path, data={"name": "x"})).status_code == 403
+        assert (await browser.client.post(path, data={"name": "x"}, headers={"origin": "https://evil.example"})).status_code == 403
+        browser.client.cookies.clear()
+        assert (await browser.client.post(path, data={"name": "x"}, headers=browser.origin)).status_code == 401
+        assert (await browser.client.get("/phone")).status_code == 401
+
+    assert len(tailscale.calls()) == asked
+
+
+async def test_the_sync_listener_has_no_such_page(tmp_path, tailscale):
+    async with serving(tmp_path) as browser, httpx.AsyncClient(base_url=browser.sync, trust_env=False) as device:
+        assert (await device.get("/phone")).status_code in (400, 404)
+        assert (await device.post("/phone/connect")).status_code in (400, 404)
+
+    assert tailscale.calls() == []
+
+
+async def test_the_first_screen_leads_to_the_page_until_a_phone_can_connect(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        first = await browser.get("/")
+        await browser.confirm()
+        await browser.connect()
+        later = await browser.get("/")
+
+    assert "준비를 마쳐 주세요" in first.text and first.text.count('href="/phone"') == 2
+    assert "준비를 마쳐 주세요" not in later.text and later.text.count('href="/phone"') == 1
+
+
+def test_every_step_has_its_words():
+    assert set(phone_admin.SHOWN) == set(Step)
+
+
+async def test_status_says_the_ports_the_hub_listens_on(tmp_path):
+    async with serving(tmp_path) as browser:
+        status = (await browser.client.get("/api/status", auth=SIGNED)).json()
+
+    assert status["ports"] == {"admin": browser.admin_port, "sync": browser.sync_port}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,3 +44,18 @@ def fsync_directory(path: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def replace_whole(path: Path, written: bytes) -> None:
+    """Put written at path whole or, when that fails, leave what is there."""
+    fd, staged = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".new", dir=path.parent)
+    try:
+        with open(fd, "wb") as file:
+            file.write(written)
+            file.flush()
+            os.fsync(file.fileno())
+        with_lock_retry(lambda: os.replace(staged, path))
+    except BaseException:
+        os.unlink(staged)
+        raise
+    fsync_directory(path.parent)

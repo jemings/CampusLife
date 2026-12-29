@@ -112,6 +112,8 @@ def is_hub_url(text: str) -> bool:
 class DeviceSettings:
     public_url: str | None = None
     """The hub_url a pairing offer hands out (serve --public-url, #19 decision 4); without it there is no offer."""
+    public_url_given: bool = False
+    """Whether it is the flag's, which holds for this run whatever is kept (D44)."""
     dormant_after: timedelta = DEFAULT_DORMANT_AFTER
     """serve --dormant-after-days."""
 

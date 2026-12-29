@@ -616,7 +616,7 @@ def test_serve_takes_the_public_url_and_the_dormant_period_for_devices(tmp_path,
     assert hub(root, "serve", "--public-url", "https://campus-laptop.tail0a1b2c.ts.net", "--dormant-after-days", "30") == 0
 
     [config] = started
-    assert config.devices == DeviceSettings(public_url="https://campus-laptop.tail0a1b2c.ts.net", dormant_after=timedelta(days=30))
+    assert config.devices == DeviceSettings(public_url="https://campus-laptop.tail0a1b2c.ts.net", public_url_given=True, dormant_after=timedelta(days=30))
 
 
 def test_serve_with_no_web_snapshots_serves_a_registry_that_fetches_nothing(tmp_path, monkeypatch):
@@ -1290,6 +1290,8 @@ def test_status_and_tailscale_check_read_the_public_url_the_hub_serves_with(tmp_
     monkeypatch.setattr(tailscale_check, "tailscale", lambda arguments: json.dumps(answers[tuple(arguments)]))
     process = served(root, "--public-url", "https://old-laptop.tail0a1b2c.ts.net")
     try:
+        sync_port = admin_client.call(Layout(root), "GET", "/api/status")["ports"]["sync"]
+        tailscale_serve["Web"]["campus-laptop.tail0a1b2c.ts.net:443"]["Handlers"]["/"]["Proxy"] = f"http://127.0.0.1:{sync_port}"
         assert hub(root, "status") == 0
         reported = capsys.readouterr().out
         assert hub(root, "tailscale-check") == 0

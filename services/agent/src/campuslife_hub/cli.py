@@ -26,8 +26,8 @@ While a Hub serves the data root it holds the data root's hub.lock, and init, im
 revoke and approve go through its admin API (E11); otherwise they take the lock themselves. restore takes the lock of the
 empty root it fills. status and stop need a serving Hub; open starts one. ls and fsck take no lock and write no data.
 settings and provider-key take no lock: a Hub reads the settings when it starts and the key file at each call.
-tailscale-check reads what the tailscale command reports and, unless given --public-url, the public_url of
-the Hub serving the data root, if one does.
+tailscale-check reads what the tailscale command reports and, unless given them, the ports and the public_url of the
+Hub serving the data root, or the settings when none does.
 Every command refuses to run on a Microsoft Store Python (E21).
 """
 
@@ -43,7 +43,7 @@ import sqlite3
 import sys
 import uuid
 import webbrowser
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -58,7 +58,7 @@ from .core import UnsafeDataRoot, open_core, open_core_readonly, safe_data_root
 from .data_root import ROOT_ENV, Layout, chosen_data_root
 from .db import NotInitialized, SchemaMismatch, StartupRefused
 from .devices import DeviceSettings, HubDeviceRefused, RevokedDevice, UnknownDevice
-from .host import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT, HostConfig, PortTaken
+from .host import HostConfig, PortTaken
 from .ingest import NoSuchCapture
 from .listing import list_captures
 from .local_import import UnimportableFile, import_files
@@ -68,8 +68,8 @@ from .migrations import DatabaseTooNew
 from .opening import HubDidNotStart, NoBrowser
 from .providers.keys import KeyStore, KeyUnusable, NotAKey
 from .redaction import Redactor, file_handler
-from .serve_settings import SettingsBusy, SettingsUnusable
-from .tailscale_check import TailscaleUnavailable
+from .serve_settings import SettingsBusy, SettingsUnusable, Value
+from .tailscale_tool import TailscaleUnavailable
 
 EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
@@ -157,11 +157,11 @@ def _parser() -> argparse.ArgumentParser:
     for action, said in (("set", "read the key from stdin and keep it sealed"), ("remove", "forget the key")):
         key_actions.add_parser(action, help=said).add_argument("provider", metavar="PROVIDER", help="the provider's name, as openai")
     checking = commands.add_parser("tailscale-check", help="check what tailscale serve exposes and print the hub_url")
-    checking.add_argument("--sync-port", type=serve_settings.flag(serve_settings.port), default=DEFAULT_SYNC_PORT, help=f"the sync listener's port (default {DEFAULT_SYNC_PORT})")
-    checking.add_argument("--admin-port", type=serve_settings.flag(serve_settings.port), default=DEFAULT_ADMIN_PORT, help=f"the admin listener's port (default {DEFAULT_ADMIN_PORT})")
+    for option, listener in (("--sync-port", "sync"), ("--admin-port", "admin")):
+        checking.add_argument(option, type=serve_settings.flag(serve_settings.port), help=f"the {listener} listener's port (default: the serving Hub's, else that of the settings)")
     checking.add_argument(
         "--public-url", metavar="URL", type=serve_settings.flag(serve_settings.hub_url),
-        help="the hub_url to compare with the tailnet's name for this machine (default: the one the serving Hub hands out)",
+        help="the hub_url to compare with the tailnet's name for this machine (default: the one the serving Hub hands out, else that of the settings)",
     )
     return parser
 
@@ -387,49 +387,68 @@ async def _ls(root: Path) -> None:
             print(f"    {attachment.blob_sha256[:12]}  {attachment.cloud_policy:<13}  {attachment.original_filename or '-'}")
 
 
-class _Compared(NamedTuple):
-    public_url: str | None
+class _Used(NamedTuple):
+    """An option of serve as tailscale-check takes it, and where from."""
+
+    value: Value | None
     said: str
-    unset: bool = False
-    failure: str | None = None
+    hubs: bool = False
 
 
-def _public_url_to_compare(root: Path, given: str | None) -> _Compared:
-    """The public_url to compare and what it is: one given wins; otherwise the one the Hub serving root hands out, so
-    the check sees what devices are given. Failing to ask that Hub leaves nothing to compare, never the exposure check."""
-    if given is not None:
-        return _Compared(given, "given")
+def _of_the_hub_serving(layout: Layout) -> dict[str, _Used]:
+    """What the Hub that serves layout says of itself: one of a version before the ports were in its status says none."""
+    status, said = admin_client.call(layout, "GET", "/api/status"), "the serving Hub's"
+    public_url = status["devices"]["public_url"]
+    return {
+        **{f"{listener}-port": _Used(port, said, True) for listener, port in status.get("ports", {}).items()},
+        "public-url": _Used(public_url, said if public_url else f"the Hub serving {layout.root} was started without --public-url", True),
+    }
+
+
+def _serves_with(root: Path, given: Mapping[str, Value | None]) -> tuple[dict[str, _Used], list[str]]:
+    """Each option named in given: its value there, else the serving Hub's, else serve.json's, else the default; and what to
+    warn of. What cannot be asked or read leaves the exposure to be checked all the same."""
+    used = {name: _Used(value, "given") for name, value in given.items() if value is not None}
+    if len(used) == len(given):
+        return used, []
+    unknown, warnings, kept = "not compared", [], {}
     try:
         layout = _layout(root)
-        status = admin_client.call(layout, "GET", "/api/status")
-    except HubNotServing:
-        return _Compared(None, f"no Hub serves {layout.root}; give --public-url to compare one")
+        try:
+            used = {**_of_the_hub_serving(layout), **used}
+        except HubNotServing:
+            unknown = f"no Hub serves {layout.root}; give --public-url to compare one"
+        except EXPECTED_FAILURES as error:
+            warnings.append(f"could not ask the running Hub: {error}")
+        if len(used) < len(given):
+            kept = serve_settings.read(layout.serve_settings).values
     except EXPECTED_FAILURES as error:
-        return _Compared(None, "not compared", failure=f"could not ask the running Hub: {error}")
-    served = status["devices"]["public_url"]
-    if served is None:
-        return _Compared(None, f"the Hub serving {layout.root} was started without --public-url", unset=True)
-    return _Compared(served, "the serving Hub's")
+        warnings.append(str(error))
+    for name in given:
+        if name not in used:
+            default = serve_settings.OPTIONS[name].default
+            used[name] = _Used(kept[name], "serve.json's") if name in kept else _Used(default, unknown if default is None else "the default")
+    return used, warnings
 
 
 def _tailscale_check(arguments: argparse.Namespace, root: Path) -> None:
-    compared = _public_url_to_compare(root, arguments.public_url)
+    used, warnings = _serves_with(root, {"sync-port": arguments.sync_port, "admin-port": arguments.admin_port, "public-url": arguments.public_url})
+    sync_port, admin_port, public_url = used["sync-port"], used["admin-port"], used["public-url"]
     verdict = tailscale_check.check(
-        tailscale_check.tailscale, sync_port=arguments.sync_port, admin_port=arguments.admin_port, public_url=compared.public_url,
+        tailscale_check.tailscale, sync_port=sync_port.value, admin_port=admin_port.value, public_url=public_url.value,
     )
     print(f"hub_url {verdict.hub_url or '-'}")
-    print(f"public_url {compared.public_url or '-'} ({compared.said})")
-    for warning in verdict.warnings:
+    for name, option in (("sync_port", sync_port), ("admin_port", admin_port), ("public_url", public_url)):
+        print(f"{name} {'-' if option.value is None else option.value} ({option.said})")
+    for warning in (*verdict.warnings, *warnings):
         print(f"warning: {warning}")
-    if compared.failure is not None:
-        print(f"warning: {compared.failure}")
-    if compared.unset:
+    if public_url.value is None and public_url.hubs:
         print(f"warning: no device can be added until serve is given --public-url {verdict.hub_url or '<the hub_url>'}; `campuslife-hub settings set` keeps it")
     for problem in verdict.problems:
         print(f"problem: {problem}")
     if not verdict.ok:
         raise CommandFailed(f"tailscale serve is not set up as the Hub needs: {len(verdict.problems)} problem(s) above")
-    print(f"ok: https on 443 goes to http://127.0.0.1:{arguments.sync_port} only")
+    print(f"ok: https on 443 goes to {tailscale_check.sync_target(sync_port.value)} only")
 
 
 def _typed_key() -> str:
@@ -582,11 +601,12 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
             asyncio.run(_init(root))
         case "serve":
             _join_as_hub(root)
-            options = serve_settings.resolve(_layout(root).serve_settings, serve_settings.given_flags(arguments))
+            given = serve_settings.given_flags(arguments)
+            options = serve_settings.resolve(_layout(root).serve_settings, given)
             config = HostConfig(
                 admin_port=options.admin_port, sync_port=options.sync_port,
                 backup=BackupSettings(keep=options.backup_keep, warn_after=timedelta(days=options.backup_warn_days)),
-                devices=DeviceSettings(public_url=options.public_url, dormant_after=timedelta(days=options.dormant_after_days)),
+                devices=DeviceSettings(options.public_url, "public-url" in given, timedelta(days=options.dormant_after_days)),
                 trash_after=timedelta(days=options.trash_days),
             )
             office = asyncio.run(office_tool.probe_installed(options.libreoffice))

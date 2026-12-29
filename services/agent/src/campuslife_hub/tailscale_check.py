@@ -2,7 +2,8 @@
 
 Read-only. It reads `tailscale serve status --json` (tailscale's ServeConfig) and `tailscale status --json` and judges:
 
-- https on 443 is terminated by serve and goes, path / only, to http://127.0.0.1:<sync port>;
+- https on 443 is terminated by serve and goes, path / only, to http://127.0.0.1:<sync port>, under the name this machine has
+  now: serve finds a site by the name a client asks for, so one left under an earlier name serves nobody;
 - no site, path or TCP forward on any port, of this machine or of a Tailscale Service it hosts, reaches the admin
   port, which is never exposed (D5); what else a Service offers is not judged;
 - Funnel is off, so only the tailnet reaches the Hub;
@@ -10,25 +11,26 @@ Read-only. It reads `tailscale serve status --json` (tailscale's ServeConfig) an
 
 The hub_url pairing uses comes from `serve --public-url` (#19 decision 4); one given here that differs from the
 MagicDNS name is a warning. A serve session run in the foreground is judged like the background config. The JSON
-shapes are read from tailscale's source, not from a tailnet; #39 confirms them on real devices.
+shapes are read from tailscale's source, not from a tailnet; #39 confirms them on real devices. An answer of another shape
+is refused where it is read.
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
-import subprocess
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from . import tailscale_tool
+from .tailscale_tool import OddAnswer, TailscaleUnavailable
+
 type Run = Callable[[Sequence[str]], str]
 
-TIMEOUT_S = 15
-
-
-class TailscaleUnavailable(Exception):
-    """The tailscale command is missing, failed, or answered something that is not JSON."""
+SERVE_STATUS = ("serve", "status", "--json")
+STATUS = ("status", "--json")
 
 
 @dataclass(frozen=True)
@@ -42,30 +44,43 @@ class Verdict:
         return not self.problems
 
 
+@dataclass(frozen=True)
+class Entry:
+    """One thing serve does: what arrives at port, under site and path for a web handler, goes to target."""
+
+    port: str
+    target: str | None
+    """A proxy's URL or a TCP forward's address; None for a folder, a text or a redirect."""
+    site: str | None = None
+    """The host name of a web handler; None for a TCP forward."""
+    path: str = ""
+    service: str = ""
+    """The Tailscale Service it belongs to; empty for this machine itself."""
+    foreground: bool = False
+    """Whether it lasts only as long as a `tailscale serve` that runs in some window."""
+
+
 def tailscale(arguments: Sequence[str]) -> str:
-    """What the tailscale command prints for the arguments."""
-    try:
-        finished = subprocess.run(["tailscale", *arguments], capture_output=True, text=True, errors="replace", timeout=TIMEOUT_S)
-    except FileNotFoundError:
-        raise TailscaleUnavailable("no tailscale command on PATH; install Tailscale and sign in to the tailnet") from None
-    except subprocess.TimeoutExpired:
-        raise TailscaleUnavailable(f"tailscale {' '.join(arguments)} did not answer within {TIMEOUT_S} seconds") from None
-    if finished.returncode != 0:
-        said = (finished.stderr or finished.stdout).strip() or f"exit status {finished.returncode}"
-        raise TailscaleUnavailable(f"tailscale {' '.join(arguments)} failed: {said}")
-    return finished.stdout
+    """What the tailscale command prints for the arguments, asked from outside an event loop."""
+    return asyncio.run(tailscale_tool.ask(arguments))
+
+
+def own_name(status: Mapping) -> str | None:
+    """This machine's MagicDNS name; None without one."""
+    return ((status.get("Self") or {}).get("DNSName") or "").rstrip(".") or None
 
 
 def hub_url(status: Mapping) -> str | None:
     """https://<MagicDNS name> from `tailscale status --json`; None without a name."""
-    name = str((status.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    name = own_name(status)
     return f"https://{name}" if name else None
 
 
-def _configs(serve: Mapping) -> Iterator[Mapping]:
-    yield serve
+def _configs(serve: Mapping) -> Iterator[tuple[Mapping, bool]]:
+    """This machine's own config, and each session's in the foreground."""
+    yield serve, False
     for session in (serve.get("Foreground") or {}).values():
-        yield session
+        yield session or {}, True
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -77,62 +92,92 @@ def _is_loopback(host: str | None) -> bool:
         return False
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    return address.is_loopback
+    return address.is_loopback or address.is_unspecified
 
 
 def _reaches(target: str, port: int) -> bool:
-    """Whether a proxy or TCP forward target, a URL or host:port, names a port on this machine."""
-    parts = urlsplit(target if "://" in target else f"tcp://{target}")
+    """Whether a proxy or TCP forward target, a URL, host:port or a port alone, names a port on this machine."""
+    if target.isdecimal():
+        return int(target) == port
     try:
+        parts = urlsplit(target if "://" in target else f"tcp://{target}")
         return _is_loopback(parts.hostname) and parts.port == port
     except ValueError:
         return False
 
 
-def _handlers(config: Mapping) -> Iterator[tuple[str, str, str, str | None]]:
-    """(site, its port, path, proxy target) of every web handler in a serve config."""
-    for site, web in (config.get("Web") or {}).items():
-        for path, handler in ((web or {}).get("Handlers") or {}).items():
-            yield site, site.rpartition(":")[2], path, (handler or {}).get("Proxy")
-
-
-def _to_admin(config: Mapping, admin_port: int, label: str = "") -> list[str]:
-    """What in a serve config, or in one of its Tailscale Services, reaches the admin port."""
-    found = []
+def _entries(config: Mapping, service: str = "", foreground: bool = False) -> Iterator[Entry]:
     for port, listener in (config.get("TCP") or {}).items():
-        forward = (listener or {}).get("TCPForward")
-        if forward and _reaches(forward, admin_port):
-            found.append(f"{label}port {port} forwards to the admin port {admin_port}, which must never be exposed")
-    for site, _, path, proxy in _handlers(config):
-        if proxy and _reaches(proxy, admin_port):
-            found.append(f"{label}https://{site}{path} goes to the admin port {admin_port}, which must never be exposed")
+        if forward := (listener or {}).get("TCPForward"):
+            yield Entry(port, forward, service=service, foreground=foreground)
+    for site, web in (config.get("Web") or {}).items():
+        host, _, port = site.rpartition(":")
+        for path, handler in ((web or {}).get("Handlers") or {}).items():
+            yield Entry(port, (handler or {}).get("Proxy") or None, host, path, service, foreground)
+
+
+def entries(serve: Mapping) -> list[Entry]:
+    """All that serve does, of this machine and of the Tailscale Services it hosts."""
+    own = [entry for config, foreground in _configs(serve) for entry in _entries(config, foreground=foreground)]
+    return own + [entry for name, service in (serve.get("Services") or {}).items() for entry in _entries(service or {}, name)]
+
+
+def reaching(serve: Mapping, port: int) -> list[Entry]:
+    """What brings a client to a port of 127.0.0.1."""
+    return [entry for entry in entries(serve) if entry.target is not None and _reaches(entry.target, port)]
+
+
+def funnel_is_on(serve: Mapping) -> bool:
+    return any(any((config.get("AllowFunnel") or {}).values()) for config, _ in _configs(serve))
+
+
+def not_ours_on_443(serve: Mapping, name: str | None, sync: str) -> list[Entry]:
+    """What serve does on 443 of this machine, by its name now, other than / to sync. A listener that is neither https nor
+    a TCP forward is an Entry without target or site."""
+    found = []
+    for config, foreground in _configs(serve):
+        listener = (config.get("TCP") or {}).get("443")
+        if listener is not None and not listener.get("HTTPS") and not listener.get("TCPForward"):
+            found.append(Entry("443", None, foreground=foreground))
+        for entry in _entries(config, foreground=foreground):
+            if entry.port == "443" and entry.site in (None, name) and (entry.site, entry.path, entry.target) != (name, "/", sync):
+                found.append(entry)
     return found
 
 
+def _said_to_reach_admin(entry: Entry, admin_port: int) -> str:
+    of = f"Tailscale Service {entry.service}: " if entry.service else ""
+    what = f"port {entry.port} forwards" if entry.site is None else f"https://{entry.site}:{entry.port}{entry.path} goes"
+    return f"{of}{what} to the admin port {admin_port}, which must never be exposed"
+
+
+def sync_target(sync_port: int) -> str:
+    return f"http://127.0.0.1:{sync_port}"
+
+
 def judge(serve: Mapping, status: Mapping, *, sync_port: int, admin_port: int, public_url: str | None) -> Verdict:
-    sync = f"http://127.0.0.1:{sync_port}"
+    sync, name = sync_target(sync_port), own_name(status)
     setup = f"run `tailscale serve --bg {sync}`"
-    problems: list[str] = []
+    problems = [_said_to_reach_admin(entry, admin_port) for entry in reaching(serve, admin_port)]
     served_443 = terminated_443 = False
-    for config in _configs(serve):
-        problems += _to_admin(config, admin_port)
+    for config, _ in _configs(serve):
         listener = (config.get("TCP") or {}).get("443")
         if listener is not None:
-            if (listener or {}).get("HTTPS") and not (listener or {}).get("TCPForward"):
+            if listener.get("HTTPS") and not listener.get("TCPForward"):
                 terminated_443 = True
             else:
                 problems.append(f"port 443 is not https that serve terminates; {setup}")
-        for site, port, path, proxy in _handlers(config):
-            if port != "443":
+        for entry in _entries(config):
+            if entry.port != "443" or entry.site is None or name not in (None, entry.site):
                 continue
-            if path != "/" or proxy != sync:
-                problems.append(f"https://{site}{path} goes to {proxy or 'something other than a proxy'}; on 443 only / goes, to {sync}")
+            if entry.path != "/" or entry.target != sync:
+                problems.append(
+                    f"https://{entry.site}{entry.path} goes to {entry.target or 'something other than a proxy'}; on 443 only / goes, to {sync}"
+                )
             else:
                 served_443 = True
-        if any((config.get("AllowFunnel") or {}).values()):
-            problems.append("Funnel is on, opening the Hub to the internet; turn it off so only the tailnet reaches it")
-    for name, service in (serve.get("Services") or {}).items():
-        problems += _to_admin(service or {}, admin_port, f"Tailscale Service {name}: ")
+    if funnel_is_on(serve):
+        problems.append("Funnel is on, opening the Hub to the internet; turn it off so only the tailnet reaches it")
     if not (served_443 and terminated_443):
         problems.append(f"nothing serves https on 443 to the sync listener; {setup}")
 
@@ -147,20 +192,64 @@ def judge(serve: Mapping, status: Mapping, *, sync_port: int, admin_port: int, p
     return Verdict(tuple(problems), tuple(warnings), url)
 
 
-def _json(run: Run, arguments: Sequence[str]) -> Mapping:
-    said = run(arguments)
+def _shaped(what: object, kind: type, where: str) -> object:
+    """what, when it is absent or of the kind tailscale gives there."""
+    if what is not None and not isinstance(what, kind):
+        raise OddAnswer(f"{where} is not what tailscale gives there")
+    return what
+
+
+def _map(what: object, where: str) -> Mapping:
+    return _shaped(what, dict, where) or {}
+
+
+def _check_config(config: Mapping, where: str) -> None:
+    for port, listener in _map(config.get("TCP"), f"{where} TCP").items():
+        _shaped(listener, dict, f"{where} TCP {port}")
+        _shaped((listener or {}).get("TCPForward"), str, f"{where} TCP {port}")
+    for site, web in _map(config.get("Web"), f"{where} Web").items():
+        for path, handler in _map(_map(web, f"{where} Web {site}").get("Handlers"), f"{where} Web {site}").items():
+            _shaped(_map(handler, f"{where} Web {site}{path}").get("Proxy"), str, f"{where} Web {site}{path}")
+    _map(config.get("AllowFunnel"), f"{where} AllowFunnel")
+
+
+def read_serve(said: str) -> Mapping:
+    """The ServeConfig `tailscale serve status --json` printed; OddAnswer when it is none."""
+    where = "tailscale serve status --json:"
+    serve = _object(said, where)
+    _check_config(serve, where)
+    for held in ("Services", "Foreground"):
+        for name, config in _map(serve.get(held), f"{where} {held}").items():
+            _check_config(_map(config, f"{where} {held} {name}"), f"{where} {held} {name}")
+    return serve
+
+
+def read_status(said: str) -> Mapping:
+    """The Status `tailscale status --json` printed; OddAnswer when it is none."""
+    where = "tailscale status --json:"
+    status = _object(said, where)
+    for name in ("BackendState", "Version", "AuthURL"):
+        _shaped(status.get(name), str, f"{where} {name}")
+    _shaped(_map(status.get("Self"), f"{where} Self").get("DNSName"), str, f"{where} Self.DNSName")
+    _map(status.get("CurrentTailnet"), f"{where} CurrentTailnet")
+    if not all(isinstance(domain, str) for domain in _shaped(status.get("CertDomains"), list, f"{where} CertDomains") or ()):
+        raise OddAnswer(f"{where} CertDomains is not what tailscale gives there")
+    return status
+
+
+def _object(said: str, where: str) -> Mapping:
     try:
         answer = json.loads(said)
-    except ValueError:
-        raise TailscaleUnavailable(f"tailscale {' '.join(arguments)} printed no JSON: {said[:200]!r}") from None
-    if not isinstance(answer, Mapping):
-        raise TailscaleUnavailable(f"tailscale {' '.join(arguments)} printed JSON that is not an object")
+    except (ValueError, RecursionError):
+        raise OddAnswer(f"{where} it printed no JSON: {said[:200]!r}") from None
+    if not isinstance(answer, dict):
+        raise OddAnswer(f"{where} it printed JSON that is not an object")
     return answer
 
 
 def check(run: Run, *, sync_port: int, admin_port: int, public_url: str | None) -> Verdict:
     """Judge what the tailscale command run reports now."""
     return judge(
-        _json(run, ["serve", "status", "--json"]), _json(run, ["status", "--json"]),
+        read_serve(run(SERVE_STATUS)), read_status(run(STATUS)),
         sync_port=sync_port, admin_port=admin_port, public_url=public_url,
     )

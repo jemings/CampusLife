@@ -2,7 +2,8 @@
 the admin API the CLI uses.
 
 - GET /devices: every paired Device, its name escaped beside the start of its id and when it paired, so names that look
-  alike are told apart; the changes its state allows; and adding a device, or how to give serve --public-url first.
+  alike are told apart; the changes its state allows; and adding a device, or the way to 휴대폰 연결 while the Hub has no
+  address to hand out or, by what that page last saw, hands out one this PC no longer has.
 - POST /devices/pairing-offer: a new pairing offer as a QR code (device/pairing_offer JSON, an inline SVG the CSP allows)
   and as the manual code. The secret is only in this page's body, never in a URL, and no admin page is cached.
 - GET|POST /devices/{id}/revoke and /devices/{id}/approve: a page that asks, then the change. Approving warns that a lost
@@ -30,6 +31,7 @@ from . import conflict_records, devices
 from .admin_page import page
 from .clock import instant
 from .devices import HUB_PLATFORM, DeviceRecord, DeviceState, HubDeviceRefused, NoPublicUrl, PairingOffer, RevokedDevice, UnknownDevice
+from .phone_admin import NOT_READY, PATH, moved_warning
 
 if TYPE_CHECKING:
     from .admin import Admin
@@ -67,10 +69,6 @@ def _api_change(change: Change, state: DeviceState) -> Callable[[Request, str], 
     return endpoint
 
 
-NO_PUBLIC_URL = (
-    "No device can be added until serve knows the address devices reach the Hub at: run <code>campuslife-hub tailscale-check</code>, "
-    "keep the hub_url it prints with <code>campuslife-hub settings set --public-url</code>, and start the Hub again."
-)
 APPROVE_WARNING = "Approve only a device you have in hand: a lost device approved here syncs again with the token it holds. Revoke a lost device instead."
 
 
@@ -128,11 +126,13 @@ async def devices_page(request: Request) -> Response:
         if dormant
         else ""
     )
-    adding = (
-        '<form method="post" action="/devices/pairing-offer"><p><button>Add a device</button></p></form>'
-        if admin.device_settings.public_url is not None
-        else f'<p class="warning">{NO_PUBLIC_URL}</p>'
-    )
+    address, seen = admin.device_settings.public_url, admin.phone.seen
+    moved = address is not None and seen not in (None, address)
+    adding = moved_warning(address, seen) + f'<p lang="ko"><a href="{PATH}">휴대폰 연결</a></p>' if moved else ""
+    if address is None:
+        adding = f'<p class="warning" lang="ko">{NOT_READY}</p>'
+    elif not moved or admin.device_settings.public_url_given:
+        adding += '<form method="post" action="/devices/pairing-offer"><p><button>Add a device</button></p></form>'
     head = "<tr><th>Device</th><th>Platform</th><th>App</th><th>State</th><th>Last seen</th><th>Last refused</th><th>Reported</th><th></th></tr>"
     table = "<table>" + head + "".join(_row(device) for device in listed) + "</table>" if listed else "<p>No devices yet.</p>"
     conflicts = f"<p>{open_conflicts} open conflicts: changes devices sent that the Hub kept aside for you to settle.</p>"
@@ -158,7 +158,7 @@ async def pairing_offer_form(request: Request) -> Response:
     try:
         offer = await devices.offer(admin.core, now=admin.clock(), public_url=admin.device_settings.public_url, redactor=admin.redactor)
     except NoPublicUrl:
-        return page("No device can be added", f"<p>{NO_PUBLIC_URL}</p>", status=409)
+        return page("No device can be added", f'<p lang="ko">{NOT_READY}</p>', status=409)
     return _offer_page(offer)
 
 
