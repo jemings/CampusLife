@@ -146,8 +146,9 @@ struct RootView: View {
     /// Whether the window has the sidebar beside the detail or before it, as NavigationSplitView goes by.
     @Environment(\.horizontalSizeClass) private var width
     @State private var columns = NavigationSplitViewVisibility.automatic
-    /// The column of a window with room for one, where the sidebar is a page of its own.
-    @State private var compactColumn = NavigationSplitViewColumn.detail
+    /// The user went back from the screen to the sidebar of a compact window. With a row still selected NavigationSplitView
+    /// would go to its screen again.
+    @State private var isRowLeft = false
     /// What is typed here to pair with a Hub.
     @State private var pairing = PairingDraft()
     /// The unsaved text of this window's editors.
@@ -175,8 +176,8 @@ struct RootView: View {
     }
 
     var body: some View {
-        PanesView(stand: viewer.state.stand, isSidebarAlone: width == .compact && compactColumn == .sidebar, toSidebar: showSidebar) {
-            NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+        PanesView(stand: viewer.state.stand, toSidebar: width == .compact ? nil : { columns = .all }) {
+            NavigationSplitView(columnVisibility: $columns) {
                 List(SidebarSection.allCases, selection: selection) { section in
                     Label(section.title, systemImage: section.symbol)
                         .badge(section.badge(
@@ -185,6 +186,7 @@ struct RootView: View {
                         .accessibilityIdentifier("sidebar.\(section.rawValue)")
                 }
                 .navigationTitle("CampusLife")
+                .pageOfTheSidebar()
             } detail: {
                 screen
             }
@@ -228,6 +230,7 @@ struct RootView: View {
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
         }
+        .onChange(of: width) { isRowLeft = false }
         .onChange(of: [phase == .active, text.unsaved.isEmpty], initial: true) { takeRoute() }
         .onChange(of: routes.route) { takeRoute() }
         // "Open in": the system put a copy of the file in Documents/Inbox (#16 PR6 P10).
@@ -237,11 +240,6 @@ struct RootView: View {
             if let url = note.object as? URL { arrived(url) }
         }
         #endif
-    }
-
-    private func showSidebar() {
-        columns = .all
-        compactColumn = .sidebar
     }
 
     @ViewBuilder private var screen: some View {
@@ -369,10 +367,16 @@ struct RootView: View {
 
     private func show(_ section: SidebarSection) {
         chosen = section.rawValue
+        isRowLeft = false
         viewer.showScreen()
     }
 
     private var selection: Binding<String?> {
-        Binding(get: { chosen }, set: { go($0.flatMap(SidebarSection.init(rawValue:)) ?? .link) })
+        Binding(
+            get: { isRowLeft ? nil : chosen },
+            set: { row in
+                if let section = row.flatMap(SidebarSection.init(rawValue:)) { go(section) } else { isRowLeft = true }
+            }
+        )
     }
 }
