@@ -6,7 +6,7 @@ import SwiftUI
 /// layers of #17 draw through, over the page and never into the file (decision 16).
 enum PDFPane {
     @MainActor static func view(document: PDFDocument, page: Int, overlay: (any PDFPageOverlayViewProvider)?) -> PDFView {
-        let view = PDFView(frame: CGRect(x: 0, y: 0, width: 768, height: 1024))
+        let view = PagesView(frame: CGRect(x: 0, y: 0, width: 768, height: 1024))
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -24,6 +24,22 @@ enum PDFPane {
               let target = document.page(at: min(max(0, page), document.pageCount - 1))
         else { return }
         view.go(to: target)
+        (view as? PagesView)?.asked = target
+    }
+}
+
+/// Goes to the page asked for once more as it is laid out in its window: PDFKit lays the pages out anew for the size it gets
+/// there, and what was the top of the page is not any more.
+private final class PagesView: PDFView {
+    var asked: PDFPage? {
+        didSet { if asked != nil { setNeedsLayout() } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard window != nil, let page = asked else { return }
+        asked = nil
+        go(to: page)
     }
 }
 
