@@ -186,11 +186,20 @@ def said_of(found: Held) -> list[str]:
 
 
 def still_giving(tasks: Sequence[ServingTask]) -> list[str]:
-    return [
-        f"the task {task.name!r} gives serve options of its own ({_command_of(task.flags)}), and at logon they come first: run"
-        f" `{_register(task.root, task.name)}` once, which leaves them to these settings"
-        for task in tasks if task.flags
-    ]
+    return [_of_its_logon(task) for task in tasks if task.flags]
+
+
+def _of_its_logon(task: ServingTask) -> str:
+    own, command = _command_of(task.flags), _register(task.root, task.name)
+    if task.given is None:
+        return (
+            f"the task {task.name!r} starts no Hub at logon, as serve does not take its options ({own}): {task.refused}. Run `{command}` once,"
+            " and give it those of them that these settings lack"
+        )
+    return (
+        f"the task {task.name!r} gives serve options of its own ({own}), and at logon they come first: run `{command}` once, which leaves them"
+        " to these settings"
+    )
 
 
 def at_logon(layout: Layout) -> list[str]:

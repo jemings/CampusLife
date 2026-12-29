@@ -549,6 +549,26 @@ def test_settings_that_come_first_say_too_that_the_task_counts_at_logon(register
     assert "'CampusLife Hub'" in said and "at logon they come first" in said
 
 
+@pytest.mark.parametrize("command", [["show"], ["set", "--trash-days", "14"], ["unset", "ffmpeg"]], ids=["show", "set", "unset"])
+def test_a_task_whose_options_serve_refuses_is_said_to_start_no_hub_until_register_replaces_it(registered, capsys, command):
+    root, scheduler = registered
+    hub(root, "settings", "show")
+    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--backup-keep", "many"]
+    capsys.readouterr()
+
+    assert hub(root, "settings", *command) == 0
+
+    said = capsys.readouterr().out
+    assert "'CampusLife Hub'" in said and "starts no Hub at logon" in said and "--backup-keep many" in said
+    assert "come first" not in said and "leaves them" not in said
+
+    assert main([*as_typed(said), "--backup-keep", "9"]) == 0
+    assert settings_in(root)["backup-keep"] == 9
+    capsys.readouterr()
+    assert hub(root, "settings", "show") == 0
+    assert "at logon" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("first", [["open", "--no-browser"], ["settings", "show"], ["settings", "set", "--backup-keep", "9"]], ids=["open", "show", "set"])
 def test_register_names_no_option_that_the_settings_hold(registered, capsys, no_hub_starts, first):
     root, _ = registered

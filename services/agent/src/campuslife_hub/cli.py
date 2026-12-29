@@ -534,7 +534,7 @@ def _show_settings(layout: Layout) -> None:
 
 def _change_settings(layout: Layout, given: dict[str, serve_settings.Value], unset: list[str]) -> None:
     at_logon = _settle(layout, given, unset)
-    print("kept; a running Hub takes it at its next start" + (", except for what a task gives serve at logon:" if at_logon else ""))
+    print("kept; a running Hub takes it at its next start" + (", though perhaps not at logon:" if at_logon else ""))
     for line in at_logon:
         print(line)
 
