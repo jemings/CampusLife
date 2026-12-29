@@ -43,7 +43,10 @@ uv run campuslife-hub status
    - 작업이 곧바로 끝났는데 `hub.log`에 이유가 없으면(data root에 Hub가 없는 경우, 로그 폴더를 쓸 수 없는 경우 등) 콘솔에서 같은 명령 `uv run campuslife-hub --root <data root> serve`를 실행해 이유를 봅니다.
    - 시간 제한 없음, 배터리 사용 중에도 시작·유지, 이미 돌고 있으면 새 시작은 무시합니다.
    - 작업에는 등록 시점의 data root만 들어갑니다. serve 옵션은 data root의 `serve.json`에 있고(아래 "serve 설정"), register에 옵션을 주면 거기에 저장합니다. 주지 않은 옵션은 그대로입니다. 작업 이름은 `--name`으로 바꿀 수 있습니다.
-   - 옛 버전이 등록한 작업의 옵션은 `serve.json`이 처음 생길 때 한 번 옮깁니다. 작업을 읽을 수 없으면 멈추고 줄 옵션을 알려 줍니다.
+   - 옛 버전이 등록한 작업의 옵션은 `serve.json`이 아직 없을 때 한 번 옮깁니다. `open`(Hub를 시작할 때), `settings`, `autostart register` 가운데 먼저 실행한 것이 옮기고, 작업 이름은 무엇이든 됩니다. 이 data root로 `serve`를 실행하는 작업만 봅니다. 작업 스케줄러의 맨 위 폴더에 있는 작업만 찾습니다.
+   - 옵션을 읽을 수 없거나 작업이 여럿인데 옵션이 서로 다르면, 아무것도 바꾸거나 시작하지 않고 작업 이름과 할 일을 말합니다.
+   - `serve.json`이 생긴 뒤에는 그 파일이 이깁니다. 그 뒤에 작업 스케줄러에서 작업의 옵션을 고쳤다면 `register`는 그 옵션을 옮기지 않고, 버린 옵션을 출력만 합니다.
+   - 같은 data root를 실행하는 다른 이름의 작업이 있으면 `register`가 알려 주고, 지우는 명령을 출력합니다. 스스로 지우지는 않습니다. Hub를 실행하지 않는 작업과 이름이 같으면 덮어쓰지 않고 멈춥니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
 5. `open`은 도는 Hub가 없으면 시작하고, 답할 때까지 기다렸다가 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
    - 시작한 Hub는 이 명령과 터미널을 닫아도 계속 돕니다. 콘솔 창은 없습니다.
@@ -67,10 +70,10 @@ uv run campuslife-hub open
 ```
 
 - 업데이트 전에 백업합니다. 새 코드는 Hub가 열 때 DB를 새 스키마로 옮기고(E3), DB가 코드보다 새로우면 옛 코드는 기동을 거부합니다. 되돌리는 방법은 아래 "되돌리기"에 있습니다.
-- `stop --wait`를 먼저 합니다. 도는 Hub가 `.venv`의 파일을 쥐고 있어 Windows에서는 `uv sync`가 그 파일을 바꾸지 못합니다. 이 명령은 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아오고, 60초 안에 끝나지 않으면 1로 끝납니다. `--wait`를 모르는 옛 버전에서 올릴 때는 `stop`을 하고, 작업 관리자에서 `campuslife-hubw.exe`가 사라진 뒤에 다음으로 갑니다.
+- `stop --wait`를 먼저 합니다. 도는 Hub가 `.venv`의 파일을 쥐고 있어 Windows에서는 `uv sync`가 그 파일을 바꾸지 못합니다. 이 명령은 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아오고, 60초 안에 끝나지 않으면 1로 끝납니다. `open`이 띄운 오류 창은 Hub가 아니라서 기다리지 않습니다. 창이 떠 있으면 먼저 닫습니다. `--wait`를 모르는 옛 버전에서 올릴 때는 `stop`을 하고, 작업 관리자에서 `campuslife-hubw.exe`가 사라진 뒤에 다음으로 갑니다.
 - **Hub를 먼저, 휴대폰 앱을 나중에 올립니다.** 계약에 새로 생긴 값을 옛 Hub에 보내면 거절되고, Hub는 그 거절을 기억하므로 나중에 Hub를 올려도 같은 기록은 받지 않습니다. 예: 노트의 문제로 카드를 만드는 앱은 `forked_from_block`을 보내므로, 이 field를 아는 Hub가 돈 뒤에 설치합니다(#236, D41).
   - **필기와 필기 이월(#17, D42)도 같습니다.** Hub를 먼저, 이어서 두 앱을 올리고, 필기는 그다음에 시작합니다. 이월은 필기가 있어야 제안되므로, 그렇게 하면 이월을 모르는 앱에 제안이 가지 않습니다. 그런 앱(`6044f394`보다 오래된 것)은 기각만 할 수 있고, 기각한 쌍은 다시 나오지 않습니다. 이미 필기가 있고 `carry_ink`를 모르는 앱이 깔려 있으면 Hub를 `6044f394`로 올리고, 두 앱, 이 Hub의 순서로 합니다. `6044f394`는 이월을 제안하지 않고 수락만 압니다.
-- `autostart register`는 옛 버전이 등록한 작업의 옵션을 `serve.json`으로 옮깁니다(D44). 한 번 한 뒤에는 업데이트마다 할 필요가 없지만, 다시 해도 잃는 것이 없습니다. 옛 작업을 그대로 두어도 돌지만, 그 작업의 옵션이 `serve.json`보다 먼저입니다.
+- `autostart register`는 옛 버전이 등록한 작업의 옵션을 `serve.json`으로 옮기고 작업에서 뺍니다(D44). 작업을 다른 이름으로 등록했으면 `--name <이름>`을 줍니다. 한 번 한 뒤에는 업데이트마다 할 필요가 없습니다. 하지 않아도 `open`이 옵션을 옮깁니다. 다만 옛 작업이 남아 있으면 로그온 때는 그 작업의 옵션이 `serve.json`보다 먼저입니다.
 
 ### 되돌리기
 
@@ -94,7 +97,7 @@ uv run campuslife-hub --root D:\CampusLife-back restore --from E:\CampusLifeBack
 
 - `autostart unregister`는 로그온 작업이 옛 `epoch`의 Hub를 시작하지 않게 합니다. 같은 이유로 `backup` 전에는 `open`이나 `serve`를 실행하지 않습니다. 도는 Hub가 있으면 장치가 옛 `epoch`로 동기화합니다.
 - `backup`의 폴더는 빈 새 폴더를 씁니다. 복원이 고르는 것은 그 폴더의 가장 최근 세대입니다.
-- 그다음은 아래 "복원"과 같습니다. 장치를 다시 승인하고, serve 옵션을 다시 정하고, 새 data root로 작업을 등록합니다. 업데이트 뒤에 한 purge는 되돌려지지 않습니다. purge가 사본도 지우므로 사본이 남아 있지 않습니다.
+- 그다음은 아래 "복원"과 같습니다. 장치를 다시 승인하고, serve 옵션을 다시 정하고, 새 data root로 작업을 등록합니다. 그 버전에 `settings` 명령이 없으면 `serve.json`도 읽지 않으므로, 옵션을 `autostart register`에 모두 줍니다. 업데이트 뒤에 한 purge는 되돌려지지 않습니다. purge가 사본도 지우므로 사본이 남아 있지 않습니다.
 - 사본이 없으면(purge했거나 30일이 지남) 업데이트 전에 한 백업에서 같은 방법으로 복원합니다.
 - 잘 돌아온 것을 확인한 뒤 옛 data root를 지웁니다. 개인 자료가 들어 있습니다.
 
@@ -126,7 +129,7 @@ uv run campuslife-hub autostart unregister
 | `restore --from <폴더>` | 빈 data root에 백업 세대를 복원(`--generation NAME`) |
 | `fsck` | 모든 Blob의 해시를 다시 계산하고 누락·손상·고아 Blob을 보고 |
 | `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 도구(LibreOffice, H2Orestart, ffmpeg) 준비 여부와 그 이유 |
-| `stop` | 도는 Hub를 멈춤. `--wait`는 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아옴(최대 60초, 넘으면 1). 도는 Hub가 없으면 `--wait`는 성공, 없이는 실패 |
+| `stop` | 도는 Hub를 멈춤. `--wait`는 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아옴(최대 60초, 넘으면 1). `open`의 창은 기다리지 않음. 도는 Hub가 없으면 `--wait`는 성공, 없이는 실패 |
 | `ls` | Capture와 Attachment 목록 |
 | `autostart xml\|register\|unregister` | 로그온 자동 시작 작업 |
 | `devices` | pairing한 장치 목록(id, 플랫폼, 상태, pairing 시각, 마지막 접속, 이름) |
@@ -151,6 +154,7 @@ uv run campuslife-hub settings unset ffmpeg
 
 - `set`은 `serve`와 같은 플래그를 받고 같은 검사로 거부합니다. `unset`은 플래그 이름에서 `--`를 뺀 이름(`admin-port`, `web-snapshots` 등)을 받습니다. **도는 Hub는 다음에 시작할 때 따릅니다**: `stop --wait` 뒤에 `open`.
 - `serve`에 준 플래그는 그 실행에만 듣고 파일을 바꾸지 않습니다. `web-snapshots`를 꺼 두었으면 `serve --web-snapshots`로 한 번만 켭니다.
+- `serve`를 직접 실행하면 작업을 보지 않습니다. `serve.json`이 없으면 준 플래그와 기본값으로 돕니다. 옛 작업의 옵션이 필요하면 먼저 `settings show`를 실행합니다.
 - 파일을 읽을 수 없거나 플래그가 거부할 값이 있으면 `serve`는 파일, 옵션, 고치는 방법을 말하고 시작하지 않습니다. `settings unset <옵션>`으로 고치거나, 파일을 지우면 모두 기본값으로 돌아갑니다. 이 버전이 모르는 옵션은 더 새 버전이 쓴 것으로 보고 그대로 둡니다.
 - **백업에 들어가지 않습니다.** 포트, 경로, `public_url`은 이 PC의 것이기 때문입니다. 복원한 data root에는 다시 정합니다.
 
@@ -453,7 +457,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용). 필기 저장은 같은 획의 레이어를 하나 더 만들거나, 그 레이어가 이미 있으면 `id_reuse`로 거절됨. 어느 쪽이든 필기는 Hub에 남음 |
 | 장치가 보낸 Mutation(클라이언트 Outbox) | Hub가 정한 답(`applied`·`conflict`·`rejected`)을 받은 지 60일(계약 상수 `SENT_RETENTION_DAYS`). 복원 뒤 다시 보내 새로 정한 답을 받으면 그때부터 다시 세고, `duplicate`는 시작점을 옮기지 않음. 답은 적용 뒤에 오고 보통 30일 안에 오므로, 장치가 보관 중이면 Hub(적용한 때부터 90일 결과를 기억)도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
-| migration 전 DB 사본 `database\campuslife-schema-<N>.sqlite3` | 하나. 다음 migration이 새 사본으로 바꿈. 무엇이든 purge하면 함께 지우고, 만든 지 30일이 지나면 Hub가 시작할 때 지움(그동안 계속 켜 두면 다음 시작까지 남음). 휴지통이 만료되어 없어진 Item은 그때까지 사본에 남아 있음. 백업에 없음 |
+| migration 전 DB 사본 `database\campuslife-schema-<N>.sqlite3` | 하나. 다음 migration이 새 사본으로 바꿈. 무엇이든 purge하면 함께 지우고, 만든 지 30일이 지나면 Hub가 시작할 때나 1시간마다 하는 정리 때 지움. 휴지통이 만료되어 없어진 Item은 그때까지 사본에 남아 있음. 백업에 없음 |
 | serve 설정 `serve.json` | 지울 때까지. 백업에 없음 |
 | `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급, 충돌 해소 `conflict_resolved`, 휴지통 만료 `trash_expired` 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | purge 기록(`purge_journal`) | 무기한. 지운 것의 id와 sha256, 지운 Artifact의 바탕이던 Blob과 그 내용이던 Blob의 sha256만 담고 글이나 파일명은 없음. 다음 purge가 근거를 잇는 데 씀. 동기화하지 않음. 백업에 함께 들어감 |
