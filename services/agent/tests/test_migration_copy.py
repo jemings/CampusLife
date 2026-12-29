@@ -1,12 +1,14 @@
 """The copy of the database kept before a migration (#286 decision 6)."""
 
 import asyncio
+import errno
 import os
 import sqlite3
 import subprocess
 import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -149,6 +151,20 @@ def test_a_full_drive_is_told_from_the_other_ways_a_copy_fails(root, capsys, mon
     said = capsys.readouterr().err
     assert "is full" in said and "make room" in said and "MB free" in said
     assert copies(root) == []
+
+
+@pytest.mark.parametrize(("code", "free"), [(errno.ENOSPC, 10**12), (errno.EACCES, 0)], ids=["the drive says so", "too little is free"])
+def test_a_lack_of_space_is_known_by_the_drives_word_or_by_what_is_free(root, capsys, monkeypatch, code, free):
+    def fails(conn, partial, schema):
+        raise OSError(code, os.strerror(code))
+
+    updated(monkeypatch, NEXT)
+    monkeypatch.setattr(migration_copy, "_copy", fails)
+    monkeypatch.setattr(migration_copy.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+
+    assert hub(root, "init") == 1
+
+    assert "make room" in capsys.readouterr().err
 
 
 def test_a_copy_that_does_not_pass_its_check_stops_the_migration(root, capsys, monkeypatch):
