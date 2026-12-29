@@ -12,7 +12,7 @@ to do when it failed, else what the user should know, often nothing. Any step ma
   others       a line for each other task that starts this Hub too: its name, a tab, the question whether to remove it
   remove-task  remove the one of --name
   start        start the Hub and wait until it answers
-  unregister   on removal: remove the tasks that run this installation
+  unregister   on removal: remove the tasks that run --launcher, the pythonw of the installation as it was registered
   goodbye      on removal: where the data stays
 
 The data root is the one any command without --root is for. The words are for someone who knows no commands, so they send
@@ -147,8 +147,8 @@ def _start(layout: Layout) -> str:
     return ""
 
 
-def _unregister(layout: Layout) -> str:
-    here = PureWindowsPath(autostart.launcher())
+def _unregister(launcher: str) -> str:
+    here = PureWindowsPath(launcher)
     for name in {
         task.name for task in autostart.registered_tasks()
         if PureWindowsPath(task.command.strip('"')) == here and task.hub_arguments() is not None
@@ -168,27 +168,33 @@ def _goodbye(layout: Layout) -> str:
 
 STEPS: dict[str, Callable[[Layout], str]] = {
     "look": _look, "stop": _stop, "init": _init, "register": _register, "others": _others, "start": _start,
-    "unregister": _unregister, "goodbye": _goodbye,
+    "goodbye": _goodbye,
 }
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="campuslife_hub.setup_steps", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     steps = parser.add_subparsers(dest="step", required=True)
-    for name in [*STEPS, "remove-task"]:
-        step = steps.add_parser(name)
+    for name in STEPS:
+        steps.add_parser(name)
+    steps.add_parser("remove-task").add_argument("--name", required=True)
+    steps.add_parser("unregister").add_argument("--launcher", required=True)
+    for step in steps.choices.values():
         step.add_argument("--say", type=Path, required=True, metavar="FILE")
-        if name == "remove-task":
-            step.add_argument("--name", required=True)
     return parser
+
+
+def _done(arguments: argparse.Namespace) -> str:
+    if arguments.step == "unregister":
+        return _unregister(arguments.launcher)
+    layout = Layout(safe_data_root(chosen_data_root(None)))
+    return _remove_task(layout, arguments.name) if arguments.step == "remove-task" else STEPS[arguments.step](layout)
 
 
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
-        layout = Layout(safe_data_root(chosen_data_root(None)))
-        said = _remove_task(layout, arguments.name) if arguments.step == "remove-task" else STEPS[arguments.step](layout)
-        code = 0
+        said, code = _done(arguments), 0
     except Exception as error:
         traceback.print_exc()
         said, code = words(arguments.step, error), 1

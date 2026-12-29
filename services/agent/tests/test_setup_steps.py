@@ -274,14 +274,13 @@ def test_a_failure_nobody_thought_of_is_said_with_its_reason(root, step, monkeyp
     assert code == 1 and "something else" in said and "설치 프로그램을 다시 실행해 주세요" in said
 
 
-def test_unregister_removes_only_the_tasks_that_run_this_installation(root, scheduler, step, monkeypatch):
-    monkeypatch.setattr(autostart, "launcher", lambda: LAUNCHER.lower())
+def test_unregister_removes_only_the_tasks_that_run_this_installation(root, scheduler, step):
     main(["init"])
     step("register")
     scheduler.tasks |= {"Second": ["-I", "-m", "campuslife_hub.cli", *serving(root)], "Checkout": serving(root), "Script": ["mine.py"]}
     scheduler.commands |= {"Second": f'"{LAUNCHER}"', "Script": LAUNCHER}
 
-    assert step("unregister") == (0, "")
+    assert step("unregister", "--launcher", LAUNCHER.lower()) == (0, "")
 
     assert set(scheduler.tasks) == {"Checkout", "Script"}
 
@@ -289,7 +288,7 @@ def test_unregister_removes_only_the_tasks_that_run_this_installation(root, sche
 def test_unregister_says_what_to_do_when_task_scheduler_does_not_answer(root, scheduler, step):
     scheduler.refuses = autostart.AutostartFailed("no answer")
 
-    code, said = step("unregister")
+    code, said = step("unregister", "--launcher", LAUNCHER)
 
     assert code == 1 and "작업 스케줄러" in said and "CampusLife Hub" in said and "no answer" in said
 
