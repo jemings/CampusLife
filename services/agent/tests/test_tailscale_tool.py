@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from fake_tailscale import Tailscale
@@ -38,6 +40,16 @@ def alive(pid):
             return stat.read().rpartition(")")[2].split()[0] != "Z"
     except FileNotFoundError:
         return False
+
+
+def outlives(pid, within_s=5):
+    """Whether the process still runs after within_s: one that was killed takes a moment to be gone."""
+    deadline = time.monotonic() + within_s
+    while alive(pid):
+        if time.monotonic() > deadline:
+            return True
+        time.sleep(0.02)
+    return False
 
 
 @pytest.fixture
@@ -118,7 +130,7 @@ async def test_a_program_that_does_not_answer_is_given_up_and_leaves_no_process(
 
     assert time.monotonic() - started < 10
     [call] = on_path.calls()
-    assert not alive(call["pid"])
+    assert not outlives(call["pid"])
 
 
 async def test_cancelling_a_question_leaves_no_process(on_path):
@@ -131,14 +143,17 @@ async def test_cancelling_a_question_leaves_no_process(on_path):
     with pytest.raises(asyncio.CancelledError):
         await asking
 
-    assert not alive(on_path.calls()[0]["pid"])
+    assert not outlives(on_path.calls()[0]["pid"])
 
 
 @pytest.mark.skipif(not WINDOWS, reason="consoles are Windows'")
-async def test_the_program_gets_no_console_window(on_path):
-    await ask(STATUS)
+def test_the_program_of_a_hub_without_a_console_opens_no_window(on_path):
+    """The Hub runs by pythonw, so a console program it starts would get a console of its own; a test's parent has one."""
+    asks = "import asyncio; from campuslife_hub import tailscale_tool; asyncio.run(tailscale_tool.ask(['status', '--json']))"
+    subprocess.run([Path(sys.executable).with_name("pythonw.exe"), "-c", asks], timeout=60, check=True)
 
-    assert on_path.calls()[0]["console"] == 0
+    [call] = on_path.calls()
+    assert call["console"] == 0
 
 
 async def test_a_link_a_waiting_program_prints_comes_back_at_once_and_leaves_no_process(on_path):
@@ -149,7 +164,7 @@ async def test_a_link_a_waiting_program_prints_comes_back_at_once_and_leaves_no_
 
     assert time.monotonic() - started < 20
     assert tailscale_link(printed) == "https://login.tailscale.com/f/serve?node=n0SyNtHeTiC"
-    assert not alive(on_path.calls()[0]["pid"])
+    assert not outlives(on_path.calls()[0]["pid"])
 
 
 @pytest.mark.parametrize(

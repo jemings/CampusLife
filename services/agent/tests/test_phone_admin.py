@@ -16,7 +16,7 @@ import pytest
 from conftest import SignedAs
 from fake_tailscale import CONSENT, NAME, NOT_RUNNING, Tailscale, web
 from task_scheduler import Scheduler
-from test_tailscale_tool import alive
+from test_tailscale_tool import outlives
 
 from campuslife_hub import autostart, host, phone_admin, phone_setup, serve_settings, sync_devices
 from campuslife_hub.core import open_core
@@ -159,7 +159,7 @@ async def test_a_tailscale_that_does_not_answer_is_given_up(tmp_path, tailscale,
         page = await browser.get()
 
     assert step(page) is Step.SILENT
-    assert not alive(tailscale.calls()[0]["pid"])
+    assert not outlives(tailscale.calls()[0]["pid"])
 
 
 async def test_the_login_link_of_tailscale_is_offered_and_no_other(tmp_path, tailscale):
@@ -391,7 +391,7 @@ async def test_a_consent_tailscale_asks_for_is_a_link_at_once_and_the_button_wor
         done = await browser.connect()
 
     assert (asked.status_code, step(asked)) == (409, Step.CONSENT) and f'href="{CONSENT}"' in asked.text and took < 20
-    assert waiting["arguments"][:2] == ["serve", "--bg"] and not alive(waiting["pid"])
+    assert waiting["arguments"][:2] == ["serve", "--bg"] and not outlives(waiting["pid"])
     assert step(done) is Step.DONE
 
 
@@ -434,7 +434,7 @@ async def test_a_change_serve_did_not_take_keeps_no_address_and_says_so(tmp_path
         assert (page.status_code, step(page)) == (409, expected)
         assert "<b>port" not in page.text and "evil" not in page.text
         assert browser.kept() == {} and "pairing-offer" not in (await browser.get("/devices")).text
-    assert not any(alive(call["pid"]) for call in tailscale.calls())
+    assert not any(outlives(call["pid"]) for call in tailscale.calls())
 
 
 async def test_a_change_that_ends_up_elsewhere_keeps_no_address_and_shows_what_stands(tmp_path, tailscale):
@@ -488,7 +488,7 @@ async def test_a_hub_that_stops_leaves_no_tailscale_behind(tmp_path, tailscale):
     await asyncio.gather(pressing, return_exceptions=True)
 
     assert time.monotonic() - started < 15
-    assert not any(alive(call["pid"]) for call in tailscale.calls())
+    assert not any(outlives(call["pid"]) for call in tailscale.calls())
 
 
 async def test_a_changed_name_is_noticed_and_said_on_the_page_and_on_devices(tmp_path, tailscale):
