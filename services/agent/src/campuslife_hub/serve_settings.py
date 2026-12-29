@@ -19,8 +19,8 @@ from pathlib import Path
 
 from . import devices
 from .backup import DEFAULT_KEEP, DEFAULT_WARN_AFTER
-from .blobs import fsync_directory, with_lock_retry
 from .devices import DEFAULT_DORMANT_AFTER, MAX_DORMANT_AFTER
+from .files import fsync_directory, with_lock_retry
 from .host import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT
 from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
 

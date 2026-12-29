@@ -40,6 +40,7 @@ from campuslife_contracts import validate
 from .clock import instant, now_instant
 from .db import Database, Snapshot, Tx
 from .devices import DeviceId
+from .files import fsync_directory, is_sharing_violation, with_lock_retry
 
 log = logging.getLogger(__name__)
 
@@ -69,11 +70,6 @@ file of an upload that ended while it was finalized."""
 STAGING_SUFFIX = ".part"
 CHUNK_NAME = re.compile(r"0|[1-9][0-9]*")
 READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-LOCK_RETRY_ATTEMPTS = 8
-LOCK_RETRY_FIRST_DELAY_S = 0.05
-# ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION: what Windows reports while
-# Defender or the indexer holds a file open for a moment.
-TRANSIENT_WINERRORS = frozenset({5, 32})
 
 
 @dataclass(frozen=True)
@@ -237,26 +233,6 @@ class FileOps:
     sleep: Callable[[float], None] = time.sleep
 
 
-def is_sharing_violation(error: OSError) -> bool:
-    return getattr(error, "winerror", None) in TRANSIENT_WINERRORS
-
-
-def with_lock_retry[T](
-    fn: Callable[[], T],
-    *,
-    attempts: int = LOCK_RETRY_ATTEMPTS,
-    sleep: Callable[[float], None] = time.sleep,
-) -> T:
-    for attempt in range(attempts):
-        try:
-            return fn()
-        except OSError as error:
-            if not is_sharing_violation(error) or attempt == attempts - 1:
-                raise
-            sleep(LOCK_RETRY_FIRST_DELAY_S * 2**attempt)
-    raise AssertionError("unreachable: the last attempt returns or raises")
-
-
 def has_blob(runner: Tx | Snapshot, sha256: str) -> bool:
     return runner.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (sha256,)).fetchone() is not None
 
@@ -266,16 +242,6 @@ def was_purged(runner: Tx | Snapshot, sha256: str) -> bool:
     return runner.execute(
         "SELECT 1 FROM purge_journal, json_each(purge_journal.target, '$.blobs') WHERE json_each.value = ?", (sha256,)
     ).fetchone() is not None
-
-
-def fsync_directory(path: Path) -> None:
-    if sys.platform == "win32":
-        return
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def copy_hashing(sources: Sequence[Path], staging: Path) -> StoredBlob:
