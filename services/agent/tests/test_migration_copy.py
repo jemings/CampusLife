@@ -6,16 +6,16 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from campuslife_hub import db as hub_db
-from campuslife_hub import backup, fsck, purge
+from campuslife_hub import backup, fsck, migration_copy, purge
 from campuslife_hub.cli import main
 from campuslife_hub.core import open_core
 from campuslife_hub.listing import list_captures
-from campuslife_hub.migration_copy import KEPT_FOR
+from campuslife_hub.migration_copy import KEPT_FOR, UNDER_WAY, remove_outlived
 from campuslife_hub.migrations import MIGRATIONS, Migration, migrate
 
 NOW = len(MIGRATIONS)
@@ -105,7 +105,7 @@ def test_a_copy_that_cannot_be_made_stops_the_migration_and_says_why(root, capsy
     assert hub(root, "init") == 1
 
     said = capsys.readouterr().err
-    assert "was not migrated" in said and str(root / "database") in said and "MB free" in said
+    assert "was not migrated" in said and str(root / "database") in said and "could not be written" in said and "make room" not in said
     assert (root / "database" / "campuslife.sqlite3").read_bytes() == before
     assert copies(root) == [f"{copy_of(NOW)}.part"]
 
@@ -135,6 +135,22 @@ def test_a_copy_that_runs_out_of_space_leaves_the_database_as_it_was_and_nothing
     assert copies(root) == []
 
 
+def test_a_full_drive_is_told_from_the_other_ways_a_copy_fails(root, capsys, monkeypatch):
+    def copied_to_a_full_drive(conn, partial, schema):
+        with closing(sqlite3.connect(partial)) as copy:
+            copy.execute("PRAGMA max_page_count = 1")
+            copy.execute("CREATE TABLE more_than_a_page (x)")
+
+    updated(monkeypatch, NEXT)
+    monkeypatch.setattr(migration_copy, "_copy", copied_to_a_full_drive)
+
+    assert hub(root, "init") == 1
+
+    said = capsys.readouterr().err
+    assert "is full" in said and "make room" in said and "MB free" in said
+    assert copies(root) == []
+
+
 def test_a_copy_that_does_not_pass_its_check_stops_the_migration(root, capsys, monkeypatch):
     database = root / "database" / "campuslife.sqlite3"
     with closing(sqlite3.connect(database)) as conn, conn:
@@ -145,7 +161,8 @@ def test_a_copy_that_does_not_pass_its_check_stops_the_migration(root, capsys, m
 
     assert hub(root, "init") == 1
 
-    assert "CHECK constraint failed in checked" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "CHECK constraint failed in checked" in said and "damaged" in said and "make room" not in said
     assert schema_of(database) == NOW
     assert copies(root) == []
 
@@ -180,6 +197,33 @@ def test_a_version_that_served_between_two_updates_has_its_changes_in_the_copy(r
     assert held(root / "database" / copy_of(NOW)) == 2
 
 
+def test_changes_made_by_a_version_that_knows_no_marker_are_in_the_next_copy(root, tmp_path, monkeypatch):
+    updated(monkeypatch, Migration(NOW + 1, "broken", "CREATE TABLE captures (x)"))
+    assert hub(root, "init") == 1
+    updated(monkeypatch)
+    assert hub(root, "import", str(tmp_path / "handout.txt")) == 0
+    (root / "database" / UNDER_WAY).touch()  # a version before D44 leaves it
+
+    updated(monkeypatch, NEXT)
+    assert hub(root, "init") == 0
+
+    assert held(root / "database" / copy_of(NOW)) == 2
+
+
+def test_what_is_only_in_the_write_ahead_log_is_in_the_copy(root, monkeypatch):
+    database = root / "database" / "campuslife.sqlite3"
+    with closing(sqlite3.connect(database, isolation_level=None)) as crashed:
+        crashed.execute("PRAGMA wal_autocheckpoint = 0")
+        crashed.execute("CREATE TABLE only_in_the_wal (x)")
+        crashed.execute("INSERT INTO only_in_the_wal VALUES (7)")
+        assert (root / "database" / "campuslife.sqlite3-wal").stat().st_size > 0
+        updated(monkeypatch, NEXT)
+
+        assert hub(root, "init") == 0
+
+    assert held(root / "database" / copy_of(NOW), "SELECT x FROM only_in_the_wal") == 7
+
+
 async def test_a_purge_removes_the_copy(root, monkeypatch):
     updated(monkeypatch, NEXT)
     async with open_core(root, create=False) as core:
@@ -209,6 +253,21 @@ def test_the_hub_removes_a_copy_older_than_30_days_when_it_starts(root, monkeypa
 
     made_ago(copy, timedelta(hours=2))
     hub(root, "init")
+    assert copies(root) == []
+
+
+def test_no_copy_goes_while_migrations_are_under_way(root, monkeypatch):
+    updated(monkeypatch, NEXT)
+    hub(root, "init")
+    database = root / "database" / "campuslife.sqlite3"
+    made_ago(root / "database" / copy_of(NOW), KEPT_FOR * 2)
+    (root / "database" / UNDER_WAY).touch()
+
+    remove_outlived(database, datetime.now(UTC))
+    assert copy_of(NOW) in copies(root)
+
+    (root / "database" / UNDER_WAY).unlink()
+    remove_outlived(database, datetime.now(UTC))
     assert copies(root) == []
 
 

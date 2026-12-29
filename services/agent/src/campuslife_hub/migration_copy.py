@@ -6,12 +6,14 @@ migration is to run on a database that has a schema, and checked before the firs
 new one replaces the one before. A migration that fails part way leaves the database at a schema the version before does
 not know either, so the copy made before it stays through every further try, until the migrations are done.
 
-It holds everything the database did, so it does not outlive a deletion: a purge removes it (core), and so does the Hub at
-a start more than KEPT_FOR after it was made. No backup holds it, and fsck reads only blobs/.
+It holds everything the database did. So a purge removes it (core), and the Hub does KEPT_FOR after it was made, at a start
+and in its maintenance; until then it still has an Item that left the trash since. No backup holds it, and fsck reads only
+blobs/.
 """
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
@@ -35,6 +37,14 @@ log = logging.getLogger(__name__)
 
 class MigrationCopyFailed(Exception):
     """No copy could be made, so no migration ran."""
+
+
+class NoRoomForCopy(MigrationCopyFailed):
+    pass
+
+
+class CopyDamaged(MigrationCopyFailed):
+    """The copy, which SQLite made page by page, does not pass its check: nor would the database."""
 
 
 def _held(directory: Path) -> list[Path]:
@@ -62,11 +72,17 @@ def _remove_or_leave(path: Path) -> None:
 
 def remove_outlived(database: Path, now: datetime) -> None:
     """Remove a copy made more than KEPT_FOR ago, one a newer copy replaced and what an unfinished one left; one that
-    cannot go now goes at a later start."""
+    cannot go now goes at a later time. Nothing goes while migrations are under way."""
+    if database.with_name(UNDER_WAY).exists():
+        return
     held = _held(database.parent)
     newest = max((schema for path in held if (schema := _schema(path)) is not None), default=None)
     for path in held:
-        if _schema(path) is None or _schema(path) != newest or now.timestamp() - path.stat().st_mtime > KEPT_FOR.total_seconds():
+        try:
+            outlived = now.timestamp() - path.stat().st_mtime > KEPT_FOR.total_seconds()
+        except FileNotFoundError:  # a purge took it meanwhile
+            continue
+        if outlived or _schema(path) is None or _schema(path) != newest:
             _remove_or_leave(path)
 
 
@@ -86,15 +102,11 @@ def before_migrating(conn: sqlite3.Connection, database: Path, schema: int) -> N
         with_lock_retry(lambda: os.replace(partial, copy))
         under_way.touch()
         fsync_directory(directory)
-    except (OSError, sqlite3.Error, _NotACopy) as error:
+    except (OSError, sqlite3.Error, CopyDamaged) as error:
         for left in _held(directory):
             if _schema(left) is None:
                 left.unlink(missing_ok=True)
-        raise MigrationCopyFailed(
-            f"the database was not migrated to this version and is as it was: the copy kept first could not be made in {directory}"
-            f" ({error}). It takes {_mb(_size(conn))} MB and the drive has {_mb(shutil.disk_usage(directory).free)} MB free; make"
-            " room there and start again"
-        ) from error
+        raise _not_migrated(error, conn, directory) from error
     for older in _held(directory):
         if older != copy:
             _remove_or_leave(older)
@@ -105,8 +117,24 @@ def after_migrating(database: Path) -> None:
     database.with_name(UNDER_WAY).unlink(missing_ok=True)
 
 
-class _NotACopy(Exception):
-    pass
+def _not_migrated(error: Exception, conn: sqlite3.Connection, directory: Path) -> MigrationCopyFailed:
+    unchanged = "the database was not migrated to this version and is as it was"
+    if isinstance(error, CopyDamaged):
+        return CopyDamaged(
+            f"{unchanged}: the copy kept first does not pass its check ({error}), so the database itself is probably damaged. Go on with"
+            " the version before, or restore a backup into a new data root"
+        )
+    needed, free = _size(conn), shutil.disk_usage(directory).free
+    full = getattr(error, "errno", None) == errno.ENOSPC or getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL
+    if full or free < needed:
+        return NoRoomForCopy(
+            f"{unchanged}: there is no room for the copy kept first in {directory} ({error}). It takes {_mb(needed)} MB and the drive has"
+            f" {_mb(free)} MB free; make room there and start again"
+        )
+    return MigrationCopyFailed(
+        f"{unchanged}: the copy kept first could not be written in {directory} ({error}). See that this folder and what is in it can be"
+        " written to, and start again"
+    )
 
 
 def _copy(conn: sqlite3.Connection, partial: Path, schema: int) -> None:
@@ -116,7 +144,7 @@ def _copy(conn: sqlite3.Connection, partial: Path, schema: int) -> None:
         (copied,) = copy.execute("PRAGMA user_version").fetchone()
         (found,) = copy.execute("PRAGMA integrity_check(1)").fetchone()
     if copied != schema or found != "ok":
-        raise _NotACopy(f"the copy does not pass its check: {found if found != 'ok' else f'it holds schema {copied}, not {schema}'}")
+        raise CopyDamaged(found if found != "ok" else f"it holds schema {copied}, not {schema}")
     with open(partial, "rb+") as file:
         os.fsync(file.fileno())
 

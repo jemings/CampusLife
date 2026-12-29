@@ -37,7 +37,7 @@ import uvicorn
 from fastapi import APIRouter
 from starlette.types import ASGIApp
 
-from . import admin_token, devices, overlays, page_matches, purge, renditions, trash
+from . import admin_token, devices, migration_copy, overlays, page_matches, purge, renditions, trash
 from .admin import Admin, create_app
 from .admin_auth import AdminAuth
 from .backup import BackupSettings
@@ -190,6 +190,10 @@ async def _maintain(core: Core, stopping: asyncio.Event, config: HostConfig, clo
             await trash.expire(core.db, now=now, trash_after=config.trash_after)
         except Exception:
             log.exception("letting go of the trash failed; it runs again in %s", every)
+        try:
+            await asyncio.to_thread(migration_copy.remove_outlived, core.layout.database, now)
+        except Exception:
+            log.exception("removing the copy kept before a migration failed; it runs again in %s", every)
         try:
             kept = await core.blobs.expire_sessions(now) + await core.blobs.collect_garbage(now)
             await forget_old_results(core.db, now)
