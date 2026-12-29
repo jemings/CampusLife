@@ -366,7 +366,8 @@ def test_two_tasks_with_the_same_options_are_one_and_register_says_the_other_run
     assert hub(root, "autostart", "register") == 0
 
     assert settings_in(root) == KEPT
-    assert 'campuslife-hub autostart unregister --name "My Hub"' in capsys.readouterr().out
+    [other] = [line for line in capsys.readouterr().out.splitlines() if 'campuslife-hub autostart unregister --name "My Hub"' in line]
+    assert "--no-web-snapshots" in other and "--trash-days 30" in other
     assert scheduler.tasks["My Hub"][-1] == "30"
 
     assert hub(root, "autostart", "register") == 0
@@ -440,15 +441,18 @@ def test_a_task_scheduler_that_does_not_answer_stops_whatever_comes_first(regist
 
 
 @pytest.mark.parametrize("unread", ["task", "scheduler"])
-def test_the_options_given_stand_for_those_that_cannot_be_read(registered, unread):
+def test_the_options_given_stand_for_those_that_cannot_be_read(registered, capsys, unread):
     root, scheduler = registered
     if unread == "task":
         scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--no-such-option"]
     else:
         scheduler.refuses = autostart.AutostartFailed("no answer")
+    capsys.readouterr()
 
     assert hub(root, "autostart", "register", *OLD) == 0
 
+    said = capsys.readouterr().out
+    assert ("the options given stand for what could not be read" if unread == "task" else "no answer), so no options were taken from one") in said
     assert settings_in(root) == KEPT
     assert scheduler.tasks[autostart.TASK_NAME][-1] == "serve"
 
@@ -658,8 +662,20 @@ def test_register_says_that_it_takes_the_name_from_a_task_of_another_root(regist
     assert hub(other, "autostart", "register") == 0
 
     said = capsys.readouterr().out
-    assert str(one) in said and "no longer starts at logon" in said
+    assert f"no longer for {one} and does not start its Hub at logon" in said
     assert "--admin-port" not in said
+
+
+def test_register_shows_what_it_could_not_read_of_the_task_it_replaced_once_the_file_is_there(registered, capsys):
+    root, scheduler = registered
+    hub(root, "settings", "show")
+    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--trash-days", "365", "--backup-keep", "many"]
+    capsys.readouterr()
+
+    assert hub(root, "autostart", "register", "--trash-days", "365") == 0
+
+    said = capsys.readouterr().out
+    assert f"what of it the settings of {root} lack: --trash-days 365 --backup-keep many" in said
 
 
 def test_nothing_is_said_of_a_task_that_was_not_replaced_after_all(registered, tmp_path, capsys, monkeypatch):

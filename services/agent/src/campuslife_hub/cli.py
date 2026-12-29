@@ -482,7 +482,7 @@ def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value])
     except AutostartFailed as why:
         if not settled and not given:
             raise task_settings.unasked(layout, why) from None
-        print(f"Task Scheduler did not say which tasks it has ({why}); {'the settings stay as they are' if settled else 'only the options given are kept'}")
+        print(f"Task Scheduler did not say which tasks it has ({why}), so no options were taken from one")
     before = task_settings.replaced(layout, name, registered)
     held = None if settled else task_settings.held(layout, registered, given=bool(given))
     serve_settings.change(layout.serve_settings, given=given, first=held.options if held else None)
