@@ -5,20 +5,17 @@ import SwiftUI
 import UIKit
 import Wire
 
-/// "Hub의 자료": the files the Hub sent by course, opened in PDFKit, kept offline or saved elsewhere. The scene keeps
-/// the course, the document and the page open (decision 15).
+/// "Hub의 자료": the files the Hub sent by course, opened beside this list, kept offline or saved elsewhere.
 struct MaterialsView: View {
     @ObservedObject var screen: MaterialsScreen
     /// What this window has open.
     @ObservedObject var viewer: ViewerScreen
     @ObservedObject var works: InkWorks
-    let toPairing: () -> Void
-    @SceneStorage("materials.course") private var course: String?
-    @SceneStorage("materials.document") private var document: String?
-    @SceneStorage("materials.page") private var page = 0
-    @State private var restored = false
+    /// Opens an entry the user chose under a course.
+    let open: (MaterialShelf.Entry, String?) -> Void
+    /// Opens the document this window had open before the system closed it, if the shelf holds it.
+    let restore: () -> Void
     @State private var clearing = false
-    @State private var saved = false
 
     var body: some View {
         List {
@@ -59,35 +56,6 @@ struct MaterialsView: View {
         .alert("내려받은 자료를 지웠습니다. Hub에는 그대로 있습니다.", isPresented: clearedShown) {
             Button("확인") {}
         }
-        .alert("저장했습니다.", isPresented: $saved) {
-            Button("확인") {}
-        }
-        .alert(viewer.state.missed ?? "", isPresented: Binding(get: { viewer.state.missed != nil }, set: { if !$0 { viewer.missedSeen() } })) {
-            Button("확인") {}
-        }
-        .fullScreenCover(isPresented: viewing) {
-            if let session = viewer.state.saving ?? viewer.state.open {
-                MaterialViewer(
-                    viewer: viewer, session: session,
-                    close: { close(session.purpose) },
-                    toPairing: {
-                        close(session.purpose)
-                        toPairing()
-                    },
-                    exported: { picked in
-                        saved = picked
-                        close(session.purpose)
-                    }
-                )
-            }
-        }
-        .onChange(of: viewer.state.open?.page) { _, turnedTo in
-            if let turnedTo { page = turnedTo }
-        }
-        .onChange(of: viewer.state.open == nil) { _, isClosed in
-            // closed without the user, as with a move to another Hub: not to be opened again
-            if isClosed { forget() }
-        }
         .onAppear {
             screen.reload()
             restore()
@@ -99,10 +67,7 @@ struct MaterialsView: View {
 
     private func row(_ entry: MaterialShelf.Entry, in courseID: String?) -> some View {
         Button {
-            course = courseID
-            document = entry.id
-            page = 0
-            viewer.view(entry)
+            open(entry, courseID)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -155,34 +120,41 @@ struct MaterialsView: View {
         }
     }
 
-    /// Opens again the document the scene had open, once the shelf holds it.
-    private func restore() {
-        guard !restored, viewer.state.open == nil, let document else { return }
-        guard let entry = screen.entry(document, under: course) else { return }
-        restored = true
-        viewer.view(entry, page: page)
-    }
-
-    private func close(_ purpose: MaterialsModel.Purpose) {
-        if purpose == .view { forget() }
-        viewer.close(purpose)
-    }
-
-    private func forget() {
-        document = nil
-        page = 0
-    }
-
-    private var viewing: Binding<Bool> {
-        Binding(get: { viewer.state.saving != nil || viewer.state.open != nil }, set: { shows in
-            if shows { return }
-            close(.export)
-            close(.view)
-        })
-    }
-
     private var clearedShown: Binding<Bool> {
         Binding(get: { screen.cleared }, set: { if !$0 { screen.clearedSeen() } })
+    }
+}
+
+/// What the viewer of a window asks and says over whatever screen the window shows: where to save a file, and why a citation
+/// opened nothing.
+struct ViewerDialogs: ViewModifier {
+    @ObservedObject var viewer: ViewerScreen
+    let toPairing: () -> Void
+    @State private var saved = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert("저장했습니다.", isPresented: $saved) {
+                Button("확인") {}
+            }
+            .alert(viewer.state.missed ?? "", isPresented: Binding(get: { viewer.state.missed != nil }, set: { if !$0 { viewer.missedSeen() } })) {
+                Button("확인") {}
+            }
+            .fullScreenCover(isPresented: Binding(get: { viewer.state.saving != nil }, set: { if !$0 { viewer.close(.export) } })) {
+                if let session = viewer.state.saving {
+                    MaterialViewer(
+                        viewer: viewer, session: session, close: { viewer.close(.export) },
+                        toPairing: {
+                            viewer.close(.export)
+                            toPairing()
+                        },
+                        exported: { picked in
+                            saved = picked
+                            viewer.close(.export)
+                        }
+                    )
+                }
+            }
     }
 }
 
@@ -190,30 +162,36 @@ struct MaterialsView: View {
 struct MaterialViewer: View {
     @ObservedObject var viewer: ViewerScreen
     let session: MaterialsModel.Session
+    /// The panes it is in; nil for one that covers the window.
+    var panes: StudyPanes?
+    /// Shows the sidebar, where nothing else in the window does.
+    var toSidebar: (() -> Void)? = nil
     let close: () -> Void
     let toPairing: () -> Void
     /// Whether the user picked where to save, rather than cancelling.
-    let exported: (Bool) -> Void
+    var exported: (Bool) -> Void = { _ in }
+
+    static let purged = "Hub에서 지워진 자료입니다"
+    static let whyPurged = "Hub에 더는 없는 자료라 닫았습니다."
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle(session.subject.name ?? "이름 없는 파일")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("닫기", action: close)
-                    }
-                    if case .shelved = session.subject, session.purpose == .view, session.step != .purged {
-                        ToolbarItem(placement: .principal) {
-                            Picker("보기", selection: Binding(get: { session.showsText }, set: { viewer.show(text: $0) })) {
-                                Text("문서").tag(false)
-                                Text("텍스트").tag(true)
-                            }
-                            .pickerStyle(.segmented)
+        if let panes {
+            VStack(spacing: 0) {
+                DocumentHeader(viewer: viewer, session: session, panes: panes, toSidebar: toSidebar, close: close)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background { Color(uiColor: .systemBackground).ignoresSafeArea() }
+        } else {
+            NavigationStack {
+                content
+                    .navigationTitle(session.subject.name ?? "이름 없는 파일")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("닫기", action: close)
                         }
                     }
-                }
+            }
         }
     }
 
@@ -236,7 +214,7 @@ struct MaterialViewer: View {
             } else if case .picture? = session.place {
                 PicturePane(file: file)
             } else {
-                DocumentPane(viewer: viewer, session: session)
+                DocumentPane(viewer: viewer, session: session, isShown: panes?.document.isShown ?? true)
             }
         case .unavailable(let reason):
             ContentUnavailableView {
@@ -263,7 +241,7 @@ struct MaterialViewer: View {
                 Button("취소", action: close)
             }
         case .purged:
-            ContentUnavailableView("Hub에서 지워진 자료입니다", systemImage: "trash", description: Text("Hub에 더는 없는 자료라 닫았습니다."))
+            ContentUnavailableView(Self.purged, systemImage: "trash", description: Text(Self.whyPurged))
         case .choosing(let file):
             ExportPicker(viewer: viewer, file: file, name: session.subject.name, done: exported)
         }
@@ -292,6 +270,8 @@ struct MaterialViewer: View {
 struct DocumentPane: View {
     @ObservedObject var viewer: ViewerScreen
     let session: MaterialsModel.Session
+    /// Whether its pane is before the user, not behind the screen.
+    let isShown: Bool
 
     var body: some View {
         if let document = viewer.document, let ink = viewer.ink {
@@ -300,6 +280,7 @@ struct DocumentPane: View {
                 turn: { viewer.go(to: $0) }, turned: { viewer.turned(page: $0) }
             )
             .onDisappear { ink.leave() }
+            .onChange(of: isShown) { _, isShown in if !isShown { ink.leave() } }
         } else if viewer.isUnreadable {
             ContentUnavailableView("열지 못했습니다", systemImage: "doc.questionmark", description: Text("PDF로 읽을 수 없는 파일입니다."))
         } else {
@@ -335,18 +316,26 @@ struct ExtractionPane: View {
     }
 }
 
-/// A recording segment, started at the time a citation names, beside the segment's transcript (#16 PR8d decision 7):
+/// A recording segment, started at the time a citation names, beside the segment's transcript (#16 PR8d decision 7), or
+/// over it in a pane too narrow for that:
 /// the line heard now is marked, and a tap on a line plays from it.
 struct MediaPane: View {
     @ObservedObject var playback: Playback
     let transcript: ViewerWindow.TranscriptReading
+    /// How wide the transcript is beside the player.
+    private static let lines: CGFloat = 380
 
     var body: some View {
-        HStack(spacing: 0) {
-            VideoPlayer(player: playback.player)
-                .accessibilityIdentifier("media-pane")
-            TranscriptList(reading: transcript, shownMs: playback.shownMs, play: playback.play(from:))
-                .frame(width: 380)
+        GeometryReader { room in
+            let isBeside = room.size.width >= 2 * Self.lines
+            let layout = isBeside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                VideoPlayer(player: playback.player)
+                    .frame(height: isBeside ? nil : room.size.height * 0.4)
+                    .accessibilityIdentifier("media-pane")
+                TranscriptList(reading: transcript, shownMs: playback.shownMs, play: playback.play(from:))
+                    .frame(width: isBeside ? Self.lines : nil)
+            }
         }
         .task(id: ObjectIdentifier(playback)) {
             while !Task.isCancelled {

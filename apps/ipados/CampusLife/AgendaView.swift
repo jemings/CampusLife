@@ -10,7 +10,7 @@ struct AgendaView: View {
     let announcer: Announcer
     let toConflict: (String) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.scenePhase) private var phase
+    @Environment(\.isScreenSeen) private var isSeen
 
     var body: some View {
         let line = window.state.line(over: screen.state)
@@ -22,6 +22,7 @@ struct AgendaView: View {
                 onReopen: { window.reopen($0) }, onDrop: { window.drop($0) }
             )
             .navigationTitle("할 일")
+            .pageOfTheScreen()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("새 항목", systemImage: "plus") { window.startNew() }
@@ -30,6 +31,7 @@ struct AgendaView: View {
             }
             .navigationDestination(for: String.self) { id in
                 ItemDetailView(screen: screen, window: window, conflicts: conflicts, itemID: id, toConflict: toConflict)
+                    .pageOfTheScreen(title: .inline)
             }
         }
         // On the stack, not on the Item's screen: it stays as the Item under it goes.
@@ -40,15 +42,15 @@ struct AgendaView: View {
             }
         }
         .onChange(of: voiceOver, initial: true) { _, isOn in window.screenReader(isOn: isOn) }
-        // A line drawn while the app is behind is on no screen: nobody saw it, nor hears of it.
-        .onChange(of: phase == .active ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
+        // A line drawn while the app or this screen is behind is on no screen: nobody saw it, nor hears of it.
+        .onChange(of: isSeen ? line ?? window.state.itemLine(over: screen.state) : nil, initial: true) { _, line in
             window.showed(line)
             if let line, let said = AgendaRows.announcement(line) { announcer.tell(said, once: line.answer) }
         }
-        .onChange(of: phase == .active ? screen.state.lost : [], initial: true) { _, lost in
+        .onChange(of: isSeen ? screen.state.lost : [], initial: true) { _, lost in
             for new in lost { announcer.tell(AgendaRows.text(new), once: new.id) }
         }
-        .onChange(of: phase == .active ? window.state.unreadableLine : nil, initial: true) { _, text in
+        .onChange(of: isSeen ? window.state.unreadableLine : nil, initial: true) { _, text in
             guard let text else { return }
             window.showedUnreadable()
             announcer.tell(AgendaRows.unreadable, once: text)

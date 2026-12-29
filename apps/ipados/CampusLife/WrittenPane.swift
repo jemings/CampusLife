@@ -17,58 +17,47 @@ struct WrittenPane: View {
             ink.turned(to: turnedTo)
             turned(turnedTo)
         })
-        .overlay(alignment: .topLeading) { notes }
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 12) {
-                if ink.mode == .writing {
-                    Button { turn(current - 1) } label: {
-                        Label("이전 쪽", systemImage: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                        .disabled(current == 0)
-                        .accessibilityIdentifier("ink.previous")
-                }
-                Text("\(current + 1) / \(document.pageCount)쪽")
-                    .font(.caption.monospacedDigit())
-                    .accessibilityIdentifier("pdf-page")
-                if ink.mode == .writing {
-                    Button { turn(current + 1) } label: {
-                        Label("다음 쪽", systemImage: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                        .disabled(current + 1 >= document.pageCount)
-                        .accessibilityIdentifier("ink.next")
-                }
+        // While the page is written on the tools float at the bottom of the window, over what is there of a narrow pane.
+        .overlay(alignment: .top) {
+            HStack(alignment: .top, spacing: 0) {
+                notes
+                Spacer(minLength: 0)
+                if ink.mode == .writing { place }
             }
-            .labelStyle(.iconOnly)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(.thinMaterial, in: Capsule())
-            .padding()
         }
+        .overlay(alignment: .bottomTrailing) { if ink.mode != .writing { place } }
         .sheet(item: Binding(get: { ink.matters }, set: { if $0 == nil { ink.leaveMatters() } }), onDismiss: { ink.mattersGone() }) { matters in
             MattersSheet(screen: matters, close: { ink.leaveMatters() })
         }
-        .toolbar {
-            if let page = ink.pages[ink.number], page.conflicts + page.refused + page.others + page.pickable > 0 {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("이 쪽의 필기", systemImage: "square.3.layers.3d") { ink.openMatters(on: paper) }
-                        .labelStyle(.titleAndIcon)
-                        .accessibilityIdentifier("ink.matters")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                if ink.mode == .writing {
-                    Button("필기 마침") { ink.stop() }.accessibilityIdentifier("ink.stop")
-                } else {
-                    Button("필기", systemImage: "pencil.tip.crop.circle") { ink.write() }
-                        .labelStyle(.titleAndIcon)
-                        .accessibilityIdentifier("ink.write")
-                }
-            }
-        }
     }
 
-    private var paper: UIImage? {
-        document.page(at: Int(ink.number) - 1).map { $0.thumbnail(of: CGSize(width: 900, height: 900), for: .cropBox) }
+    /// Which page it is, and while it is written on the way to the ones beside it.
+    private var place: some View {
+        HStack(spacing: 12) {
+            if ink.mode == .writing {
+                Button { turn(current - 1) } label: {
+                    Label("이전 쪽", systemImage: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                    .disabled(current == 0)
+                    .accessibilityIdentifier("ink.previous")
+            }
+            Text("\(current + 1) / \(document.pageCount)쪽")
+                .font(.caption.monospacedDigit())
+                .fixedSize()
+                .accessibilityIdentifier("pdf-page")
+            if ink.mode == .writing {
+                Button { turn(current + 1) } label: {
+                    Label("다음 쪽", systemImage: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                    .disabled(current + 1 >= document.pageCount)
+                    .accessibilityIdentifier("ink.next")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.thinMaterial, in: Capsule())
+        .padding()
     }
 
     @ViewBuilder private var notes: some View {

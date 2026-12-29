@@ -37,6 +37,9 @@ public final class ViewerWindow: @unchecked Sendable {
         public fileprivate(set) var transcript = TranscriptReading.none
         /// Why the last citation asked opened nothing, until the user reads it.
         public fileprivate(set) var missed: String?
+        /// How what is open stands to the screen beside it; nil while nothing is open.
+        public var stand: StudyPanes.Stand? { open == nil ? nil : stood }
+        fileprivate var stood = StudyPanes.Stand.beside
     }
 
     /// Called after each change of state, on the thread that changed it.
@@ -68,7 +71,12 @@ public final class ViewerWindow: @unchecked Sendable {
         let open: MaterialsModel.Open = { try files.open($0, large: $1, stopped: $2, progress: $3) }
         viewing = MaterialsModel(open: open, run: run)
         saving = MaterialsModel(open: open, run: run)
-        viewing.changed = { [weak self] session in self?.update { $0.open = session } }
+        viewing.changed = { [weak self] session in
+            self?.update {
+                $0.open = session
+                if session == nil { $0.stood = .beside }
+            }
+        }
         saving.changed = { [weak self] session in self?.update { $0.saving = session } }
     }
 
@@ -95,6 +103,7 @@ public final class ViewerWindow: @unchecked Sendable {
 
     private func view(_ entry: MaterialShelf.Entry, page: Int = 0, at place: MaterialsModel.Place?) {
         guard entry.viewedBlob != nil else { return }
+        update { $0.stood = .beside }
         dropTranscript()
         viewing.view(entry, page: page, at: place)
         readText(of: entry.attachment.blobSHA256)
@@ -121,6 +130,7 @@ public final class ViewerWindow: @unchecked Sendable {
     }
 
     private func cite(_ blob: String, _ name: String?, page: Int = 0, at place: MaterialsModel.Place? = nil) {
+        update { $0.stood = .beside }
         dropText()
         dropTranscript()
         viewing.cite(blob: blob, name: name, page: page, at: place)
@@ -138,6 +148,23 @@ public final class ViewerWindow: @unchecked Sendable {
 
     public func missedSeen() {
         update { $0.missed = nil }
+    }
+
+    // MARK: the document and the screen
+
+    /// The user went to a screen: it comes before the document where there is room for one, and beside it where for two.
+    public func showScreen() {
+        update { if $0.open != nil { $0.stood = .behind } }
+    }
+
+    /// The user goes back to the document.
+    public func showDocument() {
+        update { if $0.stood == .behind { $0.stood = .beside } }
+    }
+
+    /// Gives the document the whole detail, or the screen its place beside it again.
+    public func showAlone(_ alone: Bool) {
+        update { if $0.open != nil { $0.stood = alone ? .alone : .beside } }
     }
 
     // MARK: what is open

@@ -81,6 +81,88 @@ struct ViewerWindowTests {
         return transcript.lines.map(\.text)
     }
 
+    // MARK: the document and the screen
+
+    @Test func goingToTheScreenLeavesTheDocumentOpenAtItsPageAndTheWayBackIsToIt() throws {
+        let shelf = try shelf([extraction(of: rig.sha, "트리의 뿌리", slide: 1)])
+        let window = shelf.window()
+        window.view(try entry("트리.pdf", in: shelf))
+        window.turned(page: 2)
+        #expect(window.state.stand == .beside)
+        let open = window.state.open
+
+        window.showScreen()
+
+        #expect(window.state.stand == .behind)
+        #expect(window.state.open == open && open?.page == 2)
+        #expect(Self.texts(window) == ["트리의 뿌리"])
+
+        window.showDocument()
+        #expect(window.state.stand == .beside && window.state.open == open)
+    }
+
+    @Test func aloneTheDocumentStaysAloneUntilTheUserWantsTheScreenOrBoth() throws {
+        let shelf = try shelf()
+        let window = shelf.window()
+        window.view(try entry("트리.pdf", in: shelf))
+        window.showAlone(true)
+        #expect(window.state.stand == .alone)
+        window.showDocument()
+        window.turned(page: 1)
+        #expect(window.state.stand == .alone)
+        window.showAlone(false)
+        #expect(window.state.stand == .beside)
+
+        window.showAlone(true)
+        window.showScreen()
+        #expect(window.state.stand == .behind)
+    }
+
+    @Test func whatIsDoneWithTheDocumentDoesNotMoveThePanes() throws {
+        let shelf = try shelf()
+        let window = shelf.window()
+        window.showScreen()
+        window.showAlone(true)
+        #expect(window.state == ViewerWindow.State(), "there is nothing to move")
+
+        let entry = try entry("트리.pdf", in: shelf)
+        window.view(entry)
+        window.showAlone(true)
+        window.show(text: true)
+        window.show(text: false)
+        window.retry(.view)
+        #expect(window.state.stand == .alone)
+        window.showScreen()
+        window.export(entry)
+        window.close(.export)
+        #expect(window.state.stand == .behind)
+    }
+
+    /// Whatever opens comes to the user: from the shelf or as evidence, though the one before was behind.
+    @Test func whatOpensComesBeforeTheScreen() throws {
+        let shelf = try shelf()
+        let window = shelf.window()
+        window.view(try entry("트리.pdf", in: shelf))
+        window.showScreen()
+        window.open(.page(blob: other, page: 1), name: "그래프.pdf")
+        #expect(window.state.stand == .beside)
+        window.showScreen()
+        window.view(try entry("트리.pdf", in: shelf))
+        #expect(window.state.stand == .beside)
+
+        window.showScreen()
+        window.close(.view)
+        #expect(window.state == ViewerWindow.State())
+    }
+
+    @Test func withoutADocumentNothingStandsBesideTheScreen() throws {
+        let window = try shelf().window()
+        window.showScreen()
+        window.showAlone(true)
+        window.showDocument()
+        #expect(window.state == ViewerWindow.State() && window.state.stand == nil)
+    }
+
     // MARK: two windows
 
     @Test func whatOneWindowOpensClosesTurnsAndMissesIsNotTheOthers() throws {

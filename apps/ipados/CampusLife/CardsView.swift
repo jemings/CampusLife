@@ -12,7 +12,7 @@ struct CardsView: View {
     let jump: (Locator) -> Void
     let toItem: (String) -> Void
     let toRejected: () -> Void
-    @Environment(\.scenePhase) private var phase
+    @Environment(\.isScreenSeen) private var isSeen
 
     var body: some View {
         content
@@ -40,11 +40,11 @@ struct CardsView: View {
                     Text(verbatim: "새로 시작하면 ‘\(front)’에서 이어서 복습할 수 없습니다.\n이미 답한 카드의 기록은 남습니다.")
                 }
             }
-            .onChange(of: phase == .active && screen.state.failed > 0 ? screen.state.failures : nil, initial: true) { _, failure in
+            .onChange(of: isSeen && screen.state.failed > 0 ? screen.state.failures : nil, initial: true) { _, failure in
                 if let failure { announcer.tell(CardWords.failed(screen.state.failed), once: "cards.failed.\(failure)") }
             }
             // The line whenever it is of other answers than before. One stored again may be found deleted after a later one was.
-            .onChange(of: phase == .active ? screen.state.gone : [], initial: true) { _, gone in
+            .onChange(of: isSeen ? screen.state.gone : [], initial: true) { _, gone in
                 if !gone.isEmpty { announcer.tell(CardWords.gone(gone.map(\.front)), once: gone) }
             }
     }

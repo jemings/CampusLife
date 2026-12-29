@@ -116,6 +116,8 @@ final class InkScreen: NSObject, ObservableObject {
     @Published private(set) var number: Int64 = 1
 
     let target: String
+    /// The user is at work on the page: the pen came down, or its writing or "이 쪽의 필기" was asked for.
+    var worked: () -> Void = {}
     private let works: InkWorks
     private let held: Handwriting.OpenPDF
     private let reading: InkPages
@@ -176,6 +178,7 @@ final class InkScreen: NSObject, ObservableObject {
     func openMatters(on paper: UIImage?) {
         guard matters == nil, let box = views[number]?.space.pageBox else { return }
         let page = InkPage(target: target, number: number)
+        worked()
         isUnderSheet = true
         matters = MattersScreen(page: page, box: box, paper: paper, works: works) { [weak self] hasLeft in
             self?.goOn(on: page.number, hasLeft: hasLeft)
@@ -238,6 +241,7 @@ final class InkScreen: NSObject, ObservableObject {
             return
         }
         mode = .writing
+        worked()
         start()
     }
 
@@ -343,6 +347,7 @@ final class InkScreen: NSObject, ObservableObject {
         }
         let desk = works.desk
         let canvas = PageCanvas(page: page, box: view.space.pageBox, drawing: drawing) { desk.keep($0, by: turn) }
+        canvas.began = { [weak self] in self?.worked() }
         self.canvas = canvas
         view.write(with: canvas.view)
         picker.addObserver(canvas.view)

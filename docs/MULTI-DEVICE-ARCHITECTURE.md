@@ -232,12 +232,14 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 주요 화면:
 - #16이 만든 것:
   - `NavigationSplitView` 사이드바: Inbox, 할 일(#176), 카드 복습(#210), 수집, 강의, Hub의 자료, 노트, 충돌, 확인 필요, 알림, Hub 연결, 동기화, 저장 공간. 창마다 고른 줄과 자료 화면의 과목·문서·쪽, 하던 카드 복습을 `SceneStorage`로 보존합니다.
-  - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진으로 갑니다. 녹음 재생 옆에 그 세그먼트의 전사가 있습니다.
+  - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진이 그 화면 옆에 열립니다. 녹음 재생 옆이나 아래에 그 세그먼트의 전사가 있습니다.
+- #178이 더한 것:
+  - detail 안의 두 칸: 왼쪽에 연 문서·사진·녹음, 오른쪽에 사이드바에서 고른 화면. 좁으면 하나씩 앞에 옵니다(D37 "화면 배치").
 - 이어서 할 것:
-  - 3-pane study workspace(중앙 PDF viewer, 우측 AI 노트·근거 inspector, 하단 transcript timeline), 키보드, 포인터, 접근성: #178
+  - 노트 편집기를 오른쪽 칸으로, 복원, 키보드, 포인터, 접근성: #178
   - Pencil toolbar와 필기 레이어: #17
 
-iPadOS 앱은 실제 창 크기, size class, orientation, Split View, Stage Manager에 반응해야 합니다. 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 [사내] #115가 정합니다. #16은 그것 없이 시뮬레이터로 마쳤습니다(DECISIONS O7, D37).
+iPadOS 앱은 실제 창 크기, orientation, Split View, Stage Manager에 반응해야 합니다. 칸 수는 size class가 아니라 detail의 폭으로 정합니다(#178). 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 [사내] #115가 정합니다. #16은 그것 없이 시뮬레이터로 마쳤습니다(DECISIONS O7, D37).
 
 공식 참고:
 - PencilKit: https://developer.apple.com/documentation/pencilkit
