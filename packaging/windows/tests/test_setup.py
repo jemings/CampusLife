@@ -512,6 +512,30 @@ def assert_refused_for(pc, inside, code):
     assert "필요 없는 작업이면" not in pc.log and "끝냈습니다" not in pc.log
 
 
+def follow(pc, to):
+    """Does what the window of the last refusal says, moving into to, and knows nothing else. The folder it says to write
+    into CAMPUSLIFE_ROOT; None where no folder is as it describes."""
+    text = pc.log[pc.log.index("프로그램 폴더 안에 저장한 자료가 있습니다"):].partition("아무것도 지우지 않았습니다")[0]
+    lines, moved = [line.strip() for line in text.splitlines()], {}
+    to.mkdir(exist_ok=True)
+    for at, line in enumerate(lines):
+        if lines[at + 1:] and lines[at + 1].startswith("이 폴더를 통째로"):
+            moved[line] = to / Path(line).name
+            Path(line).rename(moved[line])
+        elif line.endswith(" 안의"):
+            place = line.removesuffix(" 안의")
+            moved[place] = to / "새 폴더"
+            if moved[place].exists() and "일부를 이미 옮겼으면 새 폴더를 만들지 말고" not in text:
+                moved[place] = to / "또 새 폴더"
+            moved[place].mkdir(exist_ok=True)
+            for name in lines[at + 1].split(", "):
+                Path(place, name).rename(moved[place] / name)
+    if used := re.search(r"지금 CampusLife가 쓰는 자료는 (.+)에 있습니다", text):
+        return moved[used[1]] / (re.search(r"그 자료를 옮긴 폴더(?: 안의 '([^']+)' 폴더)?의 위치를 적기", text)[1] or "")
+    if "바로 안에 database 폴더가 있고 그 안에 campuslife.sqlite3 파일이 있는 폴더를 찾아" in text:
+        return next((path.parents[1] for path in to.rglob("campuslife.sqlite3") if path.parent.name == "database"), None)
+
+
 def test_data_that_only_the_programs_folder_knows_of_is_not_deleted(pc, setups, data_in_the_program):
     before, kept, hubs = pc.times(), bytes_of(data_in_the_program), pc.hubs()
 
@@ -559,33 +583,91 @@ def test_data_in_the_folder_is_not_deleted_when_the_task_that_pointed_to_it_is(p
     pc.hub_does("autostart", "register")
 
 
-def test_who_does_all_that_the_window_says_goes_on_with_the_same_data(pc, setups, data_in_the_program):
+def with_a_lecture(pc, root):
+    """A data root made there, with a file in it, that each command, the task and the Start menu are for."""
+    lecture = pc.user.shared / "강의.md"
+    lecture.write_text("# 합성 강의\n", encoding="utf-8")
     pc.hub_does("stop", "--wait")
-    pc.hub_does("--root", data_in_the_program, "autostart", "register")
-    pc.serves(data_in_the_program)
-    captures = pc.hub_does("--root", data_in_the_program, "ls")
+    pc.hub_does("--root", root, "init")
+    pc.hub_does("--root", root, "import", lecture)
+    pc.sets_data_root(root)
+    pc.hub_does("autostart", "register")
 
-    assert_refused_for(pc, data_in_the_program, pc.install(setups["next"]))
-    assert "지금 CampusLife가 쓰는 자료" in pc.log and f"작업 '{TASK}' 지우기" in pc.log
-    # A task that is off and a PC that is started again leave no Hub.
-    pc.hub_does("--root", data_in_the_program, "stop", "--wait")
-    moved = pc.user.profile / "옮긴 내 자료"
-    data_in_the_program.rename(moved)
-    kept = bytes_of(moved / "blobs")
-    pc.sets_data_root(moved)
-    try:
-        assert pc.install(setups["next"]) == 7
-        assert "그 작업을 작업 스케줄러에서 지운" in pc.log and "옮긴 곳을 적고" in pc.log
-        pc.user.powershell(f"Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false")
-        assert pc.install(setups["next"]) == 0, pc.log
 
-        assert pc.hub("open", "--no-browser").code == 0 and str(moved) in pc.hub_does("status") and str(moved) in pc.task()[1]
-        assert pc.hub_does("ls") == captures and "강의.md" in captures and bytes_of(moved / "blobs") == kept != {}
-    finally:
-        pc.hub("stop", "--wait")
-        pc.sets_data_root(None)
+def as_before(pc):
+    pc.hub("stop", "--wait")
+    pc.sets_data_root(None)
     pc.hub_does("autostart", "register")
     pc.hub_does("open", "--no-browser")
+
+
+def what_is_in(pc):
+    """The Hub of the data root and what it holds, sound."""
+    pc.hub_does("fsck")
+    return re.search(r"^hub_id .*$", pc.hub_does("init"), re.MULTILINE)[0], pc.hub_does("ls")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["내 것/database", "blobs", "백업/자료", ".", ". in two parts"],
+    ids=["named database", "named blobs", "in a backup", "beside the program", "moved in two parts"],
+)
+def test_data_in_use_is_opened_again_whatever_its_folder_is_called(pc, setups, name):
+    python, moved = pc.app / "python", pc.user.profile / f"옮긴 {name.replace('/', ' ').replace('.', '프로그램 옆')}"
+    program = set(python.iterdir())
+    root = python if name.startswith(".") else python / name
+    root.mkdir(parents=True, exist_ok=True)
+    if name.startswith("백업"):
+        (root.parent / "generations").mkdir()
+    try:
+        with_a_lecture(pc, root)
+        held = what_is_in(pc)
+        assert pc.install(setups["next"]) == 7
+        if name == ". in two parts":  # as when a Hub that runs keeps the rest
+            (moved / "새 폴더").mkdir(parents=True)
+            (python / "blobs").rename(moved / "새 폴더" / "blobs")
+            assert pc.install(setups["next"]) == 7
+        said, value = pc.log, follow(pc, moved)
+        assert {path.name for path in set(python.iterdir()) - program} <= {"serve.json.lock"}
+        pc.sets_data_root(value)
+
+        assert pc.install(setups["next"]) == 0, pc.log
+
+        assert pc.hub_does("ls") == held[1] and "강의.md" in held[1]
+        pc.hub_does("stop", "--wait")
+        assert what_is_in(pc) == held
+        assert "지금 CampusLife가 쓰는 자료" in said and f"지금: {value}" in pc.last_page() and str(value) in pc.task()[1]
+    finally:
+        pc.hub("stop", "--wait")
+        for path in set(python.iterdir()) - program:
+            delete(path)
+        as_before(pc)
+
+
+def test_who_does_all_that_the_window_says_keeps_the_options_and_the_switched_off_task(pc, setups, data_in_the_program):
+    """Only a task of an older version knows of the data."""
+    pc.hub_does("stop", "--wait")
+    captures = pc.hub_does("--root", data_in_the_program, "ls")
+    pc.user.powershell(
+        f"$action = New-ScheduledTaskAction -Execute '{pc.app}\\python\\pythonw.exe' -Argument '-I -m campuslife_hub.cli --root \"{data_in_the_program}\" serve --trash-days 365'\n"
+        f"Set-ScheduledTask -TaskName '{TASK}' -Action $action | Out-Null\nDisable-ScheduledTask -TaskName '{TASK}' | Out-Null"
+    )
+
+    assert_refused_for(pc, data_in_the_program, pc.install(setups["next"]))
+    value = follow(pc, pc.user.profile / "옮긴 내 자료")
+    kept = bytes_of(value / "blobs")  # to which the Hub adds what it reads out of them
+    try:
+        assert pc.install(setups["next"]) == 7
+        assert "옮긴 곳" in pc.log and "드라이브를 연결" in pc.log and "함께 사라집니다: --trash-days 365" in pc.log
+        pc.sets_data_root(value)
+        assert pc.install(setups["next"]) == 0, pc.log
+
+        assert f"지금: {value}" in pc.last_page() and "꺼 둔 자동 시작" in pc.last_page()
+        assert str(value) in pc.task()[1] and pc.task()[2] == "False" and "--trash-days" not in pc.task()[1]
+        assert json.loads((value / "serve.json").read_text(encoding="utf-8")) == {"trash-days": 365}
+        assert pc.hub_does("ls") == captures and "강의.md" in captures and kept.items() <= bytes_of(value / "blobs").items()
+    finally:
+        as_before(pc)
 
 
 def test_a_backup_in_the_programs_folder_is_named_whole_and_can_be_restored_where_it_was_moved(pc, setups, data_in_the_program):
@@ -593,7 +675,7 @@ def test_a_backup_in_the_programs_folder_is_named_whole_and_can_be_restored_wher
     pc.hub_does("--root", data_in_the_program, "backup", "--to", backup)
     captures = pc.hub_does("--root", data_in_the_program, "ls")
     delete(data_in_the_program)
-    kept, moved = bytes_of(backup), pc.user.profile / "옮긴 백업"
+    kept, to = bytes_of(backup), pc.user.profile / "옮긴 백업"
     try:
         code, first = pc.install(setups["next"]), pc.log
         [generation] = (backup / "generations").iterdir()
@@ -603,41 +685,16 @@ def test_a_backup_in_the_programs_folder_is_named_whole_and_can_be_restored_wher
         assert bytes_of(backup / "blobs") and {name: kept[name] for name in bytes_of(backup)} == bytes_of(backup)
         assert_refused_for(pc, backup, again)
         assert code == 7 and str(backup) in named_in(first) and str(generation) not in first
-        assert "옮기기만 하면 됩니다" in first and "CAMPUSLIFE_ROOT" not in first and "한 폴더에 두세요" in first
+        assert "백업이나 쓰지 않는 옛 자료이면 옮기기만 하면 됩니다" in first and "지금 CampusLife가 쓰는" not in first and "한 폴더에 두세요" in first
         (pc.user.shared / generation.name).rename(generation)
-        backup.rename(moved)
+        assert follow(pc, to) is None
     finally:
         delete(backup)
     assert pc.install(setups["next"]) == 0, pc.log
-    assert bytes_of(moved) == kept
+    assert bytes_of(to / "백업") == kept
     restored = pc.user.profile / "되살린 자료"
-    pc.hub_does("--root", restored, "restore", "--from", moved)
+    pc.hub_does("--root", restored, "restore", "--from", to / "백업")
     assert pc.hub_does("--root", restored, "ls") == captures
-
-
-def test_data_put_beside_the_program_itself_is_named_by_what_is_data(pc, setups):
-    python, moved = pc.app / "python", pc.user.profile / "따로 옮긴 자료"
-    program = set(python.iterdir())
-    lecture = pc.user.shared / "강의.md"
-    lecture.write_text("# 합성 강의\n", encoding="utf-8")
-    try:
-        for command in (("init",), ("import", lecture)):
-            pc.user.run(python / "python.exe", "-I", "-m", "campuslife_hub.cli", "--root", ".", *command, cwd=python)
-        captures = pc.hub_does("--root", python, "ls")
-
-        assert pc.install(setups["next"]) == 7 and f"{python} 안의" in named_in(pc.log)
-        said = [line.strip() for line in pc.log.splitlines()]
-        named = said[said.index(f"{python} 안의") + 1].split(", ")
-        moved.mkdir()
-        for name in named:
-            (python / name).rename(moved / name)
-
-        assert {"database", "blobs"} <= set(named) and set(python.iterdir()) == program
-    finally:
-        for path in set(python.iterdir()) - program:
-            delete(path)
-    assert pc.install(setups["next"]) == 0, pc.log
-    assert pc.hub_does("--root", moved, "ls") == captures and pc.hub("--root", moved, "fsck").code == 0
 
 
 @pytest.mark.parametrize("left", ["database/", "blobs/", "generations/", "campuslife-backup.json", "campuslife-schema-20.sqlite3"])
@@ -775,6 +832,7 @@ def test_a_program_that_is_only_half_there_does_not_take_the_data_with_it(pc, se
     kept = bytes_of(inside)
     (pc.app / "python" / "python.exe").write_bytes(b"not a program")
     shutil.rmtree(pc.app / "python" / "Lib")
+    pc.sets_data_root(inside)
 
     for _ in range(2):
         assert_refused_for(pc, inside, pc.uninstall())
@@ -782,5 +840,7 @@ def test_a_program_that_is_only_half_there_does_not_take_the_data_with_it(pc, se
 
     inside.rename(pc.user.profile / "옮긴 자료")
     assert pc.uninstall() == 0, pc.log
+    pc.sets_data_root(None)
+    assert "자료 폴더를 찾지 못했습니다" in pc.log and str(inside) not in pc.log[pc.log.index("찾지 못했습니다"):]
     assert pc.task() is None and "tailscale serve --https=443 off" in pc.log and not pc.app.exists()
     assert bytes_of(pc.user.profile / "옮긴 자료") == kept

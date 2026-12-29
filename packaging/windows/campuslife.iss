@@ -102,8 +102,6 @@ type
     Place: String;
     { What in Place is to be moved, by name, where the rest of it is the program; empty for all of it. }
     Parts: String;
-    { Whether a Hub can open it as it is: it has a folder for the database. A backup or a copy has none. }
-    IsARoot: Boolean;
   end;
   TDataList = array of TData;
 
@@ -412,7 +410,6 @@ begin
   IsTheProgram := SameText(Folder, ExpandConstant('{app}')) or SameText(Folder, ProgramFolder) or SameText(Folder, MovedFolder);
   Holds := False;
   Data.Parts := '';
-  Data.IsARoot := False;
   try
     repeat
       Name := Each.Name;
@@ -422,8 +419,6 @@ begin
           Holds := Holds or IsOneOf(Name, DataFolders)
         else
           Holds := Holds or SameText(Name, BackupMarker) or IsADatabase(Name);
-        if IsFolder and SameText(Name, 'database') then
-          Data.IsARoot := True;
         if IsOneOf(Name, PutThereByTheHub) or (IsADatabase(Name) and not IsFolder) then begin
           if IsTheProgram then begin
             if Data.Parts <> '' then
@@ -452,53 +447,53 @@ begin
       LookForData(AddBackslash(Folder) + Below[I], Found, Unseen);
 end;
 
-{ Whether a command that starts a Hub names Place, or a folder in it. }
-function Names(const Arguments, Place: String): Boolean;
+{ Whether what is to be moved holds the data root, which is then Inside of Place, and Place itself where Inside is empty. }
+function IsInUse(const Data: TData; var Inside: String): Boolean;
 var
-  Text, Sought, Next: String;
-  At: Integer;
+  Root, Folder, Start, First: String;
 begin
-  Text := Lowercase(Arguments);
-  Sought := Lowercase(Place);
-  At := Pos(Sought, Text);
-  Next := Copy(Text, At + Length(Sought), 1);
-  Result := (At > 0) and ((Next = '') or (Pos(Next, '"\ ') > 0));
+  Root := RemoveBackslashUnlessRoot(ExpandFileName(DataRoot));
+  Folder := AddBackslash(Data.Place);
+  Start := Copy(Root, 1, Length(Folder));
+  Inside := '';
+  Result := SameText(Root, Data.Place);
+  if not Result and SameText(Start, Folder) then begin
+    Inside := Copy(Root, Length(Folder) + 1, Length(Root));
+    First := Inside;
+    if Pos('\', First) > 0 then
+      First := Copy(First, 1, Pos('\', First) - 1);
+    Result := (Data.Parts = '') or IsOneOf(First, PutThereByTheHub);
+  end;
 end;
 
-{ What to do with Data, so that whoever does just that can go on and finds the same data again. }
-function HowToMove(const Data: TData; const Tasks: TTaskList): String;
+{ What to do with all that was Found, so that whoever does just that can go on and finds the same data again. }
+function HowToMove(const Found: TDataList): String;
 var
-  Of_, Root: String;
+  Inside, InUse: String;
   I: Integer;
 begin
-  Root := DataRoot;
-  for I := 0 to GetArrayLength(Tasks) - 1 do
-    if Names(Tasks[I].Arguments, Data.Place) then begin
-      if Of_ <> '' then
-        Of_ := Of_ + ', ';
-      Of_ := Of_ + '''' + Tasks[I].Name + '''';
-    end;
-  if Data.Parts = '' then
-    Result := Data.Place + NewLines(1) + '이 폴더를 통째로 프로그램 폴더 밖으로 옮겨 주세요.'
-  else
-    Result := Data.Place + ' 안의' + NewLines(1) + Data.Parts + NewLines(1) + '프로그램 폴더 밖에 새 폴더를 하나 만들어, 적힌 것을 모두 그 안으로 옮겨 주세요. 다른 것은 프로그램이므로 그대로 둡니다.';
-  if not Data.IsARoot then
-    Result := Result + ' 백업이나 사본이므로 옮기기만 하면 됩니다. 일부를 이미 옮겼으면, 나머지도 그것과 함께 원래 모양대로 한 폴더에 두세요. 그래야 복원할 수 있습니다.'
-  else begin
-    Result := Result + ' 옮겨지지 않으면 CampusLife가 쓰고 있는 것입니다. 작업 스케줄러에서 CampusLife를 시작하는 작업을 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 옮겨 주세요.';
-    if not IsUninstaller then begin
-      if (Of_ <> '') or Names(Root, Data.Place) then
-        Result := Result + NewLines(1) + '지금 CampusLife가 쓰는 자료이므로, 옮긴 뒤 이어서 다음을 해 주세요.'
-      else
-        Result := Result + NewLines(1) + '쓰지 않는 옛 자료이면 옮기기만 하면 됩니다. CampusLife를 열면 나오던 자료이면, 옮긴 뒤 이어서 다음을 해 주세요.';
-      Result := Result + NewLines(1) + '1. Windows의 사용자 환경 변수 CAMPUSLIFE_ROOT에 옮긴 폴더를 적기' + NewLines(1) + '2. 작업 스케줄러에서, 옛 위치의 자료로 CampusLife를 시작하는 작업';
-      if Of_ <> '' then
-        Result := Result + ' ' + Of_ + ' 지우기'
-      else
-        Result := Result + '이 있으면 지우기';
-      Result := Result + NewLines(1) + '3. 다시 로그온한 뒤 설치 프로그램을 다시 실행하기';
+  for I := 0 to GetArrayLength(Found) - 1 do begin
+    if Found[I].Parts = '' then
+      AddTo(Result, Found[I].Place + NewLines(1) + '이 폴더를 통째로 프로그램 폴더 밖으로 옮겨 주세요.')
+    else
+      AddTo(Result, Found[I].Place + ' 안의' + NewLines(1) + Found[I].Parts + NewLines(1) +
+        '프로그램 폴더 밖에 새 폴더를 하나 만들어, 적힌 것을 모두 그 안으로 옮겨 주세요. 다른 것은 프로그램이므로 그대로 둡니다.');
+    if IsInUse(Found[I], Inside) then begin
+      InUse := '지금 CampusLife가 쓰는 자료는 ' + Found[I].Place + '에 있습니다. 옮긴 뒤 이어서 다음을 해 주세요. 다른 자료는 옮기기만 하면 됩니다.' +
+        NewLines(1) + '1. Windows의 사용자 환경 변수 CAMPUSLIFE_ROOT에, 그 자료를 옮긴 폴더';
+      if Inside <> '' then
+        InUse := InUse + ' 안의 ''' + Inside + ''' 폴더';
+      InUse := InUse + '의 위치를 적기';
     end;
   end;
+  AddTo(Result, '일부를 이미 옮겼으면 새 폴더를 만들지 말고, 나머지도 그것과 함께 원래 모양대로 한 폴더에 두세요. 옮겨지지 않으면 CampusLife가 쓰고 있는 것입니다. ' +
+    '작업 스케줄러에서 CampusLife를 시작하는 작업을 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 옮겨 주세요.');
+  if IsUninstaller then
+    Exit;
+  if InUse = '' then
+    InUse := '백업이나 쓰지 않는 옛 자료이면 옮기기만 하면 됩니다. CampusLife를 열면 나오던 자료이면, 옮긴 뒤 이어서 다음을 해 주세요.' + NewLines(1) +
+      '1. 옮긴 것 가운데 바로 안에 database 폴더가 있고 그 안에 campuslife.sqlite3 파일이 있는 폴더를 찾아, Windows의 사용자 환경 변수 CAMPUSLIFE_ROOT에 그 위치를 적기';
+  AddTo(Result, InUse + NewLines(1) + '2. 다시 로그온한 뒤 설치 프로그램을 다시 실행하기');
 end;
 
 { Asked before anything is stopped, and again before anything is moved or deleted: no data is in the folder that goes, whatever
@@ -506,9 +501,7 @@ end;
 function NoDataInTheFolder(var Why: String): Boolean;
 var
   Found: TDataList;
-  Tasks: TTaskList;
   Unseen: String;
-  I: Integer;
 begin
   if DirExists(ExpandConstant('{app}')) then
     LookForData(ExpandConstant('{app}'), Found, Unseen);
@@ -517,10 +510,8 @@ begin
     Log('No data is in the folder of the program')
   else begin
     if GetArrayLength(Found) > 0 then begin
-      TasksOfThisProgram(Tasks);
       Why := 'CampusLife의 프로그램 폴더 안에 저장한 자료가 있습니다. 계속하면 자료까지 지워지므로 멈췄습니다. 아래대로 옮긴 뒤 다시 시도해 주세요.';
-      for I := 0 to GetArrayLength(Found) - 1 do
-        AddTo(Why, HowToMove(Found[I], Tasks));
+      AddTo(Why, HowToMove(Found));
     end else begin
       Unseen := Trim(Unseen);
       Why := '프로그램 폴더 안에 저장한 자료가 있는지 확인하지 못해 멈췄습니다. 아래 폴더를 열 수 있게 하거나 프로그램 폴더 밖으로 옮긴 뒤 다시 시도해 주세요. 그래도 안 되면 PC를 다시 시작한 뒤 다시 해 주세요.' +
@@ -874,7 +865,10 @@ begin
       Kept := Kept + '''' + Tasks[I].Name + '''';
     end;
   end;
-  AddTo(Goodbye, '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + DataRoot);
+  if DirExists(DataRoot) then
+    AddTo(Goodbye, '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + DataRoot)
+  else
+    AddTo(Goodbye, '이 PC에서 CampusLife의 자료 폴더를 찾지 못했습니다. 다른 곳에 두었다면 그대로 있습니다.');
   if Commands <> '' then
     AddTo(Goodbye, '다음 명령의 --root 뒤에 적힌 폴더에도 자료가 있을 수 있습니다.' + Commands);
   if Kept <> '' then

@@ -367,19 +367,73 @@ def test_the_task_of_the_setups_name_on_data_in_the_programs_folder_is_refused_f
     assert code == 1 and "프로그램 폴더 안에" in said and "다른 자료 폴더로" not in said
 
 
-def test_a_task_on_data_that_is_no_longer_there_is_to_be_deleted_and_the_folder_is_not_offered(root, scheduler, step, tmp_path):
-    """As of who moved the data out of the program's folder. Who forgot CAMPUSLIFE_ROOT would get an empty Hub from a task
-    replaced without a word."""
+@pytest.fixture
+def moved(root, scheduler, tmp_path):
+    """The data was moved to the data root, out of the program's folder; the task still names the old place, and has options."""
+    main(["init"])
     program = tmp_path / "CampusLife"
-    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(program / "python" / "자료")]
+    old = program / "python" / "자료"
+    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(old, "--trash-days", "365")]
     scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
+    return old
 
-    code, said = step("look", "--program", str(program))
 
-    assert code == 1 and "옮긴 곳을 적고" in said and "그 작업을 작업 스케줄러에서 지운" in said and "아래에 적힌 폴더를 적고" not in said
-    assert step("end", "--program", str(program)) == (0, "")
-    del scheduler.tasks["CampusLife Hub"]
-    assert step("look", "--program", str(program))[0] == 0
+def look_at(old):
+    return ("look", "--program", str(old.parents[1]))
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["on", "off"])
+def test_the_task_of_data_that_was_moved_goes_with_it_and_keeps_its_options(root, scheduler, step, moved, off):
+    scheduler.off = {"CampusLife Hub"} if off else set()
+    (moved / "logs").mkdir(parents=True)  # as a Hub that found no data there leaves it
+
+    assert step(*look_at(moved)) == (0, "")
+    code, said = step("register")
+
+    assert code == 0 and f"전: {moved}\n지금: {root}" in said
+    assert settings_in(root) == {"trash-days": 365} and "쓰지 않습니다" not in said
+    assert str(root) in scheduler.tasks["CampusLife Hub"] and str(moved) not in scheduler.tasks["CampusLife Hub"]
+    assert ("CampusLife Hub" in scheduler.off, "꺼 둔" in said) == (off, off)
+
+
+def test_the_settings_of_moved_data_stand_and_what_the_task_gave_beside_them_is_said(root, scheduler, step, moved):
+    main(["settings", "set", "--trash-days", "200"])
+
+    assert step(*look_at(moved)) == (0, "")
+    code, said = step("register")
+
+    assert code == 0 and "쓰지 않습니다: --trash-days 365" in said and settings_in(root) == {"trash-days": 200}
+
+
+def test_options_of_moved_data_that_cannot_be_kept_stop_the_setup(root, scheduler, step, moved):
+    before = scheduler.tasks["CampusLife Hub"] = [*scheduler.tasks["CampusLife Hub"][:-1], "soon"]
+
+    for name in (look_at(moved), ("register",)):
+        assert step(*name)[0] == 1
+
+    assert scheduler.tasks["CampusLife Hub"] is before and not (root / "serve.json").exists()
+
+
+@pytest.mark.parametrize("why", ["the variable is not set", "no database is in its place", "the old place is there after all"])
+def test_a_task_of_other_data_stays_when_it_is_not_known_that_the_data_was_moved(root, scheduler, step, moved, monkeypatch, tmp_path, why):
+    if why == "the variable is not set":
+        monkeypatch.setattr(setup_steps, "chosen_data_root", lambda given: root)
+        monkeypatch.delenv("CAMPUSLIFE_ROOT")
+    elif why == "no database is in its place":
+        monkeypatch.setenv("CAMPUSLIFE_ROOT", str(tmp_path / "잘못 적은 곳"))
+    else:
+        main(["--root", str(tmp_path / "옛 자료"), "init"])
+        scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(tmp_path / "옛 자료", "--trash-days", "365")]
+    before = scheduler.tasks["CampusLife Hub"]
+
+    for name in (LOOK, ("register",)):
+        code, said = step(*name)
+        assert code == 1 and "함께 사라집니다: --trash-days 365" in said
+        assert ("아래에 적힌 폴더를 적고" in said) is (why == "the old place is there after all")
+        if why != "the old place is there after all":
+            assert "campuslife.sqlite3 파일이 있는 폴더)을 적고" in said and "드라이브를 연결" in said and "이제 필요 없으면" in said
+
+    assert scheduler.tasks["CampusLife Hub"] is before and not (root / "serve.json").exists()
 
 
 def test_who_moved_the_data_out_and_left_the_variable_can_remove_the_program_but_not_update(scheduler, step, commands, ended, monkeypatch, tmp_path):
@@ -388,7 +442,20 @@ def test_who_moved_the_data_out_and_left_the_variable_can_remove_the_program_but
 
     assert step("end", "--program", str(program), "--commands", commands()) == (0, "")
     code, said = step("look", "--program", str(program))
-    assert code == 1 and "이미 옮겼으면 옮긴 곳을" in said
+    assert code == 1 and "옮긴 곳" in said and "작업" not in said
+
+
+def test_who_moved_the_data_out_from_beside_the_program_can_go_on(root, scheduler, step, commands, ended, monkeypatch, tmp_path):
+    """The folder it was in is the program's, which is still there."""
+    main(["init"])
+    python = tmp_path / "CampusLife" / "python"
+    python.mkdir(parents=True)
+    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(python)]
+    scheduler.commands["CampusLife Hub"] = str(python / "pythonw.exe")
+
+    assert step("look", "--program", str(python.parent)) == (0, "")
+    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(python))
+    assert step("end", "--program", str(python.parent), "--commands", commands()) == (0, "")
 
 
 def test_a_removal_does_not_name_a_folder_in_the_program_that_the_data_was_moved_from(root, scheduler, step, tmp_path):
@@ -457,7 +524,7 @@ def test_data_inside_the_programs_folder_stops_the_setup_and_the_removal(root, s
     """Whoever deletes the folder deletes it too. The setup itself finds the data that nothing points to (campuslife.iss)."""
     program = tmp_path / "CampusLife"
     inside = program / "python" / "자료"
-    inside.mkdir(parents=True)
+    (inside / "database").mkdir(parents=True)
     hubs = []
     if known_by == "the environment":
         scheduler.tasks["CampusLife Hub"] = serving(root)

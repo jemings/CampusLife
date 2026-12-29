@@ -121,10 +121,11 @@ def unasked(layout: Layout, why: AutostartFailed) -> TasksUnasked:
     )
 
 
-def held(layout: Layout, registered: Sequence[RegisteredTask], *, given: bool = False) -> Held | None:
-    """What those of the registered tasks that serve layout give serve; None when none does. TasksDiffer when they do not
-    agree, and TasksUnread when one cannot be read, unless options given to the command stand for what it holds."""
-    ours = _serving_root(layout, registered)
+def held(layout: Layout, registered: Sequence[RegisteredTask], *, given: bool = False, moved_from: Path | None = None) -> Held | None:
+    """What those of the registered tasks that serve layout, or the place its data was moved from, give serve; None when none
+    does. TasksDiffer when they do not agree, and TasksUnread when one cannot be read, unless options given to the command
+    stand for what it holds."""
+    ours = _serving_root(layout, registered, moved_from)
     unread = [task for task in ours if task.options is None]
     why = " and ".join(f"{task.name!r} ({task.refused})" for task in unread)
     if unread and not given:
@@ -214,8 +215,8 @@ def giving_now(layout: Layout) -> list[str]:
     return still_giving(_serving_root(layout, registered))
 
 
-def _serving_root(layout: Layout, registered: Sequence[RegisteredTask]) -> list[ServingTask]:
-    return [found for task in registered if (found := serving(task)) is not None and found.root == layout.root]
+def _serving_root(layout: Layout, registered: Sequence[RegisteredTask], moved_from: Path | None = None) -> list[ServingTask]:
+    return [found for task in registered if (found := serving(task)) is not None and found.root in (layout.root, moved_from)]
 
 
 def said_of_the_others(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> list[str]:
@@ -247,10 +248,10 @@ def others_serving(layout: Layout, name: str, registered: Sequence[RegisteredTas
     return [task for task in _serving_root(layout, registered) if task.name.casefold() != name.casefold()]
 
 
-def switched_off(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> bool:
+def switched_off(layout: Layout, name: str, registered: Sequence[RegisteredTask], *, moved_from: Path | None = None) -> bool:
     """Whether whoever uses layout keeps it from starting by itself: the task of that name is off, or, when there is none,
-    every task that serves layout is."""
-    ours = _serving_root(layout, registered)
+    every task that serves layout, or the place its data was moved from, is."""
+    ours = _serving_root(layout, registered, moved_from)
     counting = [task for task in ours if task.name.casefold() == name.casefold()] or ours
     return bool(counting) and not any(task.switched_on for task in counting)
 
