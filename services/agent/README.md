@@ -14,7 +14,7 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
   - **Microsoft Store Python은 쓸 수 없습니다.** Store Python은 `%LOCALAPPDATA%` 아래 쓰기를 자기 패키지 폴더로 돌려보내므로, 모든 명령이 이유를 출력하고 거부합니다(E21).
   - Hub는 기동할 때 SQLite 3.35 이상과 FTS5·trigram·`json_extract`·generated column을 검사하고, `secure_delete`를 켜지 못하는 빌드도 포함해 맞지 않으면 이유와 함께 거부합니다(E2).
 - (선택) Office·HWP 파일의 열람용 PDF 렌디션(D31). 없으면 이 파일들에 렌디션이 없을 뿐 Hub는 돕니다. Hub는 아래 것을 내려받거나 설치하지 않습니다.
-  - [LibreOffice](https://www.libreoffice.org/): DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS를 렌디션합니다. 설치한 뒤 `serve --libreoffice <LibreOffice의 program 폴더에 있는 soffice 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register`에도 같은 옵션을 줍니다(아래 "명령"). Windows에서 `soffice.exe`와 `soffice.com` 가운데 어느 것을 가리켜야 하는지는 [사내] #60이 실제 설치에서 확인한 뒤 여기에 적습니다.
+  - [LibreOffice](https://www.libreoffice.org/): DOCX·PPTX·XLSX와 구형 DOC·PPT·XLS를 렌디션합니다. 설치한 뒤 `serve --libreoffice <LibreOffice의 program 폴더에 있는 soffice 경로>`로 가리킵니다. 늘 쓰려면 `settings set`으로 저장합니다(아래 "serve 설정"). Windows에서 `soffice.exe`와 `soffice.com` 가운데 어느 것을 가리켜야 하는지는 [사내] #60이 실제 설치에서 확인한 뒤 여기에 적습니다.
   - [H2Orestart](https://github.com/ebandal/H2Orestart): HWP·HWPX까지 렌디션하려면 이 LibreOffice 확장을 **모든 사용자용으로** 설치합니다(관리자 권한으로 LibreOffice `program` 폴더의 unopkg를 `unopkg add --shared <H2Orestart.oxt>`로 실행). 한 사용자에게만 설치한 확장은 변환에 쓰이지 않습니다. Hub는 시작할 때 soffice와 같은 폴더의 unopkg로 `unopkg list --shared`를 물어 H2Orestart를 찾습니다.
   - Java 런타임(JRE): H2Orestart는 Java 확장이라 LibreOffice가 찾을 수 있는 JRE가 있어야 합니다. Hub는 JRE를 확인하지 않고, 없으면 HWP job이 실패로 끝납니다.
   - 준비가 됐는지는 `campuslife-hub status`의 `tool libreoffice`·`tool h2orestart` 줄이 말합니다.
@@ -29,25 +29,28 @@ uv python install 3.12
 uv sync --frozen
 uv run campuslife-hub init
 uv run campuslife-hub autostart register
-schtasks /Run /TN "CampusLife Hub"
-uv run campuslife-hub status
 uv run campuslife-hub open
+uv run campuslife-hub status
 ```
 
 1. checkout은 OneDrive·Dropbox 같은 동기화 폴더 밖에 둡니다(`.venv`가 함께 동기화되지 않게).
-2. `uv sync --frozen`은 `uv.lock`대로 `.venv`를 만들고, 그 안에 `campuslife-hub`(콘솔)과 `campuslife-hubw`(창 없는 pythonw 런처)를 둡니다.
+2. `uv sync --frozen`은 `uv.lock`대로 `.venv`를 만들고, 그 안에 `campuslife-hub`(콘솔)를 둡니다. `campuslife-hubw`는 옛 버전이 등록한 작업을 위해 함께 들어갑니다.
 3. `init`은 data root, DB, Hub 신원(`hub_id`)을 만듭니다. 다시 실행해도 바뀌는 것이 없습니다.
    - 기본 data root는 `%LOCALAPPDATA%\CampusLife`입니다. 다른 곳을 쓰려면 모든 명령에 `campuslife-hub --root D:\CampusLife <명령>`처럼 `--root`를 명령 앞에 주거나, 환경 변수 `CAMPUSLIFE_ROOT`를 둡니다.
    - 동기화 폴더(OneDrive·Dropbox) 아래와 `\\`로 시작하는 드라이브(네트워크 공유 등)는 거부합니다(D2, E23).
-4. `autostart register`는 이 사용자가 로그온할 때 Hub를 시작하는 Task Scheduler 작업 `CampusLife Hub`를 등록합니다(E21).
-   - 작업은 `.venv\Scripts\campuslife-hubw.exe --root <data root> serve`를 실행합니다. 콘솔 창이 없으므로 Hub의 로그와, 기동을 거부한 이유(Store Python, 더 새 DB, 맞지 않는 SQLite, 이미 도는 Hub, 쓰고 있는 포트, 동기화 폴더 등)는 `<data root>\logs\hub.log`에 남습니다. 이유가 남는 것은 data root에 Hub(`database\campuslife.sqlite3`)가 있을 때뿐입니다. Hub가 없는 root에는 파일을 만들지 않습니다. 이 파일은 5 MiB가 차면 `hub.log.1`…`hub.log.5`로 밀려나 최대 6개(30 MiB)를 둡니다.
+4. `autostart register`는 이 사용자가 로그온할 때 Hub를 시작하는 Task Scheduler 작업 `CampusLife Hub`를 등록합니다(E21, D44).
+   - 작업은 `.venv\Scripts\pythonw.exe -I -m campuslife_hub.cli --root <data root> serve`를 실행합니다. 콘솔 창이 없으므로 Hub의 로그와, 기동을 거부한 이유(Store Python, 더 새 DB, 맞지 않는 SQLite, 이미 도는 Hub, 쓰고 있는 포트, 동기화 폴더 등)는 `<data root>\logs\hub.log`에 남습니다. 이유가 남는 것은 data root에 Hub(`database\campuslife.sqlite3`)가 있을 때뿐입니다. Hub가 없는 root에는 파일을 만들지 않습니다. 이 파일은 5 MiB가 차면 `hub.log.1`…`hub.log.5`로 밀려나 최대 6개(30 MiB)를 둡니다.
    - 작업이 곧바로 끝났는데 `hub.log`에 이유가 없으면(data root에 Hub가 없는 경우, 로그 폴더를 쓸 수 없는 경우 등) 콘솔에서 같은 명령 `uv run campuslife-hub --root <data root> serve`를 실행해 이유를 봅니다.
    - 시간 제한 없음, 배터리 사용 중에도 시작·유지, 이미 돌고 있으면 새 시작은 무시합니다.
-   - 등록 시점의 data root와, register에 준 serve 옵션(`--admin-port`, `--sync-port`, `--backup-keep`, `--backup-warn-days`, `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice`, `--ffmpeg`, `--no-web-snapshots`)만 작업 인자에 들어갑니다. 바꾸려면 같은 명령을 다시 실행합니다(같은 이름의 작업을 교체). 이름은 `--name`으로 바꿀 수 있습니다.
+   - 작업에는 등록 시점의 data root만 들어갑니다. serve 옵션은 data root의 `serve.json`에 있고(아래 "serve 설정"), register에 옵션을 주면 거기에 저장합니다. 주지 않은 옵션은 그대로입니다. 작업 이름은 `--name`으로 바꿀 수 있습니다.
+   - 옛 버전이 등록한 작업의 옵션은 `serve.json`이 처음 생길 때 한 번 옮깁니다. 작업을 읽을 수 없으면 멈추고 줄 옵션을 알려 줍니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
-5. `schtasks /Run`은 다음 로그온을 기다리지 않고 지금 시작합니다. 로그아웃 후 다시 로그인해도 됩니다. 기동에 몇 초가 걸리므로 `status`가 서빙하는 Hub가 없다고 하면 잠시 뒤 다시 실행합니다.
-6. `open`은 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
-7. 휴대폰·태블릿이 Hub에 닿도록 [sync 리스너와 tailscale serve](#sync-리스너와-tailscale-serve-d5-d22)대로 `tailscale serve`를 한 번 설정하고, `tailscale-check`가 출력한 `hub_url`을 `autostart register --public-url <hub_url>`로 serve에 줍니다. 이 값이 없으면 장치를 추가할 수 없습니다([장치](#장치-d6-d23)).
+5. `open`은 도는 Hub가 없으면 시작하고, 답할 때까지 기다렸다가 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
+   - 시작한 Hub는 이 명령과 터미널을 닫아도 계속 돕니다. 콘솔 창은 없습니다.
+   - 최대 180초를 기다립니다. LibreOffice·ffmpeg의 버전을 묻고 업데이트 뒤 DB를 옮기는 시간이 들어 있습니다. 시작하지 못하면 Hub가 말한 이유와 로그 위치를 출력하고 1로 끝납니다. 콘솔 없이(pythonw) 실행했으면 한국어 창으로 보여 줍니다.
+   - `--no-browser`는 링크를 출력만 합니다. Hub는 똑같이 시작합니다. 이 옵션은 링크를 어떻게 받을지만 정하기 때문입니다.
+6. 로그인은 12시간 뒤에 끝납니다. 그러면 `open`을 다시 실행합니다.
+7. 휴대폰·태블릿이 Hub에 닿도록 [sync 리스너와 tailscale serve](#sync-리스너와-tailscale-serve-d5-d22)대로 `tailscale serve`를 한 번 설정하고, `tailscale-check`가 출력한 `hub_url`을 `settings set --public-url <hub_url>`로 저장하고 Hub를 다시 시작합니다. 이 값이 없으면 장치를 추가할 수 없습니다([장치](#장치-d6-d23)).
 
 **한계(D16):** 재부팅 뒤 사용자가 로그인하기 전에는 Hub가 없습니다. 노트북이 잠자거나 꺼져 있는 동안에도 Hub는 멈추고, 각 클라이언트는 Outbox에 쌓았다가 Hub가 돌아오면 다시 보냅니다. 알림은 각 클라이언트가 로컬에서 예약하므로 Hub와 관계없이 울립니다(D19). 실기기에서의 로그온 자동 시작과 장시간 생존은 #14가 확인합니다.
 
@@ -56,24 +59,50 @@ uv run campuslife-hub open
 ```powershell
 cd $HOME\src\CampusLife\services\agent
 uv run campuslife-hub backup --to E:\CampusLifeBackup
-uv run campuslife-hub stop
+uv run campuslife-hub stop --wait
 git pull --ff-only
 uv sync --frozen
-schtasks /Run /TN "CampusLife Hub"
-uv run campuslife-hub status
+uv run campuslife-hub autostart register
+uv run campuslife-hub open
 ```
 
-- 업데이트 전에 백업합니다. 새 코드는 Hub가 열 때 DB를 새 스키마로 옮기고(E3), DB가 코드보다 새로우면 옛 코드는 기동을 거부합니다. 그래서 되돌리려면 옛 코드로 checkout한 뒤 업데이트 전 백업에서 복원해야 합니다.
-- `stop`을 먼저 합니다. 도는 Hub가 `.venv`의 파일을 쥐고 있어 Windows에서는 `uv sync`가 그 파일을 바꾸지 못합니다.
+- 업데이트 전에 백업합니다. 새 코드는 Hub가 열 때 DB를 새 스키마로 옮기고(E3), DB가 코드보다 새로우면 옛 코드는 기동을 거부합니다. 되돌리는 방법은 아래 "되돌리기"에 있습니다.
+- `stop --wait`를 먼저 합니다. 도는 Hub가 `.venv`의 파일을 쥐고 있어 Windows에서는 `uv sync`가 그 파일을 바꾸지 못합니다. 이 명령은 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아오고, 60초 안에 끝나지 않으면 1로 끝납니다. `--wait`를 모르는 옛 버전에서 올릴 때는 `stop`을 하고, 작업 관리자에서 `campuslife-hubw.exe`가 사라진 뒤에 다음으로 갑니다.
 - **Hub를 먼저, 휴대폰 앱을 나중에 올립니다.** 계약에 새로 생긴 값을 옛 Hub에 보내면 거절되고, Hub는 그 거절을 기억하므로 나중에 Hub를 올려도 같은 기록은 받지 않습니다. 예: 노트의 문제로 카드를 만드는 앱은 `forked_from_block`을 보내므로, 이 field를 아는 Hub가 돈 뒤에 설치합니다(#236, D41).
   - **필기와 필기 이월(#17, D42)도 같습니다.** Hub를 먼저, 이어서 두 앱을 올리고, 필기는 그다음에 시작합니다. 이월은 필기가 있어야 제안되므로, 그렇게 하면 이월을 모르는 앱에 제안이 가지 않습니다. 그런 앱(`6044f394`보다 오래된 것)은 기각만 할 수 있고, 기각한 쌍은 다시 나오지 않습니다. 이미 필기가 있고 `carry_ink`를 모르는 앱이 깔려 있으면 Hub를 `6044f394`로 올리고, 두 앱, 이 Hub의 순서로 합니다. `6044f394`는 이월을 제안하지 않고 수락만 압니다.
-- 작업은 `.venv\Scripts\campuslife-hubw.exe`를 가리키므로 업데이트 뒤 다시 등록할 필요는 없습니다. data root나 serve 옵션을 바꿀 때만 `autostart register`를 다시 실행합니다.
+- `autostart register`는 옛 버전이 등록한 작업의 옵션을 `serve.json`으로 옮깁니다(D44). 한 번 한 뒤에는 업데이트마다 할 필요가 없지만, 다시 해도 잃는 것이 없습니다. 옛 작업을 그대로 두어도 돌지만, 그 작업의 옵션이 `serve.json`보다 먼저입니다.
+
+### 되돌리기
+
+새 버전이 DB를 옮기기 전에 Hub는 `<data root>\database\campuslife-schema-<N>.sqlite3`에 사본 하나를 둡니다(D44). `<N>`은 사본의 스키마 번호입니다. 이 사본을 여는 것은 마지막 migration 파일(`src\campuslife_hub\migrations`)의 번호가 `<N>`인 버전, 곧 업데이트하기 전 버전입니다. 사본을 만들 디스크 공간이 없으면 DB를 옮기지 않고 이유를 말하며 시작하지 않습니다.
+
+**사본을 제자리에 놓고 바로 Hub를 켜지 않습니다.** 사본의 `epoch`는 업데이트한 Hub와 같습니다. 그 사이 동기화한 장치는 Hub가 옛 상태로 돌아간 것을 모르고, 앞으로 생기는 변경을 건너뜁니다(D3). 새 `epoch`를 주는 명령은 `restore`이고, `restore`는 백업 세대를 받습니다. 그래서 사본을 옛 버전으로 백업한 뒤 새 data root에 복원합니다.
+
+```powershell
+uv run campuslife-hub autostart unregister
+uv run campuslife-hub stop --wait
+git checkout <업데이트 전 커밋>
+uv sync --frozen
+cd $env:LOCALAPPDATA\CampusLife\database
+mkdir ..\after-update
+move campuslife.sqlite3* ..\after-update\
+move campuslife-schema-<N>.sqlite3 campuslife.sqlite3
+cd $HOME\src\CampusLife\services\agent
+uv run campuslife-hub backup --to E:\CampusLifeBack
+uv run campuslife-hub --root D:\CampusLife-back restore --from E:\CampusLifeBack
+```
+
+- `autostart unregister`는 로그온 작업이 옛 `epoch`의 Hub를 시작하지 않게 합니다. 같은 이유로 `backup` 전에는 `open`이나 `serve`를 실행하지 않습니다. 도는 Hub가 있으면 장치가 옛 `epoch`로 동기화합니다.
+- `backup`의 폴더는 빈 새 폴더를 씁니다. 복원이 고르는 것은 그 폴더의 가장 최근 세대입니다.
+- 그다음은 아래 "복원"과 같습니다. 장치를 다시 승인하고, serve 옵션을 다시 정하고, 새 data root로 작업을 등록합니다. 업데이트 뒤에 한 purge는 되돌려지지 않습니다. purge가 사본도 지우므로 사본이 남아 있지 않습니다.
+- 사본이 없으면(purge했거나 30일이 지남) 업데이트 전에 한 백업에서 같은 방법으로 복원합니다.
+- 잘 돌아온 것을 확인한 뒤 옛 data root를 지웁니다. 개인 자료가 들어 있습니다.
 
 ## 제거
 
 ```powershell
 cd $HOME\src\CampusLife\services\agent
-uv run campuslife-hub stop
+uv run campuslife-hub stop --wait
 uv run campuslife-hub autostart unregister
 ```
 
@@ -88,15 +117,16 @@ uv run campuslife-hub autostart unregister
 | 명령 | 하는 일 |
 |---|---|
 | `init` | data root, DB, Hub 신원을 만듦 |
-| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--ffmpeg PATH`(녹음 세그먼트를 디코드할 ffmpeg. 기동 때 버전을 묻고, 없으면 녹음을 전사하지 않음), `--no-web-snapshots`). 보통은 작업이 실행함 |
-| `open` | 로컬 UI를 1회용 로그인 링크로 엶 |
+| `serve` | Hub 실행(sync 리스너 `127.0.0.1:8730`, 로컬 UI·admin API `127.0.0.1:8731`, job runner, 1시간마다 정리; `--public-url`, `--dormant-after-days`, `--trash-days`, `--libreoffice PATH`(DOCX·PPTX·XLSX·DOC·PPT·XLS를, H2Orestart가 모든 사용자용으로 설치돼 있으면 HWP·HWPX도 PDF 렌디션으로 바꿀 soffice. 기동 때 `--version`과 같은 폴더 unopkg의 `list --shared`로 확인하고, 없거나 답하지 않으면 그 변환기 없이 돌며 `status`와 로컬 UI가 이유를 한 줄씩 보임), `--ffmpeg PATH`(녹음 세그먼트를 디코드할 ffmpeg. 기동 때 버전을 묻고, 없으면 녹음을 전사하지 않음), `--no-web-snapshots`). 주지 않은 옵션은 `serve.json`에서 읽음. 보통은 작업이나 `open`이 실행함 |
+| `open` | 로컬 UI를 1회용 로그인 링크로 엶. 도는 Hub가 없으면 시작함(`--no-browser`는 링크를 출력만) |
+| `settings show\|set\|unset` | serve 옵션을 보고, 저장하고, 기본값으로 되돌림(아래 "serve 설정") |
 | `import <파일…>` | 파일들을 Capture 하나로 가져옴(`--policy`, `--link item:<id>`) |
 | `reprocess --capture <id>` \| `--all` | Capture 하나 또는 전체의 파일을 지금 Hub의 판별기·추출기로 다시 처리(원본은 그대로). 강의 세션에 이어진 녹음·사진은 provider로 다시 보내 전사·사진 읽기·노트의 비용이 다시 듦(확인·예산 적용) |
 | `backup --to <폴더>` | 백업 세대 하나를 씀(`--keep N`) |
 | `restore --from <폴더>` | 빈 data root에 백업 세대를 복원(`--generation NAME`) |
 | `fsck` | 모든 Blob의 해시를 다시 계산하고 누락·손상·고아 Blob을 보고 |
 | `status` | 도는 Hub의 job 수, runner 재시작, 마지막 백업과 경고, 장치에 주는 `public_url`, 도구(LibreOffice, H2Orestart, ffmpeg) 준비 여부와 그 이유 |
-| `stop` | 도는 Hub를 멈춤 |
+| `stop` | 도는 Hub를 멈춤. `--wait`는 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아옴(최대 60초, 넘으면 1). 도는 Hub가 없으면 `--wait`는 성공, 없이는 실패 |
 | `ls` | Capture와 Attachment 목록 |
 | `autostart xml\|register\|unregister` | 로그온 자동 시작 작업 |
 | `devices` | pairing한 장치 목록(id, 플랫폼, 상태, pairing 시각, 마지막 접속, 이름) |
@@ -105,9 +135,24 @@ uv run campuslife-hub autostart unregister
 | `provider-key set\|remove <provider>` | AI provider 키를 stdin으로 받아 이 Windows 사용자의 DPAPI로 봉인해 data root에 둠(백업하지 않음), 또는 지움. 잠그지 않으며 도는 Hub는 전송마다 이 파일을 읽음 |
 | `tailscale-check` | `tailscale serve`가 sync 리스너만 노출하는지 확인하고 기대 `hub_url`을 출력(`--sync-port`, `--admin-port`, `--public-url`) |
 
-Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `open`·`status`·`stop`은 도는 Hub가 있어야 합니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--public-url`을 주지 않으면 그 root에서 도는 Hub에게 `public_url`을 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 비교 없이 노출 검사를 계속합니다.
+Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `status`·`stop`은 도는 Hub가 있어야 합니다. `settings`는 잠그지 않습니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--public-url`을 주지 않으면 그 root에서 도는 Hub에게 `public_url`을 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 비교 없이 노출 검사를 계속합니다.
 
 CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백업이나 큰 import는 CLI가 시간 초과로 끝나도 Hub가 계속 처리합니다. 백업은 `status`의 `backup last`로, import는 `ls`로 끝났는지 확인합니다. 시간 초과 뒤 import를 다시 하면 같은 파일의 Capture가 둘 생깁니다.
+
+### serve 설정 (D44)
+
+serve 옵션 가운데 기본값과 다른 것은 data root의 `serve.json`에 있습니다. 비밀 값은 들어가지 않습니다.
+
+```powershell
+uv run campuslife-hub settings set --public-url https://<이름>.<tailnet>.ts.net --ffmpeg "C:\Program Files\ffmpeg\bin\ffmpeg.exe"
+uv run campuslife-hub settings show
+uv run campuslife-hub settings unset ffmpeg
+```
+
+- `set`은 `serve`와 같은 플래그를 받고 같은 검사로 거부합니다. `unset`은 플래그 이름에서 `--`를 뺀 이름(`admin-port`, `web-snapshots` 등)을 받습니다. **도는 Hub는 다음에 시작할 때 따릅니다**: `stop --wait` 뒤에 `open`.
+- `serve`에 준 플래그는 그 실행에만 듣고 파일을 바꾸지 않습니다. `web-snapshots`를 꺼 두었으면 `serve --web-snapshots`로 한 번만 켭니다.
+- 파일을 읽을 수 없거나 플래그가 거부할 값이 있으면 `serve`는 파일, 옵션, 고치는 방법을 말하고 시작하지 않습니다. `settings unset <옵션>`으로 고치거나, 파일을 지우면 모두 기본값으로 돌아갑니다. 이 버전이 모르는 옵션은 더 새 버전이 쓴 것으로 보고 그대로 둡니다.
+- **백업에 들어가지 않습니다.** 포트, 경로, `public_url`은 이 PC의 것이기 때문입니다. 복원한 data root에는 다시 정합니다.
 
 ### 파일 처리 (D26)
 
@@ -135,7 +180,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 - 가져오는 것은 그 URL 하나뿐입니다. 하위 리소스(이미지·CSS·스크립트), robots.txt, 주기적 재수집은 없고, 쿠키·인증 헤더 없이 GET만 보냅니다. 내부 주소(loopback, 사설, tailnet 등)로 가는 URL과 리다이렉트는 거부되고, 프록시 설정은 무시합니다. 자세한 규칙과 상한은 FILE-INGESTION §10입니다.
 - 받은 페이지가 있으면 다시 가져오지 않습니다. 재처리는 보관한 페이지를 다시 추출하기만 합니다. 가져오기가 실패한 Capture는 재처리하면 한 번 더 가져옵니다. 스냅샷을 purge하면 그 추출 결과도 지워지고, 재처리해도 다시 가져오지 않습니다. v1에는 "새로 가져오기"가 없습니다.
 - 연결 오류·시간 초과·5xx·429는 job runner가 재시도하므로, Hub가 오프라인이면 약 73분 뒤 failed가 됩니다. 허용하지 않는 형식(`application/octet-stream`으로 오는 PDF·HWP 링크 포함), 내부 주소, 32 MiB 초과는 재시도 없이 실패합니다.
-- **끄기:** `serve --no-web-snapshots`로 실행하면 아무것도 가져오지 않습니다. 자동 시작에도 넣으려면 `autostart register --no-web-snapshots`로 다시 등록합니다. **주의:** GET만으로 소비되는 링크(일회용 로그인, 비밀번호 재설정, 구독 해지 링크)를 공유하면 Hub가 먼저 열어 그 링크가 쓰일 수 있습니다. 이런 링크는 공유하지 않거나 이 옵션으로 끕니다.
+- **끄기:** `serve --no-web-snapshots`로 실행하면 아무것도 가져오지 않습니다. 늘 끄려면 `settings set --no-web-snapshots`로 저장합니다. **주의:** GET만으로 소비되는 링크(일회용 로그인, 비밀번호 재설정, 구독 해지 링크)를 공유하면 Hub가 먼저 열어 그 링크가 쓰일 수 있습니다. 이런 링크는 공유하지 않거나 이 옵션으로 끕니다.
 
 ### Inbox와 Suggestion 검토 (D28)
 
@@ -224,7 +269,7 @@ CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백�
 강의 세션(lecture_session Item)에 `about`으로 이어진 녹음, 사진, 파일(슬라이드·PDF 같은 자료)로 Hub가 출처가 연결된 AI 노트를 만듭니다. 녹음 세그먼트와 세션에 가져온 오디오 파일(WAV·MP3·AAC·M4A)은 전사하고, 사진과 가져온 그림(JPEG·PNG)은 provider가 읽어 설명을 만들며, 파일은 추출한 본문을 씁니다. 동영상은 전사하지 않습니다. 그것으로 노트와 과제·시험 제안을 한 번에 씁니다. 파일을 다 읽기 전에는 노트를 쓰지 않습니다. 스캔한 PDF처럼 글자 층이 없는 쪽은 그 쪽 그림을 사진처럼 provider가 읽어(OCR, 한 파일에 100쪽까지) 노트와 검색, 근거 열기에 씁니다. 읽은 쪽은 다시 보내지 않습니다. 한 노트의 프롬프트에 들어가는 글에는 상한이 있어 녹음·사진이 먼저 들어가고, 넘친 블록은 노트에 "N개 블록이 들어가지 않음"으로 남습니다. 노트를 다시 만들어도 같은 과제·시험 제안은 하나만 열려 있고, 이미 수락하거나 기각한 것은 다시 제안하지 않습니다. 로컬 UI의 **Lectures**가 세션 목록이고, 세션 화면이 노트, 근거, 처리 상태를 보입니다.
 
 **준비 (한 번)**
-1. **ffmpeg:** 녹음을 디코드할 [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg.exe 경로>`로 가리킵니다. 작업으로 돌리면 `autostart register --ffmpeg <경로>`로 다시 등록합니다. Hub는 ffmpeg를 찾거나 내려받지 않고, 시작할 때 버전을 한 번 묻습니다. 준비가 됐는지는 `status`의 `tool ffmpeg` 줄이 말합니다. 없으면 세그먼트 job이 `needs_conversion`으로 멈춥니다. 설치한 뒤 Hub를 다시 시작하고 **Jobs**의 Retry로 다시 시도합니다. 사진에는 ffmpeg가 필요 없습니다. 디코드는 메모리 1 GiB, 스레드 1개, 300 s(측정하지 않은 값) 안에서 돌고, 1시간을 넘게 디코드되는 세그먼트는 거기서 멈추고 거부합니다.
+1. **ffmpeg:** 녹음을 디코드할 [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg.exe 경로>`로 가리킵니다. 늘 쓰려면 `settings set --ffmpeg <경로>`로 저장합니다. Hub는 ffmpeg를 찾거나 내려받지 않고, 시작할 때 버전을 한 번 묻습니다. 준비가 됐는지는 `status`의 `tool ffmpeg` 줄이 말합니다. 없으면 세그먼트 job이 `needs_conversion`으로 멈춥니다. 설치한 뒤 Hub를 다시 시작하고 **Jobs**의 Retry로 다시 시도합니다. 사진에는 ffmpeg가 필요 없습니다. 디코드는 메모리 1 GiB, 스레드 1개, 300 s(측정하지 않은 값) 안에서 돌고, 1시간을 넘게 디코드되는 세그먼트는 거기서 멈추고 거부합니다.
 2. **키:** `uv run campuslife-hub provider-key set openai`를 실행하고 키를 칩니다(터미널에서는 화면에 보이지 않고, 파이프로도 넣을 수 있음). 키는 이 Windows 사용자의 DPAPI로 봉인되어 data root의 `provider-keys\openai.key`에 있고, DB·로그·백업에 들어가지 않습니다. 그래서 복원한 Hub에는 키를 다시 넣습니다. 지우려면 `provider-key remove openai`입니다. 도는 Hub는 전송할 때마다 이 파일을 읽으므로 다시 시작하지 않아도 됩니다.
 3. **설정:** 로컬 UI의 **Providers**에서 정합니다. 설정은 동기화하지 않는 Hub 로컬 표에 있고 audit하지 않습니다.
    - capability(`transcribe`, `see`, `generate`)마다 provider와 모델 id. 이 Hub의 provider는 `openai` 하나이고 Hub 밖 provider입니다.
@@ -339,7 +384,7 @@ uv run campuslife-hub tailscale-check
 
 장치는 로컬 UI의 **Devices**에서 관리합니다. 같은 일을 CLI `devices`·`revoke <id>`·`approve <id>`로도 합니다.
 
-1. `serve`를 `--public-url https://<이름>.<tailnet>.ts.net`(`tailscale-check`가 출력하는 `hub_url`)과 함께 돌립니다. 작업으로 띄운다면 `autostart register --public-url …`로 다시 등록합니다. 이 값이 없으면 Devices 화면은 장치 추가 대신 설정 방법을 보여 줍니다.
+1. `serve`를 `--public-url https://<이름>.<tailnet>.ts.net`(`tailscale-check`가 출력하는 `hub_url`)과 함께 돌립니다. 늘 쓰려면 `settings set --public-url …`로 저장하고 Hub를 다시 시작합니다. 이 값이 없으면 Devices 화면은 장치 추가 대신 설정 방법을 보여 줍니다.
 2. Devices에서 **Add a device**를 누르면 QR과 수동 코드(`xxxx-xxxx-…`, 소문자 hex 4자 8묶음)가 뜹니다. 5분 동안 한 번만 쓸 수 있고, 새 코드를 만들면 이전 코드는 끝납니다. 앱으로 QR을 찍거나, 카메라 없이 `hub_url`과 수동 코드를 입력합니다.
 3. 목록은 이름 옆에 장치 id 앞 8자와 pairing 시각을 보여 줍니다. 이름이 같아 보이는 장치는 이것으로 가립니다. 마지막 접속, 마지막 거부, 장치가 보낸 마지막 상태도 보입니다.
 4. 분실한 장치는 **Revoke**합니다(되돌릴 수 없음). 그 장치의 다음 요청은 401 `device_revoked`이고 끝나지 않은 업로드는 지워집니다. 다른 장치와 데이터는 그대로입니다. 그 기기를 다시 쓰려면 새 장치로 pairing합니다.
@@ -358,18 +403,19 @@ uv run campuslife-hub tailscale-check
 - **백업은 암호화하지 않습니다(U1).** 백업 드라이브를 잃으면 그 안의 강의 녹음·문서·DB가 그대로 드러납니다. 백업이 끝나면 드라이브를 노트북에서 분리해 따로 보관합니다.
 - 백업 폴더에는 첫 백업 때 `campuslife-backup.json`(이 Hub의 `hub_id`)이 생깁니다. 이 파일 없이 `generations\`나 `blobs\`가 있는 폴더, 다른 Hub의 폴더, data root를 담거나 data root 안에 있는 폴더는 거부합니다. 백업은 자기가 쓴 파일만 지웁니다.
   - 이 marker가 생기기 전 버전으로 만든 백업 폴더는 거부되니 쓰지 말고 새 폴더에 백업합니다.
-- Hub가 꺼진 상태의 CLI `backup`은 `--keep N`을 주지 않으면 세대를 지우지 않습니다("prune skipped"). 유지 세대 수는 `serve`의 설정이라 data root에 저장되어 있지 않기 때문입니다.
+- Hub가 꺼진 상태의 CLI `backup`은 `--keep N`을 주지 않으면 세대를 지우지 않습니다("prune skipped"). 마지막에 돈 Hub가 `serve.json`과 다른 수를 플래그로 받았을 수 있기 때문입니다.
 - 세대가 끝나면 그 세대가 처음 담은 Blob의 Attachment마다 `backed_up_at`이 한 번 찍히고 피드로 나갑니다. 클라이언트는 이것을 보고 원본을 정리할 수 있습니다(D14).
 - 백업 세대에는 그 뒤에 purge한 파일도 남아 있습니다(U2).
 
 ### 복원 (E20)
 
 ```powershell
-uv run campuslife-hub stop
+uv run campuslife-hub stop --wait
 uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLifeBackup
 ```
 
 - 비어 있거나 없는 data root에만 복원합니다. 기본으로 가장 최근에 끝난 세대를 고릅니다. 복원한 root를 계속 쓰려면 `campuslife-hub --root D:\CampusLife-restored autostart register`로 작업을 다시 등록합니다.
+- serve 옵션(포트, `public_url`, LibreOffice·ffmpeg 경로 등)은 백업에 없습니다. `campuslife-hub --root D:\CampusLife-restored settings set …`으로 다시 정합니다. 출력도 이 명령을 알려 줍니다.
 - 복원하면 새 `epoch`를 발급합니다. 장치는 다시 승인한 뒤 첫 동기화에서 409 `epoch_changed`를 받고, 캐시를 비워 `since=0`부터 다시 받고, 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24, MULTI-DEVICE §3.2). 복원한 Hub가 이미 가진 것은 `duplicate`이고, 백업 뒤에 ACK되어 잃은 편집·삭제·해소·ConflictRecord와 Capture가 이 재전송으로 돌아옵니다. Hub에 없는 Capture는 그 commit이 `retry{missing_blobs}`를 받아 장치가 원본을 다시 올립니다.
 - 복원한 Hub는 복원 시각을 기억합니다. 복원 전에 휴지통에 있던 Item은 휴지통 기간이 지나도 복원 뒤 60일(`backup.RESEND_WINDOW`)까지 남습니다. 백업 뒤 장치에서 되살린 Item을, 그 장치가 재승인 뒤 다시 보내는 restore가 찾을 수 있게 하기 위해서입니다. 복원 뒤에 지운 Item은 평소대로 휴지통 기간만 따릅니다.
 - **active였던 클라이언트 장치가 모두 dormant가 되어 다시 승인해야 합니다.** 출력이 그 장치들을 `device <id> <플랫폼> <이름> paired <시각> dormant`로 적고, 복원한 root를 넣은 승인·revoke 명령(`campuslife-hub --root <복원한 root> approve <id>`, `… revoke <id>`)을 알려 줍니다. 장치가 없으면 이 안내는 없습니다. 복원한 root로 Hub를 띄운 뒤, 손에 있는 장치는 승인하고 분실한 장치는 revoke합니다. `approve`는 승인한 장치의 플랫폼, 이름, 승인 전 마지막 접속·거부 시각을 출력합니다. 로컬 UI의 Devices에서도 됩니다. revoked 장치는 revoked로 남고 승인할 수 없습니다.
@@ -407,6 +453,8 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | Mutation 결과(`applied_mutations`) | 90일(`mutations.RESULT_RETENTION`). 그보다 오래된 재전송은 create·patch는 다시 판정되어 해가 없고, delete·restore·Relation create는 다시 적용됨(수용). 필기 저장은 같은 획의 레이어를 하나 더 만들거나, 그 레이어가 이미 있으면 `id_reuse`로 거절됨. 어느 쪽이든 필기는 Hub에 남음 |
 | 장치가 보낸 Mutation(클라이언트 Outbox) | Hub가 정한 답(`applied`·`conflict`·`rejected`)을 받은 지 60일(계약 상수 `SENT_RETENTION_DAYS`). 복원 뒤 다시 보내 새로 정한 답을 받으면 그때부터 다시 세고, `duplicate`는 시작점을 옮기지 않음. 답은 적용 뒤에 오고 보통 30일 안에 오므로, 장치가 보관 중이면 Hub(적용한 때부터 90일 결과를 기억)도 기억함. `capture.commit`은 원본을 보관하는 동안. 복원된 Hub에 다시 보내는 범위이므로, 60일보다 오래된 세대로 복원하면 그 사이 편집 일부는 되살릴 수 없음(위 "복원") |
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
+| migration 전 DB 사본 `database\campuslife-schema-<N>.sqlite3` | 하나. 다음 migration이 새 사본으로 바꿈. 무엇이든 purge하면 함께 지우고, 만든 지 30일이 지나면 Hub가 시작할 때 지움(그동안 계속 켜 두면 다음 시작까지 남음). 휴지통이 만료되어 없어진 Item은 그때까지 사본에 남아 있음. 백업에 없음 |
+| serve 설정 `serve.json` | 지울 때까지. 백업에 없음 |
 | `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급, 충돌 해소 `conflict_resolved`, 휴지통 만료 `trash_expired` 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | purge 기록(`purge_journal`) | 무기한. 지운 것의 id와 sha256, 지운 Artifact의 바탕이던 Blob과 그 내용이던 Blob의 sha256만 담고 글이나 파일명은 없음. 다음 purge가 근거를 잇는 데 씀. 동기화하지 않음. 백업에 함께 들어감 |
 | 외부 전송이 닿은 Blob의 기록(`provider_send_blobs`, "N회 전송됨"의 근거) | 무기한, 지우지 않음(append-only). 파일을 purge해도 남음(sha256만 담고 내용은 없음). 동기화하지 않음. 백업에 함께 들어감 |
