@@ -142,8 +142,8 @@ final class ViewerScreen: ObservableObject {
         // Held before it is read, so no cleanup takes it while it is open (#17).
         let ink = held.ink ?? works.screen(paper)
         held.ink = ink
-        // Where the pen is stays before the user, though the window becomes too narrow for both in the middle of a stroke.
-        ink.began = { [weak self] in self?.showDocument() }
+        // What the user works on stays before them, though the window becomes too narrow for both.
+        ink.worked = { [weak self] in self?.showDocument() }
         ink.turned(to: open.page)
         if let read = PDFDocument(url: file) {
             document = read

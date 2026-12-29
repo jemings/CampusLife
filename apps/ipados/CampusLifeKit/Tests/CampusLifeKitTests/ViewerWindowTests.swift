@@ -118,6 +118,26 @@ struct ViewerWindowTests {
         #expect(window.state.stand == .behind)
     }
 
+    @Test func whatIsDoneWithTheDocumentDoesNotMoveThePanes() throws {
+        let shelf = try shelf()
+        let window = shelf.window()
+        window.showScreen()
+        window.showAlone(true)
+        #expect(window.state == ViewerWindow.State(), "there is nothing to move")
+
+        let entry = try entry("트리.pdf", in: shelf)
+        window.view(entry)
+        window.showAlone(true)
+        window.show(text: true)
+        window.show(text: false)
+        window.retry(.view)
+        #expect(window.state.stand == .alone)
+        window.showScreen()
+        window.export(entry)
+        window.close(.export)
+        #expect(window.state.stand == .behind)
+    }
+
     /// Whatever opens comes to the user: from the shelf or as evidence, though the one before was behind.
     @Test func whatOpensComesBeforeTheScreen() throws {
         let shelf = try shelf()
