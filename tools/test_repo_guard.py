@@ -21,6 +21,13 @@ def kinds(files: dict[str, int]) -> dict[str, ViolationKind]:
     return {v.path: v.kind for v in find_violations(files)}
 
 
+def ignored(paths: list[str]) -> set[str]:
+    return set(subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--stdin"],
+        input="\n".join(paths), capture_output=True, text=True,
+    ).stdout.splitlines())
+
+
 class SecretPathTest(unittest.TestCase):
     def test_env_files_are_violations(self):
         found = kinds({".env": 1, "apps/hub/.env.local": 1, ".env.production": 1})
@@ -45,13 +52,35 @@ class SecretPathTest(unittest.TestCase):
         self.assertEqual(set(found), set(paths))
         self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
 
+    def test_android_signing_material_and_its_copies_are_violations_and_ignored(self):
+        paths = [
+            "release.jks", "debug.keystore", "apps/android/keystore.properties", "apps/android/release-keystore.properties",
+            "apps/android/signing.properties",
+            "release.jks~", "release.jks.bak", "release.jks.old", "release.jks.base64", "release.keystore~", "upload.keystore.b64",
+            "release.p12.base64", "release.p12~", "release.pfx.old", "release.pfx~",
+            "keystore.properties.bak", "keystore.properties~", "app/keystore.properties.txt",
+            "signing.properties.orig", "a/b/signing.properties~",
+        ]
+        found = kinds({p: 1 for p in paths})
+        self.assertEqual(set(found), set(paths))
+        self.assertEqual(set(found.values()), {ViolationKind.SECRET_PATH})
+        self.assertEqual(ignored(paths), set(paths))
+
+    def test_signing_material_is_a_violation_in_any_letter_case(self):
+        # Git matches .gitignore by letter case where core.ignorecase is off, as on Linux, so only the guard finds these.
+        paths = ["app/Release.JKS", "a/Upload.KeyStore", "Release.JKS.Bak", "Release.P12.Base64", "Release.PFX~",
+                 "app/Keystore.Properties.txt", "Signing.Properties"]
+        self.assertEqual(set(kinds({p: 1 for p in paths})), set(paths))
+
+    def test_what_only_speaks_of_keys_is_allowed_and_not_ignored(self):
+        paths = ["gradle.properties", "apps/android/gradle.properties", "local.properties.example", "docs/keystore.md",
+                 "docs/jks.md", "KeystoreTest.kt", "apps/android/app/src/main/kotlin/KeyStore.kt"]
+        self.assertEqual(kinds({p: 1 for p in paths}), {})
+        self.assertEqual(ignored(paths), set())
+
     def test_gitignore_ignores_every_secret_suffix(self):
         names = [f"apps/x/sample{suffix}" for suffix in SECRET_SUFFIXES]
-        ignored = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "check-ignore", "--no-index", "--stdin"],
-            input="\n".join(names), capture_output=True, text=True,
-        ).stdout.splitlines()
-        self.assertEqual(sorted(ignored), sorted(names))
+        self.assertEqual(ignored(names), set(names))
 
     def test_secrets_and_credentials_directories_are_violations(self):
         paths = ["secrets/token.txt", "apps/hub/credentials/a.json", "x/secrets/y/z"]

@@ -4,12 +4,16 @@ on:
   push:
     branches: [main]
     paths:
+      - "VERSION"
+      - "tools/apk_check.py"
       - "apps/android/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
+      - "VERSION"
+      - "tools/apk_check.py"
       - "apps/android/**"
       - "packages/api-contracts/**"
       - "services/agent/**"
@@ -49,7 +53,8 @@ jobs:
         with:
           gradle-version: ${{ steps.toolchain.outputs.gradle }}
           cache-provider: basic
-      - run: gradle --continue --warning-mode all --no-build-cache test lint assembleDebug :wire:contractHarness
+      - id: build
+        run: gradle --continue --warning-mode all --no-build-cache test lint lintRelease assembleDebug assembleRelease :wire:contractHarness
       - name: The Room schema the build exported is the one committed
         if: ${{ !cancelled() }}
         run: |
@@ -57,6 +62,11 @@ jobs:
           git diff --exit-code -- app/schemas
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         if: ${{ !cancelled() }}
+      - name: The release APK is what the VERSION says, not debuggable, with an icon and unsigned (#286)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          version="$(uv run --frozen --no-dev --project ../../services/agent python -c "from importlib.metadata import version; print(version('campuslife-hub'))")"
+          python3 ../../tools/apk_check.py app/build/outputs/apk/release/app-release-unsigned.apk "$version"
       - name: Compare the harness output with the contract fixtures
         working-directory: packages/api-contracts
         run: |
@@ -65,3 +75,9 @@ jobs:
       - name: The sync engine against a Hub served on 127.0.0.1 (decision 4)
         if: ${{ !cancelled() }}
         run: uv run --frozen --project ../../services/agent python ../../services/agent/e2e/hub_session.py -- gradle --warning-mode all :app:testDebugUnitTest
+      - name: Gradle and the Hub's build read one VERSION and refuse the same (#286 decision 12)
+        if: ${{ !cancelled() }}
+        working-directory: services/agent
+        env:
+          CAMPUSLIFE_GRADLE: "1"
+        run: uv run --frozen pytest -m gradle -v --durations=5 tests/test_version.py

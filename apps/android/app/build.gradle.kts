@@ -6,6 +6,22 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The one version of the Hub and of this app (#286 decision 12). services/agent/hatch_version.py refuses the same.
+val versionFile = rootProject.layout.projectDirectory.file("../../VERSION")
+val versionPath: String = versionFile.asFile.canonicalPath
+val versionText: String = providers.fileContents(versionFile).asText.orNull
+    ?: throw GradleException("$versionPath is missing: it holds the version of the Hub and of the Android app")
+val appVersionCode: Long = Regex("""(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:\r?\n)?""")
+    .matchEntire(versionText)?.destructured
+    ?.let { (major, minor, patch) -> major.toLong() * 1_000_000 + minor.toLong() * 1_000 + patch.toLong() }
+    ?: 0
+if (appVersionCode !in 1L..2_100_000_000L) {
+    throw GradleException(
+        "$versionPath holds \"${versionText.take(40).replace("\r", "\\r").replace("\n", "\\n")}\", which is no version: " +
+            "it must be one line M.m.p of plain numbers, with m and p at most 999, from 0.0.1 to 2100.0.0",
+    )
+}
+
 android {
     namespace = "campuslife.android"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,8 +30,8 @@ android {
         applicationId = "campuslife.android"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode.toInt()
+        versionName = versionText.trimEnd()
     }
 
     compileOptions {

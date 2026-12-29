@@ -1,0 +1,19 @@
+<!-- A graduation cap whose lower half is an open notebook, inside the 66dp circle that no launcher's mask cuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,30 L84,44.5 L54,59 L24,44.5 Z" />
+    <path
+        android:fillColor="#EADDFF"
+        android:pathData="M38,55.5 L53,62.7 V79 L38,71.8 Z" />
+    <path
+        android:fillColor="#EADDFF"
+        android:pathData="M70,55.5 L55,62.7 V79 L70,71.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M75.5,49.7 L78.5,48.2 V60 L81.5,69 H72.5 L75.5,60 Z" />
+</vector>
