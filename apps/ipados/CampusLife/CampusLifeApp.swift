@@ -176,7 +176,7 @@ struct RootView: View {
     }
 
     var body: some View {
-        PanesView(stand: viewer.state.stand, toSidebar: width == .compact ? nil : { columns = .all }) {
+        PanesView(stand: viewer.state.stand, isScreenLeft: isRowLeft, toSidebar: width == .compact ? nil : { columns = .all }) {
             NavigationSplitView(columnVisibility: $columns) {
                 List(SidebarSection.allCases, selection: selection) { section in
                     Label(section.title, systemImage: section.symbol)
@@ -192,13 +192,17 @@ struct RootView: View {
             }
         } document: { panes, toSidebar in
             if let open = viewer.state.open {
-                MaterialViewer(
-                    viewer: viewer, session: open, panes: panes, toSidebar: toSidebar, close: { viewer.close(.view) },
-                    toPairing: {
-                        viewer.close(.view)
-                        go(.link)
-                    }
-                )
+                VStack(spacing: 0) {
+                    MaterialViewer(
+                        viewer: viewer, session: open, panes: panes, toSidebar: toSidebar, close: { viewer.close(.view) },
+                        toPairing: {
+                            viewer.close(.view)
+                            go(.link)
+                        }
+                    )
+                    // Said on the screen, which the document hides.
+                    if !panes.screen.isShown { WaitingLines(window: text, routes: routes) }
+                }
             }
         } behind: {
             if let open = viewer.state.open {
@@ -226,7 +230,7 @@ struct RootView: View {
         .onChange(of: agenda.state.kept) { _, kept in keptNew = kept }
         .onChange(of: review.state.kept) { _, kept in keptCards = kept }
         .onChange(of: viewer.state.open) { _, open in keep(open) }
-        .onChange(of: chosen, initial: true) { _, section in
+        .onChange(of: width == .compact && isRowLeft ? nil : chosen, initial: true) { _, section in
             if section == SidebarSection.agenda.rawValue { agenda.enter() } else { agenda.leave() }
             if section != SidebarSection.inbox.rawValue { inboxWindow.leave() }
         }

@@ -13,6 +13,8 @@ import SwiftUI
 struct PanesView<Columns: View, Document: View, Behind: View>: View {
     /// How the document stands; nil while nothing is open.
     let stand: StudyPanes.Stand?
+    /// Whether the user went back from the screen to the sidebar of a compact window.
+    let isScreenLeft: Bool
     /// nil in a compact window, where the bar of the screen leads to the sidebar.
     let toSidebar: (() -> Void)?
     @ViewBuilder let columns: Columns
@@ -33,7 +35,10 @@ struct PanesView<Columns: View, Document: View, Behind: View>: View {
         let panes = StudyPanes.of(width: detail.room.width, largeText: textSize.isAccessibilitySize, document: stand)
         let isBehind = stand != nil && !panes.document.isShown
         columns
-            .environment(\.pane, ScreenPane(panes: panes, isCompact: width == .compact, under: isBehind ? behindHeight : 0, measured: { if detail.room != $0 { detail.room = $0 } }))
+            .environment(\.pane, ScreenPane(
+                panes: panes, isCompact: width == .compact, isLeft: width == .compact && isScreenLeft, under: isBehind ? behindHeight : 0,
+                measured: { if detail.room != $0 { detail.room = $0 } }
+            ))
             .overlay {
                 GeometryReader { window in
                     let frame = window.frame(in: .global)
@@ -71,6 +76,8 @@ struct ScreenPane {
     let panes: StudyPanes
     /// Whether the window has the sidebar in the place of the screen and not beside it. A column has a size class of its own.
     let isCompact: Bool
+    /// Whether the sidebar is there now.
+    let isLeft: Bool
     /// How high what stands under the screen is.
     let under: CGFloat
     let measured: @MainActor (DetailRoom) -> Void
@@ -80,8 +87,9 @@ extension EnvironmentValues {
     /// nil in what is in no window of the app's.
     @Entry var pane: ScreenPane?
 
-    /// Whether the user has the screen before them: what it draws behind the document, or while the app is behind, nobody saw.
-    var isScreenSeen: Bool { scenePhase == .active && pane?.panes.screen.isShown != false }
+    /// Whether the user has the screen before them: what it draws behind the document, under the sidebar of a compact window
+    /// or while the app is behind, nobody saw.
+    var isScreenSeen: Bool { scenePhase == .active && pane?.panes.screen.isShown != false && pane?.isLeft != true }
 }
 
 extension View {
@@ -188,7 +196,12 @@ private struct Keys: UIViewRepresentable {
     let areTaken: Bool
 
     final class Gate: UIView {
-        var isOpen = true { didSet { if isOpen != oldValue { apply() } } }
+        /// The gates that hold a page off, as SwiftUI may have two under one controller while a page takes another's place.
+        private static let closed = NSHashTable<Gate>.weakObjects()
+
+        var isOpen = true { didSet { apply() } }
+        /// The view this one switched off, to give back whatever became of the page meanwhile.
+        private weak var held: UIView?
 
         init() {
             super.init(frame: .zero)
@@ -209,8 +222,14 @@ private struct Keys: UIViewRepresentable {
         private var page: UIView? { window == nil ? nil : enclosingController?.viewIfLoaded }
 
         private func apply() {
-            page?.isUserInteractionEnabled = isOpen
-            if !isOpen { endInput() }
+            let asked = isOpen ? nil : page, before = held
+            guard asked !== before else { return }
+            held = asked
+            if asked == nil { Gate.closed.remove(self) } else { Gate.closed.add(self) }
+            if let before, !Gate.closed.allObjects.contains(where: { $0.held === before }) { before.isUserInteractionEnabled = true }
+            guard let asked else { return }
+            asked.isUserInteractionEnabled = false
+            endInput()
         }
 
         @objc private func began(_ note: Notification) {
