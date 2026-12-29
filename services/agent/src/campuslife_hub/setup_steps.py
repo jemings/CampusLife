@@ -56,12 +56,13 @@ WHAT_TO_DO = {
     "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 {again}. 새로 만듭니다.",
     "AutostartFailed": "Windows의 작업 스케줄러가 요청을 받지 않았습니다. PC를 다시 시작한 뒤 {again}.",
     "CopyDamaged": "자료의 사본이 검사를 통과하지 못했습니다. 자료 파일이 손상되었을 수 있습니다. 자료는 바꾸지 않았습니다. 이전 버전을 계속 쓰려면 Windows 설정의 '설치된 앱'에서 CampusLife를 제거하고(자료는 남습니다) 이전 설치 파일을 실행해 주세요. 백업이 있으면 백업에서 복원할 수도 있습니다.",
-    "DataInProgram": f"자료 폴더가 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. CampusLife를 끝내고 아래에 적힌 자료 폴더를 프로그램 폴더 밖으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}.",
+    "DataInProgram": f"CampusLife의 자료 폴더로 정해 둔 곳이 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. 자료가 거기 있으면 프로그램 폴더 밖으로 옮겨 주세요. Windows의 {ELSEWHERE} 옮긴 곳을 적고(이미 옮겼으면 옮긴 곳을, 기본 폴더를 쓰려면 그 변수를 지우고), 작업 스케줄러에 옛 위치로 CampusLife를 시작하는 작업이 있으면 지운 뒤, 다시 로그온한 다음 {{again}}.",
     "HubStillRuns": "CampusLife가 1분 안에 끝나지 않았습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 {again}. 그래도 안 되면 PC를 다시 시작한 뒤 {again}.",
     "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있으니 지우지 마세요. 디스크에 빈 자리가 있는지 확인하고 PC를 다시 시작한 뒤 {again}. 그래도 안 되면 그 사본으로 이전 버전에 되돌려야 합니다. 그때는 아래에 적힌 이유를 적어 두세요.",
     "NotOurTask": f"작업 스케줄러에 '{TASK_NAME}'와 이름이 같은 다른 작업이 있어 바꾸지 않았습니다. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
     "SettingsUnusable": opening.WHAT_TO_DO["SettingsUnusable"] + " 아래에 적힌 파일의 잘못된 값을 고치거나, 설정이 사라져도 되면 그 파일을 지운 뒤 {again}.",
     "TaskOfOtherData": f"작업 스케줄러의 '{TASK_NAME}' 작업이 다른 자료 폴더로 CampusLife를 시작합니다. 그 자료를 계속 쓸 수 있도록 그 작업을 바꾸지 않았습니다. 그 자료를 쓰려면 Windows의 {ELSEWHERE} 아래에 적힌 폴더를 적고 다시 로그온한 뒤 {{again}}. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
+    "TaskOfMissingData": f"작업 스케줄러의 '{TASK_NAME}' 작업이 지금 없는 자료 폴더로 CampusLife를 시작합니다. 자료를 다른 곳으로 옮겼으면, Windows의 {ELSEWHERE} 옮긴 곳을 적고, 그 작업을 작업 스케줄러에서 지운 뒤, 다시 로그온한 다음 {{again}}. 작업은 새로 만듭니다. 자료가 빼 둔 드라이브에 있으면 드라이브를 연결한 뒤 {{again}}.",
     "TooSlow": "아직 시작하는 중일 수 있습니다. 잠시 뒤 시작 메뉴에서 CampusLife를 열어 주세요.",
     "UnsafeDataRoot": f"자료 폴더가 OneDrive나 Dropbox 같은 동기화 폴더 안에 있거나 네트워크 위치에 있습니다. 이 PC의 다른 곳으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}.",
 }
@@ -71,6 +72,10 @@ IN_TASK_SCHEDULER = "시작 메뉴에서 '작업 스케줄러'를 열고, 작업
 
 
 class TaskOfOtherData(AutostartFailed):
+    pass
+
+
+class TaskOfMissingData(TaskOfOtherData):
     pass
 
 
@@ -118,7 +123,8 @@ def _tasks(layout: Layout, program: Path | None = None) -> tuple[list[Registered
         _require_data_outside(program, [layout.root, *_data_of_tasks(registered, program)])
     before = task_settings.replaced(layout, TASK_NAME, registered)
     if before is not None and before.root != layout.root:
-        raise TaskOfOtherData(f"the task {before.name!r} serves {before.root}, and this setup is for {layout.root}")
+        kind = TaskOfOtherData if before.root.exists() else TaskOfMissingData
+        raise kind(f"the task {before.name!r} serves {before.root}, and this setup is for {layout.root}")
     return registered, before, None if layout.serve_settings.exists() else task_settings.held(layout, registered)
 
 
@@ -231,7 +237,9 @@ def _leave(layout: Layout, program: Path) -> str:
         except AutostartFailed:
             traceback.print_exc()
             kept.append(f"'{name}'")
-    said = [_where_the_data_is(layout, _roots(ours))]
+    # Whoever moved the data out of the program's folder, as the setup asked, may still have its task.
+    roots = [root for root in _roots(ours) if root.exists() or not root.is_relative_to(program.resolve())]
+    said = [_where_the_data_is(layout, roots)]
     if unseen:
         said.append(f"작업 스케줄러가 답하지 않아, 로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다. {IN_TASK_SCHEDULER} '{TASK_NAME}'가 있으면 지워 주세요.")
     if kept:

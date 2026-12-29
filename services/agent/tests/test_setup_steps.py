@@ -364,18 +364,42 @@ def test_the_task_of_the_setups_name_on_data_in_the_programs_folder_is_refused_f
 
     code, said = step("look", "--program", str(program))
 
-    assert code == 1 and "프로그램 폴더 안에" in said and "지운" not in said
+    assert code == 1 and "프로그램 폴더 안에" in said and "다른 자료 폴더로" not in said
 
 
-def test_a_task_on_data_that_was_moved_out_of_the_programs_folder_is_one_of_other_data(root, scheduler, step, tmp_path):
+def test_a_task_on_data_that_is_no_longer_there_is_to_be_deleted_and_the_folder_is_not_offered(root, scheduler, step, tmp_path):
+    """As of who moved the data out of the program's folder. Who forgot CAMPUSLIFE_ROOT would get an empty Hub from a task
+    replaced without a word."""
     program = tmp_path / "CampusLife"
     scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(program / "python" / "자료")]
     scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
 
     code, said = step("look", "--program", str(program))
 
-    assert code == 1 and "다른 자료 폴더로" in said
+    assert code == 1 and "옮긴 곳을 적고" in said and "그 작업을 작업 스케줄러에서 지운" in said and "아래에 적힌 폴더를 적고" not in said
     assert step("end", "--program", str(program)) == (0, "")
+    del scheduler.tasks["CampusLife Hub"]
+    assert step("look", "--program", str(program))[0] == 0
+
+
+def test_who_moved_the_data_out_and_left_the_variable_can_remove_the_program_but_not_update(scheduler, step, commands, ended, monkeypatch, tmp_path):
+    program = tmp_path / "CampusLife"
+    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(program / "python" / "자료"))
+
+    assert step("end", "--program", str(program), "--commands", commands()) == (0, "")
+    code, said = step("look", "--program", str(program))
+    assert code == 1 and "이미 옮겼으면 옮긴 곳을" in said
+
+
+def test_a_removal_does_not_name_a_folder_in_the_program_that_the_data_was_moved_from(root, scheduler, step, tmp_path):
+    main(["init"])
+    program = tmp_path / "CampusLife"
+    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(program / "python" / "자료")]
+    scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
+
+    code, said = step("leave", "--program", str(program))
+
+    assert code == 0 and scheduler.tasks == {} and str(root) in said and str(program) not in said
 
 
 def test_a_task_scheduler_that_does_not_answer_keeps_no_one_from_removing_the_program(root, scheduler, step, commands, ended):

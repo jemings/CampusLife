@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -143,9 +144,38 @@ def test_the_folder_holds_the_hub_of_this_version_and_nothing_the_hub_does_not_u
     assert not [path for path in program.rglob("*") if path.is_file() and path.suffix != ".pyc" and str(build.REPOSITORY).encode() in path.read_bytes()]
 
 
-def test_the_folder_holds_no_file_that_the_setup_takes_for_the_users_data(program):
+def names_in_the_setup(constant):
+    script = (build.HERE / "campuslife.iss").read_text(encoding="utf-8-sig")
+    [names] = re.findall(rf"^  {constant} = '([^']+)';$", script, re.MULTILINE)
+    return set(names.split(","))
+
+
+def test_the_setup_knows_the_users_data_by_the_names_the_hub_gives_it():
+    source = build.HUB / "src" / "campuslife_hub"
+    spec = importlib.util.spec_from_file_location("data_root", source / "data_root.py")
+    data_root = sys.modules["data_root"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data_root)
+    root = Path("root")
+    layout = data_root.Layout(root)
+    in_a_root = {getattr(layout, name).relative_to(root).parts[0] for name, held in vars(data_root.Layout).items() if isinstance(held, property)}
+    backup = dict(re.findall(r'^(MARKER|GENERATIONS|BLOBS|SNAPSHOT) = "([^"]+)"$', (source / "backup.py").read_text(encoding="utf-8"), re.MULTILINE))
+
+    assert names_in_the_setup("PutThereByTheHub") == in_a_root | {backup["MARKER"], backup["GENERATIONS"], backup["BLOBS"]}
+    assert names_in_the_setup("DataFolders") == {layout.database.parent.name, layout.blobs.name, backup["GENERATIONS"], backup["BLOBS"]}
+    assert names_in_the_setup("BackupMarker") == {backup["MARKER"]}
+    assert layout.database.name == backup["SNAPSHOT"] == "campuslife.sqlite3"
+    assert 'f"campuslife-schema-{schema}.sqlite3"' in (source / "migration_copy.py").read_text(encoding="utf-8")
+
+
+def test_the_folder_holds_nothing_that_the_setup_takes_for_the_users_data(program):
     """It would refuse every update and removal (NoDataInTheFolder in campuslife.iss)."""
-    assert not [path for path in program.rglob("*") if path.name.lower().startswith("campuslife") and path.name.lower().endswith(".sqlite3")]
+    folders, marker = names_in_the_setup("DataFolders"), names_in_the_setup("BackupMarker")
+    for path in program.rglob("*"):
+        name = path.name.lower()
+        assert name not in (folders if path.is_dir() else marker), path
+        assert not (name.startswith("campuslife") and name.endswith(".sqlite3")), path
+    at_the_top = {path.name.lower() for folder in (program, program / "python") for path in folder.iterdir()}
+    assert not at_the_top & names_in_the_setup("PutThereByTheHub")
 
 
 def test_every_module_is_compiled_so_that_python_writes_none(program):
