@@ -666,6 +666,21 @@ def test_register_says_that_it_takes_the_name_from_a_task_of_another_root(regist
     assert "--admin-port" not in said
 
 
+def test_register_compares_the_options_of_a_task_of_another_root_with_the_settings_of_that_root(registered, tmp_path, capsys):
+    one, scheduler = registered
+    other = (tmp_path / "Other").resolve()
+    hub(other, "init")
+    hub(one, "settings", "show")
+    hub(other, "settings", "set", "--trash-days", "14")
+    scheduler.tasks[autostart.TASK_NAME] += ["--trash-days", "14", "--web-snapshots"]
+    capsys.readouterr()
+
+    assert hub(other, "autostart", "register") == 0
+
+    said = capsys.readouterr().out
+    assert f"not in the settings of {one}: --trash-days 14 --web-snapshots" in said and "--admin-port" not in said
+
+
 def test_register_shows_what_it_could_not_read_of_the_task_it_replaced_once_the_file_is_there(registered, capsys):
     root, scheduler = registered
     hub(root, "settings", "show")
@@ -676,6 +691,16 @@ def test_register_shows_what_it_could_not_read_of_the_task_it_replaced_once_the_
 
     said = capsys.readouterr().out
     assert f"what of it the settings of {root} lack: --trash-days 365 --backup-keep many" in said
+
+
+def test_the_sentence_of_the_next_start_does_not_stand_alone_while_a_task_comes_first(registered, capsys):
+    root, _ = registered
+    hub(root, "settings", "show")
+    capsys.readouterr()
+
+    assert hub(root, "settings", "set", "--trash-days", "14") == 0
+
+    assert "next start\n" not in capsys.readouterr().out
 
 
 def test_nothing_is_said_of_a_task_that_was_not_replaced_after_all(registered, tmp_path, capsys, monkeypatch):
@@ -976,6 +1001,32 @@ def test_a_setting_says_that_a_real_task_comes_first_at_logon_until_it_is_regist
         assert hub(root, "autostart", "register", "--name", name) == 0
         capsys.readouterr()
         assert hub(root, "settings", "set", "--trash-days", "200") == 0
+        assert capsys.readouterr().out == "kept; a running Hub takes it at its next start\n"
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "switch_off",
+    [
+        "Disable-ScheduledTask -TaskName '{name}'",
+        "$task = Get-ScheduledTask -TaskName '{name}'; $task.Triggers[0].Enabled = $false; Set-ScheduledTask -InputObject $task",
+    ],
+    ids=["the task", "its trigger"],
+)
+def test_a_real_task_that_is_switched_off_gives_its_options_and_is_not_said_to_count_at_logon(tmp_path, capsys, switch_off):
+    root = tmp_path / "캠퍼스 라이프"
+    hub(root, "init")
+    with tasks_of_an_older_version(root, ["--trash-days", "90"]) as [name]:
+        script = f"$ErrorActionPreference = 'Stop'; {switch_off.format(name=name)}"
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=True, capture_output=True, timeout=120)
+        assert "False" in scheduled_task_state(name)
+        capsys.readouterr()
+
+        assert hub(root, "settings", "show") == 0
+        said = capsys.readouterr().out
+        assert "kept from the task" in said and "trash-days 90\n" in said and "at logon" not in said
+
+        assert hub(root, "settings", "set", "--trash-days", "365") == 0
         assert capsys.readouterr().out == "kept; a running Hub takes it at its next start\n"
 
 
