@@ -51,6 +51,7 @@ class ServingTask:
     given: Mapping[str, Value] | None
     """The options it gives serve; None when serve does not take its flags."""
     refused: str = ""
+    switched_on: bool = True
 
     @property
     def options(self) -> Mapping[str, Value] | None:
@@ -105,8 +106,8 @@ def serving(task: RegisteredTask) -> ServingTask | None:
     try:
         given = serve_settings.given_flags(_parsed(serve_settings.add_flags(argparse.ArgumentParser(add_help=False)), command.flags))
     except _NotTaken as why:
-        return ServingTask(task.name, root, command.flags, None, str(why))
-    return ServingTask(task.name, root, command.flags, given)
+        return ServingTask(task.name, root, command.flags, None, str(why), task.switched_on)
+    return ServingTask(task.name, root, command.flags, given, switched_on=task.switched_on)
 
 
 def unasked(layout: Layout, why: AutostartFailed) -> TasksUnasked:
@@ -186,7 +187,7 @@ def said_of(found: Held) -> list[str]:
 
 
 def still_giving(tasks: Sequence[ServingTask]) -> list[str]:
-    return [_of_its_logon(task) for task in tasks if task.flags]
+    return [_of_its_logon(task) for task in tasks if task.flags and task.switched_on]
 
 
 def _of_its_logon(task: ServingTask) -> str:

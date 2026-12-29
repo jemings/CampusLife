@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import json
 import re
@@ -567,6 +568,55 @@ def test_a_task_whose_options_serve_refuses_is_said_to_start_no_hub_until_regist
     capsys.readouterr()
     assert hub(root, "settings", "show") == 0
     assert "at logon" not in capsys.readouterr().out
+
+
+def task_scheduler_holds(monkeypatch, name, xml):
+    """One task, as PowerShell lists it, which other platforms then read as Windows does."""
+    listed = " ".join(base64.b64encode(text.encode("utf-8")).decode("ascii") for text in (name, xml))
+    monkeypatch.setattr(autostart.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, f"{listed}\n", ""))
+    if sys.platform != "win32":
+        monkeypatch.setattr(autostart, "sys", SimpleNamespace(platform="win32", executable=sys.executable, base_prefix=sys.base_prefix))
+        monkeypatch.setattr(autostart, "_split", shlex.split)
+        monkeypatch.setattr(autostart, "_expanded", lambda text: text)
+
+
+ON, OFF = "<Enabled>true</Enabled>", "<Enabled>false</Enabled>"
+
+
+@pytest.mark.parametrize("first", [["open", "--no-browser"], ["settings", "show"], ["settings", "unset", "ffmpeg"]], ids=["open", "show", "unset"])
+@pytest.mark.parametrize(
+    ("triggers", "settings", "starts"),
+    [
+        ("<LogonTrigger/>", "", True),
+        (f"<LogonTrigger>{ON}</LogonTrigger>", ON, True),
+        (f"<LogonTrigger>{OFF}</LogonTrigger><LogonTrigger/>", "", True),
+        ("<LogonTrigger/>", OFF, False),
+        (f"<LogonTrigger>{OFF}</LogonTrigger><BootTrigger><Enabled>0</Enabled></BootTrigger>", ON, False),
+        ("", "", False),
+    ],
+    ids=["on by default", "on", "one trigger on", "off", "every trigger off", "no trigger"],
+)
+def test_a_task_that_is_switched_off_gives_its_options_and_is_not_said_to_count_at_logon(
+    tmp_path, capsys, monkeypatch, no_hub_starts, triggers, settings, starts, first,
+):
+    root = tmp_path / "Campus Life"
+    hub(root, "init")
+    arguments = subprocess.list2cmdline(["--root", str(root), "serve", "--trash-days", "90", "--admin-port", "8800"])
+    task_scheduler_holds(monkeypatch, "My Hub", f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>{triggers}</Triggers>
+  <Settings>{settings}<Hidden>false</Hidden></Settings>
+  <Actions Context="Author"><Exec><Command>{OLD_LAUNCHER}</Command><Arguments>{arguments}</Arguments></Exec></Actions>
+</Task>""")
+
+    for command in (first, ["settings", "show"], ["settings", "set", "--trash-days", "14"], ["settings", "unset", "ffmpeg"]):
+        capsys.readouterr()
+        hub(root, *command)
+        said = "".join(capsys.readouterr())
+        assert ("at logon" in said, "autostart register" in said, "'My Hub'" in said) == (starts, starts, starts)
+        assert ("kept from the task" in said) is (command is first)
+
+    assert settings_in(root) == {"trash-days": 14, "admin-port": 8800}
 
 
 @pytest.mark.parametrize("first", [["open", "--no-browser"], ["settings", "show"], ["settings", "set", "--backup-keep", "9"]], ids=["open", "show", "set"])

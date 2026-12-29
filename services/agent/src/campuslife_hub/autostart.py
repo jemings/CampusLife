@@ -214,6 +214,8 @@ class RegisteredTask:
     command: str
     arguments: Sequence[str]
     working_directory: str
+    switched_on: bool = True
+    """Whether Task Scheduler starts it by itself: the task is on, and so is a trigger of it."""
 
     def hub_arguments(self) -> Sequence[str] | None:
         """What it gives the CLI of the Hub; None when it runs another program."""
@@ -251,14 +253,22 @@ def registered_tasks() -> list[RegisteredTask]:
 
 def _runs(name: str, xml: str) -> list[RegisteredTask]:
     try:
-        actions = ET.fromstring(xml).findall(f"{{{TASK_NAMESPACE}}}Actions/{{{TASK_NAMESPACE}}}Exec")
+        task = ET.fromstring(xml)
     except ET.ParseError:
         return []
+    of = f"{{{TASK_NAMESPACE}}}"
+    switched_on = _is_on(task.find(f"{of}Settings")) and any(_is_on(trigger) for trigger in task.findall(f"{of}Triggers/*"))
     runs = []
-    for action in actions:
+    for action in task.findall(f"{of}Actions/{of}Exec"):
         # Task Scheduler puts the values of environment variables in all three.
         command, arguments, directory = (
-            _expanded(action.findtext(f"{{{TASK_NAMESPACE}}}{part}") or "") for part in ("Command", "Arguments", "WorkingDirectory")
+            _expanded(action.findtext(f"{of}{part}") or "") for part in ("Command", "Arguments", "WorkingDirectory")
         )
-        runs.append(RegisteredTask(name, command, _split(arguments), directory or _expanded(r"%SystemRoot%\System32")))
+        runs.append(RegisteredTask(name, command, _split(arguments), directory or _expanded(r"%SystemRoot%\System32"), switched_on))
     return runs
+
+
+def _is_on(part: ET.Element | None) -> bool:
+    """Of a task's settings or one of its triggers; Task Scheduler leaves Enabled out where it is true."""
+    said = None if part is None else part.findtext(f"{{{TASK_NAMESPACE}}}Enabled")
+    return said is None or said.strip() not in ("false", "0")
