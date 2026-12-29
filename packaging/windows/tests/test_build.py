@@ -1,14 +1,19 @@
 """The build: its downloads are the ones pinned, and what it makes is a whole folder. The setup is tried in test_setup.py."""
 
+import hashlib
 import importlib.util
+import io
+import json
 import struct
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import build
 import icon
 import pytest
+import zstandard
 
 
 @pytest.fixture(scope="session")
@@ -48,6 +53,62 @@ def test_a_kept_download_is_used_again_only_while_it_is_the_pinned_one(tmp_path)
 
     source.unlink()
     assert build.fetch(pinned(source, GREETING), tmp_path / "downloads") == kept
+
+
+def packed(path, files, compress=lambda data: data, mode="w"):
+    held = io.BytesIO()
+    with tarfile.open(fileobj=held, mode=mode) as tar:
+        for name, text in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(text.encode())
+            tar.addfile(member, io.BytesIO(text.encode()))
+    path.write_bytes(compress(held.getvalue()))
+    return path
+
+
+def python_archive(path, magic=importlib.util.MAGIC_NUMBER, without=None):
+    """As much of a Python as the build looks at."""
+    licences = {f"python/licenses/LICENSE.{name}.txt": "its licence" for name in build.BUNDLED if name != without}
+    description = json.dumps({"python_bytecode_magic_number": magic.hex()})
+    return packed(path, {"python/PYTHON.json": description, "python/install/python.exe": "", **licences}, zstandard.ZstdCompressor().compress)
+
+
+def test_a_python_with_the_licence_of_all_it_bundles_is_unpacked(tmp_path):
+    build._unpack_python(python_archive(tmp_path / "python.tar.zst"), tmp_path / "program")
+
+    assert (tmp_path / "program" / "python" / "python.exe").is_file()
+
+
+def test_a_python_without_the_licence_of_what_it_bundles_stops_the_build(tmp_path):
+    with pytest.raises(build.BuildFailed, match="no licence of openssl-3"):
+        build._unpack_python(python_archive(tmp_path / "python.tar.zst", without="openssl-3"), tmp_path / "program")
+
+
+def test_a_python_of_another_version_than_the_one_that_compiles_stops_the_build(tmp_path):
+    with pytest.raises(build.BuildFailed, match="does not compile for the Python of"):
+        build._unpack_python(python_archive(tmp_path / "python.tar.zst", magic=b"\0\0\r\n"), tmp_path / "program")
+
+
+def test_a_package_that_comes_only_as_source_runs_nothing_and_stops_the_build(tmp_path):
+    """Building it would run its own code. This one needs no download for that."""
+    ran = tmp_path / "ran"
+    source = packed(
+        tmp_path / "sourceonly-1.0.tar.gz",
+        {
+            "sourceonly-1.0/PKG-INFO": "Metadata-Version: 2.1\nName: sourceonly\nVersion: 1.0\n",
+            "sourceonly-1.0/pyproject.toml": '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n\n[project]\nname = "sourceonly"\nversion = "1.0"\n',
+            "sourceonly-1.0/backend.py": f"open({str(ran)!r}, 'w').close()\n",
+        },
+        mode="w:gz",
+    )
+    requirements = tmp_path / "requirements.txt"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    requirements.write_text(f"sourceonly @ {source.as_uri()} --hash=sha256:{digest}\n", encoding="utf-8")
+
+    with pytest.raises(build.BuildFailed):
+        build._install_packages(requirements, tmp_path / "site")
+
+    assert not ran.exists()
 
 
 def test_a_package_without_a_licence_stops_the_build(tmp_path):
