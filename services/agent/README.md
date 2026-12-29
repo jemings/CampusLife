@@ -4,6 +4,8 @@ Windows 11 노트북에서 도는 CampusLife의 유일한 원천 저장소(Hub)�
 
 명령은 모두 `campuslife-hub`(이 폴더에서 `uv run campuslife-hub …`)이고, `campuslife-hub --help`와 `campuslife-hub <명령> --help`가 옵션을 보여 줍니다. 아래 예시는 PowerShell 기준입니다. 괄호 안 번호는 DECISIONS의 결정이고, E·U 번호는 D21(#2 Hub 코어) 안의 번호입니다.
 
+Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 씁니다. 올리는 방법은 [루트 README의 "버전"](../../README.md#버전)에 있습니다. `hatch_version.py`가 빌드할 때 그 파일을 읽고, `uv sync`·`uv run`은 `VERSION`만 바뀌어도 새 버전으로 다시 설치합니다.
+
 ## 준비물
 
 - Windows 11, Hub를 돌릴 사용자 계정 하나
