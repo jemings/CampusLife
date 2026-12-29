@@ -561,6 +561,38 @@ final class AgendaAppTests {
         return (shown, host)
     }
 
+    /// The line of a check not stored that comes while the document is before the list is not taken for seen.
+    @Test func aFailureBehindTheDocumentIsToldOnceTheListIsBack() async throws {
+        services.agenda.reload()
+        #expect(try await eventually { bucket() == .today })
+        let row = try #require(services.agenda.state.list?.rows.first { $0.itemID == Self.task })
+        try parts.link.betweenPasses { try UITestHub.fillTheDisk(in: directory) }
+        let window = services.agenda.window()
+        window.enter()
+        func drawn(before user: Bool) -> AnyView {
+            let panes = StudyPanes.of(width: 700, largeText: false, document: user ? .behind : .beside)
+            return AnyView(draw(window, in: .active).environment(\.pane, ScreenPane(panes: panes, isCompact: false, under: 0, measured: { _ in })))
+        }
+        let (shown, host) = try show(drawn(before: false))
+        defer { shown.isHidden = true }
+        let failed = "'트리 복습' 저장하지 못했습니다. 다시 누르세요."
+
+        window.check(row)
+        #expect(try await eventually { says(window) == failed })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(told.texts.isEmpty)
+        window.leave()
+        window.enter()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(says(window) == failed, "what nobody saw is gone")
+
+        host.rootView = drawn(before: true)
+        #expect(try await eventually { told.texts == [failed] })
+        window.leave()
+        window.enter()
+        #expect(try await eventually { says(window) == nil })
+    }
+
     /// #219 re-review 7: two windows show the line of one check not stored, and VoiceOver is told once; the same check
     /// failing again is told again. The window that drew it shows it no more once left.
     @Test func eachFailureIsToldOnceThoughTwoWindowsShowItAndItsLineGoesWithTheWindowThatDrewIt() async throws {

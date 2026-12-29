@@ -131,6 +131,18 @@ final class PanesAppTests {
         #expect(try await app.eventually { window.layoutIfNeeded(); return row(in: window) == whole }, "\(String(describing: row(in: window))) \(whole)")
     }
 
+    @Test(arguments: SidebarSection.allCases) func eachScreenIsBesideTheDocumentAndNotUnderIt(section: SidebarSection) async throws {
+        let window = try await viewers.window(at: section, size: Self.wide)
+        defer { window.isHidden = true }
+        let pdf = try await openTree(in: window)
+
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return row(in: window).map { $0.minX >= frame(pdf).maxX && $0.maxX <= window.bounds.maxX } == true
+        }, "\(String(describing: row(in: window))) \(frame(pdf))")
+        #expect(isBeforeTheUser(pdf, in: window))
+    }
+
     /// A page the screen pushes, as a lecture, is beside the document too, and goes with its screen.
     @Test func aPagePushedIsBesideTheDocument() async throws {
         let window = try await viewers.window(at: .lectures, size: Self.wide)
@@ -181,15 +193,24 @@ final class PanesAppTests {
     }
 
     /// What the system reads of window. XCUITest lists what is hidden from VoiceOver too.
-    private func told(in window: UIWindow) -> [String] {
+    private func told(in window: UIWindow) -> [String] { elements(in: window).map { $0.accessibilityLabel ?? "" } }
+
+    private func elements(in window: UIWindow) -> [NSObject] {
         window.layoutIfNeeded()
-        func labels(_ object: NSObject) -> [String] {
+        func found(_ object: NSObject) -> [NSObject] {
             if object.accessibilityElementsHidden || (object as? UIView)?.isHidden == true { return [] }
-            if object.isAccessibilityElement { return [object.accessibilityLabel ?? ""] }
-            if let elements = object.accessibilityElements as? [NSObject], !elements.isEmpty { return elements.flatMap(labels) }
-            return (object as? UIView)?.subviews.flatMap(labels) ?? []
+            if object.isAccessibilityElement { return [object] }
+            if let elements = object.accessibilityElements as? [NSObject], !elements.isEmpty { return elements.flatMap(found) }
+            return (object as? UIView)?.subviews.flatMap(found) ?? []
         }
-        return labels(window)
+        return found(window)
+    }
+
+    /// Presses the button of this label as VoiceOver does, once it is there.
+    private func press(_ label: String, in window: UIWindow) async throws {
+        func button() -> NSObject? { elements(in: window).first { $0.accessibilityLabel == label } }
+        #expect(try await app.eventually { button() != nil }, "\(label): \(told(in: window))")
+        #expect(try #require(button()).accessibilityActivate(), "\(label) does nothing")
     }
 
     @Test func onlyWhatIsShownIsTold() async throws {
@@ -215,6 +236,31 @@ final class PanesAppTests {
         #expect(try await tells(screen + ["문서로"], not: document))
         try viewers.viewer(0).showDocument()
         #expect(try await tells(document, not: screen + bar + ["문서로"]))
+    }
+
+    /// The narrowest pane and the largest text: what the header has no room for is in its menu. A compact window has the more
+    /// room as nothing leads to the sidebar there.
+    @Test(arguments: [false, true]) func theHeaderOffersAllItHasInTheNarrowestPane(isCompact: Bool) async throws {
+        try turnAccessibilityOn()
+        let window = try await viewers.window(at: .notes, size: CGSize(width: 420, height: 1000))
+        defer { window.isHidden = true }
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.traitOverrides.horizontalSizeClass = isCompact ? .compact : .regular
+        window.makeKeyAndVisible()
+        let pdf = try await openTree(in: window)
+        let more = isCompact ? [] : ["사이드바 보기", "더 보기"]
+        #expect(try await app.eventually { (["닫기"] + more).allSatisfy(told(in: window).contains) }, "\(told(in: window))")
+        #expect(frame(pdf).width == 420)
+        let all = ["화면으로", "필기", "문서", "텍스트"]
+        for element in elements(in: window) where (["닫기", "트리.pdf"] + more + all).contains(element.accessibilityLabel ?? "") {
+            let place = element.accessibilityFrame
+            #expect(place.minX >= 0 && place.maxX <= 420, "\(element.accessibilityLabel ?? "") \(place)")
+        }
+
+        if !isCompact { try await press("더 보기", in: window) }
+
+        func offered() -> [String] { (window.windowScene?.windows ?? []).flatMap(told) }
+        #expect(try await app.eventually { all.allSatisfy(offered().contains) }, "\(offered())")
     }
 
     // MARK: other sizes
@@ -244,6 +290,30 @@ final class PanesAppTests {
         }
     }
 
+    /// The page asked for is before the user from its top, where its title is.
+    @Test(arguments: [
+        (CGSize(width: 1376, height: 1032), false, false), (CGSize(width: 1376, height: 1032), true, false),
+        (CGSize(width: 1376, height: 1032), false, true), (CGSize(width: 700, height: 1000), false, false),
+        (CGSize(width: 1032, height: 1376), false, true),
+    ]) func aPageOpensAtItsTop(size: CGSize, isSidebarShut: Bool, isTextLargest: Bool) async throws {
+        let window = try await viewers.window(at: .notes, size: size)
+        defer { window.isHidden = true }
+        if isTextLargest { window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+        if isSidebarShut { try #require(splitView(in: window.rootViewController)).hide(.primary) }
+        try await resize(window, to: size)
+
+        let pdf = try await openTree(in: window, page: 1)
+        try await resize(window, to: size)
+
+        let shown = try #require(pdf.document?.page(at: 1))
+        let top = pdf.convert(shown.bounds(for: .cropBox), from: shown).minY
+        #expect((-1...20).contains(top), "\(top)")
+        // Where the reader has gone since is not taken back.
+        try pdf.go(to: #require(pdf.document?.page(at: 0)))
+        try await resize(window, to: CGSize(width: size.width - 40, height: size.height))
+        #expect(page(of: pdf) == 0)
+    }
+
     /// The pen is on the page all the while, though the user went to a screen in the sidebar before: the page they write on
     /// comes first where there is room for one.
     @Test func aStrokeDrawnWhileTheWindowChangesStaysOnItsPage() async throws {
@@ -271,7 +341,104 @@ final class PanesAppTests {
         #expect(viewers.strokes(of: target, on: 1) == nil && viewers.strokes(of: target, on: 3) == nil)
     }
 
+    /// What the user began beside a screen they had chosen goes on as the window has room for one: the document is what they
+    /// work on.
+    @Test func whatOneWorksOnComesToTheFrontAsTheWindowBecomesNarrow() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        let pdf = try await openTree(in: window, page: 1)
+        let viewer = try viewers.viewer(0)
+        let ink = try #require(viewer.ink)
+
+        viewer.showScreen()
+        _ = try await write(in: window)
+        try await resize(window, to: Self.narrow)
+        #expect(ink.mode == .writing && isBeforeTheUser(pdf, in: window))
+
+        ink.stop()
+        try await resize(window, to: Self.wide)
+        viewer.showScreen()
+        ink.openMatters(on: nil)
+        #expect(ink.matters != nil)
+        try await resize(window, to: Self.narrow)
+        #expect(ink.matters != nil && viewer.state.stand == .beside)
+        ink.leaveMatters()
+    }
+
     // MARK: behind
+
+    /// In a compact window the sidebar is a page in the place of the screen, and the bar of the screen leads there. The document
+    /// is before it or behind it as with a screen.
+    @Test func aCompactWindowGoesToTheSidebarAndBack() async throws {
+        try turnAccessibilityOn()
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let pdf = try await openTree(in: window, page: 1)
+        let viewer = try viewers.viewer(0)
+        let split = try #require(splitView(in: window.rootViewController))
+        func isSidebarBeforeTheUser() -> Bool { lists(in: window).contains { Self.isSidebar($0) && isBeforeTheUser($0, in: window) } }
+        // The sidebar is beside the detail as the window becomes narrow, and stays there though the document has the detail alone.
+        split.show(.primary)
+        viewer.showAlone(true)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return isSidebarBeforeTheUser() && isBeforeTheUser(pdf, in: window) })
+        viewer.showAlone(false)
+        func becomes(_ width: UIUserInterfaceSizeClass, _ size: CGSize) async throws {
+            window.traitOverrides.horizontalSizeClass = width
+            try await resize(window, to: size)
+        }
+        /// The rows the sidebar shows as chosen. The section itself does not change here, where no scene keeps it.
+        func rows() -> [IndexPath] { lists(in: window).first(where: Self.isSidebar)?.indexPathsForSelectedItems ?? [] }
+        func toSidebar() async throws {
+            split.children.lazy.compactMap { $0 as? UINavigationController }.first?.popViewController(animated: true)
+            #expect(try await app.eventually { window.layoutIfNeeded(); return isSidebarBeforeTheUser() }, "nothing leads to the sidebar")
+            #expect(try await app.eventually { window.layoutIfNeeded(); return rows().isEmpty }, "a row still chosen leads away from the sidebar: \(rows())")
+        }
+
+        try await becomes(.compact, CGSize(width: 420, height: 900))
+        #expect(split.isCollapsed && isBeforeTheUser(pdf, in: window))
+        #expect(!told(in: window).contains("사이드바 보기"))
+        let canvas = try await write(in: window)
+        viewers.draw([Viewers.stroke(100)], untoldIn: canvas)
+        let ink = try #require(viewer.ink)
+
+        try await press("화면으로", in: window)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return ink.mode == .reading && isScreenBeforeTheUser(in: window) })
+        #expect(try await app.eventually { viewers.strokes(of: ink.target, on: 2) == 1 })
+        try await toSidebar()
+
+        try await press("문서로", in: window)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(pdf, in: window) && !isSidebarBeforeTheUser() })
+        #expect(try await app.eventually { window.layoutIfNeeded(); return frame(pdf).minY < 140 }, "the bar of the sidebar left its room: \(frame(pdf))")
+        #expect(try await app.eventually { let told = told(in: window); return told.contains("닫기") && !told.contains("저장 공간") }, "\(told(in: window))")
+        #expect(page(of: pdf) == 1)
+        try await press("화면으로", in: window)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return isSidebarBeforeTheUser() })
+
+        // The screen is still the one chosen before.
+        for _ in 0..<2 {
+            try await becomes(.regular, Self.wide)
+            #expect(try await app.eventually { window.layoutIfNeeded(); return bar("노트", in: window) != nil && isBeforeTheUser(pdf, in: window) && isScreenBeforeTheUser(in: window) })
+            #expect(try await app.eventually { window.layoutIfNeeded(); return rows().count == 1 }, "no row is chosen beside its screen")
+            try await becomes(.compact, CGSize(width: 420, height: 900))
+            try await toSidebar()
+        }
+        try await becomes(.regular, Self.wide)
+
+        // The document has the window, though the sidebar is the page under it.
+        viewer.showDocument()
+        try await becomes(.compact, CGSize(width: 420, height: 900))
+        #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(pdf, in: window) && frame(pdf).minX == 0 && frame(pdf).width == 420 }, "\(frame(pdf))")
+    }
+
+    private static func isSidebar(_ list: UICollectionView) -> Bool {
+        list.numberOfSections == 1 && list.numberOfItems(inSection: 0) == SidebarSection.allCases.count
+    }
+
+    private func splitView(in controller: UIViewController?) -> UISplitViewController? {
+        guard let controller else { return nil }
+        return (controller as? UISplitViewController) ?? controller.children.lazy.compactMap { self.splitView(in: $0) }.first
+    }
 
     @Test func behindTheScreenTheDocumentStaysOpenAndOnlyTheWritingEnds() async throws {
         let window = try await viewers.window(at: .notes, size: Self.narrow)
@@ -370,6 +537,28 @@ final class PanesAppTests {
         canvas.view.delegate?.canvasViewDidEndUsingTool?(canvas.view)
     }
 
+    /// What is typed in a sheet of the screen goes on as the document comes before that screen.
+    @Test func aSheetOfTheScreenIsUsedOnAsTheWindowBecomesNarrow() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        _ = try await openTree(in: window)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return list(in: window).map { $0.numberOfItems(inSection: 0) > 1 } == true })
+        let notes = try #require(list(in: window))
+        notes.delegate?.collectionView?(notes, performPrimaryActionForItemAt: IndexPath(item: 0, section: 0))
+        notes.delegate?.collectionView?(notes, didSelectItemAt: IndexPath(item: 0, section: 0))
+        let root = try #require(window.rootViewController)
+        #expect(try await app.eventually { root.presentedViewController.map { self.field(in: $0.view) != nil } == true })
+        let sheet = try #require(root.presentedViewController)
+        #expect(try #require(field(in: sheet.view)).isEnabled)
+
+        try await resize(window, to: Self.narrow)
+
+        #expect(root.presentedViewController === sheet)
+        let title = try #require(field(in: sheet.view))
+        #expect(title.isEnabled && title.becomeFirstResponder(), "the editor over the hidden screen takes no text")
+    }
+
     /// Behind the document a field has no input, as nobody sees it, and keeps what was typed in it.
     @Test func whatIsTypedStaysAsTheDocumentComesBeforeIt() async throws {
         let window = try await viewers.window(at: .link, size: Self.wide)
@@ -382,6 +571,9 @@ final class PanesAppTests {
 
         try await resize(window, to: Self.narrow)
         #expect(isBeforeTheUser(pdf, in: window) && !address.isFirstResponder)
+        // As the Tab key does.
+        _ = address.becomeFirstResponder()
+        #expect(try await app.eventually { !address.isFirstResponder }, "a field nobody sees takes the keys")
         try await resize(window, to: Self.wide)
 
         #expect(field(in: window) === address && address.text == "https://hub")
