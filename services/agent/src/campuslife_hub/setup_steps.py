@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import subprocess
 import sys
 import traceback
 from collections.abc import Callable, Iterable, Sequence
@@ -55,18 +56,19 @@ FAILED = {
     "leave": "자료의 위치를 확인하지 못했습니다.",
 }
 ELSEWHERE = f"사용자 환경 변수 {ROOT_ENV}에"
-MOVED_TO = "옮긴 곳(바로 안에 database 폴더가 있고, 그 안에 campuslife.sqlite3 파일이 있는 폴더)을"
+MOVED = "옮긴 곳(바로 안에 database 폴더가 있고, 그 안에 campuslife.sqlite3 파일이 있는 폴더)"
 WHAT_TO_DO = {
     "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 {again}. 새로 만듭니다.",
     "AutostartFailed": "Windows의 작업 스케줄러가 요청을 받지 않았습니다. PC를 다시 시작한 뒤 {again}.",
     "CopyDamaged": "자료의 사본이 검사를 통과하지 못했습니다. 자료 파일이 손상되었을 수 있습니다. 자료는 바꾸지 않았습니다. 이전 버전을 계속 쓰려면 Windows 설정의 '설치된 앱'에서 CampusLife를 제거하고(자료는 남습니다) 이전 설치 파일을 실행해 주세요. 백업이 있으면 백업에서 복원할 수도 있습니다.",
-    "DataInProgram": f"CampusLife의 자료 폴더로 정해 둔 곳이 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. 자료가 거기 있으면 프로그램 폴더 밖으로 옮겨 주세요. Windows의 {ELSEWHERE} {MOVED_TO} 적고(기본 폴더를 쓰려면 그 변수를 지우고) 다시 로그온한 뒤 {{again}}.",
+    "DataInProgram": f"CampusLife의 자료 폴더로 정해 둔 곳이 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. 자료가 거기 있으면 프로그램 폴더 밖으로 옮겨 주세요. 일부를 이미 옮겼으면 나머지도 그것과 함께 두고, 필요 없으면 지우세요. Windows의 {ELSEWHERE} {MOVED}을 적고(기본 폴더를 쓰려면 그 변수를 지우고) 다시 로그온한 뒤 {{again}}.",
+    "DataPartLeft": f"작업 스케줄러의 '{TASK_NAME}' 작업이 여는 폴더에 자료의 일부만 남아 있습니다. 설정이나 원본 파일을 잃지 않도록 아무것도 바꾸지 않았습니다. 아래에 적힌 것을 자료를 {MOVED}에 함께 두고 {{again}}. 같은 이름의 폴더가 이미 있으면 그 안에 합치세요. 필요 없으면 아래에 적힌 것을 있던 곳에서 지운 뒤 {{again}}.",
     "HubStillRuns": "CampusLife가 1분 안에 끝나지 않았습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 {again}. 그래도 안 되면 PC를 다시 시작한 뒤 {again}.",
     "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있으니 지우지 마세요. 디스크에 빈 자리가 있는지 확인하고 PC를 다시 시작한 뒤 {again}. 그래도 안 되면 그 사본으로 이전 버전에 되돌려야 합니다. 그때는 아래에 적힌 이유를 적어 두세요.",
     "NotOurTask": f"작업 스케줄러에 '{TASK_NAME}'와 이름이 같은 다른 작업이 있어 바꾸지 않았습니다. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
     "SettingsUnusable": opening.WHAT_TO_DO["SettingsUnusable"] + " 아래에 적힌 파일의 잘못된 값을 고치거나, 설정이 사라져도 되면 그 파일을 지운 뒤 {again}.",
     "TaskOfOtherData": f"작업 스케줄러의 '{TASK_NAME}' 작업이 다른 자료 폴더로 CampusLife를 시작합니다. 그 자료를 계속 쓸 수 있도록 그 작업을 바꾸지 않았습니다. 그 자료를 쓰려면 Windows의 {ELSEWHERE} 아래에 적힌 폴더를 적고 다시 로그온한 뒤 {{again}}. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
-    "TaskOfMissingData": f"작업 스케줄러의 '{TASK_NAME}' 작업은 지금 자료가 없는 폴더로 CampusLife를 시작합니다. 자료를 다른 곳으로 옮겼으면, Windows의 {ELSEWHERE} {MOVED_TO} 적고 다시 로그온한 뒤 {{again}}. 자료가 빼 둔 드라이브에 있으면 드라이브를 연결한 뒤 {{again}}. 그 자료가 이제 필요 없으면 그 작업을 작업 스케줄러에서 지운 뒤 {{again}}.",
+    "TaskOfMissingData": f"작업 스케줄러의 '{TASK_NAME}' 작업은 지금 자료가 없는 폴더로 CampusLife를 시작합니다. 자료를 다른 곳으로 옮겼으면, Windows의 {ELSEWHERE} {MOVED}을 적고 다시 로그온한 뒤 {{again}}. 자료가 빼 둔 드라이브에 있으면 드라이브를 연결한 뒤 {{again}}. 그 자료가 이제 필요 없으면 그 작업을 작업 스케줄러에서 지운 뒤 {{again}}.",
     "TooSlow": "아직 시작하는 중일 수 있습니다. 잠시 뒤 시작 메뉴에서 CampusLife를 열어 주세요.",
     "UnsafeDataRoot": f"자료 폴더가 OneDrive나 Dropbox 같은 동기화 폴더 안에 있거나 네트워크 위치에 있습니다. 이 PC의 다른 곳으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}.",
 }
@@ -80,6 +82,10 @@ class TaskOfOtherData(AutostartFailed):
 
 
 class TaskOfMissingData(TaskOfOtherData):
+    pass
+
+
+class DataPartLeft(AutostartFailed):
     pass
 
 
@@ -103,22 +109,41 @@ def _roots(tasks: Iterable[RegisteredTask]) -> list[Path]:
     return [found.root for task in tasks if (found := task_settings.serving(task)) is not None]
 
 
-def _require_data_outside(program: Path, roots: Iterable[Path]) -> None:
-    """The setup itself looks into the folder for data (campuslife.iss); this is for what points there, whatever is in it."""
+DATABASE = "database\\campuslife.sqlite3"
+
+
+def _still_in(old: Path, layout: Layout) -> list[str]:
+    """What of a data root is in old, which a task or a Hub is for: DATABASE when the data is there; else, by name, a rest
+    that must not be lost; nothing when the data was moved. Settings and keys count only where the data root has none."""
+    there = Layout(old)
+    if there.database.is_file():
+        return [DATABASE]
+    files = [there.database.parent, there.blobs]
+    files += [path for path in (there.serve_settings, there.provider_keys) if old == layout.root or not (layout.root / path.name).exists()]
+    return [path.name for path in files if path.exists()]
+
+
+def _left_in(old: Path, names: Iterable[str]) -> str:
+    return f"{old}에 남아 있는 것: {', '.join(names)}"
+
+
+def _require_data_outside(program: Path, layout: Layout, others: Iterable[Path], *, whatever_is_there: bool) -> None:
+    """The setup itself looks into the folder for data (campuslife.iss); this is for what points there: the data root, with
+    whatever_is_there even before it holds anything, and others that hold data or a rest of it."""
     folder = program.resolve()
-    for root in roots:
-        if root.is_relative_to(folder):
-            raise DataInProgram(f"the data root {root} is in {folder}, which the setup replaces and a removal deletes")
-
-
-def _holds_data(root: Path) -> bool:
-    """A folder that is there may still be one the data was moved out of: the program's own, or one with new logs."""
-    layout = Layout(root)
-    return layout.database.parent.exists() or layout.blobs.exists()
+    for root in dict.fromkeys([layout.root, *others]):
+        if not root.is_relative_to(folder):
+            continue
+        still = _still_in(root, layout)
+        if still or (whatever_is_there and root == layout.root):
+            error = DataInProgram(f"the data root {root} is in {folder}, which the setup replaces and a removal deletes")
+            if still:
+                error.add_note(_left_in(root, still))
+            raise error
 
 
 def _data_of_tasks(tasks: Iterable[RegisteredTask], program: Path) -> list[Path]:
-    return [root for root in _roots(task for task in tasks if _runs(task, program)) if _holds_data(root)]
+    return _roots(task for task in tasks if _runs(task, program))
 
 
 @dataclass(frozen=True)
@@ -140,7 +165,7 @@ def _tasks(layout: Layout, program: Path | None = None) -> _Found:
     except AutostartFailed as why:
         raise task_settings.TasksUnasked(str(why)) from None
     if program is not None:
-        _require_data_outside(program, [layout.root, *_data_of_tasks(registered, program)])
+        _require_data_outside(program, layout, _data_of_tasks(registered, program), whatever_is_there=True)
     before, moved_from = task_settings.replaced(layout, TASK_NAME, registered), None
     if before is not None and before.root != layout.root:
         _require_moved(layout, before)
@@ -152,12 +177,14 @@ def _tasks(layout: Layout, program: Path | None = None) -> _Found:
 def _require_moved(layout: Layout, task: ServingTask) -> None:
     """Only who chose a place in which there is a Hub has moved the data there. Who forgot the variable, or whose drive is
     not connected, would get the default folder without a word, empty or old."""
-    there = _holds_data(task.root)
-    if not there and os.environ.get(ROOT_ENV) and layout.database.is_file():
+    still = _still_in(task.root, layout)
+    if not still and os.environ.get(ROOT_ENV) and layout.database.is_file():
         return
-    kind = TaskOfOtherData if there else TaskOfMissingData
+    kind = TaskOfOtherData if still == [DATABASE] else DataPartLeft if still else TaskOfMissingData
     error = kind(f"the task {task.name!r} serves {task.root}, and this setup is for {layout.root}")
-    if lost := task_settings.lost_with(task):
+    if kind is DataPartLeft:
+        error.add_note(_left_in(task.root, still))
+    elif lost := task_settings.lost_with(task):
         error.add_note(f"그 작업에만 적혀 있는 설정은 작업을 지우면 함께 사라집니다: {lost}")
     raise error
 
@@ -181,7 +208,7 @@ def _end(layout: Layout, program: Path, commands: Path | None) -> str:
     except AutostartFailed:
         traceback.print_exc()
         registered = []
-    _require_data_outside(program, [root for root in (layout.root, *hubs) if _holds_data(root)] + _data_of_tasks(registered, program))
+    _require_data_outside(program, layout, [*hubs, *_data_of_tasks(registered, program)], whatever_is_there=False)
     ended = []
     for root in dict.fromkeys(hubs):
         try:
@@ -223,7 +250,14 @@ def _register(layout: Layout) -> str:
     autostart.register(task)
     said = []
     if found.moved_from is not None:
-        said.append(f"로그온할 때 CampusLife를 시작하는 작업을, 옮긴 자료를 여는 것으로 바꿨습니다.\n전: {found.moved_from}\n지금: {layout.root}")
+        said.append(
+            f"로그온할 때 CampusLife를 시작하는 작업이 여는 자료를 바꿨습니다.\n전: {found.moved_from}\n지금: {layout.root}\n"
+            f"전의 자료를 계속 쓰려면, Windows의 {ELSEWHERE} 전의 폴더를 적고, 작업 스케줄러에서 '{TASK_NAME}' 작업을 지우고, 다시 로그온한 뒤"
+            f" {SETUP_AGAIN}."
+        )
+        if found.held is not None and found.held.options:
+            taken = subprocess.list2cmdline(serve_settings.as_flags(found.held.options))
+            said.append(f"옛 작업에 적혀 있던 설정은 지금 자료의 설정에 넣었습니다: {taken}\n전의 자료로 돌아가면 이 설정은 다시 넣어야 합니다.")
     if off:
         said.append(
             "전에 꺼 둔 자동 시작은 그대로 꺼 두었습니다. 로그온할 때 저절로 시작하게 하려면"

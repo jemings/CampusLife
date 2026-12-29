@@ -436,6 +436,133 @@ def test_a_task_of_other_data_stays_when_it_is_not_known_that_the_data_was_moved
     assert scheduler.tasks["CampusLife Hub"] is before and not (root / "serve.json").exists()
 
 
+def test_the_last_page_says_which_data_the_task_opened_and_how_to_go_back(root, scheduler, step, tmp_path, monkeypatch):
+    """The variable may be for another Hub, and the task's drive not connected: then nothing was moved."""
+    main(["init"])
+    old = tmp_path / "빼 둔 드라이브"
+    scheduler.tasks["CampusLife Hub"] = serving(old, "--trash-days", "365")
+    assert step(*LOOK) == (0, "")
+
+    code, said = step("register")
+
+    assert code == 0 and f"전: {old}\n지금: {root}" in said and "옮긴 자료" not in said and "설정에 넣었습니다: --trash-days 365" in said
+    assert "CAMPUSLIFE_ROOT에 전의 폴더를 적고, 작업 스케줄러에서 'CampusLife Hub' 작업을 지우고, 다시 로그온한 뒤" in said
+    main(["--root", str(old), "init"])
+    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(old))
+    del scheduler.tasks["CampusLife Hub"]
+    assert (step(*LOOK)[0], step("register")[0]) == (0, 0) and str(old) in scheduler.tasks["CampusLife Hub"]
+
+
+def test_settings_left_where_the_data_was_are_not_dropped_without_a_word(root, scheduler, step, tmp_path):
+    old = tmp_path / "옛 자료"
+    main(["--root", str(old), "init"])
+    main(["--root", str(old), "settings", "set", "--trash-days", "365"])
+    root.mkdir()
+    for name in ("database", "blobs"):
+        (old / name).mkdir(exist_ok=True)
+        (old / name).rename(root / name)
+    scheduler.tasks["CampusLife Hub"] = serving(old)
+
+    code, said = step(*LOOK)
+    if code == 0:
+        code, said = step("register")
+
+    assert code == 1 or "365" in said or settings_in(root) == {"trash-days": 365}
+
+
+def test_blobs_left_at_the_old_place_mean_the_data_is_not_moved(root, scheduler, step, tmp_path):
+    main(["init"])
+    old = tmp_path / "옛 자료"
+    (old / "blobs").mkdir(parents=True)
+    scheduler.tasks["CampusLife Hub"] = serving(old)
+
+    assert step(*LOOK)[0] == 1
+
+
+OTHER, PART, MOVED = "아래에 적힌 폴더를 적고", "자료의 일부만 남아", ""
+
+
+@pytest.mark.parametrize(
+    ("left", "also_here", "outcome"),
+    [
+        ("database/campuslife.sqlite3", False, OTHER),
+        ("database/", False, PART),
+        ("blobs/", False, PART),
+        ("serve.json", False, PART),
+        ("provider-keys/", False, PART),
+        ("serve.json", True, MOVED),
+        ("provider-keys/", True, MOVED),
+        ("logs/", False, MOVED),
+        ("cache/", False, MOVED),
+        ("uploads/", False, MOVED),
+        ("", False, MOVED),
+        (None, False, MOVED),
+    ],
+    ids=["the database file", "an empty database", "blobs", "serve.json", "provider-keys", "serve.json in both", "provider-keys in both", "logs", "cache", "uploads", "nothing", "no folder"],
+)
+def test_what_is_left_at_the_old_place_decides(root, scheduler, step, tmp_path, left, also_here, outcome):
+    main(["init"])
+    for name in ("serve.json", "provider-keys"):
+        assert not (root / name).exists()
+    old = tmp_path / "옛 자료"
+    for place in ([old, root] if also_here else [old]) if left is not None else []:
+        path = place / left
+        (path if left.endswith("/") or not left else path.parent).mkdir(parents=True, exist_ok=True)
+        if left and not left.endswith("/"):
+            path.write_text("{}", encoding="utf-8")
+    before, settings = scheduler.tasks.setdefault("CampusLife Hub", serving(old, "--trash-days", "365")), root / "serve.json"
+    held = settings.read_bytes() if settings.exists() else None
+
+    code, said = step(*LOOK)
+
+    assert code == (1 if outcome else 0) and outcome in said
+    assert scheduler.tasks["CampusLife Hub"] is before and (settings.read_bytes() if settings.exists() else None) == held
+    if outcome == PART:
+        assert f"{old}에 남아 있는 것: {left.rstrip('/')}" in said and OTHER not in said and "지운 뒤" in said
+
+
+@pytest.mark.parametrize("known_by", ["a task", "the environment"])
+@pytest.mark.parametrize("left", ["serve.json", "provider-keys"])
+@pytest.mark.parametrize("name", ["look", "end"])
+def test_what_was_left_in_the_programs_folder_stops_the_setup_and_the_removal(
+    root, scheduler, step, commands, ended, monkeypatch, tmp_path, name, left, known_by
+):
+    """The data itself was moved, and what is left would go with the folder."""
+    main(["init"])
+    program = tmp_path / "CampusLife"
+    inside = program / "python" / "자료"
+    inside.mkdir(parents=True)
+    (inside / left).write_text("{}", encoding="utf-8")
+    if known_by == "a task":
+        scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(inside)]
+        scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
+    else:
+        monkeypatch.setenv("CAMPUSLIFE_ROOT", str(inside))
+
+    code, said = step(name, "--program", str(program), *(["--commands", commands()] if name == "end" else []))
+
+    assert code == 1 and f"{inside}에 남아 있는 것: {left}" in said and "프로그램 폴더 밖으로 옮겨" in said and ended == []
+
+
+def test_who_puts_what_was_left_beside_the_moved_data_goes_on_with_the_settings(root, scheduler, step, tmp_path):
+    old = tmp_path / "옛 자료"
+    main(["--root", str(old), "init"])
+    main(["--root", str(old), "settings", "set", "--trash-days", "365"])
+    root.mkdir()
+    (old / "database").rename(root / "database")
+    (old / "blobs").mkdir(exist_ok=True)
+    scheduler.tasks["CampusLife Hub"] = serving(old)
+
+    code, said = step(*LOOK)
+    assert code == 1 and "함께 두고" in said
+    [names] = [line.partition("남아 있는 것: ")[2] for line in said.splitlines() if line.startswith(str(old))]
+    for name in names.split(", "):
+        (old / name).rename(root / name)
+
+    assert (step(*LOOK), step("register")[0]) == ((0, ""), 0)
+    assert settings_in(root) == {"trash-days": 365} and (root / "blobs").is_dir() and str(root) in scheduler.tasks["CampusLife Hub"]
+
+
 def test_who_moved_the_data_out_and_left_the_variable_can_remove_the_program_but_not_update(scheduler, step, commands, ended, monkeypatch, tmp_path):
     program = tmp_path / "CampusLife"
     monkeypatch.setenv("CAMPUSLIFE_ROOT", str(program / "python" / "자료"))
