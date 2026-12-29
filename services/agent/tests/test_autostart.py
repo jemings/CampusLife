@@ -457,6 +457,38 @@ def test_the_options_given_stand_for_those_that_cannot_be_read(registered, capsy
     assert scheduler.tasks[autostart.TASK_NAME][-1] == "serve"
 
 
+@pytest.mark.parametrize("settled", [False, True], ids=["before serve.json", "after it"])
+def test_register_warns_that_options_it_could_not_see_go_with_the_task_it_replaces(registered, capsys, settled):
+    root, scheduler = registered
+    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--trash-days", "365"]
+    if settled:
+        (root / "serve.json").write_text("{}", encoding="utf-8")
+    scheduler.refuses = autostart.AutostartFailed("no answer")
+    capsys.readouterr()
+
+    assert hub(root, "autostart", "register", "--admin-port", "8800") == 0
+
+    assert settings_in(root) == {"admin-port": 8800} and scheduler.tasks[autostart.TASK_NAME][-1] == "serve"
+    said = capsys.readouterr().out
+    assert "if there was a task 'CampusLife Hub', it was replaced" in said
+    assert "neither given here nor in the settings" in said and "gone with it" in said
+
+
+def test_a_task_that_was_not_replaced_after_all_is_not_said_to_have_lost_its_options(registered, capsys, monkeypatch):
+    root, scheduler = registered
+    scheduler.refuses = autostart.AutostartFailed("no answer")
+
+    def refused(task, name):
+        raise autostart.AutostartFailed("schtasks /Create failed: access is denied")
+
+    monkeypatch.setattr(autostart, "register", refused)
+    capsys.readouterr()
+
+    assert hub(root, "autostart", "register", "--admin-port", "8800") == 1
+
+    assert "gone with it" not in "".join(capsys.readouterr())
+
+
 def test_once_the_file_is_there_a_hub_is_started_without_a_look_at_the_tasks(registered, no_hub_starts):
     root, scheduler = registered
     hub(root, "settings", "show")
@@ -507,7 +539,7 @@ def test_from_open_to_the_next_logon_every_command_says_whose_options_count(regi
         return capsys.readouterr().out
 
     def warned(text):
-        return "'My Hub'" in text and "--trash-days 90 --no-web-snapshots" in text and "at logon" in text
+        return "'My Hub'" in text and "--trash-days 90 --no-web-snapshots" in text and "when it starts the Hub they come first" in text
 
     capsys.readouterr()
     hub(root, "open", "--no-browser")
@@ -526,7 +558,7 @@ def test_from_open_to_the_next_logon_every_command_says_whose_options_count(regi
 
     scheduler.refuses = autostart.AutostartFailed("no answer")
     unsure = said("settings", "set", "--trash-days", "400")
-    assert "no answer" in unsure and "at logon" in unsure
+    assert "no answer" in unsure and "come first when it starts the Hub" in unsure
     assert "no answer" in said("settings", "show")
     assert opened() == (400, True)
     scheduler.refuses = None
@@ -544,14 +576,14 @@ def test_from_open_to_the_next_logon_every_command_says_whose_options_count(regi
 
 
 @pytest.mark.parametrize("command", [["show"], ["set", "--trash-days", "14"], ["unset", "ffmpeg"]], ids=["show", "set", "unset"])
-def test_settings_that_come_first_say_too_that_the_task_counts_at_logon(registered, capsys, command):
+def test_settings_that_come_first_say_too_that_the_task_counts_when_it_starts_the_hub(registered, capsys, command):
     root, _ = registered
     capsys.readouterr()
 
     assert hub(root, "settings", *command) == 0
 
     said = capsys.readouterr().out
-    assert "'CampusLife Hub'" in said and "at logon they come first" in said
+    assert "'CampusLife Hub'" in said and "when it starts the Hub they come first" in said
 
 
 @pytest.mark.parametrize("command", [["show"], ["set", "--trash-days", "14"], ["unset", "ffmpeg"]], ids=["show", "set", "unset"])
@@ -564,14 +596,14 @@ def test_a_task_whose_options_serve_refuses_is_said_to_start_no_hub_until_regist
     assert hub(root, "settings", *command) == 0
 
     said = capsys.readouterr().out
-    assert "'CampusLife Hub'" in said and "starts no Hub at logon" in said and "--backup-keep many" in said
+    assert "'CampusLife Hub'" in said and "starts no Hub, as serve does not take its options" in said and "--backup-keep many" in said
     assert "come first" not in said and "leaves them" not in said
 
     assert main([*as_typed(said), "--backup-keep", "9"]) == 0
     assert settings_in(root)["backup-keep"] == 9
     capsys.readouterr()
     assert hub(root, "settings", "show") == 0
-    assert "at logon" not in capsys.readouterr().out
+    assert "CampusLife Hub" not in capsys.readouterr().out
 
 
 def task_scheduler_holds(monkeypatch, name, xml):
@@ -600,7 +632,7 @@ ON, OFF = "<Enabled>true</Enabled>", "<Enabled>false</Enabled>"
     ],
     ids=["on by default", "on", "one trigger on", "off", "every trigger off", "no trigger"],
 )
-def test_a_task_that_is_switched_off_gives_its_options_and_is_not_said_to_count_at_logon(
+def test_a_task_that_is_switched_off_gives_its_options_and_is_not_said_to_come_first(
     tmp_path, capsys, monkeypatch, no_hub_starts, triggers, settings, starts, first,
 ):
     root = tmp_path / "Campus Life"
@@ -617,10 +649,65 @@ def test_a_task_that_is_switched_off_gives_its_options_and_is_not_said_to_count_
         capsys.readouterr()
         hub(root, *command)
         said = "".join(capsys.readouterr())
-        assert ("at logon" in said, "autostart register" in said, "'My Hub'" in said) == (starts, starts, starts)
+        assert ("come first" in said, "autostart register" in said, "'My Hub'" in said) == (starts, starts, starts)
         assert ("kept from the task" in said) is (command is first)
 
     assert settings_in(root) == {"trash-days": 14, "admin-port": 8800}
+
+
+def a_task(arguments, *, triggers="<LogonTrigger/>", settings=ON):
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>{triggers}</Triggers>
+  <Settings>{settings}</Settings>
+  <Actions Context="Author"><Exec><Command>{OLD_LAUNCHER}</Command><Arguments>{subprocess.list2cmdline(arguments)}</Arguments></Exec></Actions>
+</Task>"""
+
+
+def test_a_task_that_is_switched_off_and_refused_is_not_spoken_of_once_the_file_is_there(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "Campus Life"
+    hub(root, "init")
+    hub(root, "settings", "set", "--trash-days", "300")
+    task_scheduler_holds(monkeypatch, "My Hub", a_task(["--root", str(root), "serve", "--backup-keep", "many"], settings=OFF))
+    capsys.readouterr()
+
+    assert hub(root, "settings", "show") == 0
+
+    assert "My Hub" not in capsys.readouterr().out
+
+
+def test_a_task_that_is_switched_off_and_refused_stops_open_before_there_is_a_file(tmp_path, capsys, monkeypatch, no_hub_starts):
+    root = tmp_path / "Campus Life"
+    hub(root, "init")
+    arguments = ["--root", str(root), "serve", "--trash-days", "365", "--backup-keep", "many"]
+    task_scheduler_holds(monkeypatch, "My Hub", a_task(arguments, settings=OFF))
+    capsys.readouterr()
+
+    assert hub(root, "open", "--no-browser") == 1
+
+    assert "'My Hub'" in capsys.readouterr().err and no_hub_starts == [] and not (root / "serve.json").exists()
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "<CalendarTrigger><StartBoundary>2026-01-01T09:00:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>",
+        "<LogonTrigger><EndBoundary>2026-01-01T09:00:00</EndBoundary></LogonTrigger>",
+    ],
+    ids=["every morning", "at a logon before 2026"],
+)
+@pytest.mark.parametrize("options", [["--trash-days", "90"], ["--backup-keep", "many"]], ids=["taken", "refused"])
+def test_a_task_is_not_said_to_do_something_at_logon_that_it_does_not(tmp_path, capsys, monkeypatch, trigger, options):
+    root = tmp_path / "Campus Life"
+    hub(root, "init")
+    hub(root, "settings", "set", "--trash-days", "300")
+    task_scheduler_holds(monkeypatch, "My Hub", a_task(["--root", str(root), "serve", *options], triggers=trigger))
+
+    for command in (["show"], ["set", "--backup-keep", "9"]):
+        capsys.readouterr()
+        assert hub(root, "settings", *command) == 0
+        said = capsys.readouterr().out
+        assert "'My Hub'" in said and "logon" not in said.replace("has the task start the Hub at logon", "")
 
 
 @pytest.mark.parametrize("first", [["open", "--no-browser"], ["settings", "show"], ["settings", "set", "--backup-keep", "9"]], ids=["open", "show", "set"])
@@ -662,7 +749,7 @@ def test_register_says_that_it_takes_the_name_from_a_task_of_another_root(regist
     assert hub(other, "autostart", "register") == 0
 
     said = capsys.readouterr().out
-    assert f"no longer for {one} and does not start the Hub of that data root at logon" in said
+    assert f"no longer for {one} and does not start the Hub of that data root" in said
     assert "--admin-port" not in said
 
 
@@ -679,6 +766,19 @@ def test_register_compares_the_options_of_a_task_of_another_root_with_the_settin
 
     said = capsys.readouterr().out
     assert f"not in the settings of {one}: --trash-days 14 --web-snapshots" in said and "--admin-port" not in said
+
+
+def test_register_names_the_root_whose_settings_may_lack_what_it_could_not_read(registered, tmp_path, capsys):
+    one, scheduler = registered
+    other = (tmp_path / "Other").resolve()
+    hub(other, "init")
+    hub(other, "settings", "set", "--trash-days", "14")
+    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(one), "serve", "--backup-keep", "many"]
+    capsys.readouterr()
+
+    assert hub(other, "autostart", "register") == 0
+
+    assert f"the settings of {one} lack: --backup-keep many" in capsys.readouterr().out
 
 
 def test_register_shows_what_it_could_not_read_of_the_task_it_replaced_once_the_file_is_there(registered, capsys):
@@ -987,7 +1087,7 @@ def test_the_options_of_a_real_task_are_kept_with_its_name_and_paths_in_korean(t
 
 
 @windows_only
-def test_a_setting_says_that_a_real_task_comes_first_at_logon_until_it_is_registered_anew(tmp_path, capsys):
+def test_a_setting_says_that_a_real_task_comes_first_until_it_is_registered_anew(tmp_path, capsys):
     root = tmp_path / "캠퍼스 라이프"
     hub(root, "init")
     with tasks_of_an_older_version(root, ["--trash-days", "90"]) as [name]:
@@ -996,7 +1096,7 @@ def test_a_setting_says_that_a_real_task_comes_first_at_logon_until_it_is_regist
 
         assert hub(root, "settings", "set", "--trash-days", "365") == 0
         said = capsys.readouterr().out
-        assert name in said and "--trash-days 90" in said and "at logon" in said
+        assert name in said and "--trash-days 90" in said and "come first" in said
 
         assert hub(root, "autostart", "register", "--name", name) == 0
         capsys.readouterr()
@@ -1013,7 +1113,7 @@ def test_a_setting_says_that_a_real_task_comes_first_at_logon_until_it_is_regist
     ],
     ids=["the task", "its trigger"],
 )
-def test_a_real_task_that_is_switched_off_gives_its_options_and_is_not_said_to_count_at_logon(tmp_path, capsys, switch_off):
+def test_a_real_task_that_is_switched_off_gives_its_options_and_is_not_said_to_come_first(tmp_path, capsys, switch_off):
     root = tmp_path / "캠퍼스 라이프"
     hub(root, "init")
     with tasks_of_an_older_version(root, ["--trash-days", "90"]) as [name]:
@@ -1024,7 +1124,7 @@ def test_a_real_task_that_is_switched_off_gives_its_options_and_is_not_said_to_c
 
         assert hub(root, "settings", "show") == 0
         said = capsys.readouterr().out
-        assert "kept from the task" in said and "trash-days 90\n" in said and "at logon" not in said
+        assert "kept from the task" in said and "trash-days 90\n" in said and "come first" not in said
 
         assert hub(root, "settings", "set", "--trash-days", "365") == 0
         assert capsys.readouterr().out == "kept; a running Hub takes it at its next start\n"

@@ -144,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
     keeping = commands.add_parser("settings", help="the options serve runs with when it is not given them, kept in the data root")
     setting_actions = keeping.add_subparsers(dest="action", required=True)
     setting_actions.add_parser("show", help="every option, and whether it is the default")
-    serve_settings.add_flags(setting_actions.add_parser("set", help="keep the options given; a running Hub takes them at its next start, except for what a task gives serve at logon"))
+    serve_settings.add_flags(setting_actions.add_parser("set", help="keep the options given; a running Hub takes them at its next start, except for what a task that starts it gives serve"))
     forgetting = setting_actions.add_parser("unset", help="go back to the default of each option named")
     forgetting.add_argument("options", nargs="+", choices=list(serve_settings.OPTIONS), metavar="OPTION", help="its name, as admin-port")
     commands.add_parser("devices", help="list the paired devices")
@@ -476,13 +476,14 @@ def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value])
     autostart.require_windows()
     task = _logon_task(layout)
     autostart.require_launcher(task)
-    settled, registered = layout.serve_settings.exists(), []
+    settled, registered, unseen = layout.serve_settings.exists(), [], False
     try:
         registered = autostart.registered_tasks()
     except AutostartFailed as why:
         if not settled and not given:
             raise task_settings.unasked(layout, why) from None
         print(f"Task Scheduler did not say which tasks it has ({why}), so no options were taken from one")
+        unseen = True
     before = task_settings.replaced(layout, name, registered)
     held = None if settled else task_settings.held(layout, registered, given=bool(given))
     serve_settings.change(layout.serve_settings, given=given, first=held.options if held else None)
@@ -491,6 +492,7 @@ def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value])
     autostart.register(task, name)
     print(f"registered {name!r}: {task.launcher} {' '.join(task.arguments)} at logon of {task.user}")
     for line in [
+        *([task_settings.said_of_one_unseen(name)] if unseen else []),
         *([] if before is None else task_settings.said_of_the_replaced(layout, before)), *task_settings.said_of_the_others(layout, name, registered),
     ]:
         print(line)
@@ -517,7 +519,7 @@ def _shown(value: serve_settings.Value | None) -> str:
 
 
 def _show_settings(layout: Layout) -> None:
-    at_logon = _settle(layout)
+    of_tasks = _settle(layout)
     kept = serve_settings.read(layout.serve_settings)
     for name, option in serve_settings.OPTIONS.items():
         if name in kept.refused:
@@ -526,28 +528,28 @@ def _show_settings(layout: Layout) -> None:
             print(f"{name} {_shown(kept.values.get(name, option.default))}{'' if name in kept.values else ' (default)'}")
     for name in kept.unknown:
         print(f"{name} is not known to this version; it is left as it is")
-    for line in at_logon:
+    for line in of_tasks:
         print(line)
     if kept.refused:
         raise CommandFailed(f"serve does not start until these are set again or unset: {' '.join(kept.refused)}")
 
 
 def _change_settings(layout: Layout, given: dict[str, serve_settings.Value], unset: list[str]) -> None:
-    at_logon = _settle(layout, given, unset)
-    print("kept; a running Hub takes it at its next start" + (", though perhaps not at logon:" if at_logon else ""))
-    for line in at_logon:
+    of_tasks = _settle(layout, given, unset)
+    print("kept; a running Hub takes it at its next start" + (", though perhaps not when a task starts it:" if of_tasks else ""))
+    for line in of_tasks:
         print(line)
 
 
 def _settle(layout: Layout, given: dict[str, serve_settings.Value] | None = None, unset: Collection[str] = ()) -> list[str]:
-    """Make the change, saying what was taken from tasks for it; what is to be said of the tasks that come first at logon."""
+    """Make the change, saying what was taken from tasks for it; what is to be said of the tasks whose options come first."""
     settled = layout.serve_settings.exists()
     taken = task_settings.settle(layout, given=given, unset=unset)
     if taken is not None:
         for line in task_settings.said_of(taken):
             print(line)
         return task_settings.still_giving(taken.tasks)
-    return task_settings.at_logon(layout) if settled else []
+    return task_settings.giving_now(layout) if settled else []
 
 
 def _say_taken_by_open(held: task_settings.Held | None) -> None:
