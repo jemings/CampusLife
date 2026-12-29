@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
 
-from . import jobs, purge
+from . import jobs, migration_copy, purge
 from .blobs import BlobStore
 from .data_root import Allowed, DataRootVerdict, DevicePath, InsideSyncFolder, Layout, UncPath, check_data_root, detect_sync_roots
 from .db import START_THE_HUB, Database, NotInitialized, ReadOnlyDatabase, StartupRefused
@@ -33,6 +33,7 @@ from .search.index import SearchIndex
 SEARCH_HOOK = "search"
 WORK_HOOK = "work"
 PAGE_VIEWS_HOOK = "page_views"
+MIGRATION_COPY_HOOK = "migration_copy"
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +128,9 @@ async def open_core(
             blobs = BlobStore(db, blobs_dir=layout.blobs, staging_dir=layout.staging, uploads_dir=layout.uploads)
             page_views = PageViews(blobs, layout.work)
             hooks.register(PAGE_VIEWS_HOOK, lambda target: page_views.forget())
+            hooks.register(MIGRATION_COPY_HOOK, lambda target: migration_copy.remove(layout.database))
             now = datetime.now(UTC)
+            migration_copy.remove_outlived(layout.database, now)
             kept = blobs.discard_staging_leftovers() + await blobs.expire_sessions(now) + await blobs.collect_garbage(now)
             shutil.rmtree(layout.work, ignore_errors=True)
             await forget_old_results(db, now)

@@ -65,6 +65,7 @@ from .ingest import NoSuchCapture
 from .listing import list_captures
 from .local_import import UnimportableFile, import_files
 from .lock import AlreadyRunning
+from .migration_copy import MigrationCopyFailed
 from .migrations import DatabaseTooNew
 from .providers.keys import KeyStore, KeyUnusable, NotAKey
 from .redaction import Redactor, file_handler
@@ -76,7 +77,7 @@ EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
     HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, HubStillRuns, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
     AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture, NotAKey, KeyUnusable,
-    SettingsUnusable,
+    SettingsUnusable, MigrationCopyFailed,
     OSError, UnicodeError, sqlite3.Error,
 )
 
