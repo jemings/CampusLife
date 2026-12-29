@@ -50,25 +50,26 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       hub: ${{ steps.filter.outputs.hub }}
+      installer: ${{ steps.filter.outputs.installer }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Did the version, the Hub, the contract, the overlays Android checks or this workflow change?
+      - name: Did the version, the Hub, the contract, the overlays Android checks, the Windows setup or this workflow change?
         id: filter
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "no comparable base commit; running the Windows job"
-            echo "hub=true" >> "$GITHUB_OUTPUT"
+            echo "no comparable base commit; running the Windows jobs"
+            printf 'hub=true\ninstaller=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git -c core.quotepath=false diff --name-only --no-renames "$BASE" "$GITHUB_SHA" | grep -qE '^(VERSION$|services/agent/|packages/api-contracts/|apps/android/overlay-check/fixtures/|\.github/workflows/hub\.yml$)'; then
-            echo "hub=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "hub=false" >> "$GITHUB_OUTPUT"
-          fi
+          set -o pipefail
+          git -c core.quotepath=false diff --name-only --no-renames "$BASE" "$GITHUB_SHA" | tee "$RUNNER_TEMP/changed"
+          says() { if "${@:2}" "$RUNNER_TEMP/changed"; then echo "$1=true"; else echo "$1=false"; fi | tee -a "$GITHUB_OUTPUT"; }
+          says hub grep -qE '^(VERSION$|services/agent/|packages/api-contracts/|apps/android/overlay-check/fixtures/|\.github/workflows/hub\.yml$)'
+          says installer grep -qE '^(VERSION$|services/agent/|packages/api-contracts/|packaging/windows/|apps/android/app/src/main/res/(drawable/ic_launcher_foreground|values/colors)\.xml$|\.github/workflows/hub\.yml$)'
 
   windows:
     needs: changes
@@ -82,3 +83,19 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: uv sync --frozen
       - run: uv run pytest
+
+  installer:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    runs-on: windows-latest
+    env:
+      CAMPUSLIFE_TRY_SETUP: "1"
+      CAMPUSLIFE_CHECKOUT_VENV: ${{ github.workspace }}\services\agent\.venv
+      # The Windows user the tests make reads the checkout's Python too, which it cannot in the runner's profile.
+      UV_PYTHON_INSTALL_DIR: ${{ github.workspace }}\..\uv-python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv sync --project services/agent --frozen
+      - name: Build the setup, install with it, update and remove (nothing is uploaded)
+        run: uv run --project packaging/windows --frozen pytest -v -rA --durations=0 packaging/windows/tests

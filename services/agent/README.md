@@ -2,11 +2,64 @@
 
 Windows 11 노트북에서 도는 CampusLife의 유일한 원천 저장소(Hub)입니다. 이 문서는 설치·업데이트·제거와 운영 방법을 적습니다. 설계는 [ARCHITECTURE §2·§6](../../docs/ARCHITECTURE.md)과 [DECISIONS](../../docs/DECISIONS.md)(D16, #2 Hub 코어 결정)을 봅니다.
 
-명령은 모두 `campuslife-hub`(이 폴더에서 `uv run campuslife-hub …`)이고, `campuslife-hub --help`와 `campuslife-hub <명령> --help`가 옵션을 보여 줍니다. 아래 예시는 PowerShell 기준입니다. 괄호 안 번호는 DECISIONS의 결정이고, E·U 번호는 D21(#2 Hub 코어) 안의 번호입니다.
+보통은 설치 파일로 설치합니다(아래 "설치 파일로 설치"). git checkout으로 설치하는 것은 개발자의 방법입니다. 명령은 모두 `campuslife-hub`이고(checkout에서는 이 폴더에서 `uv run campuslife-hub …`, 설치 파일로 설치했으면 아래 "설치한 Hub의 명령"), `campuslife-hub --help`와 `campuslife-hub <명령> --help`가 옵션을 보여 줍니다. 아래 예시는 PowerShell 기준입니다. 괄호 안 번호는 DECISIONS의 결정이고, E·U 번호는 D21(#2 Hub 코어) 안의 번호입니다.
 
 Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 씁니다. 올리는 방법은 [루트 README의 "버전"](../../README.md#버전)에 있습니다. `hatch_version.py`가 빌드할 때 그 파일을 읽고, `uv sync`·`uv run`은 `VERSION`만 바뀌어도 새 버전으로 다시 설치합니다.
 
-## 준비물
+## 설치 파일로 설치
+
+`CampusLife-Setup.exe` 하나로 설치와 업데이트를 합니다(#286, [D45](../../docs/DECISIONS.md)). x64 Windows가 필요합니다. git, Python, 관리자 권한은 필요 없고, 설치하는 동안 내려받는 것도 없습니다. 아직 게시한 릴리스가 없으므로(#290) 파일은 아래 ["설치 파일 만들기"](#설치-파일-만들기)대로 만듭니다.
+
+1. 설치 파일을 실행하고 **설치**를 누릅니다. `%LOCALAPPDATA%\Programs\CampusLife`에 이 사용자만 쓰도록 설치하고, data root를 만들고, 로그온할 때 시작하도록 등록하고, Hub를 시작합니다.
+2. 마지막 화면에서 **마침**을 누르면 브라우저로 로컬 UI가 열립니다. 그다음부터는 시작 메뉴의 **CampusLife**로 엽니다.
+3. 마지막 화면이 "설치를 마치지 못했습니다"이면 이유와 할 일이 그 화면에 있습니다. 설치 파일을 다시 실행하면 어디서 끊겼든 이어집니다.
+
+- **서명이 없습니다.** [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)에 따르면 서명이 없는 파일에는 SmartScreen의 "Windows protected your PC"가 나오고, "Run anyway"를 골라야 실행됩니다. 인터넷에서 받은 파일로 표시해 실행해 보니(CI의 Windows Server 2025) 이 창에는 처음에 "Don't run"과 "More info"만 보였습니다. Windows 11의 스마트 앱 컨트롤이 켜져 있으면 막히고, [이 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
+- **업데이트:** 새 설치 파일을 실행합니다. 도는 Hub를 끝내고, 옛 프로그램을 통째로 치운 뒤 새 프로그램을 넣고, DB를 옮기고, 다시 시작합니다. 자료, `serve.json`, 꺼 둔 자동 시작은 그대로입니다. 먼저 [백업](#백업-u1-u3-e20)합니다. 설치해도 되는지는 무엇을 멈추거나 바꾸기 전에 확인하므로, 이때 거부하면 도는 Hub도 그대로입니다. Hub가 끝나지 않거나 폴더의 파일을 다른 프로그램이 쓰고 있으면 아무것도 지우지 않고 무엇을 닫을지 말합니다. 옛 설치 파일은 새 버전 위에 설치되지 않습니다. 자동 시작은 작업 스케줄러에서 **끕니다**. 작업을 지웠으면 업데이트가 다시 만들고, 마지막 화면이 그 사실과 끄는 방법을 말합니다.
+- **폴더는 하나입니다.** `/DIR`로 다른 폴더를 주면 바꾸는 것 없이 거부합니다. 프로그램 폴더 안 어디에든 자료(data root, 백업, DB 사본, 그 일부)가 있으면 업데이트와 제거가 그것까지 지우게 되므로, 둘 다 무엇을 멈추기 전에 거부하고 옮길 폴더와 방법을 말합니다. 쓰는 자료는 통째로 옮기고, 옮긴 곳을 `CAMPUSLIFE_ROOT`에 적고, 다시 로그온한 뒤 설치 파일을 다시 실행합니다. 백업과 옛 자료는 통째로 옮기기만 합니다. 설치 파일이 자료를 대신 옮기지는 않습니다.
+- **기본이 아닌 data root:** 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 적고 다시 로그온합니다. 시작 메뉴의 CampusLife와 설치 파일은 `CAMPUSLIFE_ROOT`가 없으면 기본 폴더를 봅니다. 작업 `CampusLife Hub`가 다른 data root의 것이면 설치 파일은 아무것도 바꾸지 않고 멈춥니다. 다만 그 폴더에 남은 자료가 없고 `CAMPUSLIFE_ROOT`에 적은 곳에 DB가 있으면, 옵션을 이어 작업을 바꿔 쓰고 마지막 화면에서 말합니다. 그 폴더에 일부(`database`, `blobs`, 옮긴 곳에 없는 `serve.json`이나 `provider-keys`)가 남아 있으면 멈추고 남은 것을 말합니다. 명령으로 직접 켠 다른 data root의 Hub는 `stop --wait`로 끝내고, 다시 시작하지 않았다고 말합니다.
+- **git checkout에서 옮기기:** 그대로 설치 파일을 실행합니다. checkout의 Hub를 끝내고, 같은 data root를 이어 쓰고, 작업 `CampusLife Hub`를 바꿔 쓰며 그 옵션을 `serve.json`으로 옮깁니다. 이름이 다른 작업은 지울지 묻습니다. 기본이 아닌 data root를 쓰면 먼저 `CAMPUSLIFE_ROOT`를 적습니다.
+- **제거:** Windows 설정의 **설치된 앱**에서 CampusLife를 제거합니다. 이 프로그램으로 도는 Hub를 data root가 무엇이든 모두 끝내고, 이 프로그램을 실행하는 작업, 시작 메뉴, 프로그램 폴더를 지웁니다. data root는 남기고, 지운 작업들의 것까지 그 위치를 모두 말합니다. 끝나지 않는 Hub나 쓰는 중인 파일이 있으면 아무것도 지우지 않고 멈춥니다. 프로그램이 손상되어 실행되지 않아도 제거할 수 있습니다. 지우지 못한 작업이 있으면 직접 지우는 방법을 말합니다. `tailscale serve`는 남으므로 쓰지 않으면 `tailscale serve --https=443 off`로 끕니다.
+- **되돌리기:** 옛 설치 파일은 새 버전을 거부하므로 먼저 제거하고 옛 설치 파일을 실행합니다. 새 버전이 DB를 옮겼으면 옛 버전은 `init`에서 멈춥니다. 자료는 아래 ["되돌리기"](#되돌리기)의 순서로 돌립니다.
+
+### 설치한 Hub의 명령
+
+이 문서의 `uv run campuslife-hub <명령>` 대신 PowerShell에서 다음을 씁니다.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\CampusLife\python\python.exe" -I -m campuslife_hub.cli <명령>
+```
+
+작업 디렉터리를 프로그램 폴더 안에 두지 않습니다. 그 창이 열려 있는 동안 업데이트할 수 없습니다.
+
+### 조용히 설치하기
+
+```powershell
+(Start-Process -Wait -PassThru .\CampusLife-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:TEMP\campuslife-setup.log`"").ExitCode
+```
+
+| 종료 코드 | 뜻 |
+|---|---|
+| 0 | 설치했고 Hub가 답함 |
+| 1 | 더 새 버전이 설치되어 있음. 바꾼 것이 없음 |
+| 7 | 거부함. 옛 프로그램은 그대로임. Hub도 그대로인 예: 다른 설치 폴더, 프로그램 폴더 안의 자료, 이 PC에서 실행되지 않는 새 프로그램, 작업 스케줄러의 작업(다른 data root, 서로 다른 옵션, 답이 없음 등), 동기화 폴더의 data root. Hub는 멈췄을 수 있는 예: 끝나지 않는 Hub, 폴더를 쓰는 프로그램. 이유는 늘 로그에 있음 |
+| 102~106 | 프로그램은 설치했으나 단계가 실패함: 102 옛 Hub 끝내기, 103 `init`, 104 작업 등록, 105 Hub 시작, 106 다른 작업 확인 |
+
+이유는 로그에 한국어로 있습니다. 이름이 다른 작업은 지우지 않고 로그에만 적습니다. 제거는 `unins000.exe`에 같은 옵션을 주고, 거부하면 1로 끝납니다. `/LOG`를 주지 않은 로그는 `%TEMP%`의 `Setup Log …txt`와 `Uninstall Log …txt`입니다.
+
+### 설치 파일 만들기
+
+Windows에서 저장소 루트의 명령 하나입니다. 다른 준비는 uv뿐입니다.
+
+```powershell
+uv run --project packaging/windows --frozen python packaging/windows/build.py
+```
+
+`packaging\windows\dist\CampusLife-Setup.exe`가 생깁니다. Python과 Inno Setup은 sha256을 확인하고 `packaging\windows\build`에 받습니다. 둘을 올릴 때는 `build.py`의 URL과 sha256을 함께 바꿉니다. `--only-program`은 설치할 폴더만 만들고, 어느 OS에서나 됩니다. 시험은 `uv run --project packaging/windows --frozen pytest packaging/windows/tests`이고, `CAMPUSLIFE_TRY_SETUP=1`을 주면 Windows 사용자를 만들어 실제로 설치합니다(관리자 권한이 필요하고, 버릴 수 있는 PC에서만).
+
+## 준비물 (git checkout)
+
+(선택)이라고 적은 것은 설치 파일로 설치했을 때도 같습니다. 나머지는 git checkout에만 필요합니다.
 
 - Windows 11, Hub를 돌릴 사용자 계정 하나
 - [Git](https://git-scm.com/)과 [uv](https://docs.astral.sh/uv/)
@@ -20,7 +73,7 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
   - 준비가 됐는지는 `campuslife-hub status`의 `tool libreoffice`·`tool h2orestart` 줄이 말합니다.
 - (선택) 강의 녹음 전사(D36): [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg 경로>`로 가리킵니다. 없으면 녹음이 전사되지 않을 뿐 Hub는 돕니다. AI provider의 키와 설정은 아래 "강의 노트와 AI provider"입니다.
 
-## 설치
+## 설치 (git checkout)
 
 ```powershell
 git clone https://github.com/jemings/CampusLife.git $HOME\src\CampusLife
@@ -46,8 +99,9 @@ uv run campuslife-hub status
    - 옛 버전이 등록한 작업의 옵션은 `serve.json`이 아직 없을 때 한 번 옮깁니다. `open`(Hub를 시작할 때), `settings`, `autostart register` 가운데 먼저 실행한 것이 옮기고, 작업 이름은 무엇이든 됩니다. 이 data root로 `serve`를 실행하는 작업만 봅니다. 작업 스케줄러의 맨 위 폴더에 있는 작업만 찾습니다.
    - `serve`가 받지 않는 옵션이 있거나 작업이 여럿인데 옵션이 서로 다르면(옵션이 없는 작업도 셉니다), 아무것도 바꾸거나 시작하지 않고 작업 이름과 할 일을 말합니다. 꺼 둔 작업의 옵션도 옮깁니다.
    - `serve.json`이 생긴 뒤에는 작업의 옵션을 옮기지 않습니다. `register`는 바꿔 쓴 작업의 옵션 가운데 `serve.json`에 없거나 값이 다른 것을 출력합니다.
-   - 옵션이 든 작업이 켜진 채 남아 있으면, 로그온 때 그 작업이 시작한 Hub에서는 작업의 옵션이 `serve.json`보다 먼저입니다. `serve`가 받지 않는 옵션이 들어 있으면 그 작업은 Hub를 시작하지 못합니다. `settings`는 그런 작업이 있는 동안 매번 알려 주고, 끝내는 명령(`autostart register`)을 출력합니다. 꺼 둔 작업은 로그온 때 아무것도 시작하지 않으므로 말하지 않습니다. `register`로 바꿔 쓰면 다시 켜집니다.
-   - 다른 data root를 실행하던 작업과 이름이 같으면 바꿔 쓰고, 그 작업이 이제 그 data root의 Hub를 로그온 때 시작하지 않는다고 말합니다.
+   - 옵션이 든 작업이 켜진 채 남아 있으면, 그 작업이 시작한 Hub에서는 작업의 옵션이 `serve.json`보다 먼저입니다. `serve`가 받지 않는 옵션이 들어 있으면 그 작업은 Hub를 시작하지 못합니다. `settings`는 그런 작업이 있는 동안 매번 알려 주고, 끝내는 명령(`autostart register`)을 출력합니다. 꺼 둔 작업은 아무것도 시작하지 않으므로 말하지 않습니다. `register`로 바꿔 쓰면 작업이 켜지고 로그온할 때 Hub를 시작합니다.
+   - 다른 data root를 실행하던 작업과 이름이 같으면 바꿔 쓰고, 그 작업이 이제 그 data root의 Hub를 시작하지 않는다고 말합니다.
+   - 작업 스케줄러가 답하지 않는데 옵션을 주거나 `serve.json`이 이미 있으면 그대로 등록합니다. 이때 같은 이름의 작업이 있었으면 그 작업은 바뀌고, 준 옵션에도 `serve.json`에도 없던 옵션은 함께 사라진다고 말합니다.
    - 같은 data root를 실행하는 다른 이름의 작업이 있으면 `register`가 그 작업의 옵션과 함께 알려 주고, 지우는 명령을 출력합니다. 스스로 지우지는 않습니다. Hub를 실행하지 않는 작업과 이름이 같으면 덮어쓰지 않고 멈춥니다.
    - `uv run campuslife-hub autostart xml`은 등록할 작업 XML을 출력만 합니다(인코딩 선언 없음). `--out task.xml`을 주면 register가 schtasks에 넘기는 것과 같은 UTF-16 파일을 씁니다.
 5. `open`은 도는 Hub가 없으면 시작하고, 답할 때까지 기다렸다가 브라우저로 로컬 UI(127.0.0.1의 admin 포트, 기본 8731)를 1회용 로그인 링크로 엽니다. 이 포트는 `tailscale serve`에 노출하지 않습니다(D5).
@@ -59,7 +113,7 @@ uv run campuslife-hub status
 
 **한계(D16):** 재부팅 뒤 사용자가 로그인하기 전에는 Hub가 없습니다. 노트북이 잠자거나 꺼져 있는 동안에도 Hub는 멈추고, 각 클라이언트는 Outbox에 쌓았다가 Hub가 돌아오면 다시 보냅니다. 알림은 각 클라이언트가 로컬에서 예약하므로 Hub와 관계없이 울립니다(D19). 실기기에서의 로그온 자동 시작과 장시간 생존은 #14가 확인합니다.
 
-## 업데이트
+## 업데이트 (git checkout)
 
 ```powershell
 cd $HOME\src\CampusLife\services\agent
@@ -75,7 +129,7 @@ uv run campuslife-hub open
 - `stop --wait`를 먼저 합니다. 도는 Hub가 `.venv`의 파일을 쥐고 있어 Windows에서는 `uv sync`가 그 파일을 바꾸지 못합니다. 이 명령은 Hub와 Hub가 띄운 프로그램이 모두 끝난 뒤에 돌아오고, 60초 안에 끝나지 않으면 1로 끝납니다. `open`이 띄운 오류 창은 Hub가 아니라서 기다리지 않습니다. 창이 떠 있으면 먼저 닫습니다. `--wait`를 모르는 옛 버전에서 올릴 때는 `stop`을 하고, 작업 관리자에서 `campuslife-hubw.exe`가 사라진 뒤에 다음으로 갑니다.
 - **Hub를 먼저, 휴대폰 앱을 나중에 올립니다.** 계약에 새로 생긴 값을 옛 Hub에 보내면 거절되고, Hub는 그 거절을 기억하므로 나중에 Hub를 올려도 같은 기록은 받지 않습니다. 예: 노트의 문제로 카드를 만드는 앱은 `forked_from_block`을 보내므로, 이 field를 아는 Hub가 돈 뒤에 설치합니다(#236, D41).
   - **필기와 필기 이월(#17, D42)도 같습니다.** Hub를 먼저, 이어서 두 앱을 올리고, 필기는 그다음에 시작합니다. 이월은 필기가 있어야 제안되므로, 그렇게 하면 이월을 모르는 앱에 제안이 가지 않습니다. 그런 앱(`6044f394`보다 오래된 것)은 기각만 할 수 있고, 기각한 쌍은 다시 나오지 않습니다. 이미 필기가 있고 `carry_ink`를 모르는 앱이 깔려 있으면 Hub를 `6044f394`로 올리고, 두 앱, 이 Hub의 순서로 합니다. `6044f394`는 이월을 제안하지 않고 수락만 압니다.
-- `autostart register`는 옛 버전이 등록한 작업의 옵션을 `serve.json`으로 옮기고 작업에서 뺍니다(D44). 작업을 다른 이름으로 등록했으면 `--name <이름>`을 줍니다. 한 번 한 뒤에는 업데이트마다 할 필요가 없습니다. 하지 않아도 `open`이 옵션을 옮깁니다. 다만 옵션이 든 옛 작업이 켜진 채 남아 있으면 로그온 때는 그 작업의 옵션이 `serve.json`보다 먼저이고, 그동안 `settings`가 매번 알려 줍니다.
+- `autostart register`는 옛 버전이 등록한 작업의 옵션을 `serve.json`으로 옮기고 작업에서 뺍니다(D44). 작업을 다른 이름으로 등록했으면 `--name <이름>`을 줍니다. 한 번 한 뒤에는 업데이트마다 할 필요가 없습니다. 하지 않아도 `open`이 옵션을 옮깁니다. 다만 옵션이 든 옛 작업이 켜진 채 남아 있으면 그 작업이 Hub를 시작할 때는 작업의 옵션이 `serve.json`보다 먼저이고, 그동안 `settings`가 매번 알려 줍니다.
 
 ### 되돌리기
 
@@ -103,7 +157,7 @@ uv run campuslife-hub --root D:\CampusLife-back restore --from E:\CampusLifeBack
 - 사본이 없으면(purge했거나 30일이 지남) 업데이트 전에 한 백업에서 같은 방법으로 복원합니다.
 - 잘 돌아온 것을 확인한 뒤 옛 data root를 지웁니다. 개인 자료가 들어 있습니다.
 
-## 제거
+## 제거 (git checkout)
 
 ```powershell
 cd $HOME\src\CampusLife\services\agent
@@ -154,10 +208,10 @@ uv run campuslife-hub settings show
 uv run campuslife-hub settings unset ffmpeg
 ```
 
-- `set`은 `serve`와 같은 플래그를 받고 같은 검사로 거부합니다. `unset`은 플래그 이름에서 `--`를 뺀 이름(`admin-port`, `web-snapshots` 등)을 받습니다. **도는 Hub는 다음에 시작할 때 따릅니다**: `stop --wait` 뒤에 `open`. 옵션이 든 옛 작업이 켜진 채 남아 있으면 로그온 때는 다르고, 명령이 그렇게 알려 줍니다.
+- `set`은 `serve`와 같은 플래그를 받고 같은 검사로 거부합니다. `unset`은 플래그 이름에서 `--`를 뺀 이름(`admin-port`, `web-snapshots` 등)을 받습니다. **도는 Hub는 다음에 시작할 때 따릅니다**: `stop --wait` 뒤에 `open`. 옵션이 든 옛 작업이 켜진 채 남아 있으면 그 작업이 Hub를 시작할 때는 다르고, 명령이 그렇게 알려 줍니다.
 - `serve`에 준 플래그는 그 실행에만 듣고 파일을 바꾸지 않습니다. `web-snapshots`를 꺼 두었으면 `serve --web-snapshots`로 한 번만 켭니다.
 - `serve`를 직접 실행하면 작업을 보지 않습니다. `serve.json`이 없으면 준 플래그와 기본값으로 돕니다. 옛 작업의 옵션이 필요하면 먼저 `settings show`를 실행합니다.
-- 파일을 읽을 수 없거나 플래그가 거부할 값이 있으면 `serve`는 파일, 옵션, 고치는 방법을 말하고 시작하지 않습니다. `settings unset <옵션>`으로 고치거나, 파일을 지우면 모두 기본값으로 돌아갑니다. 다만 이 data root를 실행하는 작업이 있으면 `open`, `settings`, `autostart register`가 그 옵션을 다시 옮기고, 작업마다 옵션이 다르거나(옵션이 없는 작업도 셉니다) 읽을 수 없으면 고칠 때까지 멈춥니다. 이 버전이 모르는 옵션은 더 새 버전이 쓴 것으로 보고 그대로 둡니다.
+- 파일을 읽을 수 없거나 플래그가 거부할 값이 있으면 `serve`는 파일, 옵션, 고치는 방법을 말하고 시작하지 않습니다. `settings unset <옵션>`으로 고치거나, 파일을 지웁니다. 파일을 지우면 거기에만 있던 옵션은 모두 사라지고 기본값으로 돌아갑니다. `trash-days`도 30일로 돌아가므로, 더 길게 정해 두었으면 지운 지 30일이 지난 Item이 휴지통에서 완전히 지워집니다. 이 data root를 실행하는 작업에 옵션이 적혀 있으면 `open`, `settings`, `autostart register`가 그 옵션만 다시 옮기고, 작업마다 옵션이 다르거나(옵션이 없는 작업도 셉니다) 읽을 수 없으면 고칠 때까지 멈춥니다. 이 버전이 모르는 옵션은 더 새 버전이 쓴 것으로 보고 그대로 둡니다.
 - **백업에 들어가지 않습니다.** 포트, 경로, `public_url`은 이 PC의 것이기 때문입니다. 복원한 data root에는 다시 정합니다.
 
 ### 파일 처리 (D26)
@@ -421,6 +475,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 ```
 
 - 비어 있거나 없는 data root에만 복원합니다. 기본으로 가장 최근에 끝난 세대를 고릅니다. 복원한 root를 계속 쓰려면 `campuslife-hub --root D:\CampusLife-restored autostart register`로 작업을 다시 등록합니다.
+- **설치 파일로 설치한 Hub는 여기에 더해 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 복원한 root를 적고 다시 로그온해야 합니다.** 적지 않으면 시작 메뉴의 CampusLife가 기본 폴더의 Hub를 열고, 다음 설치 파일은 작업이 다른 data root의 것이라며 멈춥니다. PowerShell에서는 `[Environment]::SetEnvironmentVariable('CAMPUSLIFE_ROOT', 'D:\CampusLife-restored', 'User')`입니다.
 - serve 옵션(포트, `public_url`, LibreOffice·ffmpeg 경로 등)은 백업에 없습니다. `campuslife-hub --root D:\CampusLife-restored settings set …`으로 다시 정합니다. 출력도 이 명령을 알려 줍니다.
 - 복원하면 새 `epoch`를 발급합니다. 장치는 다시 승인한 뒤 첫 동기화에서 409 `epoch_changed`를 받고, 캐시를 비워 `since=0`부터 다시 받고, 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24, MULTI-DEVICE §3.2). 복원한 Hub가 이미 가진 것은 `duplicate`이고, 백업 뒤에 ACK되어 잃은 편집·삭제·해소·ConflictRecord와 Capture가 이 재전송으로 돌아옵니다. Hub에 없는 Capture는 그 commit이 `retry{missing_blobs}`를 받아 장치가 원본을 다시 올립니다.
 - 복원한 Hub는 복원 시각을 기억합니다. 복원 전에 휴지통에 있던 Item은 휴지통 기간이 지나도 복원 뒤 60일(`backup.RESEND_WINDOW`)까지 남습니다. 백업 뒤 장치에서 되살린 Item을, 그 장치가 재승인 뒤 다시 보내는 restore가 찾을 수 있게 하기 위해서입니다. 복원 뒤에 지운 Item은 평소대로 휴지통 기간만 따릅니다.

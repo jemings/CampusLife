@@ -124,6 +124,7 @@ def login_url(layout: Layout, *, taken: Callable[[task_settings.Held | None], No
 
 
 TITLE = "CampusLife"
+AGAIN = "다시 열어 주세요"
 WHAT_TO_DO = {
     "AlreadyRunning": "다른 CampusLife 작업이 자료 폴더를 쓰고 있습니다. 잠시 뒤 다시 열어 주세요.",
     "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 다시 열면 새로 만듭니다.",
@@ -134,10 +135,10 @@ WHAT_TO_DO = {
     "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있습니다.",
     "NoBrowser": "인터넷 브라우저를 열지 못했습니다. Windows 설정에서 기본 브라우저를 정한 뒤 다시 열어 주세요.",
     "NoRoomForCopy": "새 버전에 맞게 바꾸기 전에 자료의 사본을 둘 자리가 없습니다. 자료는 그대로입니다. 디스크 공간을 늘린 뒤 다시 열어 주세요.",
-    "NotInitialized": "이 PC에 CampusLife의 자료 폴더가 없습니다. CampusLife를 다시 설치해 주세요.",
+    "NotInitialized": "이 PC에 CampusLife의 자료 폴더가 없습니다. 설치 파일을 다시 실행해 주세요.",
     "PortTaken": "CampusLife가 쓰는 포트를 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄거나 PC를 다시 시작한 뒤 다시 열어 주세요.",
     "SettingsBusy": "다른 프로그램이 CampusLife의 설정을 바꾸고 있습니다. 잠시 뒤 다시 열어 주세요.",
-    "SettingsUnusable": "CampusLife의 설정 파일을 읽을 수 없거나 잘못된 값이 들어 있습니다. 그 파일을 지우면 기본 설정으로 시작합니다. 다만 작업 스케줄러에 CampusLife를 시작하는 작업이 있으면 그 작업의 설정을 다시 가져옵니다. 그 설정이 작업마다 다르거나(설정이 없는 작업도 셉니다) 읽을 수 없으면 시작하지 않고 할 일을 알립니다.",
+    "SettingsUnusable": "CampusLife의 설정 파일을 읽을 수 없거나 잘못된 값이 들어 있습니다. 그 파일을 지우면 파일에 적힌 설정은 모두 사라지고 기본 설정으로 시작합니다. 휴지통 보관 기간도 30일로 돌아가서, 더 길게 정해 두었다면 지운 지 30일이 지난 자료가 휴지통에서 완전히 지워집니다. 작업 스케줄러에 CampusLife를 시작하는 작업이 있으면 그 작업에 적혀 있는 설정만 다시 가져옵니다. 그 설정이 작업마다 다르거나(설정이 없는 작업도 셉니다) 읽을 수 없으면 시작하지 않고 할 일을 알립니다.",
     "TasksDiffer": "작업 스케줄러에 CampusLife를 시작하는 작업이 여럿이고 설정이 서로 달라 시작하지 않았습니다. 아래에 작업마다 설정이 적혀 있습니다(none은 설정 없음). 작업을 지우면 그 설정도 사라집니다. 맞는 설정이 적힌 작업 하나만 남기고 나머지를 작업 스케줄러에서 지운 뒤 다시 열어 주세요.",
     "TasksUnasked": "Windows의 작업 스케줄러가 답하지 않아 시작하지 않았습니다. 잠시 뒤 다시 열어 주세요. 그래도 안 되면 PC를 다시 시작한 뒤 다시 열어 주세요. 아래에 적힌 것은 원인을 찾는 단서입니다.",
     "TasksUnread": "작업 스케줄러의 작업에 CampusLife가 쓸 수 없는 설정이 적혀 있어 시작하지 않았습니다. 작업 스케줄러에서 아래에 적힌 작업을 열고, 동작 탭에서 serve 뒤에 적힌 잘못된 설정을 고친 뒤 다시 열어 주세요.",
@@ -152,9 +153,14 @@ class NoBrowser(Exception):
     pass
 
 
+def kind_of(error: BaseException) -> str:
+    """The name of the exception, as WHAT_TO_DO has it: that of the one that ended the Hub, when error tells of a Hub."""
+    return getattr(error, "kind", None) or type(error).__name__
+
+
 def window_text(error: BaseException, log: Path | None) -> str:
     """What the window says of error: what to do in Korean, the reason as the Hub gave it, and where its log is."""
-    kind = getattr(error, "kind", None) or type(error).__name__
+    kind = kind_of(error)
     parts = ["CampusLife를 열지 못했습니다.", WHAT_TO_DO.get(kind, OTHERWISE), f"이유: {str(error) or kind}"]
     return "\n\n".join(parts if log is None else [*parts, f"기록: {log}"])
 

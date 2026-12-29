@@ -283,6 +283,14 @@ def test_the_window_for_the_tasks_of_an_older_version_sends_no_one_to_a_command(
     assert "설정도 사라" in differ
 
 
+def test_the_window_for_settings_that_cannot_be_used_says_what_deleting_the_file_loses():
+    """Nothing but what stands in a task comes back, and the trash is what a person loses data by."""
+    said = opening.WHAT_TO_DO["SettingsUnusable"]
+
+    assert said.index("모두 사라지고") < said.index("30일") < said.index("작업에 적혀 있는 설정만 다시 가져옵니다")
+    assert "휴지통에서 완전히 지워집니다" in said
+
+
 def test_a_hub_that_ended_without_a_word_is_said_by_its_kind(tmp_path):
     opening.leave_why(tmp_path / "why.json", MemoryError())
 

@@ -32,6 +32,10 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 
 **운영 한계:** 노트북이 꺼져 있거나 절전 상태이면 파일 전송과 노트북 AI 처리는 불가능합니다. 이때 각 모바일 장치는 원본과 미전송 변경을 로컬 Outbox에 보존하고 노트북이 다시 연결 가능해지면 업로드를 재시도합니다. Tailscale은 네트워크 연결이지 파일 저장소나 오프라인 큐가 아닙니다. 알림은 각 기기가 로컬로 예약하므로 노트북이 꺼져 있어도 울립니다.
 
+## Hub 설치
+
+Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
+
 ## 기능 영역
 
 | 영역 | 관리 대상 |
@@ -56,6 +60,8 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
     │   └── api-contracts/    # 도메인 엔터티·Locator·Sync API의 JSON Schema/OpenAPI + golden fixture (단일 계약)
     ├── services/
     │   └── agent/            # Windows Hub: Sync/admin API, 저장, 작업 큐, AI orchestration
+    ├── packaging/
+    │   └── windows/          # Hub의 설치 파일 CampusLife-Setup.exe를 만드는 명령과 그 시험
     ├── docs/
     ├── examples/              # synthetic data only
     └── scripts/

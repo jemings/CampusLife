@@ -39,6 +39,10 @@ class AutostartFailed(Exception):
     pass
 
 
+class NotOurTask(AutostartFailed):
+    pass
+
+
 @dataclass(frozen=True)
 class LogonTask:
     launcher: str
@@ -46,6 +50,7 @@ class LogonTask:
     working_directory: str
     user: str
     """Whose logon starts the task, and who it runs as: DOMAIN\\name or name."""
+    switched_on: bool = True
 
 
 def _element(parent: ET.Element, tag: str, text: str | None = None, **attributes: str) -> ET.Element:
@@ -71,7 +76,7 @@ def task_xml(task: LogonTask, *, declared: bool = True) -> str:
     _element(settings, "DisallowStartIfOnBatteries", "false")
     _element(settings, "StopIfGoingOnBatteries", "false")
     _element(settings, "AllowStartOnDemand", "true")
-    _element(settings, "Enabled", "true")
+    _element(settings, "Enabled", "true" if task.switched_on else "false")
     _element(settings, "ExecutionTimeLimit", "PT0S")
     run = _element(_element(root, "Actions", Context="Author"), "Exec")
     _element(run, "Command", task.launcher)
@@ -112,6 +117,11 @@ def this_user(env: Mapping[str, str] | None = None) -> str:
     return f"{env['USERDOMAIN']}\\{name}" if env.get("USERDOMAIN") else name
 
 
+def logon_task(root: Path, *, switched_on: bool = True) -> LogonTask:
+    """The task that serves root with the python that runs this, at the logon of whoever runs it."""
+    return LogonTask(str(launcher()), serving(root), str(root), this_user(), switched_on)
+
+
 def store_python(paths: Iterable[str]) -> str | None:
     """The first of paths inside a WindowsApps folder, where the Microsoft Store installs Python and its aliases."""
     for path in paths:
@@ -146,6 +156,9 @@ foreach ($task in $service.GetFolder('\').GetTasks($hidden)) {
 """Prints the name and the XML of each task in the root folder this user may read, in base64: schtasks /Query prints them
 in the console's code page, which loses the letters of a path that page does not have."""
 READ_TIMEOUT_S = 60.0
+SCHTASKS = ("schtasks",)
+SCHTASKS_TIMEOUT_S = 60.0
+"""As long as for reading. A whole setup takes half a minute where Task Scheduler works, and nobody can cancel it while it waits."""
 
 
 def require_windows() -> None:
@@ -154,7 +167,12 @@ def require_windows() -> None:
 
 
 def _schtasks(*arguments: str) -> None:
-    finished = subprocess.run(["schtasks", *arguments], capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW)
+    try:
+        finished = subprocess.run(
+            [*SCHTASKS, *arguments], capture_output=True, text=True, errors="replace", timeout=SCHTASKS_TIMEOUT_S, creationflags=NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        raise AutostartFailed(f"schtasks {arguments[0]} did not answer within {SCHTASKS_TIMEOUT_S:.0f} s") from None
     if finished.returncode != 0:
         said = (finished.stderr or finished.stdout).strip()
         raise AutostartFailed(f"schtasks {arguments[0]} failed: {said}")
@@ -228,6 +246,12 @@ class RegisteredTask:
         while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c", "-"):
             del rest[: 2 if rest[0] in ("-X", "-W") else 1]
         return rest[2:] if rest[:2] == list(ENTRY[-2:]) else None
+
+
+def running(command_line: str) -> RegisteredTask:
+    """A program that runs, by its command line, as the task that would run it. Where it was started is not known."""
+    program, *arguments = _split(command_line)
+    return RegisteredTask("", program, arguments, "")
 
 
 def registered_tasks() -> list[RegisteredTask]:

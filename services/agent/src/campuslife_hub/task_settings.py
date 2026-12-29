@@ -4,8 +4,8 @@ Before serve.json its options stood in the arguments of the logon task, under wh
 file is there, whoever needs the settings of a data root (open before it starts a Hub, `settings`, `autostart register`)
 takes them from there through settle() or held(), so none is dropped without a word: a Hub on defaults empties the trash of
 someone who keeps it for a year within an hour. Once the file is there no option is taken from a task. But a task that still
-gives serve options goes on giving them to the Hub it starts at logon, where they come before the file's, or keep it from
-starting when serve does not take them. So `settings` says so each time (at_logon), until `autostart register` has replaced
+gives serve options goes on giving them to the Hub it starts, where they come before the file's, or keep it from starting
+when serve does not take them. So `settings` says so each time (giving_now), until `autostart register` has replaced
 the task or it is switched off.
 
 A task is known by what it runs, parsed as Windows and the CLI parse it: the Hub's CLI, its serve command, and the data
@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import autostart, serve_settings
-from .autostart import AutostartFailed, RegisteredTask
+from .autostart import AutostartFailed, NotOurTask, RegisteredTask
 from .core import UnsafeDataRoot, safe_data_root
 from .data_root import Layout, chosen_data_root
 from .db import StartupRefused
@@ -121,10 +121,11 @@ def unasked(layout: Layout, why: AutostartFailed) -> TasksUnasked:
     )
 
 
-def held(layout: Layout, registered: Sequence[RegisteredTask], *, given: bool = False) -> Held | None:
-    """What those of the registered tasks that serve layout give serve; None when none does. TasksDiffer when they do not
-    agree, and TasksUnread when one cannot be read, unless options given to the command stand for what it holds."""
-    ours = _serving_root(layout, registered)
+def held(layout: Layout, registered: Sequence[RegisteredTask], *, given: bool = False, moved_from: Path | None = None) -> Held | None:
+    """What those of the registered tasks that serve layout, or the place its data was moved from, give serve; None when none
+    does. TasksDiffer when they do not agree, and TasksUnread when one cannot be read, unless options given to the command
+    stand for what it holds."""
+    ours = _serving_root(layout, registered, moved_from)
     unread = [task for task in ours if task.options is None]
     why = " and ".join(f"{task.name!r} ({task.refused})" for task in unread)
     if unread and not given:
@@ -188,39 +189,39 @@ def said_of(found: Held) -> list[str]:
 
 
 def still_giving(tasks: Sequence[ServingTask]) -> list[str]:
-    """What a person is told of those tasks that give serve options at logon."""
-    return [_of_its_logon(task) for task in tasks if task.flags and task.switched_on]
+    """What a person is told of those tasks that give serve options when they start the Hub."""
+    return [_of_its_start(task) for task in tasks if task.flags and task.switched_on]
 
 
-def _of_its_logon(task: ServingTask) -> str:
+def _of_its_start(task: ServingTask) -> str:
     own, command = _command_of(task.flags), _register(task.root, task.name)
     if task.given is None:
         return (
-            f"the task {task.name!r} starts no Hub at logon, as serve does not take its options ({own}): {task.refused}. Run `{command}` once,"
-            " and give it those of them that these settings lack"
+            f"the task {task.name!r} starts no Hub, as serve does not take its options ({own}): {task.refused}. Run `{command}` once,"
+            " which has the task start the Hub at logon, and give it those of them that these settings lack"
         )
     return (
-        f"the task {task.name!r} gives serve options of its own ({own}), and at logon they come first: run `{command}` once, which leaves them"
-        " to these settings"
+        f"the task {task.name!r} gives serve options of its own ({own}), and when it starts the Hub they come first: run `{command}` once,"
+        " which has the task start the Hub at logon and leaves the options to these settings"
     )
 
 
-def at_logon(layout: Layout) -> list[str]:
-    """What a person is told of the tasks that give the Hub of layout options at logon, whatever serve.json holds."""
+def giving_now(layout: Layout) -> list[str]:
+    """What a person is told of the tasks that give the Hub of layout options, whatever serve.json holds."""
     try:
         registered = autostart.registered_tasks()
     except AutostartFailed as why:
-        return [f"Task Scheduler did not say whether a task gives serve options of its own at logon, where they come first ({why})"]
+        return [f"Task Scheduler did not say whether a task gives serve options of its own, which come first when it starts the Hub ({why})"]
     return still_giving(_serving_root(layout, registered))
 
 
-def _serving_root(layout: Layout, registered: Sequence[RegisteredTask]) -> list[ServingTask]:
-    return [found for task in registered if (found := serving(task)) is not None and found.root == layout.root]
+def _serving_root(layout: Layout, registered: Sequence[RegisteredTask], moved_from: Path | None = None) -> list[ServingTask]:
+    return [found for task in registered if (found := serving(task)) is not None and found.root in (layout.root, moved_from)]
 
 
 def said_of_the_others(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> list[str]:
     """What a person who registered the task of that name is told of the other tasks that serve layout."""
-    others = {task.name: task.flags for task in _serving_root(layout, registered) if task.name.casefold() != name.casefold()}
+    others = {task.name: task.flags for task in others_serving(layout, name, registered)}
     return [
         f"the task {other!r} is for this data root too{f', with options of its own ({_command_of(flags)})' if flags else ''}; if you do not"
         f" need it, remove it with `{_unregister(other)}`"
@@ -235,11 +236,32 @@ def replaced(layout: Layout, name: str, registered: Sequence[RegisteredTask]) ->
         return None
     found = next((found for task in named if (found := serving(task)) is not None), None)
     if found is None:
-        raise AutostartFailed(
+        raise NotOurTask(
             f"there is a task {named[0].name!r} that does something other than serve a Hub, or serves a data root the Hub refuses, so it is"
             " not replaced: give another --name, or remove it in Task Scheduler"
         )
     return found
+
+
+def others_serving(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> list[ServingTask]:
+    """The tasks that serve layout beside the one of that name."""
+    return [task for task in _serving_root(layout, registered) if task.name.casefold() != name.casefold()]
+
+
+def switched_off(layout: Layout, name: str, registered: Sequence[RegisteredTask], *, moved_from: Path | None = None) -> bool:
+    """Whether whoever uses layout keeps it from starting by itself: the task of that name is off, or, when there is none,
+    every task that serves layout, or the place its data was moved from, is."""
+    ours = _serving_root(layout, registered, moved_from)
+    counting = [task for task in ours if task.name.casefold() == name.casefold()] or ours
+    return bool(counting) and not any(task.switched_on for task in counting)
+
+
+def said_of_one_unseen(name: str) -> str:
+    """What a person who registered the task of that name is told when Task Scheduler did not say whether there was one."""
+    return (
+        f"if there was a task {name!r}, it was replaced, whatever it ran; options it gave serve that are neither given here nor in the settings are"
+        " gone with it"
+    )
 
 
 def said_of_the_replaced(layout: Layout, task: ServingTask) -> list[str]:
@@ -247,17 +269,25 @@ def said_of_the_replaced(layout: Layout, task: ServingTask) -> list[str]:
     that are in no settings now, or may be in none."""
     lines = []
     if task.root != layout.root:
-        lines.append(f"the task {task.name!r} is no longer for {task.root} and does not start the Hub of that data root at logon")
+        lines.append(f"the task {task.name!r} is no longer for {task.root} and does not start the Hub of that data root")
     if task.given is None:
         lines.append(
             f"what the task gave serve could not be read, so see for yourself what of it the settings of {task.root} lack: {_command_of(task.flags)}"
         )
         return lines
+    if lost := lost_with(task):
+        lines.append(f"the task gave serve options that are not in the settings of {task.root}: {lost}")
+    return lines
+
+
+def lost_with(task: ServingTask) -> str:
+    """The options that go with task: those it gives serve that the settings of its data root do not hold, or all it gives
+    when serve does not take them; empty for none."""
+    if task.given is None:
+        return _command_of(task.flags)
     try:
         kept = serve_settings.read(Layout(task.root).serve_settings).values
     except serve_settings.SettingsUnusable:
         kept = {}
     lost = {name: value for name, value in task.given.items() if kept.get(name, OPTIONS[name].default) != value}
-    if lost:
-        lines.append(f"the task gave serve options that are not in the settings of {task.root}: {_command_of(serve_settings.as_flags(lost))}")
-    return lines
+    return _command_of(serve_settings.as_flags(lost))
