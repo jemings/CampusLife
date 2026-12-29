@@ -15,9 +15,11 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
 3. 마지막 화면이 "설치를 마치지 못했습니다"이면 이유와 할 일이 그 화면에 있습니다. 설치 파일을 다시 실행하면 어디서 끊겼든 이어집니다.
 
 - **서명이 없습니다.** [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)에 따르면 서명이 없는 파일에는 SmartScreen의 "Windows protected your PC"가 나오고, "Run anyway"를 골라야 실행됩니다. 인터넷에서 받은 파일로 표시해 실행해 보니(CI의 Windows Server 2025) 이 창에는 처음에 "Don't run"과 "More info"만 보였습니다. Windows 11의 스마트 앱 컨트롤이 켜져 있으면 막히고, [이 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
-- **업데이트:** 새 설치 파일을 실행합니다. 도는 Hub를 끝내고, 옛 프로그램을 통째로 치운 뒤 새 프로그램을 넣고, DB를 옮기고, 다시 시작합니다. 자료, `serve.json`, 꺼 둔 자동 시작은 그대로입니다. 먼저 [백업](#백업-u1-u3-e20)합니다. Hub가 끝나지 않거나 폴더의 파일을 다른 프로그램이 쓰고 있으면 아무것도 지우지 않고 무엇을 닫을지 말합니다. 옛 설치 파일은 새 버전 위에 설치되지 않습니다.
-- **git checkout에서 옮기기:** 그대로 설치 파일을 실행합니다. checkout의 Hub를 끝내고, 같은 data root를 이어 쓰고, 작업 `CampusLife Hub`를 바꿔 쓰며 그 옵션을 `serve.json`으로 옮깁니다. 이름이 다른 작업은 지울지 묻습니다. 기본이 아닌 data root를 쓰면 먼저 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 적고 다시 로그온합니다. 적지 않았는데 작업 `CampusLife Hub`가 다른 data root의 것이면 설치 파일은 그 작업을 바꾸지 않고 멈춥니다.
-- **제거:** Windows 설정의 **설치된 앱**에서 CampusLife를 제거합니다. Hub를 끝내고 작업, 시작 메뉴, 프로그램 폴더를 지웁니다. data root는 남기고 그 위치를 말합니다. `tailscale serve`는 남으므로 쓰지 않으면 `tailscale serve --https=443 off`로 끕니다.
+- **업데이트:** 새 설치 파일을 실행합니다. 도는 Hub를 끝내고, 옛 프로그램을 통째로 치운 뒤 새 프로그램을 넣고, DB를 옮기고, 다시 시작합니다. 자료, `serve.json`, 꺼 둔 자동 시작은 그대로입니다. 먼저 [백업](#백업-u1-u3-e20)합니다. 설치해도 되는지는 무엇을 멈추거나 바꾸기 전에 확인하므로, 이때 거부하면 도는 Hub도 그대로입니다. Hub가 끝나지 않거나 폴더의 파일을 다른 프로그램이 쓰고 있으면 아무것도 지우지 않고 무엇을 닫을지 말합니다. 옛 설치 파일은 새 버전 위에 설치되지 않습니다. 자동 시작은 작업 스케줄러에서 **끕니다**. 작업을 지웠으면 업데이트가 다시 만들고, 마지막 화면이 그 사실과 끄는 방법을 말합니다.
+- **폴더는 하나입니다.** `/DIR`로 다른 폴더를 주면 바꾸는 것 없이 거부합니다. data root가 프로그램 폴더 안에 있으면 업데이트와 제거가 자료까지 지울 수 있으므로 둘 다 거부하고, 옮기라고 말합니다.
+- **기본이 아닌 data root:** 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 적고 다시 로그온합니다. 시작 메뉴의 CampusLife와 설치 파일은 `CAMPUSLIFE_ROOT`가 없으면 기본 폴더를 봅니다. 작업 `CampusLife Hub`가 다른 data root의 것이면 설치 파일은 아무것도 바꾸지 않고 멈춥니다. 명령으로 직접 켠 다른 data root의 Hub는 `stop --wait`로 끝내고, 다시 시작하지 않았다고 말합니다.
+- **git checkout에서 옮기기:** 그대로 설치 파일을 실행합니다. checkout의 Hub를 끝내고, 같은 data root를 이어 쓰고, 작업 `CampusLife Hub`를 바꿔 쓰며 그 옵션을 `serve.json`으로 옮깁니다. 이름이 다른 작업은 지울지 묻습니다. 기본이 아닌 data root를 쓰면 먼저 `CAMPUSLIFE_ROOT`를 적습니다.
+- **제거:** Windows 설정의 **설치된 앱**에서 CampusLife를 제거합니다. 이 프로그램으로 도는 Hub를 data root가 무엇이든 모두 끝내고, 이 프로그램을 실행하는 작업, 시작 메뉴, 프로그램 폴더를 지웁니다. data root는 남기고, 지운 작업들의 것까지 그 위치를 모두 말합니다. 끝나지 않는 Hub나 쓰는 중인 파일이 있으면 아무것도 지우지 않고 멈춥니다. 프로그램이 손상되어 실행되지 않아도 제거할 수 있습니다. 지우지 못한 작업이 있으면 직접 지우는 방법을 말합니다. `tailscale serve`는 남으므로 쓰지 않으면 `tailscale serve --https=443 off`로 끕니다.
 - **되돌리기:** 옛 설치 파일은 새 버전을 거부하므로 먼저 제거하고 옛 설치 파일을 실행합니다. 새 버전이 DB를 옮겼으면 옛 버전은 `init`에서 멈춥니다. 자료는 아래 ["되돌리기"](#되돌리기)의 순서로 돌립니다.
 
 ### 설치한 Hub의 명령
@@ -40,10 +42,10 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
 |---|---|
 | 0 | 설치했고 Hub가 답함 |
 | 1 | 더 새 버전이 설치되어 있음. 바꾼 것이 없음 |
-| 7 | 도는 Hub나 폴더를 쓰는 프로그램이 끝나지 않음. 지운 것이 없음(Hub는 멈췄을 수 있음) |
-| 101~106 | 프로그램은 설치했으나 단계가 실패함: 101 작업 확인, 102 옛 Hub 끝내기, 103 `init`, 104 작업 등록, 105 Hub 시작, 106 다른 작업 확인 |
+| 7 | 거부함. 옛 프로그램은 그대로임: 다른 data root의 작업, 옵션이 서로 다른 작업, 답하지 않는 작업 스케줄러, 다른 설치 폴더, 프로그램 폴더 안의 data root(여기까지는 Hub도 그대로), 끝나지 않는 Hub, 폴더를 쓰는 프로그램(Hub는 멈췄을 수 있음) |
+| 102~106 | 프로그램은 설치했으나 단계가 실패함: 102 옛 Hub 끝내기, 103 `init`, 104 작업 등록, 105 Hub 시작, 106 다른 작업 확인 |
 
-이유는 로그에 한국어로 있습니다. 이름이 다른 작업은 지우지 않고 로그에만 적습니다. 제거는 `unins000.exe`에 같은 옵션을 줍니다.
+이유는 로그에 한국어로 있습니다. 이름이 다른 작업은 지우지 않고 로그에만 적습니다. 제거는 `unins000.exe`에 같은 옵션을 주고, 거부하면 1로 끝납니다. `/LOG`를 주지 않은 로그는 `%TEMP%`의 `Setup Log …txt`와 `Uninstall Log …txt`입니다.
 
 ### 설치 파일 만들기
 
@@ -473,6 +475,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 ```
 
 - 비어 있거나 없는 data root에만 복원합니다. 기본으로 가장 최근에 끝난 세대를 고릅니다. 복원한 root를 계속 쓰려면 `campuslife-hub --root D:\CampusLife-restored autostart register`로 작업을 다시 등록합니다.
+- **설치 파일로 설치한 Hub는 여기에 더해 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 복원한 root를 적고 다시 로그온해야 합니다.** 적지 않으면 시작 메뉴의 CampusLife가 기본 폴더의 Hub를 열고, 다음 설치 파일은 작업이 다른 data root의 것이라며 멈춥니다. PowerShell에서는 `[Environment]::SetEnvironmentVariable('CAMPUSLIFE_ROOT', 'D:\CampusLife-restored', 'User')`입니다.
 - serve 옵션(포트, `public_url`, LibreOffice·ffmpeg 경로 등)은 백업에 없습니다. `campuslife-hub --root D:\CampusLife-restored settings set …`으로 다시 정합니다. 출력도 이 명령을 알려 줍니다.
 - 복원하면 새 `epoch`를 발급합니다. 장치는 다시 승인한 뒤 첫 동기화에서 409 `epoch_changed`를 받고, 캐시를 비워 `since=0`부터 다시 받고, 보관한 Mutation을 처음 보낸 순서대로 다시 보냅니다(D24, MULTI-DEVICE §3.2). 복원한 Hub가 이미 가진 것은 `duplicate`이고, 백업 뒤에 ACK되어 잃은 편집·삭제·해소·ConflictRecord와 Capture가 이 재전송으로 돌아옵니다. Hub에 없는 Capture는 그 commit이 `retry{missing_blobs}`를 받아 장치가 원본을 다시 올립니다.
 - 복원한 Hub는 복원 시각을 기억합니다. 복원 전에 휴지통에 있던 Item은 휴지통 기간이 지나도 복원 뒤 60일(`backup.RESEND_WINDOW`)까지 남습니다. 백업 뒤 장치에서 되살린 Item을, 그 장치가 재승인 뒤 다시 보내는 restore가 찾을 수 있게 하기 위해서입니다. 복원 뒤에 지운 Item은 평소대로 휴지통 기간만 따릅니다.
