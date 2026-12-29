@@ -297,12 +297,13 @@ def test_a_task_is_known_by_what_it_runs(registered, monkeypatch, launched, argu
     ("launched", "arguments"),
     [
         (r"C:\Tools\notes.exe", ["--root", "ROOT", "serve", "--trash-days", "0"]),
+        (r"C:\Tools\notes.exe", ["-m", "campuslife_hub.cli", "--root", "ROOT", "serve", "--trash-days", "0"]),
         ("cmd.exe", ["/c", "echo", "campuslife-hubw.exe --root ROOT serve --trash-days 0"]),
         ("python.exe", ["-c", "pass", "-m", "campuslife_hub.cli", "--root", "ROOT", "serve", "--trash-days", "0"]),
         (OLD_LAUNCHER, ["--root", "ROOT-other", "serve", "--trash-days", "0"]),
         (OLD_LAUNCHER, ["--root", "ROOT", "backup", "--to", "E:/Backup"]),
     ],
-    ids=["another program", "a shell that names it", "python running something else", "another data root", "a backup of this root"],
+    ids=["another program", "another program given the same", "a shell that names it", "python running something else", "another data root", "a backup of this root"],
 )
 def test_a_task_that_does_not_serve_this_root_is_left_alone_and_not_spoken_of(registered, capsys, no_hub_starts, launched, arguments, command):
     root, scheduler = registered
