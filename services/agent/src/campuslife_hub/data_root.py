@@ -138,6 +138,11 @@ class Layout:
         return self.root / "uploads"
 
     @property
+    def serve_settings(self) -> Path:
+        """The options of serve that differ from their defaults (serve_settings)."""
+        return self.root / "serve.json"
+
+    @property
     def admin_token(self) -> Path:
         return self.root / "admin.token"
 

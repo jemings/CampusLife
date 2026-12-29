@@ -69,7 +69,7 @@ def _api_change(change: Change, state: DeviceState) -> Callable[[Request, str], 
 
 NO_PUBLIC_URL = (
     "No device can be added until serve knows the address devices reach the Hub at: run <code>campuslife-hub tailscale-check</code>, "
-    "then start serve, or register the autostart task again, with <code>--public-url</code> and the hub_url it prints."
+    "keep the hub_url it prints with <code>campuslife-hub settings set --public-url</code>, and start the Hub again."
 )
 APPROVE_WARNING = "Approve only a device you have in hand: a lost device approved here syncs again with the token it holds. Revoke a lost device instead."
 
