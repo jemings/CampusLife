@@ -32,7 +32,8 @@ import Wire
 /// "open" another app's synthetic PDF opened in this one, "pass" the start of a pass that holds the store and, the next time,
 /// its end, "decide" another device's dismissal of the Suggestion and "classify" its Item of the memo, pulled at once, and
 /// "items" the Items of "misses-items", back as from another device, and a pass; "items-no-links" too, and from then on
-/// each Relation is rejected for another reason.
+/// each Relation is rejected for another reason, and "compact" gives the windows the size class of a narrow one, and the next
+/// time their own again.
 final class UITestHub: HubTransport, @unchecked Sendable {
     enum Scenario: String {
         case pairing
@@ -62,6 +63,7 @@ final class UITestHub: HubTransport, @unchecked Sendable {
         case classify
         case items
         case itemsNoLinks = "items-no-links"
+        case compact
     }
 
     /// A pass that lasts as long as the test says: from one toggle to the next it holds the store. Used on the main thread
@@ -258,6 +260,16 @@ final class UITestHub: HubTransport, @unchecked Sendable {
                         hub.missed = [:]
                     }
                     pass.schedule?.requestSync()
+                case .compact:
+                    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                        for window in scene.windows {
+                            if window.traitOverrides.contains(UITraitHorizontalSizeClass.self) {
+                                window.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+                            } else {
+                                window.traitOverrides.horizontalSizeClass = .compact
+                            }
+                        }
+                    }
                 case .open:
                     let file = inbox.appending(path: "합성 공유자료.pdf", directoryHint: .notDirectory)
                     try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)

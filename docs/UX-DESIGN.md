@@ -101,6 +101,8 @@ iPad Pro 13은 단순한 모바일 대시보드가 아니라 CampusLife의 정�
 - 선택 가능한 하단/보조 패널: 녹음 타임라인, 페이지 썸네일, 과제
 - Apple Pencil 사용 시 문서 위에 직접 필기하되 원본 파일을 변경하지 않음
 
+지금 있는 것(#178): 가운데 문서와 오른쪽 화면(사이드바에서 고른 것) 두 칸입니다. 문서를 열지 않았으면 화면 한 칸이고, 좁은 창에서는 하나씩 앞에 옵니다. "문서만 보기"는 문서에 폭을 다 줍니다.
+
 ### iPad 주요 동작
 
 - 강의 자료와 AI 요약을 나란히 비교
@@ -120,7 +122,7 @@ iPad Pro 13은 단순한 모바일 대시보드가 아니라 CampusLife의 정�
 - 원본 PDF에 필기를 직접 덮어쓰지 않는다.
 - Split View, Stage Manager, 창 크기 변경, portrait/landscape를 지원한다.
 - iPad 13-inch의 특정 해상도나 고정 aspect ratio를 하드코딩하지 않는다.
-- Regular/Compact size class와 실제 window bounds에 따라 navigation, document canvas, inspector를 재배치한다.
+- 실제 창 폭에 따라 navigation, document canvas, inspector를 재배치한다. 칸 수는 size class가 아니라 사이드바를 뺀 폭으로 정한다(#178, D37).
 - Fold8 Inner와 iPad가 모두 넓은 화면을 제공하더라도 각 플랫폼의 입력 방식과 navigation 관습에 맞춰 별도 최적화한다.
 
 ### 기기별 디자인 미리보기

@@ -22,6 +22,7 @@ struct InboxView: View {
     /// The question "버릴까요?" is on screen, or was a moment ago.
     @State private var isQuestionUp = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.isScreenSeen) private var isSeen
 
     var body: some View {
         List {
@@ -91,7 +92,7 @@ struct InboxView: View {
         }
         // Not in front, as in the app switcher too, where the window may be closed.
         .onChange(of: phase) { _, phase in if phase != .active { window.wentBehind() } }
-        // A line under the editor, or drawn while the app is behind, is told once it can be seen.
+        // A line under the editor, or drawn while the app or this screen is behind, is told once it can be seen.
         .onChange(of: isListSeen ? lines : [], initial: true) { _, lines in
             for line in lines { announcer.tell(line.text, once: line.about) }
         }
@@ -101,7 +102,7 @@ struct InboxView: View {
     }
 
     /// Whether the list is what the user has before him.
-    private var isListSeen: Bool { phase == .active && !isCovered }
+    private var isListSeen: Bool { isSeen && !isCovered }
 
     private var isCovered: Bool { window.open != nil || isSheetUp || isAsking || isQuestionUp }
 

@@ -86,18 +86,18 @@ private struct KeptText: ViewModifier {
             }
             .onDisappear { window.closed(editor) }
             .safeAreaInset(edge: .bottom) {
-                if !window.unsaved.isEmpty { WaitingLines(window: window, routes: window.routes) }
+                WaitingLines(window: window, routes: window.routes)
             }
     }
 }
 
 /// What came to a window that stays with the text typed in it.
-private struct WaitingLines: View {
+struct WaitingLines: View {
     @ObservedObject var window: WindowText
     @ObservedObject var routes: ItemRoutes
 
     var body: some View {
-        if routes.route.waiting != nil || window.received != nil {
+        if !window.unsaved.isEmpty, routes.route.waiting != nil || window.received != nil {
             VStack(alignment: .leading) {
                 if routes.route.waiting != nil {
                     HStack {
