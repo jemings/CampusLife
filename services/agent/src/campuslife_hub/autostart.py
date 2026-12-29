@@ -156,6 +156,9 @@ foreach ($task in $service.GetFolder('\').GetTasks($hidden)) {
 """Prints the name and the XML of each task in the root folder this user may read, in base64: schtasks /Query prints them
 in the console's code page, which loses the letters of a path that page does not have."""
 READ_TIMEOUT_S = 60.0
+SCHTASKS = ("schtasks",)
+SCHTASKS_TIMEOUT_S = 60.0
+"""As long as for reading. A whole setup takes half a minute where Task Scheduler works, and nobody can cancel it while it waits."""
 
 
 def require_windows() -> None:
@@ -164,7 +167,12 @@ def require_windows() -> None:
 
 
 def _schtasks(*arguments: str) -> None:
-    finished = subprocess.run(["schtasks", *arguments], capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW)
+    try:
+        finished = subprocess.run(
+            [*SCHTASKS, *arguments], capture_output=True, text=True, errors="replace", timeout=SCHTASKS_TIMEOUT_S, creationflags=NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        raise AutostartFailed(f"schtasks {arguments[0]} did not answer within {SCHTASKS_TIMEOUT_S:.0f} s") from None
     if finished.returncode != 0:
         said = (finished.stderr or finished.stdout).strip()
         raise AutostartFailed(f"schtasks {arguments[0]} failed: {said}")

@@ -136,6 +136,15 @@ def test_register_hands_task_scheduler_the_same_bytes_as_the_out_file_on_every_p
     assert sent == out.read_bytes() == b"\xff\xfe" + task_xml(task).encode("utf-16-le")
 
 
+def test_a_task_scheduler_that_never_answers_is_not_waited_for_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart, "require_windows", lambda: None)
+    monkeypatch.setattr(autostart, "SCHTASKS", (sys.executable, "-c", "import time; time.sleep(60)"))
+    monkeypatch.setattr(autostart, "SCHTASKS_TIMEOUT_S", 0.5)
+
+    with pytest.raises(autostart.AutostartFailed, match="did not answer within"):
+        autostart.unregister()
+
+
 @pytest.mark.parametrize(
     "command",
     [["serve", "--admin-port", "65536"], ["settings", "set", "--admin-port", "70000"], ["autostart", "register", "--admin-port", "-1"],
