@@ -388,17 +388,22 @@ def test_two_tasks_that_differ_stop_whatever_comes_first_and_are_named(registere
 
 @first_command
 @pytest.mark.parametrize("options", [["--no-such-option"], ["--trash-days", "0"]], ids=["an option serve does not have", "a value the flag refuses"])
-def test_a_task_that_cannot_be_read_stops_whatever_comes_first_and_says_which_options_to_give(registered, capsys, no_hub_starts, options, command):
+def test_a_task_that_cannot_be_read_stops_whatever_comes_first_until_its_options_are_mended_in_it(registered, capsys, no_hub_starts, options, command):
     root, scheduler = registered
-    scheduler.tasks = {"Edited": ["--root", str(root), "serve", *options]}
+    scheduler.tasks = {"Edited": ["--root", str(root), "serve", *options, "--admin-port", "8800"]}
     before = dict(scheduler.tasks)
     capsys.readouterr()
 
     assert hub(root, *command) == 1
 
     said = capsys.readouterr().err
-    assert "'Edited'" in said and 'autostart register --name Edited' in said.replace('"', "") and "--public-url" in said and "--no-web-snapshots" in said
+    assert "'Edited'" in said and "Actions tab" in said and "--public-url" in said and "--no-web-snapshots" in said
+    assert "campuslife-hub autostart" not in said
     assert not (root / "serve.json").exists() and scheduler.tasks == before and no_hub_starts == []
+
+    scheduler.tasks["Edited"] = ["--root", str(root), "serve", "--admin-port", "8800"]
+    hub(root, *command)
+    assert settings_in(root)["admin-port"] == 8800
 
 
 @first_command
@@ -612,17 +617,23 @@ def test_open_looks_at_no_task_for_a_root_without_a_hub(registered, tmp_path, no
     assert scheduler.reads == 0 and len(no_hub_starts) == 1
 
 
-def test_the_command_given_when_the_tasks_cannot_be_asked_works_as_written(registered, capsys, no_hub_starts):
+@pytest.mark.parametrize(
+    ("added", "kept"), [([], {}), ([*OLD, "--trash-days", "365"], {**KEPT, "trash-days": 365})],
+    ids=["no older version", "with what the old task gives"],
+)
+def test_the_command_given_when_the_tasks_cannot_be_asked_works_as_the_reason_says(registered, capsys, no_hub_starts, added, kept):
     root, scheduler = registered
-    scheduler.tasks.clear()
     scheduler.refuses = autostart.AutostartFailed("no answer")
     capsys.readouterr()
     assert hub(root, "open", "--no-browser") == 1
-    [command] = [line for line in capsys.readouterr().err.splitlines() if "-m campuslife_hub.cli" in line]
+    said = capsys.readouterr().err
+    [command] = [line for line in said.splitlines() if "-m campuslife_hub.cli" in line]
     program, _, arguments = command.strip().partition(" -I -m campuslife_hub.cli ")
 
+    assert said.index("older version was ever set up") < said.index("they are lost") < said.index(command)
     assert Path(program.strip('"')).is_file() and Path(program.strip('"')).name != "pythonw.exe"
-    assert main(autostart._split(arguments) if sys.platform == "win32" else shlex.split(arguments)) == 0
+    assert main([*(autostart._split(arguments) if sys.platform == "win32" else shlex.split(arguments)), *added]) == 0
+    assert settings_in(root) == kept
 
     hub(root, "open", "--no-browser")
     assert no_hub_starts == [root]

@@ -112,9 +112,10 @@ def serving(task: RegisteredTask) -> ServingTask | None:
 def unasked(layout: Layout, why: AutostartFailed) -> TasksUnasked:
     command = autostart.command_line(layout.root, "autostart", "register", "--trash-days", str(OPTIONS["trash-days"].default))
     return TasksUnasked(
-        "Task Scheduler did not say whether a task an older version registered holds options for serve, so nothing was changed or"
-        f" started ({why}). Try again in a while. If that does not help and no older version was set up here, run\n{command}\n"
-        "If one was, give that command the options its task gives serve instead"
+        "Task Scheduler did not say whether a task holds options for serve, so nothing was changed or started"
+        f" ({why}). Try again in a while, or after a restart of the PC. If that does not help and an older version was ever set up here, look"
+        " in Task Scheduler at the Actions tab of its task: add all that stands after `serve` to the command below, or they are lost. Only"
+        f" where nothing does, or no older version ever was, run it as it is. It has the Hub start at logon too:\n{command}"
     )
 
 
@@ -127,16 +128,16 @@ def held(layout: Layout, registered: Sequence[RegisteredTask], *, given: bool = 
     if unread and not given:
         flags = ", ".join(f"--{option.name}" if option.check else f"--no-{option.name}" for option in OPTIONS.values())
         raise TasksUnread(
-            f"the options a task gives serve could not be read, so nothing was changed or started: {why}. Look them up in Task"
-            f" Scheduler, on the task's Actions tab after `serve`, and give each one to `{_register(layout.root, unread[0].name)}`"
-            f" ({flags}); if there is none to keep, run `{_unregister(unread[0].name)}` first"
+            f"serve does not take the options a task gives it, so nothing was changed or started: {why}. Mend them in Task Scheduler, on"
+            f" the task's Actions tab after `serve`, and try again. It takes {flags}"
         )
     read = [task for task in ours if task.options is not None]
     if any(task.options != read[0].options for task in read):
         each = "; ".join(f"{task.name!r}: {_command_of(serve_settings.as_flags(task.options)) or 'none'}" for task in read)
         raise TasksDiffer(
-            f"several tasks serve {layout.root} with different options, so nothing was changed or started ({each}). Keep the one that is"
-            f" right and remove the others, as `{_unregister(read[-1].name)}`, then try again"
+            f"several tasks serve {layout.root} with different options, so nothing was changed or started ({each}). The options of a"
+            " task go with it, so keep the one whose options are right, remove each of the others with"
+            ' `campuslife-hub autostart unregister --name "ITS NAME"`, and try again'
         )
     return Held(read[0].options if read else {}, ours, why) if ours else None
 

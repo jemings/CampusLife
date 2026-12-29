@@ -273,10 +273,14 @@ def test_a_failure_without_a_word_is_said_by_its_kind_at_the_terminal(root, caps
     assert "campuslife-hub: TimeoutError\n" in capsys.readouterr().err
 
 
-def test_the_window_for_tasks_that_cannot_be_asked_begins_with_opening_it_again():
-    to_do = opening.window_text(opening.HubDidNotStart("reason", kind="TasksUnasked"), None).split("\n\n")[1]
+def test_the_window_for_the_tasks_of_an_older_version_sends_no_one_to_a_command():
+    """Who reads only the Korean cannot tell whether the command would drop what such a task holds."""
+    unasked, unread, differ = (opening.WHAT_TO_DO[kind] for kind in ("TasksUnasked", "TasksUnread", "TasksDiffer"))
 
-    assert "잠시 뒤 다시 열어" in to_do and to_do.index("잠시 뒤 다시 열어") < to_do.index("명령")
+    assert "명령" not in unasked + unread + differ
+    assert unasked.index("잠시 뒤 다시 열어") < unasked.index("PC를 다시 시작한 뒤 다시 열어")
+    assert "고친 뒤 다시 열어" in unread
+    assert "설정도 사라" in differ
 
 
 def test_a_hub_that_ended_without_a_word_is_said_by_its_kind(tmp_path):
