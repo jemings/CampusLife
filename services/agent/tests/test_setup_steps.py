@@ -1,16 +1,20 @@
-"""What the Windows setup asks of the Hub it installed (#286); the setup itself is tried in packaging/windows/tests."""
+"""What the Windows setup asks of the Hub it installs (#286); the setup itself is tried in packaging/windows/tests."""
 
 import json
+import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 import pytest
 
-from campuslife_hub import autostart, opening, setup_steps
+from campuslife_hub import autostart, opening, serve_settings, setup_steps
 from campuslife_hub.cli import main
 from campuslife_hub.lock import HubLock
 from task_scheduler import LAUNCHER, Scheduler
+
+PROGRAM = r"C:\CampusLife"
+LOOK = ("look", "--program", PROGRAM)
 
 
 @pytest.fixture
@@ -55,7 +59,7 @@ def starts(monkeypatch):
 
 
 def test_on_a_pc_without_campuslife_the_steps_make_a_hub_that_starts_at_logon(root, scheduler, step, starts):
-    assert step("look") == (0, "")
+    assert step(*LOOK) == (0, "")
     assert not root.exists()
     assert step("stop") == (0, "")
     assert not root.exists()
@@ -73,7 +77,7 @@ def test_the_options_of_a_checkouts_task_are_kept_and_its_task_gives_way(root, s
     main(["init"])
     scheduler.tasks["CampusLife Hub"] = serving(root, "--trash-days", "365")
 
-    assert (step("look"), step("register")) == ((0, ""), (0, ""))
+    assert (step(*LOOK), step("register")) == ((0, ""), (0, ""))
 
     assert settings_in(root) == {"trash-days": 365}
     assert scheduler.commands["CampusLife Hub"] == LAUNCHER and scheduler.tasks["CampusLife Hub"][-1] == "serve"
@@ -119,7 +123,7 @@ def test_registering_by_hand_switches_the_task_on(root, scheduler):
     assert not scheduler.off
 
 
-@pytest.mark.parametrize("name", ["look", "register"])
+@pytest.mark.parametrize("name", [LOOK, ("register",)], ids=["look", "register"])
 @pytest.mark.parametrize("settled", [False, True], ids=["before serve.json", "after it"])
 def test_a_task_scheduler_that_does_not_answer_stops_the_setup_and_changes_nothing(root, scheduler, step, name, settled):
     """With serve.json there too: whether the user switched the task off cannot be seen."""
@@ -129,7 +133,7 @@ def test_a_task_scheduler_that_does_not_answer_stops_the_setup_and_changes_nothi
     before = scheduler.tasks["CampusLife Hub"] = serving(root, "--trash-days", "90")
     scheduler.refuses = autostart.AutostartFailed("no answer")
 
-    code, said = step(name)
+    code, said = step(*name)
 
     assert code == 1 and "작업 스케줄러가 답하지 않아" in said and "설치 프로그램을 다시 실행해 주세요" in said and "no answer" in said
     assert "campuslife_hub.cli" not in said and "--trash-days 30" not in said
@@ -137,7 +141,7 @@ def test_a_task_scheduler_that_does_not_answer_stops_the_setup_and_changes_nothi
     assert settings_in(root) == {"trash-days": 365} if settled else not (root / "serve.json").exists()
 
 
-@pytest.mark.parametrize("name", ["look", "register"])
+@pytest.mark.parametrize("name", [LOOK, ("register",)], ids=["look", "register"])
 @pytest.mark.parametrize(
     ("tasks", "names"),
     [
@@ -150,7 +154,7 @@ def test_options_that_cannot_be_kept_stop_the_setup(root, scheduler, step, name,
     main(["init"])
     before = scheduler.tasks = {task: serving(root, *flags) for task, flags in tasks.items()}
 
-    code, said = step(name)
+    code, said = step(*name)
 
     assert code == 1 and all(each in said for each in names) and "설치 프로그램을 다시 실행해 주세요" in said
     assert scheduler.tasks == before and not (root / "serve.json").exists()
@@ -162,8 +166,8 @@ def test_a_task_that_starts_a_hub_on_other_data_is_not_taken_over(root, schedule
     main(["--root", str(other), "init"])
     before = scheduler.tasks["CampusLife Hub"] = serving(other.resolve(), "--trash-days", "365")
 
-    for name in ("look", "register"):
-        code, said = step(name)
+    for name in (LOOK, ("register",)):
+        code, said = step(*name)
         assert code == 1 and str(other) in said and "CAMPUSLIFE_ROOT" in said
         main(["init"])
 
@@ -173,7 +177,7 @@ def test_a_task_that_starts_a_hub_on_other_data_is_not_taken_over(root, schedule
 def test_a_task_of_that_name_that_runs_something_else_is_not_taken_over(root, scheduler, step):
     scheduler.tasks["CampusLife Hub"], scheduler.commands["CampusLife Hub"] = ["/c", "backup"], r"C:\Windows\System32\cmd.exe"
 
-    code, said = step("look")
+    code, said = step(*LOOK)
 
     assert code == 1 and "이름이 같은 다른 작업" in said and "설치 프로그램을 다시 실행해 주세요" in said
 
@@ -274,29 +278,171 @@ def test_a_failure_nobody_thought_of_is_said_with_its_reason(root, step, monkeyp
     assert code == 1 and "something else" in said and "설치 프로그램을 다시 실행해 주세요" in said
 
 
-def test_unregister_removes_only_the_tasks_that_run_this_installation(root, scheduler, step):
+def test_the_tasks_that_run_this_installation_go_with_it_and_no_other(root, scheduler, step, tmp_path):
     main(["init"])
     step("register")
-    scheduler.tasks |= {"Second": ["-I", "-m", "campuslife_hub.cli", *serving(root)], "Checkout": serving(root), "Script": ["mine.py"]}
-    scheduler.commands |= {"Second": f'"{LAUNCHER}"', "Script": LAUNCHER}
+    other = tmp_path / "복원한 자료"
+    scheduler.tasks |= {"Second": ["-I", "-m", "campuslife_hub.cli", *serving(other, "--trash-days", "90")], "Checkout": serving(root), "Script": ["mine.py"]}
+    scheduler.commands |= {"Second": f'"{LAUNCHER.lower()}"', "Script": LAUNCHER}
 
-    assert step("unregister", "--launcher", LAUNCHER.lower()) == (0, "")
+    code, said = step("leave", "--program", PROGRAM)
 
-    assert set(scheduler.tasks) == {"Checkout", "Script"}
-
-
-def test_unregister_says_what_to_do_when_task_scheduler_does_not_answer(root, scheduler, step):
-    scheduler.refuses = autostart.AutostartFailed("no answer")
-
-    code, said = step("unregister", "--launcher", LAUNCHER)
-
-    assert code == 1 and "작업 스케줄러" in said and "CampusLife Hub" in said and "no answer" in said
+    assert code == 0 and set(scheduler.tasks) == {"Checkout", "Script"}
+    assert str(root) in said and str(other) in said and "CAMPUSLIFE_ROOT" in said
+    assert "tailscale serve --https=443 off" in said and "설치 프로그램을 다시 실행" not in said
 
 
-def test_goodbye_says_where_the_data_stays_and_how_to_switch_tailscale_serve_off(root, step):
-    code, said = step("goodbye")
+def test_a_removal_names_no_folder_that_is_not_there(root, scheduler, step):
+    code, said = step("leave", "--program", PROGRAM)
+
+    assert code == 0 and str(root) not in said and "찾지 못했습니다" in said and "tailscale serve --https=443 off" in said
+
+
+@pytest.mark.parametrize("fails", ["to list them", "to remove one"])
+def test_a_removal_says_where_the_data_is_and_how_to_remove_the_task_though_task_scheduler_fails(root, scheduler, step, monkeypatch, fails):
+    main(["init"])
+    step("register")
+    no_answer = autostart.AutostartFailed("no answer")
+    if fails == "to list them":
+        scheduler.refuses = no_answer
+    else:
+        monkeypatch.setattr(autostart, "unregister", lambda name: (_ for _ in ()).throw(no_answer))
+
+    code, said = step("leave", "--program", PROGRAM)
 
     assert code == 0 and str(root) in said and "tailscale serve --https=443 off" in said
+    assert "'작업 스케줄러'를 열고" in said and "'CampusLife Hub'" in said and "설치 프로그램을 다시 실행" not in said
+
+
+def test_a_data_root_the_hub_refuses_keeps_no_one_from_removing_the_program(root, scheduler, step, commands, ended, monkeypatch):
+    monkeypatch.setenv("OneDrive", str(root.parent))
+    root.mkdir()
+
+    assert step(*LOOK)[0] == 1
+    assert step("end", "--program", PROGRAM, "--commands", commands()) == (0, "")
+    code, said = step("leave", "--program", PROGRAM)
+
+    assert code == 0 and str(root) in said
+
+
+@pytest.fixture
+def commands(tmp_path, monkeypatch):
+    """The file with the command line of each Hub that runs from the program's folder."""
+    monkeypatch.setattr(autostart, "_split", shlex.split)
+
+    def written(*roots):
+        path = tmp_path / "commands.txt"
+        path.write_text("".join(f"'{LAUNCHER}' -I -m campuslife_hub.cli --root '{root}' serve\n" for root in roots), encoding="utf-8")
+        return str(path)
+
+    return written
+
+
+@pytest.fixture
+def ended(monkeypatch):
+    roots = []
+    monkeypatch.setattr("campuslife_hub.admin_client.stop_and_wait", lambda layout: roots.append(layout.root))
+    return roots
+
+
+def test_each_hub_that_runs_from_the_folder_is_ended_by_its_own_data_root(root, scheduler, step, commands, ended, tmp_path):
+    other = tmp_path / "복원한 자료"
+
+    code, said = step("end", "--program", PROGRAM, "--commands", commands(root, other))
+
+    assert code == 0 and ended == [root, other]
+    assert str(other) in said and str(root) not in said and "다시 시작하지는 않았습니다" in said
+
+
+def test_a_hub_that_only_runs_elsewhere_is_left_alone(root, scheduler, step, commands, ended):
+    assert step("end", "--program", PROGRAM, "--commands", commands()) == (0, "")
+    assert ended == []
+
+
+def test_the_hub_of_the_data_root_is_ended_when_windows_does_not_say_what_runs(root, scheduler, step, ended):
+    assert step("end", "--program", PROGRAM) == (0, "")
+    assert ended == [root]
+
+
+def test_a_hub_of_the_folder_that_does_not_end_is_said_for_a_setup_and_a_removal(root, scheduler, step, commands, monkeypatch, tmp_path):
+    other = tmp_path / "복원한 자료"
+    main(["--root", str(other), "init"])
+    monkeypatch.setattr("campuslife_hub.admin_client.STOP_WAIT_S", 0.2)
+
+    with HubLock.acquire(other / "hub.lock"):
+        code, said = step("end", "--program", PROGRAM, "--commands", commands(other))
+
+    assert code == 1 and "끝나지 않았습니다" in said and "다시 시도해 주세요" in said and str(other) in said
+    assert "설치 프로그램을 다시 실행" not in said
+
+
+@pytest.mark.parametrize("name", ["look", "end"])
+@pytest.mark.parametrize("known_by", ["the environment", "a task", "a Hub that runs"])
+def test_data_inside_the_programs_folder_stops_the_setup_and_the_removal(root, scheduler, step, commands, ended, monkeypatch, tmp_path, name, known_by):
+    """Whoever deletes the folder deletes it too."""
+    program = tmp_path / "CampusLife"
+    inside = program / "python" / "자료"
+    hubs = []
+    if known_by == "the environment":
+        scheduler.tasks["CampusLife Hub"] = serving(root)
+        monkeypatch.setenv("CAMPUSLIFE_ROOT", str(inside))
+    elif known_by == "a task":
+        scheduler.tasks["My Hub"], scheduler.commands["My Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(inside)], str(program / "python" / "pythonw.exe")
+    elif name == "look":
+        pytest.skip("look is before anything is asked of what runs")
+    else:
+        hubs = [inside]
+
+    code, said = step(name, "--program", str(program), *(["--commands", commands(*hubs)] if name == "end" else []))
+
+    assert code == 1 and str(inside) in said and "프로그램 폴더 안에" in said and ended == []
+
+
+@pytest.mark.parametrize(
+    ("data", "tasks", "says"),
+    [(True, [], True), (False, [], False), (True, ["CampusLife Hub"], False), (True, ["My Hub"], False)],
+    ids=["data and no task", "a first setup", "data and its task", "data and a task of another name"],
+)
+def test_a_user_who_deleted_the_task_is_told_that_there_is_one_again(root, scheduler, step, data, tasks, says):
+    if data:
+        main(["init"])
+    scheduler.tasks = {name: serving(root) for name in tasks}
+
+    code, said = step(*LOOK)
+
+    assert code == 0 and ("다시 만들었습니다" in said, "'사용 안 함'" in said) == (says, says)
+
+
+def test_the_options_are_kept_before_the_task_that_holds_them_is_replaced(root, scheduler, step, monkeypatch):
+    main(["init"])
+    before = scheduler.tasks["CampusLife Hub"] = serving(root, "--trash-days", "365")
+
+    def busy(*_, **__):
+        raise serve_settings.SettingsBusy("another program changes them")
+
+    monkeypatch.setattr(serve_settings, "change", busy)
+
+    assert step("register")[0] == 1
+
+    assert scheduler.tasks["CampusLife Hub"] is before
+
+
+def test_tasks_that_differ_do_not_stop_an_update_once_the_settings_are_kept(root, scheduler, step):
+    main(["init"])
+    main(["settings", "set", "--trash-days", "365"])
+    scheduler.tasks = {"CampusLife Hub": serving(root), "My Hub": serving(root, "--trash-days", "90")}
+
+    assert (step(*LOOK), step("register")) == ((0, ""), (0, ""))
+
+    assert settings_in(root) == {"trash-days": 365}
+
+
+@pytest.mark.parametrize("name", ["look", "end", "init", "register", "start"])
+@pytest.mark.parametrize("kind", [*{**opening.WHAT_TO_DO, **setup_steps.WHAT_TO_DO}, "SomethingElse"])
+def test_a_failed_step_says_what_to_do(name, kind):
+    said = setup_steps.words(name, type(kind, (Exception,), {})("reason"))
+
+    assert "주세요" in said.partition("이유:")[0] and "{" not in said and "다시 열어 주세요" not in said
 
 
 def test_a_step_runs_as_the_setup_runs_it(root, tmp_path):

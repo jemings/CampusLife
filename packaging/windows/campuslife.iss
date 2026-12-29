@@ -1,9 +1,10 @@
 ; The Windows setup of the Hub (#286). build.py compiles it and gives it Version, Program (the folder to install) and Pictures.
 ;
-; It installs for the user who runs it, without administrator rights. An update takes the whole old program away first and
-; then copies the new one, so that no module of the old version is left; the data root is touched by the Hub's own commands
-; only. Exit codes beside Inno Setup's: 1 an older setup over a newer version, 7 the old program could not be taken away and
-; nothing was changed, 101 and on the step of Steps() that failed.
+; It installs for the user who runs it, without administrator rights. Before it changes anything it asks with the new program,
+; unpacked to a temporary folder, whether it may: the old one may be broken, older than the question, or not there. An update
+; then takes the whole old program away and copies the new one, so that no module of the old version is left; the data root is
+; touched by the Hub's own commands only. Exit codes beside Inno Setup's: 1 an older setup over a newer version, 7 refused, with
+; the program there was left as it was, FirstStepFailed and on the step of DoSteps that failed.
 
 #ifndef Version
   #error build.py compiles this script
@@ -24,6 +25,7 @@ WizardImageFile={#Pictures}\panel.png
 WizardSmallImageFile={#Pictures}\small.png
 DefaultDirName={localappdata}\Programs\CampusLife
 DisableDirPage=yes
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -35,6 +37,8 @@ AllowCancelDuringInstall=no
 CloseApplications=no
 SetupMutex=CampusLifeSetup
 SetupLogging=yes
+; Without a log Inno Setup shows the console of a program it runs, too.
+UninstallLogging=yes
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -73,7 +77,8 @@ const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\CampusLife_is1';
   AskAgainMs = 500;
   AskTimes = 20;
-  FirstStepFailed = 101;
+  FirstStepFailed = 102;
+  LogonTaskName = 'CampusLife Hub';
 
 type
   TRunning = record
@@ -82,11 +87,20 @@ type
     Command: String;
   end;
   TRunningList = array of TRunning;
+  TTask = record
+    Name: String;
+    Root: String;
+  end;
+  TTaskList = array of TTask;
 
 var
   Failure: String;
   FailureCode: Integer;
   Notes: String;
+  { What the look before the installation has the last page say once the task is registered. }
+  OnceRegistered: String;
+  { What was ended with the old program. }
+  Ended: String;
   Goodbye: String;
   NotesMemo: TNewMemo;
 
@@ -177,7 +191,7 @@ end;
 
 function IsAHub(const Program_: TRunning): Boolean;
 begin
-  Result := (Pos('-m campuslife_hub.cli ', Program_.Command) > 0) and (Pos(' serve', Program_.Command) > 0);
+  Result := (Pos('-m campuslife_hub.cli ', Program_.Command) > 0) and (Pos(' serve', Program_.Command) > 0) and not MayBeEnded(Program_);
 end;
 
 procedure EndProgram(const Pid: Integer);
@@ -221,31 +235,215 @@ begin
     end;
 end;
 
+{ ---- the steps the Hub does (campuslife_hub.setup_steps) ---- }
+
+function LoadText(const FileName: String): String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := '';
+  if LoadStringsFromFile(FileName, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do begin
+      if I > 0 then
+        Result := Result + NewLines(1);
+      Result := Result + Lines[I];
+    end;
+end;
+
+{ Whether the step was done; Said is what the user is to know, or why it failed, and empty when Python did not get to run it. }
+function StepDone(const Python, Step: String; var Said: String): Boolean;
+var
+  SayTo: String;
+  Code: Integer;
+  Ran: Boolean;
+begin
+  SayTo := ExpandConstant('{tmp}\said.txt');
+  DeleteFile(SayTo);
+  Log('Step ' + Step);
+  try
+    Ran := ExecAndLogOutput(Python, Format('-I -X utf8 -m campuslife_hub.setup_steps %s --say "%s"', [Step, SayTo]), ExpandConstant('{tmp}'),
+      SW_HIDE, ewWaitUntilTerminated, Code, nil);
+  except
+    Ran := False;
+    Log(GetExceptionMessage);
+  end;
+  Said := LoadText(SayTo);
+  Result := Ran and (Code = 0) and FileExists(SayTo);
+  if not Result then
+    Log(Format('It failed: %s, code %d', [Python, Code]));
+  if Said <> '' then
+    Log(Said);
+end;
+
+{ ---- the old program goes ---- }
+
+{ The data root a command without --root is for. }
+function DataRoot: String;
+begin
+  Result := GetEnv('CAMPUSLIFE_ROOT');
+  if Result = '' then
+    Result := ExpandConstant('{localappdata}\CampusLife');
+end;
+
+function RootIn(const Arguments: String): String;
+var
+  At: Integer;
+begin
+  At := Pos('--root ', Arguments);
+  if At = 0 then begin
+    Result := DataRoot;
+    Exit;
+  end;
+  Result := Copy(Arguments, At + 7, Length(Arguments));
+  Result := Trim(Result);
+  if Copy(Result, 1, 1) = '"' then begin
+    Delete(Result, 1, 1);
+    At := Pos('"', Result);
+  end else
+    At := Pos(' ', Result);
+  if At > 0 then
+    Result := Copy(Result, 1, At - 1);
+end;
+
+{ The tasks that run this program, for a removal whose Python does not run. False when Task Scheduler does not say. }
+function TasksOfThisProgram(var Tasks: TTaskList): Boolean;
+var
+  Service, Folder, Listed, Task, Action: Variant;
+  I, Count, Total: Integer;
+  Program_, Arguments: String;
+begin
+  Count := 0;
+  SetArrayLength(Tasks, 0);
+  try
+    Service := CreateOleObject('Schedule.Service');
+    Service.Connect;
+    Folder := Service.GetFolder('\');
+    Listed := Folder.GetTasks(1);
+    Total := Listed.Count;
+    Result := True;
+  except
+    Log('Task Scheduler: ' + GetExceptionMessage);
+    Result := False;
+    Exit;
+  end;
+  for I := 1 to Total do
+    try
+      Task := Listed.Item(I);
+      Action := Task.Definition.Actions.Item(1);
+      Program_ := Action.Path;
+      Arguments := Action.Arguments;
+      StringChangeEx(Program_, '"', '', True);
+      if SameText(Program_, ProgramFolder + '\pythonw.exe') and (Pos('-m campuslife_hub.cli', Arguments) > 0) then begin
+        SetArrayLength(Tasks, Count + 1);
+        Tasks[Count].Name := Task.Name;
+        Tasks[Count].Root := RootIn(Arguments);
+        Count := Count + 1;
+      end;
+    except
+      { A task that runs no program, or that this user may not read. }
+    end;
+end;
+
+function TaskDeleted(const Name: String): Boolean;
+var
+  Service, Folder: Variant;
+begin
+  try
+    Service := CreateOleObject('Schedule.Service');
+    Service.Connect;
+    Folder := Service.GetFolder('\');
+    Folder.DeleteTask(Name, 0);
+    Result := True;
+  except
+    Log('Task ' + Name + ': ' + GetExceptionMessage);
+    Result := False;
+  end;
+end;
+
+function InTheFolder(const Path: String): Boolean;
+var
+  Folder, Start: String;
+begin
+  Folder := AddBackslash(ExpandConstant('{app}'));
+  Start := AddBackslash(Path);
+  Start := Copy(Start, 1, Length(Folder));
+  Result := SameText(Start, Folder);
+end;
+
+{ What the step `end` sees to, where Python does not run: whether the data is outside the folder that goes. }
+function DataIsOutside(var Why: String): Boolean;
+var
+  Tasks: TTaskList;
+  I: Integer;
+  Inside: String;
+begin
+  if InTheFolder(DataRoot) then
+    Inside := DataRoot;
+  TasksOfThisProgram(Tasks);
+  for I := 0 to GetArrayLength(Tasks) - 1 do
+    if InTheFolder(Tasks[I].Root) then
+      Inside := Tasks[I].Root;
+  Result := Inside = '';
+  if not Result then
+    Why := '자료 폴더가 프로그램 폴더 안에 있어, 자료까지 지워질 수 있습니다. 자료 폴더를 다른 곳으로 옮긴 뒤 다시 시도해 주세요.' + NewLines(2) + Inside;
+end;
+
+function NothingDeleted: String;
+begin
+  Result := '아무것도 지우지 않았습니다. 지금 있는 프로그램은 그대로이고, CampusLife가 꺼졌으면 다시 열면 됩니다.' + NewLines(2) +
+    '폴더: ' + ExpandConstant('{app}');
+end;
+
+{ Ends each Hub in Running by its own command, never by force, once the data is known to be outside the folder. }
+function HubsEnded(const Python: String; const Running: TRunningList; const Known, Hub: Boolean; var Why: String): Boolean;
+var
+  Commands: TArrayOfString;
+  I, Count: Integer;
+  Step, Said: String;
+begin
+  Count := 0;
+  for I := 0 to GetArrayLength(Running) - 1 do
+    if IsAHub(Running[I]) then begin
+      SetArrayLength(Commands, Count + 1);
+      Commands[Count] := Running[I].Command;
+      Count := Count + 1;
+    end;
+  Step := 'end --program "' + ExpandConstant('{app}') + '"';
+  if Known then begin
+    SaveStringsToUTF8File(ExpandConstant('{tmp}\hubs.txt'), Commands, False);
+    Step := Step + ' --commands "' + ExpandConstant('{tmp}\hubs.txt') + '"';
+  end;
+  Result := StepDone(Python, Step, Said);
+  { A Hub runs with pythonw.exe, so that one works though python.exe may not. }
+  if Hub and not Result and (Said = '') then
+    Result := StepDone(ProgramFolder + '\pythonw.exe', Step, Said);
+  if Result then
+    AddTo(Ended, Said)
+  else if Said <> '' then
+    Why := Said
+  else if Hub then
+    Why := 'CampusLife가 돌고 있는데, 프로그램이 손상되었거나 실행이 막혀 끝내라고 전할 수 없습니다. 작업 스케줄러에서 ''' + LogonTaskName + '''를 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 다시 시도해 주세요.'
+  else
+    Result := DataIsOutside(Why);
+end;
+
 { Moves the folder of the old program to MovedFolder, whole. Windows does not rename a folder while a file in it is open, but
   it does while a program runs from it, so that is asked first. If the folder cannot be moved nothing is changed but a Hub
   that was stopped, and Why says what to do. }
-function MovedAway(var Why: String): Boolean;
+function MovedAway(const Python: String; var Why: String): Boolean;
 var
   Running: TRunningList;
-  Attempt, I, Code: Integer;
-  Hub, Other: Boolean;
+  Attempt, I: Integer;
+  Known, Hub, Other: Boolean;
 begin
   Result := not DirExists(ProgramFolder);
   if Result then
     Exit;
-  if FileExists(Interpreter) then begin
-    if ExecAndLogOutput(Interpreter, '-I -m campuslife_hub.cli stop --wait', ExpandConstant('{tmp}'), SW_SHOWNORMAL, ewWaitUntilTerminated, Code, nil) then
-      Log(Format('stop --wait exited %d', [Code]))
-    else
-      Log('stop --wait did not run: ' + SysErrorMessage(Code));
-  end;
-  { Left when an earlier run was cut off after the move; that program is in ProgramFolder again. }
-  if DirExists(MovedFolder) then
-    DelTree(MovedFolder, True, True, True);
   for Attempt := 1 to AskTimes do begin
     if Attempt > 1 then
       Sleep(AskAgainMs);
-    RunningFromTheFolder(Running);
+    Known := RunningFromTheFolder(Running);
     Hub := False;
     Other := False;
     for I := 0 to GetArrayLength(Running) - 1 do
@@ -253,24 +451,32 @@ begin
         Hub := True
       else if not MayBeEnded(Running[I]) then
         Other := True;
+    if (Hub or (Attempt = 1)) and not HubsEnded(Python, Running, Known, Hub, Why) then begin
+      AddTo(Why, NothingDeleted);
+      AddTo(Why, Ended);
+      Exit;
+    end;
     if not Hub and not Other then begin
       for I := 0 to GetArrayLength(Running) - 1 do
         EndProgram(Running[I].Pid);
       Other := Runs(Interpreter) or Runs(ProgramFolder + '\pythonw.exe');
+      { Left when an earlier run was cut off after the move; that program is in ProgramFolder again. }
+      if not Other and DirExists(MovedFolder) then
+        DelTree(MovedFolder, True, True, True);
       Result := not Other and RenameFile(ProgramFolder, MovedFolder);
       if Result then
         Exit;
     end;
   end;
   if Hub then
-    Why := '돌고 있는 CampusLife가 끝나지 않습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 다시 시도해 주세요.'
+    Why := 'CampusLife가 아직 돌고 있습니다. 명령으로 직접 켠 CampusLife면 그 창에서 끝내고 다시 시도해 주세요.'
   else if Other then
     Why := 'CampusLife 폴더의 프로그램이 아직 돌고 있습니다. 직접 실행한 프로그램이면 끝내고 다시 시도해 주세요.'
   else
     Why := '다른 프로그램이 CampusLife 폴더의 파일을 쓰고 있습니다. 이 폴더를 연 파일 탐색기나 터미널 창이 있으면 닫고 다시 시도해 주세요.';
-  Why := Why + ' 그래도 안 되면 PC를 다시 시작한 뒤 다시 해 주세요.' + NewLines(2) +
-    '아무것도 지우지 않았습니다. 지금 있는 CampusLife는 그대로이고, 시작 메뉴에서 열어 계속 쓸 수 있습니다.' + NewLines(2) +
-    '폴더: ' + ExpandConstant('{app}');
+  Why := Why + ' 그래도 안 되면 PC를 다시 시작한 뒤 다시 해 주세요.';
+  AddTo(Why, NothingDeleted);
+  AddTo(Why, Ended);
   if GetArrayLength(Running) > 0 then
     Why := Why + NewLines(1) + '돌고 있는 프로그램:' + NewLines(1) + Described(Running);
 end;
@@ -293,48 +499,6 @@ begin
   Result := SuppressibleMsgBox(Why, mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
-{ ---- the steps the installed Hub does (campuslife_hub.setup_steps) ---- }
-
-function LoadText(const FileName: String): String;
-var
-  Lines: TArrayOfString;
-  I: Integer;
-begin
-  Result := '';
-  if LoadStringsFromFile(FileName, Lines) then
-    for I := 0 to GetArrayLength(Lines) - 1 do begin
-      if I > 0 then
-        Result := Result + NewLines(1);
-      Result := Result + Lines[I];
-    end;
-end;
-
-{ Whether the step was done; Said is what the user is to know, or why it failed. }
-function StepDone(const Python, Step: String; var Said: String): Boolean;
-var
-  SayTo: String;
-  Code: Integer;
-  Ran: Boolean;
-begin
-  SayTo := ExpandConstant('{tmp}\said.txt');
-  DeleteFile(SayTo);
-  Log('Step ' + Step);
-  try
-    Ran := ExecAndLogOutput(Python, Format('-I -X utf8 -m campuslife_hub.setup_steps %s --say "%s"', [Step, SayTo]), ExpandConstant('{tmp}'),
-      SW_SHOWNORMAL, ewWaitUntilTerminated, Code, nil);
-  except
-    Ran := False;
-    Log(GetExceptionMessage);
-  end;
-  Said := LoadText(SayTo);
-  Result := Ran and (Code = 0) and FileExists(SayTo);
-  if not Result and (Said = '') then
-    Said := '설치한 프로그램이 실행되지 않습니다. 백신이나 Windows의 스마트 앱 컨트롤이 막았을 수 있습니다. PC를 다시 시작한 뒤 설치 프로그램을 다시 실행해 주세요.' +
-      NewLines(2) + Format('이유: %s, 단계 %s, 코드 %d', [Python, Step, Code]);
-  if Said <> '' then
-    Log(Said);
-end;
-
 procedure OfferToRemoveOtherTasks(const Listed: String);
 var
   Lines, Parts: TArrayOfString;
@@ -355,7 +519,6 @@ end;
 function SaidOfStep(const Step: String): String;
 begin
   case Step of
-    'look': Result := '지금 있는 설정을 확인하는 중입니다.';
     'stop': Result := '돌고 있는 CampusLife를 끝내는 중입니다.';
     'init': Result := '자료 폴더를 준비하는 중입니다.';
     'register': Result := '로그온할 때 시작하도록 등록하는 중입니다.';
@@ -365,19 +528,27 @@ begin
   end;
 end;
 
+function BlockedWords: String;
+begin
+  Result := '백신이나 Windows의 스마트 앱 컨트롤이 막았을 수 있습니다. PC를 다시 시작한 뒤 설치 프로그램을 다시 실행해 주세요.';
+end;
+
 procedure DoSteps;
 var
   Steps: TArrayOfString;
   I: Integer;
   Said: String;
 begin
-  Steps := StringSplit('look,stop,init,register,start,others', [','], stAll);
+  Steps := StringSplit('stop,init,register,start,others', [','], stAll);
+  AddTo(Notes, Ended);
   WizardForm.FilenameLabel.Caption := '';
   WizardForm.ProgressGauge.Style := npbstMarquee;
   for I := 0 to GetArrayLength(Steps) - 1 do begin
     WizardForm.StatusLabel.Caption := SaidOfStep(Steps[I]);
     if not StepDone(Interpreter, Steps[I], Said) then begin
       Failure := Said;
+      if Failure = '' then
+        Failure := '설치한 프로그램이 실행되지 않습니다. ' + BlockedWords;
       FailureCode := FirstStepFailed + I;
       Break;
     end;
@@ -385,6 +556,8 @@ begin
       OfferToRemoveOtherTasks(Said)
     else
       AddTo(Notes, Said);
+    if Steps[I] = 'register' then
+      AddTo(Notes, OnceRegistered);
   end;
   WizardForm.ProgressGauge.Style := npbstNormal;
   if Notes <> '' then
@@ -418,19 +591,62 @@ begin
     '설치 위치:' + NewLine + Space + ExpandConstant('{app}');
 end;
 
+{ Where Inno Setup unpacks what goes to the program's folder: the name of the folder stays as it is written in [Files]. }
+function NewProgram: String;
+begin
+  Result := ExpandConstant('{tmp}') + '\{app}\python';
+end;
+
+procedure SayWhilePreparing(const Text: String);
+begin
+  WizardForm.PreparingLabel.Caption := Text;
+  WizardForm.PreparingLabel.Visible := True;
+  WizardForm.Refresh;
+end;
+
+{ Asks with the new program whether what is on this PC lets the installation go on. Changes nothing. }
+function MayGoOn(var Why: String): Boolean;
+begin
+  Result := False;
+  SayWhilePreparing('설치할 수 있는지 확인하는 중입니다. 1분쯤 걸릴 수 있습니다.');
+  if not FileExists(NewProgram + '\unpacked') then
+    try
+      Log(Format('%d files unpacked', [ExtractTemporaryFiles('{app}\python\*')]));
+      SaveStringToFile(NewProgram + '\unpacked', '', False);
+    except
+      Why := '설치 파일을 임시 폴더에 풀지 못했습니다. 아무것도 바꾸지 않았습니다. 디스크에 빈 자리가 있는지 확인한 뒤 다시 시도해 주세요. 그래도 안 되면 설치 파일을 다시 받아 주세요.' +
+        NewLines(2) + '이유: ' + GetExceptionMessage;
+      DelTree(NewProgram, True, True, True);
+      Exit;
+    end;
+  Result := StepDone(NewProgram + '\python.exe', 'look --program "' + ExpandConstant('{app}') + '"', Why);
+  if Result then
+    OnceRegistered := Why
+  else if Why = '' then
+    Why := '설치할 프로그램이 이 PC에서 실행되지 않아 설치하지 않았습니다. 아무것도 바꾸지 않았습니다. ' + BlockedWords;
+end;
+
+function OldProgramGone(var Why: String): Boolean;
+begin
+  if DirExists(ProgramFolder) then
+    SayWhilePreparing('돌고 있는 CampusLife를 끝내는 중입니다. 1분 넘게 걸릴 수 있습니다.');
+  Result := MovedAway(NewProgram + '\python.exe', Why);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
-  if DirExists(ProgramFolder) then begin
-    WizardForm.PreparingLabel.Caption := '돌고 있는 CampusLife를 끝내는 중입니다. 1분 넘게 걸릴 수 있습니다.';
-    WizardForm.PreparingLabel.Visible := True;
-    WizardForm.Refresh;
+  if not SameText(ExpandConstant('{app}'), ExpandConstant('{localappdata}\Programs\CampusLife')) then begin
+    Result := 'CampusLife는 정해진 폴더에만 설치합니다. 설치 폴더를 정하는 옵션(/DIR) 없이 다시 실행해 주세요. 아무것도 바꾸지 않았습니다.' + NewLines(2) +
+      '정해진 폴더: ' + ExpandConstant('{localappdata}\Programs\CampusLife');
+    Log('Refused: ' + Result);
+    Exit;
   end;
-  while not MovedAway(Result) do
+  while not (MayGoOn(Result) and OldProgramGone(Result)) do
     if not AskedToRetry(Result) then
       Exit;
   Result := '';
   DeleteMovedFolder;
+  DelTree(NewProgram, True, True, True);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -484,23 +700,46 @@ end;
 
 { ---- Uninstall ---- }
 
+{ What the step `leave` does and says, where Python does not run. }
+procedure LeaveWithoutTheProgram;
+var
+  Tasks: TTaskList;
+  Said, Kept: String;
+  I: Integer;
+begin
+  Said := '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + DataRoot;
+  if not TasksOfThisProgram(Tasks) then
+    Kept := '''' + LogonTaskName + '''';
+  for I := 0 to GetArrayLength(Tasks) - 1 do begin
+    if Pos(Tasks[I].Root, Said) = 0 then
+      Said := Said + NewLines(1) + Tasks[I].Root;
+    if not TaskDeleted(Tasks[I].Name) then begin
+      if Kept <> '' then
+        Kept := Kept + ', ';
+      Kept := Kept + '''' + Tasks[I].Name + '''';
+    end;
+  end;
+  AddTo(Goodbye, Said);
+  if Kept <> '' then
+    AddTo(Goodbye, '로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다. 시작 메뉴에서 ''작업 스케줄러''를 열고, 작업 스케줄러 라이브러리에 ' + Kept + '가 있으면 지워 주세요.');
+  AddTo(Goodbye, '휴대폰이나 태블릿을 연결하려고 Tailscale을 켜 두었다면, 그 연결은 Tailscale에 남아 있습니다. 끄려면 시작 메뉴에서 ''터미널''을 열고 다음 한 줄을 넣은 뒤 Enter를 누르세요.' +
+    NewLines(1) + 'tailscale serve --https=443 off');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Python, Why, Said: String;
+  Why, Said: String;
 begin
   if CurUninstallStep = usUninstall then begin
-    while not MovedAway(Why) do
+    while not MovedAway(Interpreter, Why) do
       if not AskedToRetry('CampusLife를 제거하지 못했습니다.' + NewLines(2) + Why) then
         Abort;
-    Python := MovedFolder + '\python.exe';
-    if FileExists(Python) then begin
-      if not StepDone(Python, 'unregister --launcher "' + ProgramFolder + '\pythonw.exe"', Said) then
-        AddTo(Goodbye, Said);
-      if StepDone(Python, 'goodbye', Said) then
-        AddTo(Goodbye, Said);
-    end;
-    if Goodbye = '' then
-      Goodbye := '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + ExpandConstant('{localappdata}\CampusLife');
+    if StepDone(MovedFolder + '\python.exe', 'leave --program "' + ExpandConstant('{app}') + '"', Said) then
+      AddTo(Goodbye, Said)
+    else
+      LeaveWithoutTheProgram;
+    AddTo(Goodbye, Ended);
+    Log(Goodbye);
     DeleteMovedFolder;
   end;
   if (CurUninstallStep = usDone) and (Goodbye <> '') then

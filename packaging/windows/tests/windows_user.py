@@ -7,6 +7,7 @@ import ctypes
 import os
 import secrets
 import subprocess
+import threading
 import time
 import uuid
 from ctypes import wintypes
@@ -115,6 +116,44 @@ def programs_from(folder: Path) -> dict[int, str]:
         if Path(path).is_relative_to(folder):
             found[int(pid)] = command
     return found
+
+
+class ConsoleWindows:
+    """The title of each console window that is on the screen at any time within it and was not before."""
+
+    CLASSES = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS")
+
+    def __enter__(self) -> list[str]:
+        self._before, self._found, self._over = self._now(), {}, threading.Event()
+        self.titles: list[str] = []
+        self._thread = threading.Thread(target=self._look)
+        self._thread.start()
+        return self.titles
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._over.set()
+        self._thread.join()
+
+    def _look(self) -> None:
+        while not self._over.wait(0.01):
+            for window, title in self._now().items():
+                if window not in self._before and window not in self._found:
+                    self._found[window] = title
+                    self.titles.append(title)
+
+    def _now(self) -> dict[int, str]:
+        user32, found = ctypes.WinDLL("user32"), {}
+        text = ctypes.create_unicode_buffer(300)
+
+        def look(window: int, _: int) -> bool:
+            user32.GetClassNameW(wintypes.HWND(window), text, len(text))
+            if text.value in self.CLASSES and user32.IsWindowVisible(wintypes.HWND(window)):
+                user32.GetWindowTextW(wintypes.HWND(window), text, len(text))
+                found[window] = text.value
+            return True
+
+        user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
+        return found
 
 
 def until(what, within_s: float = 60):

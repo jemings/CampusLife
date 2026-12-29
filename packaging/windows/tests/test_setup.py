@@ -26,7 +26,7 @@ import pytest
 pytestmark = pytest.mark.skipif(os.environ.get("CAMPUSLIFE_TRY_SETUP") != "1", reason="installs CampusLife on this PC, as a Windows user it makes")
 
 if sys.platform == "win32":
-    from windows_user import WindowsUser, powershell, programs_from, until
+    from windows_user import ConsoleWindows, WindowsUser, powershell, programs_from, until
 
 AGENT_TESTS = build.REPOSITORY / "services" / "agent" / "tests"
 TASK = "CampusLife Hub"
@@ -69,22 +69,30 @@ class Pc:
         self.root = user.profile / "AppData" / "Local" / "CampusLife"
         self.log = ""
 
-    def install(self, setup):
+    def install(self, setup, *options):
         """Runs the setup without a word on the screen; its exit code. What it logged is in log."""
         exe = self.user.shared / "CampusLife-Setup.exe"
         shutil.copyfile(setup[0], exe)
-        return self._logged(exe)
+        return self._ran(exe, *options)
 
     def uninstall(self):
-        return self._logged(self.app / "unins000.exe")
+        """As "설치된 앱" does, with the command the setup left for it."""
+        command = self.user.powershell(f"(Get-ItemProperty '{UNINSTALL_KEY}').UninstallString")
+        exe, options = re.fullmatch(r'"([^"]+)" ?(.*)', command).groups()
+        return self._ran(Path(exe), *options.split())
 
-    def _logged(self, exe):
-        log = self.user.shared / "setup.log"
-        log.unlink(missing_ok=True)
+    def _ran(self, exe, *options):
+        """The log is where Inno Setup puts it when nobody names a file, if it writes one."""
+        kept = self.user.profile / "AppData" / "Local" / "Temp"
+        before = set(kept.glob("*etup Log *.txt")) | set(kept.glob("*nstall Log *.txt"))
         began = time.monotonic()
-        code = self.user.run(exe, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}").code
-        self.log = log.read_text(encoding="utf-8-sig", errors="replace") if log.is_file() else ""
+        with ConsoleWindows() as consoles:
+            code = self.user.run(exe, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", *options).code
+        logs = (set(kept.glob("*etup Log *.txt")) | set(kept.glob("*nstall Log *.txt"))) - before
+        self.log = "".join(log.read_text(encoding="utf-8-sig", errors="replace") for log in logs)
+        (self.user.shared / "setup.log").write_text(self.log, encoding="utf-8")
         print(f"{exe.name} exited {code} after {time.monotonic() - began:.0f} s")
+        assert consoles == [], "a console window was on the screen"
         return code
 
     def hub(self, *arguments):
@@ -109,6 +117,25 @@ class Pc:
             "if ($task) { \"$($task.Actions[0].Execute)`t$($task.Actions[0].Arguments)`t$($task.Settings.Enabled)\" }"
         )
         return said.split("\t") if said else None
+
+    def last_page(self):
+        """What the setup had to say at the end, beyond the usual."""
+        _, _, said = self.log.partition("For the last page: ")
+        return re.split(r"\n\d{4}-\d\d-\d\d ", said)[0]
+
+    def serves(self, root):
+        """A Hub of this program on that data root, started as its task would start it."""
+        self.user.start(self.app / "python" / "pythonw.exe", "-I", "-m", "campuslife_hub.cli", "--root", root, "serve", heard=False)
+        until(lambda: self.hub("--root", root, "status").code == 0, 120)
+
+    def is_registered(self):
+        return self.user.powershell(f"Test-Path '{UNINSTALL_KEY}'") == "True"
+
+    def sets_data_root(self, root):
+        self.user.powershell(f"[Environment]::SetEnvironmentVariable('CAMPUSLIFE_ROOT', {f"'{root}'" if root else '$null'}, 'User')")
+
+    def times(self):
+        return {name: held.st_mtime_ns for name, held in self.installed().items()}
 
     def installed(self):
         return {path.relative_to(self.app).as_posix(): path.stat() for path in self.app.rglob("*") if path.is_file() and not path.name.startswith("unins")}
@@ -149,6 +176,18 @@ def synthetic(pc):
     return sorted(made.iterdir())
 
 
+def test_a_folder_of_the_users_choice_is_refused_and_what_is_in_it_stays(pc, setups):
+    mine = pc.user.shared / "내 도구"
+    (mine / "python").mkdir(parents=True)
+    (mine / "python" / "python.exe").write_bytes(b"mine")
+
+    assert pc.install(setups["this"], f"/DIR={mine}") == 7
+
+    assert "정해진 폴더에만" in pc.log and str(pc.app) in pc.log
+    assert (mine / "python" / "python.exe").read_bytes() == b"mine" and len(list(mine.rglob("*"))) == 2
+    assert not pc.app.exists() and not pc.root.exists() and not pc.is_registered()
+
+
 def test_an_installation_without_a_word_makes_a_hub_that_serves(pc, setups):
     assert pc.install(setups["this"]) == 0, pc.log
 
@@ -157,7 +196,7 @@ def test_an_installation_without_a_word_makes_a_hub_that_serves(pc, setups):
     assert Path(execute) == pc.app / "python" / "pythonw.exe" and on == "True"
     assert arguments == f'-I -m campuslife_hub.cli --root "{pc.root}" serve'
     assert len(pc.hubs()) == 1 and str(pc.root) in pc.hub_does("status")
-    assert "code=" not in pc.log
+    assert "code=" not in pc.log and "다시 만들었습니다" not in pc.log
 
 
 def test_the_user_who_installed_it_is_no_administrator(pc):
@@ -228,7 +267,16 @@ def test_an_update_over_a_working_hub_keeps_data_settings_and_the_switched_off_t
     until(lambda: (jobs := pc.jobs())["queued"] == jobs["running"] == 0, 300)
     assert pc.jobs()["failed"] == 0
     assert pc.task()[2] == "False" and "전에 꺼 둔 자동 시작은 그대로 꺼 두었습니다" in pc.log
+    assert "다시 만들었습니다" not in pc.log
     pc.user.powershell(f"Enable-ScheduledTask -TaskName '{TASK}' | Out-Null")
+
+
+def test_an_update_that_finds_no_task_makes_it_again_and_says_so(pc, setups):
+    pc.user.powershell(f"Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false")
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert "다시 만들었습니다" in pc.last_page() and "'사용 안 함'" in pc.last_page() and pc.task()[2] == "True"
 
 
 def test_an_older_setup_is_refused(pc, setups):
@@ -246,7 +294,7 @@ def test_a_hub_that_does_not_stop_is_left_as_it_is(pc, setups):
     with frozen(pc.hubs()[0]):
         assert pc.install(setups["next"]) == 7
 
-    assert "돌고 있는 CampusLife가 끝나지 않습니다" in pc.log
+    assert "1분 안에 끝나지 않았습니다" in pc.log and "지금 있는 프로그램은 그대로" in pc.log
     assert {name: held.st_mtime_ns for name, held in pc.installed().items()} == before
     assert pc.hub("open", "--no-browser").code == 0 and len(pc.hubs()) == 1
 
@@ -361,6 +409,83 @@ def test_a_setup_that_was_cut_off_is_finished_by_the_next(pc, setups):
     assert {name: held.st_size for name, held in pc.installed().items()} == files_of(setups["next"][1]) and len(pc.hubs()) == 1
 
 
+@pytest.fixture(scope="module")
+def other_root(pc):
+    made = pc.user.profile / "복원한 자료"
+    pc.hub_does("--root", made, "init")
+    return made
+
+
+def test_an_update_leaves_a_hub_and_its_task_on_other_data_as_they_are(pc, setups, other_root):
+    """As after README's "복원": the task was registered again, with the data root that was restored."""
+    pc.hub_does("stop", "--wait")
+    pc.hub_does("--root", other_root, "autostart", "register")
+    pc.serves(other_root)
+    [hub], task, before = pc.hubs(), pc.task(), pc.times()
+
+    assert pc.install(setups["next"]) == 7
+
+    assert "다른 자료 폴더로 CampusLife를 시작합니다" in pc.log and "CAMPUSLIFE_ROOT" in pc.log and str(other_root) in pc.log
+    assert "하던 일을 마치는 중" not in pc.log
+    assert pc.hubs() == [hub] and pc.hub("--root", other_root, "status").code == 0
+    assert pc.task() == task and str(other_root) in task[1] and pc.times() == before
+
+
+def test_a_removal_ends_the_hub_on_other_data_and_says_where_that_data_is(pc, other_root):
+    assert pc.uninstall() == 0, pc.log
+
+    until(lambda: not pc.app.exists())
+    assert pc.task() is None and not pc.is_registered()
+    said = pc.log[pc.log.index("자료는 지우지 않았습니다"):]
+    assert {str(other_root), str(pc.root)} <= {line.strip() for line in said.splitlines()} and "Ending program" not in pc.log
+    for root in (other_root, pc.root):
+        with closing(sqlite3.connect(root / "database" / "campuslife.sqlite3")) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_an_update_ends_a_hub_that_was_started_by_hand_on_other_data(pc, setups, other_root):
+    assert pc.install(setups["next"]) == 0, pc.log
+    pc.hub_does("stop", "--wait")
+    pc.serves(other_root)
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert "다른 자료 폴더로 돌던 CampusLife를 끝냈습니다" in pc.last_page() and str(other_root) in pc.last_page() and "Ending program" not in pc.log
+    assert len(pc.hubs()) == 1 and str(pc.root) in pc.hub_does("status")
+
+
+def test_a_removal_that_is_refused_leaves_the_program_its_task_and_its_entry(pc):
+    before, task = pc.times(), pc.task()
+    with (pc.app / "python" / "LICENSE.txt").open("rb"):
+        assert pc.uninstall() == 1
+
+    assert "아무것도 지우지 않았습니다" in pc.log and "설치 프로그램을 다시 실행" not in pc.log
+    assert pc.times() == before and pc.task() == task is not None and pc.is_registered()
+    assert pc.hub("open", "--no-browser").code == 0 and len(pc.hubs()) == 1
+
+
+@pytest.fixture
+def data_in_the_program(pc):
+    inside = pc.app / "python" / "자료"
+    inside.mkdir()
+    (inside / "강의.txt").write_text("합성 강의", encoding="utf-8")
+    pc.sets_data_root(inside)
+    yield inside
+    pc.sets_data_root(None)
+    shutil.rmtree(inside)
+
+
+def test_data_in_the_programs_folder_stops_the_update_and_the_removal(pc, setups, data_in_the_program):
+    before, hubs = pc.times(), pc.hubs()
+
+    assert pc.install(setups["next"]) == 7
+    assert "프로그램 폴더 안에" in pc.log and str(data_in_the_program) in pc.log
+    assert pc.uninstall() == 1
+    assert "프로그램 폴더 안에" in pc.log and str(data_in_the_program) in pc.log
+
+    assert pc.times() == before and pc.hubs() == hubs and pc.task() is not None and pc.is_registered()
+
+
 def test_a_removal_leaves_the_data_as_it_is_and_nothing_else(pc):
     a_window_of_a_failed_open(pc)
     before = bytes_of(pc.root)
@@ -370,13 +495,14 @@ def test_a_removal_leaves_the_data_as_it_is_and_nothing_else(pc):
     until(lambda: not pc.app.exists())
     assert bytes_of(pc.root) == before and before
     assert pc.task() is None
-    assert pc.user.powershell(f"Test-Path '{UNINSTALL_KEY}'") == "False"
+    assert not pc.is_registered()
     assert not list((pc.user.profile / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu").rglob("CampusLife*"))
     assert str(pc.root) in pc.log and "tailscale serve --https=443 off" in pc.log
 
 
 def test_a_git_checkout_gives_way_with_its_data_and_its_tasks_options(pc, setups):
-    """The Hub of a checkout runs, and its task holds the options, as before serve.json."""
+    """The Hub of a checkout runs, and its task holds the options, as before serve.json. The removal is without a log, as when
+    unins000.exe is started by hand."""
     checkout = Path(os.environ["CAMPUSLIFE_CHECKOUT_VENV"])
     launcher = checkout / "Scripts" / "campuslife-hubw.exe"
     options = '--trash-days 365 --no-web-snapshots'
@@ -400,5 +526,42 @@ def test_a_git_checkout_gives_way_with_its_data_and_its_tasks_options(pc, setups
     assert len(pc.hubs()) == 1 and not pc.hubs(checkout) and pc.hub_does("ls") == captures
     assert "'내 Hub' 작업은 그대로 두었습니다" in pc.log and pc.task("내 Hub") is not None
 
-    assert pc.uninstall() == 0, pc.log
+    assert pc._ran(pc.app / "unins000.exe") == 0 and pc.log == ""
     assert pc.task() is None and pc.task("내 Hub") is not None
+
+
+def test_a_program_whose_python_does_not_run_is_removed_and_the_window_says_the_same(pc, setups, other_root):
+    """Its Hub still runs, with pythonw.exe, and a second task has other data."""
+    assert pc.install(setups["next"]) == 0, pc.log
+    pc.user.powershell(
+        f"$action = New-ScheduledTaskAction -Execute '{pc.app}\\python\\pythonw.exe' -Argument '-I -m campuslife_hub.cli --root \"{other_root}\" serve'\n"
+        "$trigger = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"\n"
+        "Register-ScheduledTask -TaskName '둘째 Hub' -Action $action -Trigger $trigger | Out-Null"
+    )
+    (pc.app / "python" / "python.exe").write_bytes(b"not a program")
+    assert len(pc.hubs()) == 1
+
+    assert pc.uninstall() == 0, pc.log
+
+    until(lambda: not pc.app.exists())
+    assert pc.task() is None and pc.task("둘째 Hub") is None and pc.task("내 Hub") is not None and not pc.is_registered()
+    said = pc.log[pc.log.index("자료는 지우지 않았습니다"):]
+    assert str(pc.root) in said and str(other_root) in said and "tailscale serve --https=443 off" in said
+    assert "다시 실행해 주세요" not in pc.log and (pc.root / "database" / "campuslife.sqlite3").is_file()
+
+
+def test_a_program_that_is_only_half_there_does_not_take_the_data_with_it(pc, setups):
+    assert pc.install(setups["next"]) == 0, pc.log
+    pc.hub_does("stop", "--wait")
+    shutil.rmtree(pc.app / "python" / "Lib")
+    inside = pc.app / "python" / "자료"
+    inside.mkdir()
+    pc.sets_data_root(inside)
+    try:
+        assert pc.uninstall() == 1
+        assert "프로그램 폴더 안에" in pc.log and inside.is_dir() and pc.is_registered() and pc.task() is not None
+    finally:
+        pc.sets_data_root(None)
+
+    assert pc.uninstall() == 0, pc.log
+    assert pc.task() is None and "tailscale serve --https=443 off" in pc.log and not pc.app.exists()

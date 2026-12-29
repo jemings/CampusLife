@@ -248,6 +248,12 @@ class RegisteredTask:
         return rest[2:] if rest[:2] == list(ENTRY[-2:]) else None
 
 
+def running(command_line: str) -> RegisteredTask:
+    """A program that runs, by its command line, as the task that would run it. Where it was started is not known."""
+    program, *arguments = _split(command_line)
+    return RegisteredTask("", program, arguments, "")
+
+
 def registered_tasks() -> list[RegisteredTask]:
     """What the tasks in Task Scheduler's root folder run, those this user may not read left out; none off Windows.
     AutostartFailed when Task Scheduler cannot be asked."""

@@ -1,22 +1,25 @@
-"""What the Windows setup does with the Hub it installed (#286, packaging/windows/campuslife.iss), a step a process:
+"""What the Windows setup asks of the Hub it installs (#286, packaging/windows/campuslife.iss), a step a process:
 
   python -I -m campuslife_hub.setup_steps STEP --say FILE
 
 A step exits 0 when it is done and 1 when it failed. FILE is what the setup shows, in Korean and UTF-8: the reason and what
 to do when it failed, else what the user should know, often nothing. Any step may run again. In their order:
 
-  look         whether what Task Scheduler holds lets the setup go on; changes nothing
+  look         before anything is changed: whether what Task Scheduler holds and where the data is let the setup go on; what it
+               says is for the end, once `register` is done
+  end          before the folder is taken away, by a setup or a removal: end each Hub that runs from it, by its own data root
   stop         end the Hub of the data root, from wherever it runs
   init         make the data root, or bring its database to this version
   register     start the Hub at logon, keeping the options an older version left and a task that is off switched off
   others       a line for each other task that starts this Hub too: its name, a tab, the question whether to remove it
   remove-task  remove the one of --name
   start        start the Hub and wait until it answers
-  unregister   on removal: remove the tasks that run --launcher, the pythonw of the installation as it was registered
-  goodbye      on removal: where the data stays
+  leave        on removal, when the folder is gone: remove the tasks that ran it, and say where the data stays
 
-The data root is the one any command without --root is for. The words are for someone who knows no commands, so they send
-to the setup, the Start menu and Task Scheduler's window; the reason is the Hub's own, in English.
+look and end run with the new program before it is installed, and end and leave with the installed one on removal. --program is
+the folder of the installation. The data root is the one any command without --root is for. The words are for someone who
+knows no commands, so they send to the setup, the Start menu and Task Scheduler's window; the reason is the Hub's own, in
+English.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import argparse
 import asyncio
 import sys
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PureWindowsPath
 
 from . import admin_client, autostart, opening, serve_settings, task_settings
@@ -35,41 +38,67 @@ from .data_root import ROOT_ENV, Layout, chosen_data_root
 from .task_settings import ServingTask
 
 SETUP_AGAIN = "설치 프로그램을 다시 실행해 주세요"
+AGAIN = {"start": "시작 메뉴에서 CampusLife를 열어 주세요", "end": "다시 시도해 주세요"}
+"""What to do once the reason is mended, by step; the setup again for the others."""
 FAILED = {
-    "look": "CampusLife를 저절로 시작하는 작업을 확인하지 못해 설치를 마치지 못했습니다.",
+    "look": "CampusLife를 설치하지 않았습니다. 지금 있는 프로그램과 자료는 그대로입니다.",
+    "end": "돌고 있는 CampusLife를 끝내지 못했습니다.",
     "stop": "돌고 있는 CampusLife를 끝내지 못해 설치를 마치지 못했습니다.",
     "init": "자료 폴더를 준비하지 못해 설치를 마치지 못했습니다.",
     "register": "로그온할 때 저절로 시작하도록 등록하지 못해 설치를 마치지 못했습니다.",
     "others": "CampusLife를 시작하는 다른 작업이 있는지 확인하지 못했습니다.",
     "remove-task": "작업을 지우지 못했습니다.",
     "start": "CampusLife를 설치했지만 시작하지 못했습니다.",
-    "unregister": "로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다.",
-    "goodbye": "자료 폴더의 위치를 알아내지 못했습니다.",
+    "leave": "자료의 위치를 확인하지 못했습니다.",
 }
+ELSEWHERE = f"사용자 환경 변수 {ROOT_ENV}에"
 WHAT_TO_DO = {
-    "AutostartFailed": f"Windows의 작업 스케줄러가 요청을 받지 않았습니다. PC를 다시 시작한 뒤 {SETUP_AGAIN}.",
+    "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 {again}. 새로 만듭니다.",
+    "AutostartFailed": "Windows의 작업 스케줄러가 요청을 받지 않았습니다. PC를 다시 시작한 뒤 {again}.",
     "CopyDamaged": "자료의 사본이 검사를 통과하지 못했습니다. 자료 파일이 손상되었을 수 있습니다. 자료는 바꾸지 않았습니다. 이전 버전을 계속 쓰려면 Windows 설정의 '설치된 앱'에서 CampusLife를 제거하고(자료는 남습니다) 이전 설치 파일을 실행해 주세요. 백업이 있으면 백업에서 복원할 수도 있습니다.",
-    "HubStillRuns": f"CampusLife가 1분 안에 끝나지 않았습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 {SETUP_AGAIN}. 그래도 안 되면 PC를 다시 시작한 뒤 {SETUP_AGAIN}.",
-    "NotOurTask": f"작업 스케줄러에 '{TASK_NAME}'와 이름이 같은 다른 작업이 있어 바꾸지 않았습니다. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {SETUP_AGAIN}.",
-    "TaskOfOtherData": f"작업 스케줄러의 '{TASK_NAME}' 작업이 다른 자료 폴더로 CampusLife를 시작합니다. 그 자료를 계속 쓸 수 있도록 아무것도 바꾸지 않았습니다. 그 자료를 쓰려면 Windows의 사용자 환경 변수 {ROOT_ENV}에 아래에 적힌 폴더를 적고 다시 로그온한 뒤 {SETUP_AGAIN}. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {SETUP_AGAIN}.",
+    "DataInProgram": f"자료 폴더가 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. CampusLife를 끝내고 아래에 적힌 자료 폴더를 프로그램 폴더 밖으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}. 옛 위치로 시작하는 작업은 작업 스케줄러에서 지워 주세요.",
+    "HubStillRuns": "CampusLife가 1분 안에 끝나지 않았습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 {again}. 그래도 안 되면 PC를 다시 시작한 뒤 {again}.",
+    "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있으니 지우지 마세요. 디스크에 빈 자리가 있는지 확인하고 PC를 다시 시작한 뒤 {again}. 그래도 안 되면 그 사본으로 이전 버전에 되돌려야 합니다. 그때는 아래에 적힌 이유를 적어 두세요.",
+    "NotOurTask": f"작업 스케줄러에 '{TASK_NAME}'와 이름이 같은 다른 작업이 있어 바꾸지 않았습니다. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
+    "SettingsUnusable": opening.WHAT_TO_DO["SettingsUnusable"] + " 아래에 적힌 파일의 잘못된 값을 고치거나, 설정이 사라져도 되면 그 파일을 지운 뒤 {again}.",
+    "TaskOfOtherData": f"작업 스케줄러의 '{TASK_NAME}' 작업이 다른 자료 폴더로 CampusLife를 시작합니다. 그 자료를 계속 쓸 수 있도록 그 작업을 바꾸지 않았습니다. 그 자료를 쓰려면 Windows의 {ELSEWHERE} 아래에 적힌 폴더를 적고 다시 로그온한 뒤 {{again}}. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
     "TooSlow": "아직 시작하는 중일 수 있습니다. 잠시 뒤 시작 메뉴에서 CampusLife를 열어 주세요.",
+    "UnsafeDataRoot": f"자료 폴더가 OneDrive나 Dropbox 같은 동기화 폴더 안에 있거나 네트워크 위치에 있습니다. 이 PC의 다른 곳으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}.",
 }
-"""Where the words of opening.WHAT_TO_DO do not hold for a setup."""
+"""Where the words of opening.WHAT_TO_DO do not hold for a setup, or do not say what to do."""
 OTHERWISE = "PC를 다시 시작한 뒤 {again}. 그래도 안 되면 아래에 적힌 것이 원인을 찾는 단서입니다."
+IN_TASK_SCHEDULER = "시작 메뉴에서 '작업 스케줄러'를 열고, 작업 스케줄러 라이브러리에서"
 
 
 class TaskOfOtherData(AutostartFailed):
     pass
 
 
+class DataInProgram(Exception):
+    pass
+
+
 def words(step: str, error: BaseException) -> str:
     """What the setup shows when step ended with error."""
     kind = opening.kind_of(error)
-    again = "시작 메뉴에서 CampusLife를 열어 주세요" if step == "start" else SETUP_AGAIN
-    to_do = WHAT_TO_DO.get(kind) or opening.WHAT_TO_DO.get(kind, "").replace(opening.AGAIN, again) or OTHERWISE.format(again=again)
-    if step == "unregister":
-        to_do = f"시작 메뉴에서 '작업 스케줄러'를 열고, 작업 스케줄러 라이브러리에서 '{TASK_NAME}'를 지워 주세요. 남아 있어도 프로그램이 없으므로 아무것도 시작하지 않습니다."
-    return "\n\n".join([FAILED[step], to_do, f"이유: {opening.said(error)}"])
+    to_do = WHAT_TO_DO.get(kind) or opening.WHAT_TO_DO.get(kind, OTHERWISE).replace(opening.AGAIN, "{again}")
+    return "\n\n".join([FAILED[step], to_do.replace("{again}", AGAIN.get(step, SETUP_AGAIN)), f"이유: {opening.said(error)}"])
+
+
+def _runs(task: RegisteredTask, program: Path) -> bool:
+    """Whether it runs the CLI with the Python of that installation."""
+    return PureWindowsPath(task.command.strip('"')).is_relative_to(PureWindowsPath(program)) and task.hub_arguments() is not None
+
+
+def _roots(tasks: Iterable[RegisteredTask]) -> list[Path]:
+    return [found.root for task in tasks if (found := task_settings.serving(task)) is not None]
+
+
+def _require_data_outside(program: Path, layout: Layout, tasks: Iterable[RegisteredTask], hubs: Iterable[Path] = ()) -> None:
+    folder = program.resolve()
+    for root in [layout.root, *_roots(task for task in tasks if _runs(task, program)), *hubs]:
+        if root.is_relative_to(folder):
+            raise DataInProgram(f"the data root {root} is in {folder}, which the setup replaces and a removal deletes")
 
 
 def _tasks(layout: Layout) -> tuple[list[RegisteredTask], ServingTask | None, task_settings.Held | None]:
@@ -85,9 +114,34 @@ def _tasks(layout: Layout) -> tuple[list[RegisteredTask], ServingTask | None, ta
     return registered, before, None if layout.serve_settings.exists() else task_settings.held(layout, registered)
 
 
-def _look(layout: Layout) -> str:
-    _tasks(layout)
-    return ""
+def _look(layout: Layout, program: Path) -> str:
+    _require_data_outside(program, layout, ())
+    registered, before, _ = _tasks(layout)
+    _require_data_outside(program, layout, registered)
+    if not layout.database.is_file() or before is not None or task_settings.others_serving(layout, TASK_NAME, registered):
+        return ""
+    return (
+        "로그온할 때 CampusLife를 시작하는 작업이 없어 다시 만들었습니다. 저절로 시작하지 않게 하려면"
+        f" {IN_TASK_SCHEDULER} '{TASK_NAME}'를 오른쪽 클릭한 뒤 '사용 안 함'을 누르세요. 꺼 두면 업데이트한 뒤에도 꺼져 있습니다."
+    )
+
+
+def _end(layout: Layout, program: Path, commands: Path | None) -> str:
+    """commands holds the command line of each Hub that runs from the folder; without it that is not known, and the Hub of
+    the data root is ended."""
+    hubs = [layout.root] if commands is None else _roots(autostart.running(line) for line in commands.read_text(encoding="utf-8-sig").splitlines() if line)
+    try:
+        registered = autostart.registered_tasks()
+    except AutostartFailed:
+        traceback.print_exc()
+        registered = []
+    _require_data_outside(program, layout, registered, hubs)
+    for root in dict.fromkeys(hubs):
+        admin_client.stop_and_wait(Layout(root))
+    others = [str(root) for root in dict.fromkeys(hubs) if root != layout.root]
+    if not others:
+        return ""
+    return "\n".join(["다른 자료 폴더로 돌던 CampusLife를 끝냈습니다. 그 자료는 그대로 있고, CampusLife를 다시 시작하지는 않았습니다.", *others])
 
 
 def _stop(layout: Layout) -> str:
@@ -114,8 +168,8 @@ def _register(layout: Layout) -> str:
     said = []
     if off:
         said.append(
-            "전에 꺼 둔 자동 시작은 그대로 꺼 두었습니다. 로그온할 때 저절로 시작하게 하려면 시작 메뉴에서 '작업 스케줄러'를 열고, 작업 스케줄러"
-            f" 라이브러리에서 '{TASK_NAME}'를 오른쪽 클릭한 뒤 '사용'을 누르세요."
+            "전에 꺼 둔 자동 시작은 그대로 꺼 두었습니다. 로그온할 때 저절로 시작하게 하려면"
+            f" {IN_TASK_SCHEDULER} '{TASK_NAME}'를 오른쪽 클릭한 뒤 '사용'을 누르세요."
         )
     if before is not None and (lost := task_settings.lost_with(before)):
         said.append(f"작업 스케줄러의 옛 작업에 적혀 있던 설정 가운데 저장된 설정과 다른 것은 쓰지 않습니다: {lost}")
@@ -147,29 +201,47 @@ def _start(layout: Layout) -> str:
     return ""
 
 
-def _unregister(launcher: str) -> str:
-    here = PureWindowsPath(launcher)
-    for name in {
-        task.name for task in autostart.registered_tasks()
-        if PureWindowsPath(task.command.strip('"')) == here and task.hub_arguments() is not None
-    }:
-        autostart.unregister(name)
-    return ""
-
-
-def _goodbye(layout: Layout) -> str:
-    return (
-        f"자료는 지우지 않았습니다. 다음 폴더에 그대로 있습니다.\n{layout.root}\n\n"
-        "CampusLife를 다시 설치하면 이 자료를 이어서 씁니다. 자료까지 없애려면 이 폴더를 직접 지우세요. 지우면 되돌릴 수 없습니다.\n\n"
+def _leave(layout: Layout, program: Path) -> str:
+    """Says everything whatever fails: nobody runs a removal again."""
+    ours, unseen, kept = [], False, []
+    try:
+        ours = [task for task in autostart.registered_tasks() if _runs(task, program)]
+    except AutostartFailed:
+        traceback.print_exc()
+        unseen = True
+    for name in dict.fromkeys(task.name for task in ours):
+        try:
+            autostart.unregister(name)
+        except AutostartFailed:
+            traceback.print_exc()
+            kept.append(f"'{name}'")
+    said = [_where_the_data_is(layout, _roots(ours))]
+    if unseen:
+        said.append(f"작업 스케줄러가 답하지 않아, 로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다. {IN_TASK_SCHEDULER} '{TASK_NAME}'가 있으면 지워 주세요.")
+    if kept:
+        said.append(f"로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다. {IN_TASK_SCHEDULER} {', '.join(kept)}를 지워 주세요.")
+    said.append(
         "휴대폰이나 태블릿을 연결하려고 Tailscale을 켜 두었다면, 그 연결은 Tailscale에 남아 있습니다. 끄려면 시작 메뉴에서 '터미널'을 열고 다음"
         " 한 줄을 넣은 뒤 Enter를 누르세요.\ntailscale serve --https=443 off"
     )
+    return "\n\n".join(said)
 
 
-STEPS: dict[str, Callable[[Layout], str]] = {
-    "look": _look, "stop": _stop, "init": _init, "register": _register, "others": _others, "start": _start,
-    "goodbye": _goodbye,
-}
+def _where_the_data_is(layout: Layout, of_tasks: Iterable[Path]) -> str:
+    roots = list(dict.fromkeys([*([layout.root] if layout.root.exists() else []), *of_tasks]))
+    if not roots:
+        return "이 PC에서 CampusLife의 자료 폴더를 찾지 못했습니다. 다른 곳에 두었다면 그대로 있습니다."
+    folders = "\n".join(map(str, roots))
+    again = "CampusLife를 다시 설치하면 이 자료를 이어서 씁니다."
+    if roots != [layout.root]:
+        again = (
+            f"CampusLife를 다시 설치하면 {layout.root}의 자료를 씁니다. 다른 폴더의 자료를 이어서 쓰려면, 먼저 Windows의 {ELSEWHERE}"
+            " 그 폴더를 적고 다시 로그온하세요."
+        )
+    return f"자료는 지우지 않았습니다. 다음 폴더에 그대로 있습니다.\n{folders}\n\n{again} 자료까지 없애려면 폴더를 직접 지우세요. 지우면 되돌릴 수 없습니다."
+
+
+STEPS: dict[str, Callable[[Layout], str]] = {"stop": _stop, "init": _init, "register": _register, "others": _others, "start": _start}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -178,17 +250,29 @@ def _parser() -> argparse.ArgumentParser:
     for name in STEPS:
         steps.add_parser(name)
     steps.add_parser("remove-task").add_argument("--name", required=True)
-    steps.add_parser("unregister").add_argument("--launcher", required=True)
+    for name in ("look", "end", "leave"):
+        steps.add_parser(name).add_argument("--program", type=Path, required=True, metavar="FOLDER")
+    steps.choices["end"].add_argument("--commands", type=Path, metavar="FILE")
     for step in steps.choices.values():
         step.add_argument("--say", type=Path, required=True, metavar="FILE")
     return parser
 
 
 def _done(arguments: argparse.Namespace) -> str:
-    if arguments.step == "unregister":
-        return _unregister(arguments.launcher)
-    layout = Layout(safe_data_root(chosen_data_root(None)))
-    return _remove_task(layout, arguments.name) if arguments.step == "remove-task" else STEPS[arguments.step](layout)
+    root = chosen_data_root(None)
+    # A data root the Hub refuses keeps no one from removing the program.
+    layout = Layout(root.resolve() if arguments.step in ("end", "leave") else safe_data_root(root))
+    match arguments.step:
+        case "look":
+            return _look(layout, arguments.program)
+        case "end":
+            return _end(layout, arguments.program, arguments.commands)
+        case "leave":
+            return _leave(layout, arguments.program)
+        case "remove-task":
+            return _remove_task(layout, arguments.name)
+        case step:
+            return STEPS[step](layout)
 
 
 def main(argv: list[str] | None = None) -> int:
