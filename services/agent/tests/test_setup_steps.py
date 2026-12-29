@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from campuslife_hub import autostart, opening, serve_settings, setup_steps
+from campuslife_hub import admin_client, autostart, opening, serve_settings, setup_steps
 from campuslife_hub.cli import main
 from campuslife_hub.lock import HubLock
 from task_scheduler import LAUNCHER, Scheduler
@@ -341,7 +341,7 @@ def commands(tmp_path, monkeypatch):
 @pytest.fixture
 def ended(monkeypatch):
     roots = []
-    monkeypatch.setattr("campuslife_hub.admin_client.stop_and_wait", lambda layout: roots.append(layout.root))
+    monkeypatch.setattr(admin_client, "stop_and_wait", lambda layout: roots.append(layout.root) or True)
     return roots
 
 
@@ -352,6 +352,57 @@ def test_each_hub_that_runs_from_the_folder_is_ended_by_its_own_data_root(root, 
 
     assert code == 0 and ended == [root, other]
     assert str(other) in said and str(root) not in said and "다시 시작하지는 않았습니다" in said
+
+
+def test_the_task_of_the_setups_name_on_data_in_the_programs_folder_is_refused_for_the_data(root, scheduler, step, tmp_path):
+    """Whoever deletes that task, as for other data, has nothing left that points to it."""
+    program = tmp_path / "CampusLife"
+    inside = program / "python" / "자료"
+    main(["--root", str(inside), "init"])
+    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(inside)]
+    scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
+
+    code, said = step("look", "--program", str(program))
+
+    assert code == 1 and "프로그램 폴더 안에" in said and "지운" not in said
+
+
+def test_a_task_on_data_that_was_moved_out_of_the_programs_folder_is_one_of_other_data(root, scheduler, step, tmp_path):
+    program = tmp_path / "CampusLife"
+    scheduler.tasks["CampusLife Hub"] = ["-I", "-m", "campuslife_hub.cli", *serving(program / "python" / "자료")]
+    scheduler.commands["CampusLife Hub"] = str(program / "python" / "pythonw.exe")
+
+    code, said = step("look", "--program", str(program))
+
+    assert code == 1 and "다른 자료 폴더로" in said
+    assert step("end", "--program", str(program)) == (0, "")
+
+
+def test_a_task_scheduler_that_does_not_answer_keeps_no_one_from_removing_the_program(root, scheduler, step, commands, ended):
+    scheduler.refuses = autostart.AutostartFailed("no answer")
+
+    assert step("end", "--program", PROGRAM, "--commands", commands(root)) == (0, "")
+    assert ended == [root]
+
+
+def test_a_hub_that_was_not_there_is_not_said_to_be_ended(root, scheduler, step, commands):
+    """Started with a relative --root, where only that Hub knows."""
+    assert step("end", "--program", PROGRAM, "--commands", commands("mydata")) == (0, "")
+
+
+def test_a_hub_that_was_ended_is_said_though_the_next_does_not_end(root, scheduler, step, commands, monkeypatch, tmp_path):
+    first, second = tmp_path / "가", tmp_path / "나"
+
+    def stop(layout):
+        if layout.root == second:
+            raise admin_client.HubStillRuns("no")
+        return True
+
+    monkeypatch.setattr(admin_client, "stop_and_wait", stop)
+
+    code, said = step("end", "--program", PROGRAM, "--commands", commands(first, second))
+
+    assert code == 1 and str(first) in said and str(second) not in said
 
 
 def test_a_hub_that_only_runs_elsewhere_is_left_alone(root, scheduler, step, commands, ended):
@@ -379,9 +430,10 @@ def test_a_hub_of_the_folder_that_does_not_end_is_said_for_a_setup_and_a_removal
 @pytest.mark.parametrize("name", ["look", "end"])
 @pytest.mark.parametrize("known_by", ["the environment", "a task", "a Hub that runs"])
 def test_data_inside_the_programs_folder_stops_the_setup_and_the_removal(root, scheduler, step, commands, ended, monkeypatch, tmp_path, name, known_by):
-    """Whoever deletes the folder deletes it too."""
+    """Whoever deletes the folder deletes it too. The setup itself finds the data that nothing points to (campuslife.iss)."""
     program = tmp_path / "CampusLife"
     inside = program / "python" / "자료"
+    inside.mkdir(parents=True)
     hubs = []
     if known_by == "the environment":
         scheduler.tasks["CampusLife Hub"] = serving(root)

@@ -131,9 +131,6 @@ class Pc:
     def is_registered(self):
         return self.user.powershell(f"Test-Path '{UNINSTALL_KEY}'") == "True"
 
-    def sets_data_root(self, root):
-        self.user.powershell(f"[Environment]::SetEnvironmentVariable('CAMPUSLIFE_ROOT', {f"'{root}'" if root else '$null'}, 'User')")
-
     def times(self):
         return {name: held.st_mtime_ns for name, held in self.installed().items()}
 
@@ -174,6 +171,15 @@ def synthetic(pc):
         made,
     )
     return sorted(made.iterdir())
+
+
+def test_a_look_for_console_windows_that_breaks_is_not_taken_for_none(monkeypatch):
+    def breaks(self):
+        raise OSError("no windows")
+
+    with pytest.raises(OSError, match="no windows"), ConsoleWindows():
+        monkeypatch.setattr(ConsoleWindows, "_now", breaks)
+        time.sleep(0.5)
 
 
 def test_a_folder_of_the_users_choice_is_refused_and_what_is_in_it_stays(pc, setups):
@@ -450,7 +456,7 @@ def test_an_update_ends_a_hub_that_was_started_by_hand_on_other_data(pc, setups,
 
     assert pc.install(setups["next"]) == 0, pc.log
 
-    assert "다른 자료 폴더로 돌던 CampusLife를 끝냈습니다" in pc.last_page() and str(other_root) in pc.last_page() and "Ending program" not in pc.log
+    assert "다음 자료 폴더로 돌던 CampusLife는 끝냈습니다" in pc.last_page() and str(other_root) in pc.last_page() and "Ending program" not in pc.log
     assert len(pc.hubs()) == 1 and str(pc.root) in pc.hub_does("status")
 
 
@@ -466,24 +472,116 @@ def test_a_removal_that_is_refused_leaves_the_program_its_task_and_its_entry(pc)
 
 @pytest.fixture
 def data_in_the_program(pc):
+    """A data root in the folder that an update and a removal delete, with a file in it. Nothing points to it."""
     inside = pc.app / "python" / "자료"
-    inside.mkdir()
-    (inside / "강의.txt").write_text("합성 강의", encoding="utf-8")
-    pc.sets_data_root(inside)
+    pc.hub_does("--root", inside, "init")
+    lecture = pc.user.shared / "강의.md"
+    lecture.write_text("# 합성 강의\n", encoding="utf-8")
+    pc.hub_does("--root", inside, "import", lecture)
     yield inside
-    pc.sets_data_root(None)
-    shutil.rmtree(inside)
+    for folder in (inside, pc.app / "python.old"):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
-def test_data_in_the_programs_folder_stops_the_update_and_the_removal(pc, setups, data_in_the_program):
-    before, hubs = pc.times(), pc.hubs()
+def assert_refused_for(pc, inside, code):
+    assert code != 0, "the data went with the program"
+    assert "프로그램 폴더 안에 저장한 자료가 있습니다" in pc.log and str(inside) in pc.log and "CAMPUSLIFE_ROOT" in pc.log
+    assert "필요 없는 작업이면" not in pc.log and "끝냈습니다" not in pc.log
 
-    assert pc.install(setups["next"]) == 7
-    assert "프로그램 폴더 안에" in pc.log and str(data_in_the_program) in pc.log
-    assert pc.uninstall() == 1
-    assert "프로그램 폴더 안에" in pc.log and str(data_in_the_program) in pc.log
 
-    assert pc.times() == before and pc.hubs() == hubs and pc.task() is not None and pc.is_registered()
+def test_data_that_only_the_programs_folder_knows_of_is_not_deleted(pc, setups, data_in_the_program):
+    before, kept, hubs = pc.times(), bytes_of(data_in_the_program), pc.hubs()
+
+    for _ in range(2):
+        assert_refused_for(pc, data_in_the_program, pc.install(setups["next"]))
+        assert_refused_for(pc, data_in_the_program, pc.uninstall())
+
+    assert bytes_of(data_in_the_program) == kept and len(kept) > 5
+    assert pc.times() == before and pc.hubs() == hubs != [] and pc.task() is not None and pc.is_registered()
+
+
+def test_a_hub_started_with_a_relative_root_in_the_folder_keeps_its_data_when_it_was_ended_and_the_setup_is_run_again(
+    pc, setups, data_in_the_program
+):
+    pc.hub_does("stop", "--wait")
+    python = pc.app / "python" / "pythonw.exe"
+    pc.user.start(python, "-I", "-m", "campuslife_hub.cli", "--root", data_in_the_program.name, "serve", heard=False, cwd=python.parent)
+    until(lambda: pc.hub("--root", data_in_the_program, "status").code == 0, 120)
+    [hub] = pc.hubs()
+
+    code, first, hubs = pc.install(setups["next"]), pc.log, pc.hubs()
+    pc.hub_does("--root", data_in_the_program, "stop", "--wait")
+    kept = bytes_of(data_in_the_program)
+    again = pc.install(setups["next"])
+
+    assert bytes_of(data_in_the_program) == kept
+    assert_refused_for(pc, data_in_the_program, again)
+    assert code == 7 and str(data_in_the_program) in first and "끝냈습니다" not in first and hubs == [hub]
+    pc.hub_does("open", "--no-browser")
+
+
+def test_data_in_the_folder_is_not_deleted_when_the_task_that_pointed_to_it_is(pc, setups, data_in_the_program):
+    pc.hub_does("--root", data_in_the_program, "autostart", "register")
+    kept = bytes_of(data_in_the_program)
+
+    code, first = pc.install(setups["next"]), pc.log
+    pc.user.powershell(f"Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false")
+    again = pc.install(setups["next"])
+
+    assert bytes_of(data_in_the_program) == kept
+    assert_refused_for(pc, data_in_the_program, again)
+    assert code == 7 and str(data_in_the_program) in first and "필요 없는 작업이면" not in first
+    assert_refused_for(pc, data_in_the_program, pc.uninstall())
+    assert bytes_of(data_in_the_program) == kept
+    pc.hub_does("autostart", "register")
+
+
+def test_data_in_what_a_cut_off_update_left_is_not_deleted(pc, setups, data_in_the_program):
+    left = pc.app / "python.old" / data_in_the_program.name
+    left.parent.mkdir()
+    data_in_the_program.rename(left)
+    kept = bytes_of(left)
+
+    assert_refused_for(pc, left, pc.install(setups["next"]))
+    assert_refused_for(pc, left, pc.uninstall())
+
+    assert bytes_of(left) == kept
+
+
+def test_a_folder_that_cannot_be_looked_into_stops_the_update_and_the_removal(pc, setups):
+    before, closed = pc.times(), pc.app / "python" / "닫힌 폴더"
+    closed.mkdir()
+    subprocess.run(["icacls", str(closed), "/deny", f"{pc.user.name}:(RD)"], check=True, capture_output=True)
+    try:
+        assert (pc.install(setups["next"]), "확인하지 못해" in pc.log, str(closed) in pc.log) == (7, True, True)
+        assert (pc.uninstall(), "확인하지 못해" in pc.log, str(closed) in pc.log) == (1, True, True)
+    finally:
+        subprocess.run(["icacls", str(closed), "/remove:d", pc.user.name], check=True, capture_output=True)
+        closed.rmdir()
+    assert pc.times() == before
+
+
+def test_what_a_link_in_the_folder_leads_to_is_not_deleted_and_not_gone_round(pc, setups, other_root):
+    kept = bytes_of(other_root)
+    for name, target in (("바깥", other_root), ("돌아옴", pc.app)):
+        assert pc.user.run("cmd", "/c", "mklink", "/J", pc.app / "python" / name, target).code == 0
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert not (pc.app / "python" / "바깥").exists() and bytes_of(other_root) == kept and len(pc.hubs()) == 1
+
+
+def test_a_hub_that_windows_does_not_tell_the_user_about_is_ended(pc, setups):
+    """As one that runs with more rights than who updates, after a setup that was run as an administrator."""
+    pc.hub_does("open", "--no-browser")
+    [hub] = pc.hubs()
+    pc.user.may_only_wait_for(hub)
+    seen = pc.user.powershell(f"$hub = Get-CimInstance Win32_Process -Filter 'ProcessId = {hub}'; \"$($hub.Name)|$($hub.ExecutablePath)|$($hub.CommandLine)\"")
+    assert seen == "pythonw.exe||"
+
+    assert pc.install(setups["next"]) == 0, pc.log
+
+    assert len(pc.hubs()) == 1 and hub not in pc.hubs() and "Ending program" not in pc.log
 
 
 def test_a_removal_leaves_the_data_as_it_is_and_nothing_else(pc):
@@ -534,7 +632,8 @@ def test_a_program_whose_python_does_not_run_is_removed_and_the_window_says_the_
     """Its Hub still runs, with pythonw.exe, and a second task has other data."""
     assert pc.install(setups["next"]) == 0, pc.log
     pc.user.powershell(
-        f"$action = New-ScheduledTaskAction -Execute '{pc.app}\\python\\pythonw.exe' -Argument '-I -m campuslife_hub.cli --root \"{other_root}\" serve'\n"
+        # Not as the Hub registers one, but as a person may write it.
+        f"$action = New-ScheduledTaskAction -Execute '%LOCALAPPDATA%\\Programs\\CampusLife\\python\\python.exe' -Argument '-I -m campuslife_hub.cli \"--root={other_root}\" serve'\n"
         "$trigger = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"\n"
         "Register-ScheduledTask -TaskName '둘째 Hub' -Action $action -Trigger $trigger | Out-Null"
     )
@@ -551,17 +650,20 @@ def test_a_program_whose_python_does_not_run_is_removed_and_the_window_says_the_
 
 
 def test_a_program_that_is_only_half_there_does_not_take_the_data_with_it(pc, setups):
+    """Python does not run, and nothing points to the data."""
     assert pc.install(setups["next"]) == 0, pc.log
     pc.hub_does("stop", "--wait")
-    shutil.rmtree(pc.app / "python" / "Lib")
     inside = pc.app / "python" / "자료"
-    inside.mkdir()
-    pc.sets_data_root(inside)
-    try:
-        assert pc.uninstall() == 1
-        assert "프로그램 폴더 안에" in pc.log and inside.is_dir() and pc.is_registered() and pc.task() is not None
-    finally:
-        pc.sets_data_root(None)
+    pc.hub_does("--root", inside, "init")
+    kept = bytes_of(inside)
+    (pc.app / "python" / "python.exe").write_bytes(b"not a program")
+    shutil.rmtree(pc.app / "python" / "Lib")
 
+    for _ in range(2):
+        assert_refused_for(pc, inside, pc.uninstall())
+    assert bytes_of(inside) == kept and pc.is_registered() and pc.task() is not None
+
+    inside.rename(pc.user.profile / "옮긴 자료")
     assert pc.uninstall() == 0, pc.log
     assert pc.task() is None and "tailscale serve --https=443 off" in pc.log and not pc.app.exists()
+    assert bytes_of(pc.user.profile / "옮긴 자료") == kept

@@ -96,6 +96,23 @@ class WindowsUser:
     def run(self, *command: object, timeout_s: float = 600, cwd: Path | None = None) -> Finished:
         return self.start(*command, cwd=cwd).wait(timeout_s)
 
+    def may_only_wait_for(self, pid: int) -> None:
+        """Leaves this user the rights on a program of theirs that they would have on one run as an administrator."""
+        sid = powershell(f"(Get-LocalUser '{self.name}').SID.Value")
+        synchronize_and_query_limited, write_dac, dacl = 0x00101000, 0x00040000, 4
+        kernel32, advapi32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        descriptor, program = ctypes.c_void_p(), wintypes.HANDLE(kernel32.OpenProcess(write_dac, False, pid))
+        rules = f"D:P(A;;{synchronize_and_query_limited:#x};;;{sid})(A;;GA;;;SY)(A;;GA;;;BA)"
+        if not (
+            program
+            and advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p(rules), 1, ctypes.byref(descriptor), None)
+            and advapi32.SetKernelObjectSecurity(program, dacl, descriptor)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        kernel32.LocalFree(descriptor)
+        kernel32.CloseHandle(program)
+
     def powershell(self, script: str) -> str:
         """script as this user, in a file, as a command line spoils its quotes."""
         path = self.shared / f"{uuid.uuid4().hex}.ps1"
@@ -124,7 +141,7 @@ class ConsoleWindows:
     CLASSES = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS")
 
     def __enter__(self) -> list[str]:
-        self._before, self._found, self._over = self._now(), {}, threading.Event()
+        self._before, self._found, self._over, self._failed = self._now(), {}, threading.Event(), None
         self.titles: list[str] = []
         self._thread = threading.Thread(target=self._look)
         self._thread.start()
@@ -133,13 +150,18 @@ class ConsoleWindows:
     def __exit__(self, *exc_info: object) -> None:
         self._over.set()
         self._thread.join()
+        if self._failed is not None:
+            raise self._failed
 
     def _look(self) -> None:
-        while not self._over.wait(0.01):
-            for window, title in self._now().items():
-                if window not in self._before and window not in self._found:
-                    self._found[window] = title
-                    self.titles.append(title)
+        try:
+            while not self._over.wait(0.01):
+                for window, title in self._now().items():
+                    if window not in self._before and window not in self._found:
+                        self._found[window] = title
+                        self.titles.append(title)
+        except Exception as error:
+            self._failed = error
 
     def _now(self) -> dict[int, str]:
         user32, found = ctypes.WinDLL("user32"), {}

@@ -143,6 +143,11 @@ def test_the_folder_holds_the_hub_of_this_version_and_nothing_the_hub_does_not_u
     assert not [path for path in program.rglob("*") if path.is_file() and path.suffix != ".pyc" and str(build.REPOSITORY).encode() in path.read_bytes()]
 
 
+def test_the_folder_holds_no_file_that_the_setup_takes_for_the_users_data(program):
+    """It would refuse every update and removal (NoDataInTheFolder in campuslife.iss)."""
+    assert not [path for path in program.rglob("*") if path.name.lower().startswith("campuslife") and path.name.lower().endswith(".sqlite3")]
+
+
 def test_every_module_is_compiled_so_that_python_writes_none(program):
     unchecked = 0b01
     sources = list((program / "python" / "Lib").rglob("*.py"))

@@ -56,7 +56,7 @@ WHAT_TO_DO = {
     "AdminTokenUnusable": "로그인에 쓰는 파일(admin.token)을 이 Windows 사용자가 읽을 수 없습니다. 자료 폴더의 admin.token을 지운 뒤 {again}. 새로 만듭니다.",
     "AutostartFailed": "Windows의 작업 스케줄러가 요청을 받지 않았습니다. PC를 다시 시작한 뒤 {again}.",
     "CopyDamaged": "자료의 사본이 검사를 통과하지 못했습니다. 자료 파일이 손상되었을 수 있습니다. 자료는 바꾸지 않았습니다. 이전 버전을 계속 쓰려면 Windows 설정의 '설치된 앱'에서 CampusLife를 제거하고(자료는 남습니다) 이전 설치 파일을 실행해 주세요. 백업이 있으면 백업에서 복원할 수도 있습니다.",
-    "DataInProgram": f"자료 폴더가 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. CampusLife를 끝내고 아래에 적힌 자료 폴더를 프로그램 폴더 밖으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}. 옛 위치로 시작하는 작업은 작업 스케줄러에서 지워 주세요.",
+    "DataInProgram": f"자료 폴더가 프로그램 폴더 안에 있습니다. 업데이트하거나 제거할 때 자료까지 지워질 수 있어 아무것도 바꾸지 않았습니다. CampusLife를 끝내고 아래에 적힌 자료 폴더를 프로그램 폴더 밖으로 옮긴 뒤, Windows의 {ELSEWHERE} 새 위치를 적고 다시 로그온한 다음 {{again}}.",
     "HubStillRuns": "CampusLife가 1분 안에 끝나지 않았습니다. 하던 일을 마치는 중일 수 있습니다. 잠시 뒤 {again}. 그래도 안 되면 PC를 다시 시작한 뒤 {again}.",
     "MigrationFailed": "자료를 새 버전에 맞게 바꾸지 못했습니다. 바꾸기 전의 사본이 자료 폴더의 database 폴더에 있으니 지우지 마세요. 디스크에 빈 자리가 있는지 확인하고 PC를 다시 시작한 뒤 {again}. 그래도 안 되면 그 사본으로 이전 버전에 되돌려야 합니다. 그때는 아래에 적힌 이유를 적어 두세요.",
     "NotOurTask": f"작업 스케줄러에 '{TASK_NAME}'와 이름이 같은 다른 작업이 있어 바꾸지 않았습니다. 필요 없는 작업이면 작업 스케줄러에서 지운 뒤 {{again}}.",
@@ -82,7 +82,7 @@ def words(step: str, error: BaseException) -> str:
     """What the setup shows when step ended with error."""
     kind = opening.kind_of(error)
     to_do = WHAT_TO_DO.get(kind) or opening.WHAT_TO_DO.get(kind, OTHERWISE).replace(opening.AGAIN, "{again}")
-    return "\n\n".join([FAILED[step], to_do.replace("{again}", AGAIN.get(step, SETUP_AGAIN)), f"이유: {opening.said(error)}"])
+    return "\n\n".join([FAILED[step], to_do.replace("{again}", AGAIN.get(step, SETUP_AGAIN)), f"이유: {opening.said(error)}", *getattr(error, "__notes__", [])])
 
 
 def _runs(task: RegisteredTask, program: Path) -> bool:
@@ -94,20 +94,28 @@ def _roots(tasks: Iterable[RegisteredTask]) -> list[Path]:
     return [found.root for task in tasks if (found := task_settings.serving(task)) is not None]
 
 
-def _require_data_outside(program: Path, layout: Layout, tasks: Iterable[RegisteredTask], hubs: Iterable[Path] = ()) -> None:
+def _require_data_outside(program: Path, roots: Iterable[Path]) -> None:
+    """The setup itself looks into the folder for data (campuslife.iss); this is for what points there, whatever is in it."""
     folder = program.resolve()
-    for root in [layout.root, *_roots(task for task in tasks if _runs(task, program)), *hubs]:
+    for root in roots:
         if root.is_relative_to(folder):
             raise DataInProgram(f"the data root {root} is in {folder}, which the setup replaces and a removal deletes")
 
 
-def _tasks(layout: Layout) -> tuple[list[RegisteredTask], ServingTask | None, task_settings.Held | None]:
+def _data_of_tasks(tasks: Iterable[RegisteredTask], program: Path) -> list[Path]:
+    """Those that are there: who moved one away may still have its task."""
+    return [root for root in _roots(task for task in tasks if _runs(task, program)) if root.exists()]
+
+
+def _tasks(layout: Layout, program: Path | None = None) -> tuple[list[RegisteredTask], ServingTask | None, task_settings.Held | None]:
     """What Task Scheduler holds, the task the setup's one replaces, and the options not yet in serve.json; an exception
-    for whatever must not be replaced."""
+    for whatever must not be replaced, and before that for data in the folder of the program."""
     try:
         registered = autostart.registered_tasks()
     except AutostartFailed as why:
         raise task_settings.TasksUnasked(str(why)) from None
+    if program is not None:
+        _require_data_outside(program, [layout.root, *_data_of_tasks(registered, program)])
     before = task_settings.replaced(layout, TASK_NAME, registered)
     if before is not None and before.root != layout.root:
         raise TaskOfOtherData(f"the task {before.name!r} serves {before.root}, and this setup is for {layout.root}")
@@ -115,9 +123,7 @@ def _tasks(layout: Layout) -> tuple[list[RegisteredTask], ServingTask | None, ta
 
 
 def _look(layout: Layout, program: Path) -> str:
-    _require_data_outside(program, layout, ())
-    registered, before, _ = _tasks(layout)
-    _require_data_outside(program, layout, registered)
+    registered, before, _ = _tasks(layout, program)
     if not layout.database.is_file() or before is not None or task_settings.others_serving(layout, TASK_NAME, registered):
         return ""
     return (
@@ -135,13 +141,23 @@ def _end(layout: Layout, program: Path, commands: Path | None) -> str:
     except AutostartFailed:
         traceback.print_exc()
         registered = []
-    _require_data_outside(program, layout, registered, hubs)
+    _require_data_outside(program, [root for root in (layout.root, *hubs) if root.exists()] + _data_of_tasks(registered, program))
+    ended = []
     for root in dict.fromkeys(hubs):
-        admin_client.stop_and_wait(Layout(root))
-    others = [str(root) for root in dict.fromkeys(hubs) if root != layout.root]
-    if not others:
-        return ""
-    return "\n".join(["다른 자료 폴더로 돌던 CampusLife를 끝냈습니다. 그 자료는 그대로 있고, CampusLife를 다시 시작하지는 않았습니다.", *others])
+        try:
+            # Whoever started one with a relative --root is told by the setup that it still runs.
+            if admin_client.stop_and_wait(Layout(root)):
+                ended.append(root)
+        except Exception as error:
+            if ended:
+                error.add_note(_said_to_be_ended(ended))
+            raise
+    others = [root for root in ended if root != layout.root]
+    return _said_to_be_ended(others) if others else ""
+
+
+def _said_to_be_ended(roots: Iterable[Path]) -> str:
+    return "\n".join(["다음 자료 폴더로 돌던 CampusLife는 끝냈습니다. 그 자료는 그대로 있고, CampusLife를 다시 시작하지는 않았습니다.", *map(str, roots)])
 
 
 def _stop(layout: Layout) -> str:

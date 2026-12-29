@@ -79,6 +79,7 @@ const
   AskTimes = 20;
   FirstStepFailed = 102;
   LogonTaskName = 'CampusLife Hub';
+  LinkAttribute = $400;
 
 type
   TRunning = record
@@ -89,7 +90,7 @@ type
   TRunningList = array of TRunning;
   TTask = record
     Name: String;
-    Root: String;
+    Arguments: String;
   end;
   TTaskList = array of TTask;
 
@@ -276,6 +277,83 @@ begin
     Log(Said);
 end;
 
+{ ---- the data stays ---- }
+
+function NothingDeleted: String;
+begin
+  Result := '아무것도 지우지 않았습니다. 지금 있는 프로그램은 그대로이고, CampusLife가 꺼졌으면 다시 열면 됩니다.' + NewLines(2) +
+    '폴더: ' + ExpandConstant('{app}');
+end;
+
+{ Adds to Found each folder in Folder, or Folder itself, that holds a database of the Hub: a data root by its own, a backup or
+  a copy by theirs. Adds to Unseen each that could not be looked into. A link is not followed, as DelTree deletes only the link
+  (Inno Setup 6.7.4, Setup.InstFunc.pas, IsDirectoryAndNotReparsePointRedir), but one for the folder of the database leaves
+  the rest of a data root here. }
+procedure LookForData(const Folder: String; var Found, Unseen: String);
+var
+  Each: TFindRec;
+  Name, Start, Ending: String;
+  IsFolder, IsLink, Here: Boolean;
+begin
+  if not FindFirst(AddBackslash(Folder) + '*', Each) then begin
+    Unseen := Unseen + Folder + NewLines(1);
+    Exit;
+  end;
+  Here := False;
+  try
+    repeat
+      Name := Each.Name;
+      IsFolder := Each.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0;
+      IsLink := Each.Attributes and LinkAttribute <> 0;
+      if IsFolder and not IsLink then begin
+        if (Name <> '.') and (Name <> '..') then
+          LookForData(AddBackslash(Folder) + Name, Found, Unseen);
+      end else if IsFolder then
+        Here := Here or SameText(Name, 'database')
+      else begin
+        Start := Copy(Name, 1, 10);
+        Ending := Copy(Name, Length(Name) - 7, 8);
+        Here := Here or (SameText(Start, 'campuslife') and SameText(Ending, '.sqlite3'));
+      end;
+    until not FindNext(Each);
+  finally
+    FindClose(Each);
+  end;
+  if Here then begin
+    Name := ExtractFileName(Folder);
+    if SameText(Name, 'database') then
+      Name := ExtractFileDir(Folder)
+    else
+      Name := Folder;
+    Found := Found + Name + NewLines(1);
+  end;
+end;
+
+{ Asked before anything is stopped, and again before anything is moved or deleted: no data is in the folder that goes, whatever
+  points to it. }
+function NoDataInTheFolder(var Why: String): Boolean;
+var
+  Found, Unseen: String;
+begin
+  if DirExists(ExpandConstant('{app}')) then
+    LookForData(ExpandConstant('{app}'), Found, Unseen);
+  Result := (Found = '') and (Unseen = '');
+  if Result then
+    Log('No data is in the folder of the program')
+  else begin
+    if Found <> '' then
+      Why := 'CampusLife의 프로그램 폴더 안에 저장한 자료가 있습니다. 계속하면 자료까지 지워지므로 멈췄습니다.' + NewLines(2) +
+        '아래 폴더를 프로그램 폴더 밖으로 옮긴 뒤, Windows의 사용자 환경 변수 CAMPUSLIFE_ROOT에 새 위치를 적고 다시 로그온한 다음 다시 시도해 주세요. ' +
+        'CampusLife가 쓰고 있어 옮겨지지 않으면, 작업 스케줄러에서 CampusLife를 시작하는 작업을 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 옮겨 주세요.' + NewLines(2) + Found
+    else
+      Why := '프로그램 폴더 안에 저장한 자료가 있는지 확인하지 못해 멈췄습니다. 아래 폴더를 열 수 있게 하거나 프로그램 폴더 밖으로 옮긴 뒤 다시 시도해 주세요. 그래도 안 되면 PC를 다시 시작한 뒤 다시 해 주세요.' +
+        NewLines(2) + Unseen;
+    Why := Trim(Why);
+    AddTo(Why, NothingDeleted);
+    AddTo(Why, Ended);
+  end;
+end;
+
 { ---- the old program goes ---- }
 
 { The data root a command without --root is for. }
@@ -286,36 +364,26 @@ begin
     Result := ExpandConstant('{localappdata}\CampusLife');
 end;
 
-function RootIn(const Arguments: String): String;
+function InTheFolder(const Path: String): Boolean;
 var
-  At: Integer;
+  Folder, Start: String;
 begin
-  At := Pos('--root ', Arguments);
-  if At = 0 then begin
-    Result := DataRoot;
-    Exit;
-  end;
-  Result := Copy(Arguments, At + 7, Length(Arguments));
-  Result := Trim(Result);
-  if Copy(Result, 1, 1) = '"' then begin
-    Delete(Result, 1, 1);
-    At := Pos('"', Result);
-  end else
-    At := Pos(' ', Result);
-  if At > 0 then
-    Result := Copy(Result, 1, At - 1);
+  Folder := AddBackslash(ExpandConstant('{app}'));
+  Start := Copy(Path, 1, Length(Folder));
+  Result := SameText(Start, Folder);
 end;
 
 { The tasks that run this program, for a removal whose Python does not run. False when Task Scheduler does not say. }
 function TasksOfThisProgram(var Tasks: TTaskList): Boolean;
 var
-  Service, Folder, Listed, Task, Action: Variant;
+  Shell, Service, Folder, Listed, Task, Action: Variant;
   I, Count, Total: Integer;
   Program_, Arguments: String;
 begin
   Count := 0;
   SetArrayLength(Tasks, 0);
   try
+    Shell := CreateOleObject('WScript.Shell');
     Service := CreateOleObject('Schedule.Service');
     Service.Connect;
     Folder := Service.GetFolder('\');
@@ -331,13 +399,13 @@ begin
     try
       Task := Listed.Item(I);
       Action := Task.Definition.Actions.Item(1);
-      Program_ := Action.Path;
+      Program_ := Shell.ExpandEnvironmentStrings(Action.Path);
       Arguments := Action.Arguments;
       StringChangeEx(Program_, '"', '', True);
-      if SameText(Program_, ProgramFolder + '\pythonw.exe') and (Pos('-m campuslife_hub.cli', Arguments) > 0) then begin
+      if InTheFolder(Program_) and (Pos('-m campuslife_hub.cli', Arguments) > 0) then begin
         SetArrayLength(Tasks, Count + 1);
         Tasks[Count].Name := Task.Name;
-        Tasks[Count].Root := RootIn(Arguments);
+        Tasks[Count].Arguments := Arguments;
         Count := Count + 1;
       end;
     except
@@ -361,41 +429,7 @@ begin
   end;
 end;
 
-function InTheFolder(const Path: String): Boolean;
-var
-  Folder, Start: String;
-begin
-  Folder := AddBackslash(ExpandConstant('{app}'));
-  Start := AddBackslash(Path);
-  Start := Copy(Start, 1, Length(Folder));
-  Result := SameText(Start, Folder);
-end;
-
-{ What the step `end` sees to, where Python does not run: whether the data is outside the folder that goes. }
-function DataIsOutside(var Why: String): Boolean;
-var
-  Tasks: TTaskList;
-  I: Integer;
-  Inside: String;
-begin
-  if InTheFolder(DataRoot) then
-    Inside := DataRoot;
-  TasksOfThisProgram(Tasks);
-  for I := 0 to GetArrayLength(Tasks) - 1 do
-    if InTheFolder(Tasks[I].Root) then
-      Inside := Tasks[I].Root;
-  Result := Inside = '';
-  if not Result then
-    Why := '자료 폴더가 프로그램 폴더 안에 있어, 자료까지 지워질 수 있습니다. 자료 폴더를 다른 곳으로 옮긴 뒤 다시 시도해 주세요.' + NewLines(2) + Inside;
-end;
-
-function NothingDeleted: String;
-begin
-  Result := '아무것도 지우지 않았습니다. 지금 있는 프로그램은 그대로이고, CampusLife가 꺼졌으면 다시 열면 됩니다.' + NewLines(2) +
-    '폴더: ' + ExpandConstant('{app}');
-end;
-
-{ Ends each Hub in Running by its own command, never by force, once the data is known to be outside the folder. }
+{ Ends each Hub in Running by its own command, never by force. If those are not Known it ends the Hub of the data root. }
 function HubsEnded(const Python: String; const Running: TRunningList; const Known, Hub: Boolean; var Why: String): Boolean;
 var
   Commands: TArrayOfString;
@@ -422,10 +456,15 @@ begin
     AddTo(Ended, Said)
   else if Said <> '' then
     Why := Said
-  else if Hub then
-    Why := 'CampusLife가 돌고 있는데, 프로그램이 손상되었거나 실행이 막혀 끝내라고 전할 수 없습니다. 작업 스케줄러에서 ''' + LogonTaskName + '''를 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 다시 시도해 주세요.'
+  else if not Hub then
+    { Python does not run, so it may not be a Hub's either; one that runs all the same keeps the folder from being moved. }
+    Result := True
   else
-    Result := DataIsOutside(Why);
+    Why := 'CampusLife가 돌고 있는데, 프로그램이 손상되었거나 실행이 막혀 끝내라고 전할 수 없습니다. 작업 스케줄러에서 ''' + LogonTaskName + '''를 ''사용 안 함''으로 바꾸고 PC를 다시 시작한 뒤 다시 시도해 주세요.';
+  if not Result then begin
+    AddTo(Why, NothingDeleted);
+    AddTo(Why, Ended);
+  end;
 end;
 
 { Moves the folder of the old program to MovedFolder, whole. Windows does not rename a folder while a file in it is open, but
@@ -435,36 +474,49 @@ function MovedAway(const Python: String; var Why: String): Boolean;
 var
   Running: TRunningList;
   Attempt, I: Integer;
-  Known, Hub, Other: Boolean;
+  Known, Hub, Other, Hidden, Asked: Boolean;
 begin
   Result := not DirExists(ProgramFolder);
   if Result then
     Exit;
+  Asked := False;
   for Attempt := 1 to AskTimes do begin
     if Attempt > 1 then
       Sleep(AskAgainMs);
     Known := RunningFromTheFolder(Running);
     Hub := False;
     Other := False;
+    Hidden := False;
     for I := 0 to GetArrayLength(Running) - 1 do
       if IsAHub(Running[I]) then
         Hub := True
       else if not MayBeEnded(Running[I]) then
         Other := True;
-    if (Hub or (Attempt = 1)) and not HubsEnded(Python, Running, Known, Hub, Why) then begin
-      AddTo(Why, NothingDeleted);
-      AddTo(Why, Ended);
+    for I := 0 to GetArrayLength(Running) - 1 do
+      if Running[I].Command = '' then
+        Hidden := True;
+    if (Hub or (Attempt = 1)) and not HubsEnded(Python, Running, Known, Hub, Why) then
       Exit;
-    end;
     if not Hub and not Other then begin
       for I := 0 to GetArrayLength(Running) - 1 do
         EndProgram(Running[I].Pid);
       Other := Runs(Interpreter) or Runs(ProgramFolder + '\pythonw.exe');
-      { Left when an earlier run was cut off after the move; that program is in ProgramFolder again. }
-      if not Other and DirExists(MovedFolder) then
-        DelTree(MovedFolder, True, True, True);
-      Result := not Other and RenameFile(ProgramFolder, MovedFolder);
-      if Result then
+      Hidden := Other;
+      if not Other then begin
+        if not NoDataInTheFolder(Why) then
+          Exit;
+        { Left when an earlier run was cut off after the move; that program is in ProgramFolder again. }
+        if DirExists(MovedFolder) then
+          DelTree(MovedFolder, True, True, True);
+        Result := RenameFile(ProgramFolder, MovedFolder);
+        if Result then
+          Exit;
+      end;
+    end;
+    { Windows does not say what a program is that runs with more rights, as a Hub does that an administrator's setup started. }
+    if Hidden and not Asked then begin
+      Asked := True;
+      if not HubsEnded(Python, Running, False, False, Why) then
         Exit;
     end;
   end;
@@ -641,7 +693,7 @@ begin
     Log('Refused: ' + Result);
     Exit;
   end;
-  while not (MayGoOn(Result) and OldProgramGone(Result)) do
+  while not (NoDataInTheFolder(Result) and MayGoOn(Result) and OldProgramGone(Result)) do
     if not AskedToRetry(Result) then
       Exit;
   Result := '';
@@ -704,22 +756,25 @@ end;
 procedure LeaveWithoutTheProgram;
 var
   Tasks: TTaskList;
-  Said, Kept: String;
+  Commands, Kept: String;
   I: Integer;
 begin
-  Said := '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + DataRoot;
   if not TasksOfThisProgram(Tasks) then
     Kept := '''' + LogonTaskName + '''';
   for I := 0 to GetArrayLength(Tasks) - 1 do begin
-    if Pos(Tasks[I].Root, Said) = 0 then
-      Said := Said + NewLines(1) + Tasks[I].Root;
+    { The two ways in which the Hub writes the folder that is named anyhow. }
+    if (Pos('--root', Tasks[I].Arguments) > 0) and (Pos('--root "' + DataRoot + '" serve', Tasks[I].Arguments) = 0) and
+      (Pos('--root ' + DataRoot + ' serve', Tasks[I].Arguments) = 0) then
+      Commands := Commands + NewLines(1) + Tasks[I].Arguments;
     if not TaskDeleted(Tasks[I].Name) then begin
       if Kept <> '' then
         Kept := Kept + ', ';
       Kept := Kept + '''' + Tasks[I].Name + '''';
     end;
   end;
-  AddTo(Goodbye, Said);
+  AddTo(Goodbye, '저장한 자료는 지우지 않았습니다. 보통 다음 폴더에 있습니다.' + NewLines(1) + DataRoot);
+  if Commands <> '' then
+    AddTo(Goodbye, '다음 명령의 --root 뒤에 적힌 폴더에도 자료가 있을 수 있습니다.' + Commands);
   if Kept <> '' then
     AddTo(Goodbye, '로그온할 때 CampusLife를 시작하는 작업을 지우지 못했습니다. 시작 메뉴에서 ''작업 스케줄러''를 열고, 작업 스케줄러 라이브러리에 ' + Kept + '가 있으면 지워 주세요.');
   AddTo(Goodbye, '휴대폰이나 태블릿을 연결하려고 Tailscale을 켜 두었다면, 그 연결은 Tailscale에 남아 있습니다. 끄려면 시작 메뉴에서 ''터미널''을 열고 다음 한 줄을 넣은 뒤 Enter를 누르세요.' +
@@ -731,7 +786,7 @@ var
   Why, Said: String;
 begin
   if CurUninstallStep = usUninstall then begin
-    while not MovedAway(Interpreter, Why) do
+    while not (NoDataInTheFolder(Why) and MovedAway(Interpreter, Why)) do
       if not AskedToRetry('CampusLife를 제거하지 못했습니다.' + NewLines(2) + Why) then
         Abort;
     if StepDone(MovedFolder + '\python.exe', 'leave --program "' + ExpandConstant('{app}') + '"', Said) then
