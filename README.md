@@ -34,7 +34,7 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 
 ## Hub 설치
 
-Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
+Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 설치한 뒤 휴대폰은 로컬 UI의 **휴대폰 연결** 화면이 한 단계씩 안내합니다. 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
 
 ## 기능 영역
 
