@@ -52,7 +52,7 @@ from typing import NamedTuple
 from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, opening, pipelines, serve_settings, sync_devices, tailscale_check, task_settings
 from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, HubStillRuns, NotTheHub
 from .admin_token import AdminTokenUnusable
-from .autostart import AutostartFailed, LogonTask
+from .autostart import AutostartFailed
 from .backup import BackupRefused, BackupSettings, RestoreRefused
 from .core import UnsafeDataRoot, open_core, open_core_readonly, safe_data_root
 from .data_root import ROOT_ENV, Layout, chosen_data_root
@@ -467,14 +467,10 @@ def _hub_layout(root: Path) -> Layout:
     return layout
 
 
-def _logon_task(layout: Layout) -> LogonTask:
-    return LogonTask(str(autostart.launcher()), autostart.serving(layout.root), str(layout.root), autostart.this_user())
-
-
 def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value]) -> None:
     """The options are kept before the task that no longer holds them replaces the old one, so none is lost between."""
     autostart.require_windows()
-    task = _logon_task(layout)
+    task = autostart.logon_task(layout.root)
     autostart.require_launcher(task)
     settled, registered, unseen = layout.serve_settings.exists(), [], False
     try:
@@ -501,10 +497,10 @@ def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value])
 def _autostart(root: Path, arguments: argparse.Namespace) -> None:
     match arguments.action:
         case "xml" if arguments.out is not None:
-            autostart.write_task(arguments.out, _logon_task(_hub_layout(root)))
+            autostart.write_task(arguments.out, autostart.logon_task(_hub_layout(root).root))
             print(f"wrote {arguments.out}")
         case "xml":
-            print(autostart.task_xml(_logon_task(_hub_layout(root)), declared=False), end="")
+            print(autostart.task_xml(autostart.logon_task(_hub_layout(root).root), declared=False), end="")
         case "register":
             _register(_hub_layout(root), arguments.name, serve_settings.given_flags(arguments))
         case "unregister":

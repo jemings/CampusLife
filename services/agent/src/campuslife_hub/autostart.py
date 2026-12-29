@@ -39,6 +39,10 @@ class AutostartFailed(Exception):
     pass
 
 
+class NotOurTask(AutostartFailed):
+    pass
+
+
 @dataclass(frozen=True)
 class LogonTask:
     launcher: str
@@ -46,6 +50,7 @@ class LogonTask:
     working_directory: str
     user: str
     """Whose logon starts the task, and who it runs as: DOMAIN\\name or name."""
+    switched_on: bool = True
 
 
 def _element(parent: ET.Element, tag: str, text: str | None = None, **attributes: str) -> ET.Element:
@@ -71,7 +76,7 @@ def task_xml(task: LogonTask, *, declared: bool = True) -> str:
     _element(settings, "DisallowStartIfOnBatteries", "false")
     _element(settings, "StopIfGoingOnBatteries", "false")
     _element(settings, "AllowStartOnDemand", "true")
-    _element(settings, "Enabled", "true")
+    _element(settings, "Enabled", "true" if task.switched_on else "false")
     _element(settings, "ExecutionTimeLimit", "PT0S")
     run = _element(_element(root, "Actions", Context="Author"), "Exec")
     _element(run, "Command", task.launcher)
@@ -110,6 +115,11 @@ def this_user(env: Mapping[str, str] | None = None) -> str:
     env = os.environ if env is None else env
     name = env.get("USERNAME") or getpass.getuser()
     return f"{env['USERDOMAIN']}\\{name}" if env.get("USERDOMAIN") else name
+
+
+def logon_task(root: Path, *, switched_on: bool = True) -> LogonTask:
+    """The task that serves root with the python that runs this, at the logon of whoever runs it."""
+    return LogonTask(str(launcher()), serving(root), str(root), this_user(), switched_on)
 
 
 def store_python(paths: Iterable[str]) -> str | None:

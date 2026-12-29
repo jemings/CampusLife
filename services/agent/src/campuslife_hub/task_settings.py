@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import autostart, serve_settings
-from .autostart import AutostartFailed, RegisteredTask
+from .autostart import AutostartFailed, NotOurTask, RegisteredTask
 from .core import UnsafeDataRoot, safe_data_root
 from .data_root import Layout, chosen_data_root
 from .db import StartupRefused
@@ -220,7 +220,7 @@ def _serving_root(layout: Layout, registered: Sequence[RegisteredTask]) -> list[
 
 def said_of_the_others(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> list[str]:
     """What a person who registered the task of that name is told of the other tasks that serve layout."""
-    others = {task.name: task.flags for task in _serving_root(layout, registered) if task.name.casefold() != name.casefold()}
+    others = {task.name: task.flags for task in others_serving(layout, name, registered)}
     return [
         f"the task {other!r} is for this data root too{f', with options of its own ({_command_of(flags)})' if flags else ''}; if you do not"
         f" need it, remove it with `{_unregister(other)}`"
@@ -235,11 +235,24 @@ def replaced(layout: Layout, name: str, registered: Sequence[RegisteredTask]) ->
         return None
     found = next((found for task in named if (found := serving(task)) is not None), None)
     if found is None:
-        raise AutostartFailed(
+        raise NotOurTask(
             f"there is a task {named[0].name!r} that does something other than serve a Hub, or serves a data root the Hub refuses, so it is"
             " not replaced: give another --name, or remove it in Task Scheduler"
         )
     return found
+
+
+def others_serving(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> list[ServingTask]:
+    """The tasks that serve layout beside the one of that name."""
+    return [task for task in _serving_root(layout, registered) if task.name.casefold() != name.casefold()]
+
+
+def switched_off(layout: Layout, name: str, registered: Sequence[RegisteredTask]) -> bool:
+    """Whether whoever uses layout keeps it from starting by itself: the task of that name is off, or, when there is none,
+    every task that serves layout is."""
+    ours = _serving_root(layout, registered)
+    counting = [task for task in ours if task.name.casefold() == name.casefold()] or ours
+    return bool(counting) and not any(task.switched_on for task in counting)
 
 
 def said_of_one_unseen(name: str) -> str:
@@ -261,11 +274,19 @@ def said_of_the_replaced(layout: Layout, task: ServingTask) -> list[str]:
             f"what the task gave serve could not be read, so see for yourself what of it the settings of {task.root} lack: {_command_of(task.flags)}"
         )
         return lines
+    if lost := lost_with(task):
+        lines.append(f"the task gave serve options that are not in the settings of {task.root}: {lost}")
+    return lines
+
+
+def lost_with(task: ServingTask) -> str:
+    """The options that go with task: those it gives serve that the settings of its data root do not hold, or all it gives
+    when serve does not take them; empty for none."""
+    if task.given is None:
+        return _command_of(task.flags)
     try:
         kept = serve_settings.read(Layout(task.root).serve_settings).values
     except serve_settings.SettingsUnusable:
         kept = {}
     lost = {name: value for name, value in task.given.items() if kept.get(name, OPTIONS[name].default) != value}
-    if lost:
-        lines.append(f"the task gave serve options that are not in the settings of {task.root}: {_command_of(serve_settings.as_flags(lost))}")
-    return lines
+    return _command_of(serve_settings.as_flags(lost))

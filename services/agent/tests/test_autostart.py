@@ -16,6 +16,7 @@ import pytest
 from campuslife_hub import autostart, host, hub_process, opening, task_settings
 from campuslife_hub.autostart import LogonTask, store_python, task_xml
 from campuslife_hub.cli import main
+from task_scheduler import OLD_LAUNCHER, Scheduler
 
 TASK = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 STORE = r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0"
@@ -152,33 +153,6 @@ def test_a_port_outside_0_to_65535_is_refused_before_anything_runs(tmp_path, cap
 
     assert exited.value.code == 2
     assert "0 to 65535" in capsys.readouterr().err
-
-
-OLD_LAUNCHER = r"C:\src\CampusLife\services\agent\.venv\Scripts\campuslife-hubw.exe"
-
-
-class Scheduler:
-    """Task Scheduler as the CLI meets it, off Windows: by name, the arguments of each task, and what runs with them when
-    it is not the launcher of an older version."""
-
-    def __init__(self, monkeypatch):
-        self.tasks, self.commands, self.reads, self.refuses = {}, {}, 0, None
-        monkeypatch.setattr(autostart, "require_windows", lambda: None)
-        monkeypatch.setattr(autostart, "require_launcher", lambda task: None)
-        monkeypatch.setattr(autostart, "registered_tasks", self._read, raising=False)
-        monkeypatch.setattr(autostart, "register", self._register)
-
-    def _register(self, task, name):
-        self.tasks[name], self.commands[name] = list(task.arguments), r"C:\CampusLife\python\pythonw.exe"
-
-    def _read(self):
-        self.reads += 1
-        if self.refuses is not None:
-            raise self.refuses
-        return [
-            autostart.RegisteredTask(name, self.commands.get(name, OLD_LAUNCHER), tuple(arguments), r"C:\Windows\System32")
-            for name, arguments in self.tasks.items()
-        ]
 
 
 OLD = ["--admin-port", "8800", "--public-url", "https://campus-laptop.tail0a1b2c.ts.net", "--no-web-snapshots"]
