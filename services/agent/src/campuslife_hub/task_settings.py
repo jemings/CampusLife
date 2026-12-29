@@ -247,7 +247,7 @@ def said_of_the_replaced(layout: Layout, task: ServingTask) -> list[str]:
     that are in no settings now, or may be in none."""
     lines = []
     if task.root != layout.root:
-        lines.append(f"the task {task.name!r} is no longer for {task.root} and does not start its Hub at logon")
+        lines.append(f"the task {task.name!r} is no longer for {task.root} and does not start the Hub of that data root at logon")
     if task.given is None:
         lines.append(
             f"what the task gave serve could not be read, so see for yourself what of it the settings of {task.root} lack: {_command_of(task.flags)}"

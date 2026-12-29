@@ -662,7 +662,7 @@ def test_register_says_that_it_takes_the_name_from_a_task_of_another_root(regist
     assert hub(other, "autostart", "register") == 0
 
     said = capsys.readouterr().out
-    assert f"no longer for {one} and does not start its Hub at logon" in said
+    assert f"no longer for {one} and does not start the Hub of that data root at logon" in said
     assert "--admin-port" not in said
 
 
