@@ -99,6 +99,13 @@ def serving(root: Path) -> tuple[str, ...]:
     return (*ENTRY, "--root", str(root), "serve")
 
 
+def command_line(root: Path, *arguments: str) -> str:
+    """The CLI for root as a person types it at a prompt, also where no `campuslife-hub` is on the path."""
+    running = Path(sys.executable)
+    console = running.with_name("python.exe") if sys.platform == "win32" else running
+    return subprocess.list2cmdline([str(console), *ENTRY, "--root", str(root), *arguments])
+
+
 def this_user(env: Mapping[str, str] | None = None) -> str:
     env = os.environ if env is None else env
     name = env.get("USERNAME") or getpass.getuser()

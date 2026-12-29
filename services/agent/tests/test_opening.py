@@ -262,6 +262,23 @@ def test_the_window_speaks_of_room_only_when_there_was_none(ended, room):
     assert ("디스크 공간" in opening.window_text(opening.HubDidNotStart("reason", kind=ended), None)) is room
 
 
+def test_a_failure_without_a_word_is_said_by_its_kind_at_the_terminal(root, capsys, monkeypatch):
+    def out_of_time(layout, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(opening, "login_url", out_of_time)
+
+    assert hub(root, "open", "--no-browser") == 1
+
+    assert "campuslife-hub: TimeoutError\n" in capsys.readouterr().err
+
+
+def test_the_window_for_tasks_that_cannot_be_asked_begins_with_opening_it_again():
+    to_do = opening.window_text(opening.HubDidNotStart("reason", kind="TasksUnasked"), None).split("\n\n")[1]
+
+    assert "잠시 뒤 다시 열어" in to_do and to_do.index("잠시 뒤 다시 열어") < to_do.index("명령")
+
+
 def test_a_hub_that_ended_without_a_word_is_said_by_its_kind(tmp_path):
     opening.leave_why(tmp_path / "why.json", MemoryError())
 

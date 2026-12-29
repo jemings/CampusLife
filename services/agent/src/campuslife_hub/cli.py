@@ -40,14 +40,14 @@ import logging
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 import uuid
 import webbrowser
+from collections.abc import Collection
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple, TextIO
+from typing import NamedTuple
 
 from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, opening, pipelines, serve_settings, sync_devices, tailscale_check, task_settings
 from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, HubStillRuns, NotTheHub
@@ -144,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
     keeping = commands.add_parser("settings", help="the options serve runs with when it is not given them, kept in the data root")
     setting_actions = keeping.add_subparsers(dest="action", required=True)
     setting_actions.add_parser("show", help="every option, and whether it is the default")
-    serve_settings.add_flags(setting_actions.add_parser("set", help="keep the options given; a running Hub takes them at its next start"))
+    serve_settings.add_flags(setting_actions.add_parser("set", help="keep the options given; a running Hub takes them at its next start, except for what a task gives serve at logon"))
     forgetting = setting_actions.add_parser("unset", help="go back to the default of each option named")
     forgetting.add_argument("options", nargs="+", choices=list(serve_settings.OPTIONS), metavar="OPTION", help="its name, as admin-port")
     commands.add_parser("devices", help="list the paired devices")
@@ -347,7 +347,7 @@ async def _fsck(root: Path) -> None:
 
 
 def _open(root: Path, browser: bool) -> None:
-    url = opening.login_url(_layout(root), taken=lambda held: _say_taken(held, sys.stderr))
+    url = opening.login_url(_layout(root), taken=_say_taken_by_open)
     print(url)
     if browser and webbrowser.open(url) is False and sys.stderr is None:
         raise opening.NoBrowser("no browser could be started")
@@ -481,18 +481,18 @@ def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value])
         registered = autostart.registered_tasks()
     except AutostartFailed as why:
         if not settled and not given:
-            raise task_settings.unasked(why) from None
+            raise task_settings.unasked(layout, why) from None
         print(f"Task Scheduler did not say which tasks it has ({why}); {'the settings stay as they are' if settled else 'only the options given are kept'}")
     before = task_settings.replaced(layout, name, registered)
     held = None if settled else task_settings.held(layout, registered, given=bool(given))
     serve_settings.change(layout.serve_settings, given=given, first=held.options if held else None)
     if held is not None:
         print(*task_settings.said_of(held), sep="\n", end="\n" if task_settings.said_of(held) else "")
-    if before is not None and before.flags and (settled or before.root != layout.root):
-        print(f"the task {before.name!r} it replaces served {before.root} with options that are not kept: {subprocess.list2cmdline(before.flags)}")
     autostart.register(task, name)
     print(f"registered {name!r}: {task.launcher} {' '.join(task.arguments)} at logon of {task.user}")
-    for line in task_settings.said_of_the_others(layout, name, registered):
+    for line in [
+        *([] if before is None else task_settings.said_of_the_replaced(layout, before)), *task_settings.said_of_the_others(layout, name, registered),
+    ]:
         print(line)
 
 
@@ -517,7 +517,7 @@ def _shown(value: serve_settings.Value | None) -> str:
 
 
 def _show_settings(layout: Layout) -> None:
-    _say_taken(task_settings.settle(layout))
+    at_logon = _settle(layout)
     kept = serve_settings.read(layout.serve_settings)
     for name, option in serve_settings.OPTIONS.items():
         if name in kept.refused:
@@ -526,18 +526,33 @@ def _show_settings(layout: Layout) -> None:
             print(f"{name} {_shown(kept.values.get(name, option.default))}{'' if name in kept.values else ' (default)'}")
     for name in kept.unknown:
         print(f"{name} is not known to this version; it is left as it is")
+    for line in at_logon:
+        print(line)
     if kept.refused:
         raise CommandFailed(f"serve does not start until these are set again or unset: {' '.join(kept.refused)}")
 
 
 def _change_settings(layout: Layout, given: dict[str, serve_settings.Value], unset: list[str]) -> None:
-    _say_taken(task_settings.settle(layout, given=given, unset=unset))
-    print("kept; a running Hub takes it at its next start")
+    at_logon = _settle(layout, given, unset)
+    print("kept; a running Hub takes it at its next start" + (", except for what a task gives serve at logon:" if at_logon else ""))
+    for line in at_logon:
+        print(line)
 
 
-def _say_taken(held: task_settings.Held | None, file: TextIO | None = None) -> None:
-    for line in [] if held is None else [*task_settings.said_of(held), *task_settings.still_giving(held)]:
-        print(line, file=file)
+def _settle(layout: Layout, given: dict[str, serve_settings.Value] | None = None, unset: Collection[str] = ()) -> list[str]:
+    """Make the change, saying what was taken from tasks for it; what is to be said of the tasks that come first at logon."""
+    settled = layout.serve_settings.exists()
+    taken = task_settings.settle(layout, given=given, unset=unset)
+    if taken is not None:
+        for line in task_settings.said_of(taken):
+            print(line)
+        return task_settings.still_giving(taken.tasks)
+    return task_settings.at_logon(layout) if settled else []
+
+
+def _say_taken_by_open(held: task_settings.Held | None) -> None:
+    for line in [] if held is None else [*task_settings.said_of(held), *task_settings.still_giving(held.tasks)]:
+        print(line, file=sys.stderr)
 
 
 def _settings(root: Path, arguments: argparse.Namespace) -> None:

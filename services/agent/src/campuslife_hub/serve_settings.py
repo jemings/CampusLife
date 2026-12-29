@@ -240,8 +240,9 @@ def _load(path: Path) -> dict[str, object]:
             return held
         why = "it holds no JSON object"
     raise SettingsUnusable(
-        f"the settings of serve in {path} cannot be read ({why}); mend the file, or delete it to go back to the defaults"
-        " and set the options again with `campuslife-hub settings set`"
+        f"the settings of serve in {path} cannot be read ({why}); mend the file, or delete it and set the options"
+        " again with `campuslife-hub settings set`. Without the file the defaults hold, unless a task in Task Scheduler still gives serve"
+        " options: those are taken up again, and if several such tasks differ only one may stay"
     )
 
 
