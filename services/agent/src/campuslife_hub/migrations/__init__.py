@@ -15,6 +15,10 @@ class DatabaseTooNew(Exception):
     pass
 
 
+class MigrationFailed(sqlite3.Error):
+    """A migration that failed and was undone; those before it stay."""
+
+
 @dataclass(frozen=True)
 class Migration:
     number: int
@@ -50,7 +54,10 @@ def migrate(conn: sqlite3.Connection, migrations: Sequence[Migration] = MIGRATIO
     for migration in migrations[current:]:
         try:
             conn.executescript(f"BEGIN IMMEDIATE;\n{migration.sql};\nPRAGMA user_version = {migration.number};\nCOMMIT;")
-        except sqlite3.Error:
+        except sqlite3.Error as error:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-            raise
+            raise MigrationFailed(
+                f"migration {migration.number:04d}_{migration.name} failed and was undone ({error}); the database is at schema"
+                f" version {_user_version(conn)}"
+            ) from error

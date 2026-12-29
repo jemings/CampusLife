@@ -5,7 +5,7 @@ BEGIN IMMEDIATE and commits when it returns, so writes are serialised by
 construction rather than by callers taking care.
 
 Only a holder of the data root's hub.lock can open the writer, which is also the
-only code that migrates (E11). Everyone else opens a `ReadOnlyDatabase`, which
+only code that migrates (E11), after keeping a copy of the database (migration_copy). Everyone else opens a `ReadOnlyDatabase`, which
 writes no data and refuses a database whose schema is not this code's.
 """
 
@@ -19,6 +19,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import migration_copy
 from .data_root import Layout
 from .lock import HubLock, require_held
 from .migrations import MIGRATIONS, migrate
@@ -79,6 +80,14 @@ def _require_file(path: Path) -> None:
         raise NotInitialized(f"no Hub database at {path}; {START_THE_HUB}")
 
 
+def _migrate_keeping_a_copy(conn: sqlite3.Connection, path: Path) -> None:
+    (schema,) = conn.execute("PRAGMA user_version").fetchone()
+    if 0 < schema < len(MIGRATIONS):
+        migration_copy.before_migrating(conn, path, schema)
+    migrate(conn, MIGRATIONS)
+    migration_copy.after_migrating(path)
+
+
 def _open_writer(path: Path, create: bool) -> sqlite3.Connection:
     if not create:
         _require_file(path)
@@ -91,7 +100,7 @@ def _open_writer(path: Path, create: bool) -> sqlite3.Connection:
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         if problems := secure_delete_problems(conn):
             raise StartupRefused(problems)
-        migrate(conn)
+        _migrate_keeping_a_copy(conn, path)
     except BaseException:
         conn.close()
         raise

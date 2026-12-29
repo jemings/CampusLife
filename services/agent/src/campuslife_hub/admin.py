@@ -33,7 +33,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
-from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
+from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, OPEN_AGAIN, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
 from .blobs import BlobStore
@@ -816,10 +816,11 @@ async def login(request: Request) -> Response:
     session = _admin(request).auth.start_session(code) if code else None
     if session is None:
         return page(
-            "Log in",
-            "<p>This login link is used or expired. Run <code>campuslife-hub open</code> for a new one.</p>",
+            "로그인 링크가 끝났습니다",
+            f"<p>이 링크는 이미 쓰였거나 시간이 지났습니다.</p>{OPEN_AGAIN}",
             status=401,
             signed_in=False,
+            lang="ko",
         )
     response = RedirectResponse("/", status_code=303)
     response.set_cookie(SESSION_COOKIE, session, max_age=int(SESSION_LIFETIME.total_seconds()), path="/", httponly=True, samesite="strict")
@@ -831,7 +832,7 @@ async def logout(request: Request) -> Response:
     session = session_cookie(request.headers)
     if session is not None:
         _admin(request).auth.end_session(session)
-    response = page("Logged out", "<p>Run <code>campuslife-hub open</code> to log in again.</p>", signed_in=False)
+    response = page("로그아웃했습니다", OPEN_AGAIN, signed_in=False, lang="ko")
     response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
     return response
 

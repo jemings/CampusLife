@@ -3,7 +3,7 @@
   init     create the data root, database and Hub identity (safe to repeat)
   serve    run the Hub: the sync listener tailscale serve exposes and the admin listener with the local UI,
            both on 127.0.0.1, the job runner, maintenance
-  open     open the local UI in the browser through a one-time login link
+  open     open the local UI in the browser through a one-time login link, starting the Hub first when none serves
   import   store files as Blobs and commit them as one Capture
   reprocess  read the files of one Capture, or of all, again with the extractors this Hub runs now
   backup   write a backup generation to a folder on a backup drive and keep the newest ones
@@ -12,6 +12,7 @@
   status   what the serving Hub reports about itself
   stop     ask the serving Hub to stop
   ls       list Captures and their Attachments
+  settings  show, set and unset the options serve runs with when it is not given them (serve.json in the data root)
   autostart  start the Hub at logon through Windows Task Scheduler: xml prints the task, register adds or
              replaces it, unregister removes it
   tailscale-check  check that tailscale serve sends https on 443 to the sync listener only, and print the hub_url
@@ -23,8 +24,8 @@
 
 While a Hub serves the data root it holds the data root's hub.lock, and init, import, reprocess, backup, devices,
 revoke and approve go through its admin API (E11); otherwise they take the lock themselves. restore takes the lock of the
-empty root it fills. open, status and stop need a serving Hub. ls and fsck take no lock and write no data. provider-key
-takes no lock: a serving Hub reads the key file at each call.
+empty root it fills. status and stop need a serving Hub; open starts one. ls and fsck take no lock and write no data.
+settings and provider-key take no lock: a Hub reads the settings when it starts and the key file at each call.
 tailscale-check reads what the tailscale command reports and, unless given --public-url, the public_url of
 the Hub serving the data root, if one does.
 Every command refuses to run on a Microsoft Store Python (E21).
@@ -42,78 +43,45 @@ import sqlite3
 import sys
 import uuid
 import webbrowser
+from collections.abc import Collection
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, ingest, office_tool, pipelines, sync_devices, tailscale_check
-from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, NotTheHub
+from . import admin_client, autostart, backup, devices, ffmpeg_tool, fsck, host, hub_process, ingest, office_tool, opening, pipelines, serve_settings, sync_devices, tailscale_check, task_settings
+from .admin_client import AdminRefused, HubDidNotAnswer, HubNotServing, HubStillRuns, NotTheHub
 from .admin_token import AdminTokenUnusable
 from .autostart import AutostartFailed, LogonTask
-from .backup import DEFAULT_KEEP, DEFAULT_WARN_AFTER, BackupRefused, BackupSettings, RestoreRefused
+from .backup import BackupRefused, BackupSettings, RestoreRefused
 from .core import UnsafeDataRoot, open_core, open_core_readonly, safe_data_root
-from .data_root import Layout, default_data_root
+from .data_root import ROOT_ENV, Layout, chosen_data_root
 from .db import NotInitialized, SchemaMismatch, StartupRefused
-from .devices import DEFAULT_DORMANT_AFTER, MAX_DORMANT_AFTER, DeviceSettings, HubDeviceRefused, RevokedDevice, UnknownDevice
+from .devices import DeviceSettings, HubDeviceRefused, RevokedDevice, UnknownDevice
 from .host import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT, HostConfig, PortTaken
 from .ingest import NoSuchCapture
 from .listing import list_captures
 from .local_import import UnimportableFile, import_files
 from .lock import AlreadyRunning
+from .migration_copy import MigrationCopyFailed
 from .migrations import DatabaseTooNew
+from .opening import HubDidNotStart, NoBrowser
 from .providers.keys import KeyStore, KeyUnusable, NotAKey
 from .redaction import Redactor, file_handler
+from .serve_settings import SettingsBusy, SettingsUnusable
 from .tailscale_check import TailscaleUnavailable
-from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
 
-ROOT_ENV = "CAMPUSLIFE_ROOT"
 EXPECTED_FAILURES = (
     AlreadyRunning, NotInitialized, SchemaMismatch, UnsafeDataRoot, StartupRefused, DatabaseTooNew, UnimportableFile,
-    HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
+    HubNotServing, NotTheHub, AdminRefused, HubDidNotAnswer, HubStillRuns, AdminTokenUnusable, PortTaken, BackupRefused, RestoreRefused,
     AutostartFailed, TailscaleUnavailable, UnknownDevice, HubDeviceRefused, RevokedDevice, NoSuchCapture, NotAKey, KeyUnusable,
+    SettingsUnusable, SettingsBusy, MigrationCopyFailed, HubDidNotStart, NoBrowser,
     OSError, UnicodeError, sqlite3.Error,
 )
 
 
 class CommandFailed(Exception):
     pass
-
-
-def _whole_number(text: str, low: int, high: int | None, said: str) -> int:
-    """argparse names a type that raises ValueError by its function name, so every refusal here says what it takes."""
-    try:
-        value = int(text)
-    except ValueError:
-        value = None
-    if value is None or value < low or (high is not None and value > high):
-        raise argparse.ArgumentTypeError(f"{text!r} is not {said}")
-    return value
-
-
-def _at_least_one(text: str) -> int:
-    return _whole_number(text, 1, None, "a whole number of at least 1")
-
-
-def _port(text: str) -> int:
-    return _whole_number(text, 0, 65535, "a port (0 to 65535)")
-
-
-def _dormant_days(text: str) -> int:
-    return _whole_number(text, 1, MAX_DORMANT_AFTER.days, f"a whole number from 1 to {MAX_DORMANT_AFTER.days}")
-
-
-def _trash_days(text: str) -> int:
-    return _whole_number(text, 1, MAX_TRASH_AFTER.days, f"a whole number from 1 to {MAX_TRASH_AFTER.days}")
-
-
-def _hub_url(text: str) -> str:
-    """serve --public-url and tailscale-check --public-url alike, so both mean the hub_url pairing hands out."""
-    if not devices.is_hub_url(text):
-        raise argparse.ArgumentTypeError(f"{text!r} is not a hub_url: https://<name>.<tailnet>.ts.net, lowercase, with no path or trailing /")
-    if text.endswith(":443"):
-        raise argparse.ArgumentTypeError(f"{text!r} names port 443; write it without :443, as the Hub hands out every hub_url")
-    return text
 
 
 def _whole_id(text: str, said: str) -> str:
@@ -139,9 +107,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, help=f"data root (default: ${ROOT_ENV}, else the platform default)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create the data root and database")
-    _serve_options(commands.add_parser("serve", help="run the Hub until Ctrl+C, a terminate request or `stop`"), defaults=True)
-    opening = commands.add_parser("open", help="open the local UI of the serving Hub")
-    opening.add_argument("--no-browser", action="store_true", help="only print the one-time login link")
+    serving = serve_settings.add_flags(commands.add_parser("serve", help="run the Hub until Ctrl+C, a terminate request or `stop`"))
+    serving.add_argument(opening.SAY_WHY_TO, type=Path, dest="say_why_to", help=argparse.SUPPRESS)
+    opened = commands.add_parser("open", help="open the local UI, starting the Hub when none serves")
+    opened.add_argument("--no-browser", action="store_true", help="only print the one-time login link; the Hub is started all the same")
     importing = commands.add_parser("import", help="import files as one Capture")
     importing.add_argument("files", nargs="+", type=Path)
     importing.add_argument("--link", action="append", default=[], metavar="item:<id>", help="course or lecture session Item to link")
@@ -152,20 +121,32 @@ def _parser() -> argparse.ArgumentParser:
     which.add_argument("--all", action="store_true", help="every Capture")
     backing_up = commands.add_parser("backup", help="write a backup generation to a folder on a backup drive")
     backing_up.add_argument("--to", type=Path, required=True, dest="target", metavar="FOLDER", help="the folder on the backup drive")
-    backing_up.add_argument("--keep", type=_at_least_one, help="generations to keep (default: the serving Hub's setting; with no Hub serving, every one)")
+    backing_up.add_argument("--keep", type=serve_settings.flag(serve_settings.at_least_one), help="generations to keep (default: the serving Hub's setting; with no Hub serving, every one)")
     restoring = commands.add_parser("restore", help="restore a backup generation into the empty data root --root names")
     restoring.add_argument("--from", type=Path, required=True, dest="source", metavar="FOLDER", help="the folder on the backup drive")
     restoring.add_argument("--generation", help="the generation to restore (default: the newest finished one)")
     commands.add_parser("fsck", help="check the Blob store against the database")
     commands.add_parser("status", help="what the serving Hub reports")
-    commands.add_parser("stop", help="ask the serving Hub to stop")
+    stopping = commands.add_parser("stop", help="ask the serving Hub to stop")
+    stopping.add_argument(
+        "--wait", action="store_true",
+        help=f"return once the Hub and what it started have ended, or fail after {admin_client.STOP_WAIT_S:.0f} s; done at once when no Hub"
+        " runs. An `open` whose window is still there is not waited for",
+    )
     commands.add_parser("ls", help="list Captures")
     starting = commands.add_parser("autostart", help="start the Hub at logon through Windows Task Scheduler")
     actions = starting.add_subparsers(dest="action", required=True)
-    showing = _serve_options(actions.add_parser("xml", help="print the task register adds"), defaults=False)
+    showing = actions.add_parser("xml", help="print the task register adds")
     showing.add_argument("--out", type=Path, metavar="FILE", help="write it to FILE in the UTF-16 Task Scheduler reads, instead of printing it")
-    _serve_options(_task_name(actions.add_parser("register", help="add the task for this user, or replace it")), defaults=False)
+    registering = actions.add_parser("register", help="add the task for this user, or replace it, keeping the options of serve given")
+    serve_settings.add_flags(_task_name(registering))
     _task_name(actions.add_parser("unregister", help="remove the task"))
+    keeping = commands.add_parser("settings", help="the options serve runs with when it is not given them, kept in the data root")
+    setting_actions = keeping.add_subparsers(dest="action", required=True)
+    setting_actions.add_parser("show", help="every option, and whether it is the default")
+    serve_settings.add_flags(setting_actions.add_parser("set", help="keep the options given; a running Hub takes them at its next start, except for what a task gives serve at logon"))
+    forgetting = setting_actions.add_parser("unset", help="go back to the default of each option named")
+    forgetting.add_argument("options", nargs="+", choices=list(serve_settings.OPTIONS), metavar="OPTION", help="its name, as admin-port")
     commands.add_parser("devices", help="list the paired devices")
     revoking = commands.add_parser("revoke", help="revoke a device for good: its next request is refused and its uploads end")
     revoking.add_argument("device", type=_device_id, metavar="ID", help="the device's id, as `devices` lists it")
@@ -176,65 +157,13 @@ def _parser() -> argparse.ArgumentParser:
     for action, said in (("set", "read the key from stdin and keep it sealed"), ("remove", "forget the key")):
         key_actions.add_parser(action, help=said).add_argument("provider", metavar="PROVIDER", help="the provider's name, as openai")
     checking = commands.add_parser("tailscale-check", help="check what tailscale serve exposes and print the hub_url")
-    checking.add_argument("--sync-port", type=_port, default=DEFAULT_SYNC_PORT, help=f"the sync listener's port (default {DEFAULT_SYNC_PORT})")
-    checking.add_argument("--admin-port", type=_port, default=DEFAULT_ADMIN_PORT, help=f"the admin listener's port (default {DEFAULT_ADMIN_PORT})")
+    checking.add_argument("--sync-port", type=serve_settings.flag(serve_settings.port), default=DEFAULT_SYNC_PORT, help=f"the sync listener's port (default {DEFAULT_SYNC_PORT})")
+    checking.add_argument("--admin-port", type=serve_settings.flag(serve_settings.port), default=DEFAULT_ADMIN_PORT, help=f"the admin listener's port (default {DEFAULT_ADMIN_PORT})")
     checking.add_argument(
-        "--public-url", metavar="URL", type=_hub_url,
+        "--public-url", metavar="URL", type=serve_settings.flag(serve_settings.hub_url),
         help="the hub_url to compare with the tailnet's name for this machine (default: the one the serving Hub hands out)",
     )
     return parser
-
-
-def _serve_options(parser: argparse.ArgumentParser, *, defaults: bool) -> argparse.ArgumentParser:
-    """serve's options; without defaults, for a task that passes on to serve only the options given."""
-    parser.add_argument(
-        "--admin-port", type=_port, default=DEFAULT_ADMIN_PORT if defaults else None,
-        help=f"port of the admin listener on 127.0.0.1 (default {DEFAULT_ADMIN_PORT})",
-    )
-    parser.add_argument(
-        "--sync-port", type=_port, default=DEFAULT_SYNC_PORT if defaults else None,
-        help=f"port of the sync listener on 127.0.0.1, the one tailscale serve exposes (default {DEFAULT_SYNC_PORT})",
-    )
-    parser.add_argument(
-        "--backup-keep", type=_at_least_one, default=DEFAULT_KEEP if defaults else None,
-        help=f"generations a backup keeps on the drive (default {DEFAULT_KEEP})",
-    )
-    parser.add_argument(
-        "--backup-warn-days", type=_at_least_one, default=DEFAULT_WARN_AFTER.days if defaults else None,
-        help=f"warn when the last backup is older than this many days (default {DEFAULT_WARN_AFTER.days})",
-    )
-    parser.add_argument(
-        "--public-url", metavar="URL", type=_hub_url,
-        help="the hub_url a pairing offer hands out, as tailscale-check prints it; without it no device can be added",
-    )
-    parser.add_argument(
-        "--dormant-after-days", type=_dormant_days, default=DEFAULT_DORMANT_AFTER.days if defaults else None,
-        help=f"a device unseen for longer than this many days is dormant until approved (default {DEFAULT_DORMANT_AFTER.days})",
-    )
-    parser.add_argument(
-        "--trash-days", type=_trash_days, default=DEFAULT_TRASH_AFTER.days if defaults else None,
-        help="an Item deleted this many days ago leaves the trash for good, unless a conflict on it waits to be resolved"
-        f" (default {DEFAULT_TRASH_AFTER.days})",
-    )
-    parser.add_argument(
-        "--libreoffice", metavar="PATH", type=_program,
-        help="soffice of the LibreOffice that renders DOCX, PPTX, XLSX, DOC, PPT and XLS as PDF, in its program folder, and"
-        " HWP and HWPX too when the H2Orestart extension is installed for all its users; without it these get no rendition",
-    )
-    parser.add_argument(
-        "--ffmpeg", metavar="PATH", type=_program,
-        help="the ffmpeg that decodes recording segments for transcription; without it recordings are not transcribed",
-    )
-    parser.add_argument(
-        "--no-web-snapshots", action="store_true",
-        help="do not fetch the page a link Capture names (by default the Hub fetches it once and keeps it)",
-    )
-    return parser
-
-
-def _program(value: str) -> Path:
-    """An absolute path, so that the logon task, which starts in the data root, names the same program."""
-    return Path(value).absolute()
 
 
 def _task_name(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -295,8 +224,8 @@ async def _reprocess(root: Path, capture: str | None) -> None:
 
 
 async def _backup(root: Path, target: Path, keep: int | None) -> None:
-    """With no Hub serving, the generations to keep are known only from --keep: the data root does not hold the
-    serving Hub's setting, so without --keep no generation is removed."""
+    """With no Hub serving, only --keep says how many generations to keep: the Hub that last served may have been given
+    another number for its run than serve.json holds, so without --keep no generation is removed."""
     try:
         async with open_core(root, create=False) as core:
             made = await backup.back_up(core, target, keep=keep)
@@ -327,8 +256,12 @@ async def _restore(root: Path, source: Path, generation: str | None) -> None:
     restored = await backup.restore(source, root, generation=generation)
     print(f"restored generation {restored.generation}, taken {restored.taken_at}, into {restored.root}")
     print(f"epoch {restored.epoch}")
+    command = f"campuslife-hub --root {_shell_word(str(restored.root))}"
+    print(
+        "The options serve ran with (ports, public_url, LibreOffice and ffmpeg paths and the others) are not in a backup:"
+        f" set them again with `{command} settings set`."
+    )
     if restored.devices:
-        command = f"campuslife-hub --root {_shell_word(str(restored.root))}"
         print(f"Every device must be approved again with `{command} approve <id>` before it syncs.")
         print(f"Do not approve a device that was lost; revoke it with `{command} revoke <id>`.")
     print(f"Purges made after {restored.taken_at} are undone: purge those files again.")
@@ -414,10 +347,10 @@ async def _fsck(root: Path) -> None:
 
 
 def _open(root: Path, browser: bool) -> None:
-    url = admin_client.login_url(_layout(root))
+    url = opening.login_url(_layout(root), taken=_say_taken_by_open)
     print(url)
-    if browser:
-        webbrowser.open(url)
+    if browser and webbrowser.open(url) is False and sys.stderr is None:
+        raise opening.NoBrowser("no browser could be started")
 
 
 def _status(root: Path) -> None:
@@ -436,8 +369,12 @@ def _status(root: Path) -> None:
         print(f"tool {name} {'ready' if tool['ready'] else 'not ready'}: {tool['said']}")
 
 
-def _stop(root: Path) -> None:
-    admin_client.call(_layout(root), "POST", "/api/stop")
+def _stop(root: Path, wait: bool) -> None:
+    layout = _layout(root)
+    if wait:
+        print("stopped" if admin_client.stop_and_wait(layout) else "no Hub is serving")
+        return
+    admin_client.call(layout, "POST", "/api/stop")
     print("stopping")
 
 
@@ -487,7 +424,7 @@ def _tailscale_check(arguments: argparse.Namespace, root: Path) -> None:
     if compared.failure is not None:
         print(f"warning: {compared.failure}")
     if compared.unset:
-        print(f"warning: no device can be added until serve is given --public-url {verdict.hub_url or '<the hub_url>'}")
+        print(f"warning: no device can be added until serve is given --public-url {verdict.hub_url or '<the hub_url>'}; `campuslife-hub settings set` keeps it")
     for problem in verdict.problems:
         print(f"problem: {problem}")
     if not verdict.ok:
@@ -522,36 +459,123 @@ def _provider_key(root: Path, action: str, provider: str) -> None:
         print(f"no key was stored for {provider}")
 
 
-def _logon_task(root: Path, arguments: argparse.Namespace) -> LogonTask:
-    """The task that serves root with the serve options given; root must hold a Hub."""
+def _hub_layout(root: Path) -> Layout:
+    """The layout of a root that holds a Hub; NotInitialized for any other, which nothing is written to."""
     layout = _layout(root)
     if not layout.database.is_file():
         raise NotInitialized(f"no Hub at {layout.root}; run `campuslife-hub init` first")
-    options = [(flag, value) for flag, value in (
-        ("--admin-port", arguments.admin_port), ("--sync-port", arguments.sync_port),
-        ("--backup-keep", arguments.backup_keep), ("--backup-warn-days", arguments.backup_warn_days),
-        ("--public-url", arguments.public_url), ("--dormant-after-days", arguments.dormant_after_days),
-        ("--trash-days", arguments.trash_days), ("--libreoffice", arguments.libreoffice), ("--ffmpeg", arguments.ffmpeg),
-    ) if value is not None]
-    switches = ["--no-web-snapshots"] if arguments.no_web_snapshots else []
-    serve = ["--root", str(layout.root), "serve", *[part for flag, value in options for part in (flag, str(value))], *switches]
-    return LogonTask(str(autostart.launcher()), tuple(serve), str(layout.root), autostart.this_user())
+    return layout
+
+
+def _logon_task(layout: Layout) -> LogonTask:
+    return LogonTask(str(autostart.launcher()), autostart.serving(layout.root), str(layout.root), autostart.this_user())
+
+
+def _register(layout: Layout, name: str, given: dict[str, serve_settings.Value]) -> None:
+    """The options are kept before the task that no longer holds them replaces the old one, so none is lost between."""
+    autostart.require_windows()
+    task = _logon_task(layout)
+    autostart.require_launcher(task)
+    settled, registered = layout.serve_settings.exists(), []
+    try:
+        registered = autostart.registered_tasks()
+    except AutostartFailed as why:
+        if not settled and not given:
+            raise task_settings.unasked(layout, why) from None
+        print(f"Task Scheduler did not say which tasks it has ({why}), so no options were taken from one")
+    before = task_settings.replaced(layout, name, registered)
+    held = None if settled else task_settings.held(layout, registered, given=bool(given))
+    serve_settings.change(layout.serve_settings, given=given, first=held.options if held else None)
+    if held is not None:
+        print(*task_settings.said_of(held), sep="\n", end="\n" if task_settings.said_of(held) else "")
+    autostart.register(task, name)
+    print(f"registered {name!r}: {task.launcher} {' '.join(task.arguments)} at logon of {task.user}")
+    for line in [
+        *([] if before is None else task_settings.said_of_the_replaced(layout, before)), *task_settings.said_of_the_others(layout, name, registered),
+    ]:
+        print(line)
 
 
 def _autostart(root: Path, arguments: argparse.Namespace) -> None:
     match arguments.action:
         case "xml" if arguments.out is not None:
-            autostart.write_task(arguments.out, _logon_task(root, arguments))
+            autostart.write_task(arguments.out, _logon_task(_hub_layout(root)))
             print(f"wrote {arguments.out}")
         case "xml":
-            print(autostart.task_xml(_logon_task(root, arguments), declared=False), end="")
+            print(autostart.task_xml(_logon_task(_hub_layout(root)), declared=False), end="")
         case "register":
-            task = _logon_task(root, arguments)
-            autostart.register(task, arguments.name)
-            print(f"registered {arguments.name!r}: {task.launcher} {' '.join(task.arguments)} at logon of {task.user}")
+            _register(_hub_layout(root), arguments.name, serve_settings.given_flags(arguments))
         case "unregister":
             autostart.unregister(arguments.name)
             print(f"unregistered {arguments.name!r}")
+
+
+def _shown(value: serve_settings.Value | None) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return "-" if value is None else str(value)
+
+
+def _show_settings(layout: Layout) -> None:
+    at_logon = _settle(layout)
+    kept = serve_settings.read(layout.serve_settings)
+    for name, option in serve_settings.OPTIONS.items():
+        if name in kept.refused:
+            print(f"{name} cannot be used: {kept.refused[name]}")
+        else:
+            print(f"{name} {_shown(kept.values.get(name, option.default))}{'' if name in kept.values else ' (default)'}")
+    for name in kept.unknown:
+        print(f"{name} is not known to this version; it is left as it is")
+    for line in at_logon:
+        print(line)
+    if kept.refused:
+        raise CommandFailed(f"serve does not start until these are set again or unset: {' '.join(kept.refused)}")
+
+
+def _change_settings(layout: Layout, given: dict[str, serve_settings.Value], unset: list[str]) -> None:
+    at_logon = _settle(layout, given, unset)
+    print("kept; a running Hub takes it at its next start" + (", though perhaps not at logon:" if at_logon else ""))
+    for line in at_logon:
+        print(line)
+
+
+def _settle(layout: Layout, given: dict[str, serve_settings.Value] | None = None, unset: Collection[str] = ()) -> list[str]:
+    """Make the change, saying what was taken from tasks for it; what is to be said of the tasks that come first at logon."""
+    settled = layout.serve_settings.exists()
+    taken = task_settings.settle(layout, given=given, unset=unset)
+    if taken is not None:
+        for line in task_settings.said_of(taken):
+            print(line)
+        return task_settings.still_giving(taken.tasks)
+    return task_settings.at_logon(layout) if settled else []
+
+
+def _say_taken_by_open(held: task_settings.Held | None) -> None:
+    for line in [] if held is None else [*task_settings.said_of(held), *task_settings.still_giving(held.tasks)]:
+        print(line, file=sys.stderr)
+
+
+def _settings(root: Path, arguments: argparse.Namespace) -> None:
+    layout = _hub_layout(root)
+    match arguments.action:
+        case "show":
+            _show_settings(layout)
+        case "set":
+            given = serve_settings.given_flags(arguments)
+            if not given:
+                raise CommandFailed("settings set keeps the options given to it, and none was; see `campuslife-hub settings set --help`")
+            _change_settings(layout, given, [])
+        case "unset":
+            _change_settings(layout, {}, arguments.options)
+
+
+def _join_as_hub(root: Path) -> None:
+    layout = _layout(root)
+    if host.holds_hub(layout):
+        try:
+            hub_process.join(layout.root)
+        except OSError as error:
+            logging.getLogger(__name__).warning("`stop --wait` will not see this Hub's process, only its lock: %s", error)
 
 
 def _run(arguments: argparse.Namespace, root: Path) -> None:
@@ -559,15 +583,17 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
         case "init":
             asyncio.run(_init(root))
         case "serve":
-            settings = BackupSettings(keep=arguments.backup_keep, warn_after=timedelta(days=arguments.backup_warn_days))
-            device_settings = DeviceSettings(public_url=arguments.public_url, dormant_after=timedelta(days=arguments.dormant_after_days))
+            _join_as_hub(root)
+            options = serve_settings.resolve(_layout(root).serve_settings, serve_settings.given_flags(arguments))
             config = HostConfig(
-                admin_port=arguments.admin_port, sync_port=arguments.sync_port, backup=settings, devices=device_settings,
-                trash_after=timedelta(days=arguments.trash_days),
+                admin_port=options.admin_port, sync_port=options.sync_port,
+                backup=BackupSettings(keep=options.backup_keep, warn_after=timedelta(days=options.backup_warn_days)),
+                devices=DeviceSettings(public_url=options.public_url, dormant_after=timedelta(days=options.dormant_after_days)),
+                trash_after=timedelta(days=options.trash_days),
             )
-            office = asyncio.run(office_tool.probe_installed(arguments.libreoffice))
-            ffmpeg = asyncio.run(ffmpeg_tool.probe_installed(arguments.ffmpeg))
-            registry = pipelines.default_registry(web_snapshots=not arguments.no_web_snapshots, office=office, ffmpeg=ffmpeg)
+            office = asyncio.run(office_tool.probe_installed(options.libreoffice))
+            ffmpeg = asyncio.run(ffmpeg_tool.probe_installed(options.ffmpeg))
+            registry = pipelines.default_registry(web_snapshots=options.web_snapshots, office=office, ffmpeg=ffmpeg)
             host.run(host.run_hub(root, config, registry=registry, sync_app=sync_devices.sync_app))
         case "open":
             _open(root, not arguments.no_browser)
@@ -584,11 +610,13 @@ def _run(arguments: argparse.Namespace, root: Path) -> None:
         case "status":
             _status(root)
         case "stop":
-            _stop(root)
+            _stop(root, arguments.wait)
         case "ls":
             asyncio.run(_ls(root))
         case "autostart":
             _autostart(root, arguments)
+        case "settings":
+            _settings(root, arguments)
         case "tailscale-check":
             _tailscale_check(arguments, root)
         case "devices":
@@ -618,19 +646,38 @@ def _leave_in_the_log(root: Path, said: str) -> None:
         handler.close()
 
 
+def _say_failure(arguments: argparse.Namespace, root: Path, error: Exception) -> None:
+    """Where who ran the command can read why it failed: the terminal; for a Hub open started, the file open gave it; for
+    open without a terminal, a window. Without a terminal the log has it too, once."""
+    said = f"campuslife-hub: {opening.said(error)}"
+    log = Layout(root).logs / host.LOG_FILE if host.holds_hub(Layout(root)) else None
+    started_by_open = getattr(arguments, "say_why_to", None)
+    if started_by_open is not None:
+        opening.leave_why(started_by_open, error)
+    elif sys.stderr is not None:
+        print(said, file=sys.stderr)
+        if arguments.command == "open" and log is not None:
+            print(f"campuslife-hub: the Hub's log is {log}", file=sys.stderr)
+        return
+    if host.LOGGED not in getattr(error, "__notes__", ()):
+        _leave_in_the_log(root, said)
+    if arguments.command == "open":
+        opening.show(opening.window_text(error, log))
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
-    root = arguments.root or Path(os.environ.get(ROOT_ENV) or default_data_root())
+    root = chosen_data_root(arguments.root)
     try:
         autostart.refuse_store_python()
         _run(arguments, root)
     except (*EXPECTED_FAILURES, CommandFailed) as error:
-        said = f"campuslife-hub: {error}"
-        if sys.stderr is not None:
-            print(said, file=sys.stderr)
-        elif host.LOGGED not in getattr(error, "__notes__", ()):
-            _leave_in_the_log(root, said)
+        _say_failure(arguments, root, error)
         return 1
+    except Exception as error:
+        if getattr(arguments, "say_why_to", None) is not None or (arguments.command == "open" and sys.stderr is None):
+            _say_failure(arguments, root, error)
+        raise
     return 0
 
 

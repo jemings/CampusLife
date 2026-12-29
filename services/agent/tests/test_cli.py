@@ -528,7 +528,7 @@ def test_a_signal_stops_the_serving_hub_as_stop_does(tmp_path, signal_number):
     assert not (root / "admin.port").exists()
 
 
-@pytest.mark.parametrize("command", [["open", "--no-browser"], ["status"], ["stop"]])
+@pytest.mark.parametrize("command", [["status"], ["stop"]])
 def test_commands_for_a_serving_hub_say_when_none_serves(tmp_path, capsys, command):
     root = tmp_path / "CampusLife"
     hub(root, "init")

@@ -47,11 +47,12 @@ from campuslife_contracts import SENT_RETENTION_DAYS
 
 from . import audit, ink_ocr, store
 from .audit import AuditEvent
-from .blobs import BLOB_REFERENCES, READ_ONLY, BlobStore, copy_hashing, fsync_directory, with_lock_retry
+from .blobs import BLOB_REFERENCES, READ_ONLY, BlobStore, copy_hashing
 from .clock import instant
 from .core import Core, safe_data_root
 from .data_root import Layout
 from .db import BUSY_TIMEOUT_MS, Database, Snapshot, Tx
+from .files import fsync_directory, with_lock_retry
 from .lock import HubLock
 from .migrations import migrate
 from .store import Entity, EntityRef

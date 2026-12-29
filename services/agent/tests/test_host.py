@@ -505,6 +505,23 @@ async def test_maintenance_lets_go_of_the_trash_after_the_period_serve_was_given
         await until(lambda: gone_from_the_trash(core, note))
 
 
+async def test_maintenance_removes_the_copy_kept_before_a_migration_after_30_days(tmp_path):
+    """The Hub may run for months without a start."""
+    now = datetime.now(UTC)
+    async with serving(tmp_path, config={"maintenance_every": timedelta(seconds=0.05)}, clock=lambda: now) as (core, *_):
+        copy = core.layout.database.with_name("campuslife-schema-1.sqlite3")
+        copy.write_bytes(b"a copy")
+        await asyncio.sleep(0.3)
+        assert copy.exists()
+
+        now += timedelta(days=31)
+
+        async def gone():
+            return not copy.exists()
+
+        await until(gone)
+
+
 async def test_the_trash_period_reaches_the_admin_listener(tmp_path):
     note = str(uuid.uuid4())
 

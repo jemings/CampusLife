@@ -605,14 +605,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **U6. 복원하면 Hub 자신을 뺀 active 장치가 모두 dormant가 됩니다** (2026-11-27, "PR #37 1차 리뷰 반영"). D6대로 재승인이 필요하고 데이터·cursor·Outbox는 남습니다. revoked는 revoked로 둡니다. 재승인 흐름은 #19입니다.
 
 **오케스트레이터 결정: 배치와 기동** (2026-11-26, "결정")
-- **E1. 배치:** `services/agent/`(패키지 `campuslife_hub`), `.python-version` 3.12, `uv.lock` 커밋. 계약 패키지는 editable path 의존입니다(non-editable이면 패키지 밖 `schemas/`를 찾지 못함). 루트 uv workspace는 쓰지 않습니다(#20의 패키지별 lock·CI와 충돌).
+- **E1. 배치:** `services/agent/`(패키지 `campuslife_hub`), `.python-version` 3.12, `uv.lock` 커밋. 계약 패키지는 editable path 의존입니다(non-editable이면 패키지 밖 `schemas/`를 찾지 못함 *(D44로 대체됨: wheel에 스키마를 넣어 non-editable 설치도 찾음)*). 루트 uv workspace는 쓰지 않습니다(#20의 패키지별 lock·CI와 충돌).
 - **E2. SQLite 기동 검사:** 하한 3.35(RETURNING)와 기능 probe(fts5, trigram, json_extract, generated column, FTS5 `contentless_delete`(3.43), D27). 실패하면 이유를 출력하고 기동을 거부합니다. 빌드의 버전 번호만으로는 어떤 모듈을 넣고 빌드했는지 알 수 없어서 실제로 시도해 봅니다. WAL, `synchronous=FULL`은 항상입니다. `secure_delete`를 켜지 못하는 빌드도 기동을 거부합니다.
-- **E3. 마이그레이션:** 번호 붙인 SQL 파일과 `PRAGMA user_version`. DB가 코드보다 새로우면 기동을 거부합니다. alembic·ORM은 쓰지 않습니다.
+- **E3. 마이그레이션:** 번호 붙인 SQL 파일과 `PRAGMA user_version`. DB가 코드보다 새로우면 기동을 거부합니다. alembic·ORM은 쓰지 않습니다. *(D44로 넓힘: migration 전에 DB 사본 하나를 둠)*
 - **E11. 단일 인스턴스:** `<root>/hub.lock`(`msvcrt.locking`/`fcntl.flock`). 두 번째 실행은 메시지와 함께 0이 아닌 코드로 끝납니다. 쓰기 CLI는 서빙 중인 Hub의 admin API를 거치고, Hub가 없으면 lock을 직접 잡습니다. restore는 채울 빈 root의 lock을 잡습니다.
   - 읽기 명령(`ls`, `fsck`)은 DB에 쓰지 않습니다(2026-11-26, "PR #28 1차"). migrate·신원 발급을 하지 않고, 스키마가 코드와 다르면 거부합니다. 근거: lock을 쥔 옛 Hub가 있는데 새 checkout의 읽기 명령이 DB를 새 버전으로 올리면 옛 Hub가 깨집니다.
 - **E23. data root 검사:** 경로와 알려진 동기화 루트 목록을 받는 순수 함수로 판정하고, 동기화 루트 탐지(`OneDrive*` 환경 변수, Dropbox `info.json`)는 얇은 진입부에 둡니다. `\\`로 시작하는 드라이브(UNC 공유 등)도 거부합니다(2026-11-26, "PR #28 2차": SQLite가 file URI의 authority를 거부함). `\\?\C:\…`는 `C:\…`로 판정합니다.
-- **E21. 설치:** git checkout + `uv sync --frozen` + venv의 gui-script 런처(pythonw)를 Task Scheduler XML로 등록합니다. 로그온 트리거, `ExecutionTimeLimit PT0S`, 배터리 시작·중지 조건 끔, `MultipleInstancesPolicy IgnoreNew`입니다. MS Store Python(`WindowsApps` 경로)은 `%LOCALAPPDATA%` 쓰기를 가상화하므로 거부합니다.
-  - 구현자 결정, PR #38 리뷰에서 받아들임(2026-11-27): 런처는 `campuslife-hubw`, 작업은 이 사용자로 `InteractiveToken`·`LeastPrivilege`, 이름은 `CampusLife Hub`이고 `campuslife-hub autostart xml|register|unregister`가 다룹니다. 작업 인자에는 등록 시점의 data root와 준 serve 옵션만 들어갑니다. Store Python 거부는 기동만이 아니라 모든 CLI 명령에서 합니다(어느 명령이든 data root를 가상화된 곳에 읽고 쓰게 되므로).
+- **E21. 설치:** git checkout + `uv sync --frozen` + venv의 gui-script 런처(pythonw)를 Task Scheduler XML로 등록합니다. 로그온 트리거, `ExecutionTimeLimit PT0S`, 배터리 시작·중지 조건 끔, `MultipleInstancesPolicy IgnoreNew`입니다. MS Store Python(`WindowsApps` 경로)은 `%LOCALAPPDATA%` 쓰기를 가상화하므로 거부합니다. *(D44로 대체됨: 런처는 python 옆의 `pythonw.exe -I -m campuslife_hub.cli`)*
+  - 구현자 결정, PR #38 리뷰에서 받아들임(2026-11-27): 런처는 `campuslife-hubw`, 작업은 이 사용자로 `InteractiveToken`·`LeastPrivilege`, 이름은 `CampusLife Hub`이고 `campuslife-hub autostart xml|register|unregister`가 다룹니다. 작업 인자에는 등록 시점의 data root와 준 serve 옵션만 들어갑니다. *(D44로 대체됨: 작업에는 data root만 있고 옵션은 `serve.json`에 있음)* Store Python 거부는 기동만이 아니라 모든 CLI 명령에서 합니다(어느 명령이든 data root를 가상화된 곳에 읽고 쓰게 되므로).
   - pythonw로 뜬 Hub에는 stderr가 없으므로 기동 거부 이유를 `<root>/logs/hub.log`에 남깁니다(2026-11-27, PR #38 리뷰, 오케스트레이터 결정). `run_hub`은 Hub가 있는 data root에서는 로그 파일을 붙인 뒤 Hub를 끝낸 오류를 기록하고, CLI는 stderr가 없을 때 그보다 앞선 실패(Store Python 거부 등)를 같은 파일에 덧붙입니다.
     - `run_hub`의 그 기록은 파일에만 갑니다. 콘솔이 있으면 CLI의 한 줄만 보입니다. `run_hub`과 CLI는 같은 판정(`host.holds_hub`)으로 Hub가 있는 data root(DB 파일이 있는 곳)에만 로그 파일을 붙이거나 덧붙이고, 없으면 `run_hub`은 콘솔 handler만 두어 `open_core`가 거부하게 둡니다. 실패한 init이 root를 남기거나, 거부된 serve·restore가 root를 비어 있지 않게 만들지 않기 위해서입니다(2026-11-27, PR #38 재리뷰, 오케스트레이터 결정. `run_hub`에 적용: #40).
   - 재부팅 뒤 로그인 전에는 Hub가 없다는 D16의 한계는 그대로이고, 알림은 Hub와 상관없습니다(D19). 실기기의 로그온 자동 시작·장시간 생존은 #14가 확인합니다.
@@ -671,7 +671,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **오케스트레이터 결정: 백업·복원·purge·fsck** (2026-11-26 "결정", 2026-11-27 "PR #37 1차·2차")
 - **E20. 백업:** SQLite Online Backup API 스냅샷, 참조 Blob(Artifact 포함) 증분 복사, 세대 manifest(마지막에 씀), `backed_up_at`을 `store.write`로 찍기 순서입니다. 백업은 스냅샷부터 끝까지 Blob 제거를 막습니다.
   - 백업 폴더에는 첫 백업 때 marker `campuslife-backup.json`(hub_id)을 둡니다. marker 없이 `generations/`·`blobs/`가 있거나 다른 hub_id면 거부하고, data root와 백업 폴더가 어느 방향으로든 서로를 담으면 거부합니다. prune은 자기가 쓴 이름의 파일만 지웁니다. 근거: 남의 파일과 data root 안의 live DB까지 지웠습니다(재현).
-  - Hub가 꺼진 CLI `backup`은 `--keep`을 주지 않으면 prune하지 않습니다. 유지 세대 수를 data root에 저장하지 않아서 사용자가 정한 세대를 기본값 5로 지울 수 있기 때문입니다.
+  - Hub가 꺼진 CLI `backup`은 `--keep`을 주지 않으면 prune하지 않습니다. 유지 세대 수를 data root에 저장하지 않아서 사용자가 정한 세대를 기본값 5로 지울 수 있기 때문입니다. *(D44: 이제 `serve.json`에 있지만, Hub가 플래그로 다른 값을 받아 돌았을 수 있어 규칙은 그대로)*
   - 큰 첫 백업이 CLI 요청 시간(600초)을 넘을 수 있습니다. 배경 작업으로 바꾸지 않고 문서에 적습니다.
 - **복원:** 빈 data root에, 그 lock을 잡은 뒤 비었는지 다시 확인하고 합니다. 스냅샷이 DB 자리에 놓이기 전에 `.part`에서 새 epoch(UUIDv4)를 쓰고 장치를 dormant로 바꿉니다(U6). 그래서 놓인 DB는 언제나 새 epoch입니다(D3). 근거: 놓은 뒤 크래시하면 옛 epoch로 serve했습니다(재현).
   - 세대의 Blob 하나라도 없거나 손상됐으면 전체를 거부합니다. `--allow-missing`은 만들지 않습니다(부분 복원은 조용한 데이터 손실). 다른 세대·다른 드라이브를 씁니다.
@@ -796,7 +796,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 근거: D3가 revoke 기록을 요구하고, #19가 주 소비자 #8보다 먼저 착륙합니다. #8은 이벤트를 더해 이어 씁니다.
 - **`hub_url` 출처 (#19 결정 4):** `serve --public-url`(`DeviceSettings.public_url`)입니다. 없으면 "장치 추가"가 offer를 만들지 않고 설정 방법을 보여 줍니다.
   - CLI 경계(`serve`·`tailscale-check`)에서 `device/pairing_offer`의 `hub_url` 스키마로 검사하고, `:443`으로 끝나는 값은 거부합니다(2026-11-28, PR #49 리뷰). 스키마는 클라이언트를 위해 `:443`을 계속 받습니다.
-  - 버린 안: 실행 중 `tailscale status` 탐지(외부 명령에 기대고 포트를 모름), DB 저장, `:443`을 조용히 떼어 냄(출처가 둘이 됨).
+  - 버린 안: 실행 중 `tailscale status` 탐지(외부 명령에 기대고 포트를 모름), DB 저장 *(D44로 대체됨: data root의 `serve.json`에 저장하고 플래그가 그 실행만 덮어씀)*, `:443`을 조용히 떼어 냄(출처가 둘이 됨).
 - **`tailscale-check`가 비교할 값** (2026-11-28, #19 PR4, 구현자 판단 — #19가 PR4에 맡김): admin `/api/status`가 `devices.public_url`과 `dormant_after_days`를 내보냅니다. `tailscale-check`는 `--public-url`을 주지 않으면 data root를 서빙하는 Hub에게 그 값을 묻고, MagicDNS 이름과 비교합니다.
   - Hub가 `--public-url` 없이 돌고 있으면 장치를 추가할 수 없다고 경고합니다. 도는 Hub가 없으면 비교하지 않고 그렇다고 출력합니다. 인자를 주면 인자가 이깁니다(serve 전에 확인할 때).
   - 근거: 비교할 것은 장치가 실제로 받는 값입니다. 인자만 받으면 사용자가 같은 URL을 두 번 적어야 하고, 틀려도 알 수 없습니다. 노트북의 Tailscale 이름이 바뀐 뒤 QR이 옛 주소를 주는 것과, `--public-url` 없이 도는 Hub를 같은 명령 한 번으로 잡습니다.
@@ -850,7 +850,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
     - `device_name`·`app_version`을 escape합니다.
     - 목록은 이름 옆에 장치 id 앞 8자와 pairing 시각을 보여 줍니다(PR #45). `one_line`이 ZWJ 같은 보이지 않는 문자를 막지 않아서, 같아 보이는 이름을 이것으로 가립니다. 버린 안: 패턴 확장(정상 이모지 이름이 깨짐).
     - QR은 서버가 그린 인라인 SVG입니다. 순수 Python 패키지 segno를 쓰고, 속성만 쓰므로 CSP가 막는 script나 inline style이 없습니다.
-  - 설정은 `HostConfig.devices: DeviceSettings(public_url, dormant_after)`로 admin과 sync 앱에 갑니다. Task Scheduler 작업 인자에도 두 플래그가 들어갑니다.
+  - 설정은 `HostConfig.devices: DeviceSettings(public_url, dormant_after)`로 admin과 sync 앱에 갑니다. Task Scheduler 작업 인자에도 두 플래그가 들어갑니다. *(D44로 대체됨: `serve.json`)*
 
 **결과:**
 - 계약은 `schemas/device/pairing_offer.json`·`pair_request.json`과 `openapi/sync.yaml`의 `reissueToken` 설명에 있고, 하네스 규칙은 `HARNESS.md`에 있습니다.
@@ -1461,7 +1461,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 수렴형입니다. Capture에 `web_snapshot` Artifact가 없고 그 스냅샷을 purge한 기록도 없을 때만 계획합니다. 스냅샷이 있으면 reprocess는 추출만 다시 합니다. purge한 페이지는 다시 가져오지 않고(D2, U2), purge는 아직 돌지 않은 fetch job도 취소합니다. handler는 받기 전과 기록 트랜잭션 안에서 이것을 다시 봅니다. 재시도 대기 중에 reprocess하거나 두 job이 동시에 돌아도 스냅샷이 둘 생기지 않습니다.
   - 주기적으로 다시 가져오지 않고, v1에는 "새로 가져오기"가 없습니다. 받아들인 단점: 바뀐 공지를 새로 받을 수 없습니다.
   - Hub 프로세스 안에서 async로 받습니다. 추출 child는 네트워크를 쓰지 못합니다. 본문은 `work/<job id>/`에 상한을 걸고 스트리밍한 뒤 Blob으로 저장하고, 파싱은 추출 child가 합니다.
-  - 전역 `serve --no-web-snapshots`로 끕니다. 기본은 켬이고 autostart 인자에 들어갑니다(D23 선례). Capture별 스위치는 닫힌 commit 입력을 바꿔야 해서 두지 않습니다. 받아들인 단점: 일회용 로그인·구독 해지 링크를 GET이 소비할 수 있습니다.
+  - 전역 `serve --no-web-snapshots`로 끕니다. 기본은 켬이고 autostart 인자에 들어갑니다(D23 선례). *(D44로 대체됨: `serve.json`에 들어가고 `--web-snapshots`로 한 번만 켤 수 있음)* Capture별 스위치는 닫힌 commit 입력을 바꿔야 해서 두지 않습니다. 받아들인 단점: 일회용 로그인·구독 해지 링크를 GET이 소비할 수 있습니다.
 - **추출(결정 12·15, PR3):**
   - 스냅샷은 file pipeline의 계획 단위 `Source(sha256, attachment_id 없음, media_type)`입니다. identify와 refine을 Attachment처럼 거치고, 보낸 media type이 신고 MIME 자리에 섭니다.
   - html 추출기(`extract/html.py`)는 표준 `html.parser`로 child에서 읽습니다.
@@ -2534,6 +2534,49 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 타임라인이 세그먼트의 시작을 다 주지 않는 녹음에서는 녹음 전체의 시각을 찾지 못합니다. 그런 근거는 시각을 찾지 못했다고 말합니다.
 - 전사는 들리는 줄에 색만 있고, 그 줄을 따라 스크롤하지 않습니다. 근거나 막대로 자리를 옮긴 때만 그 줄로 갑니다.
 - 소리, 실제 기기의 디코딩과 이동의 정확도, 통화와 이어폰, Fold의 실물, TalkBack은 [사내] #53에서 봅니다.
+
+## D44. Hub 실행: serve 설정, 런처, `open`, `stop --wait`, migration 전 사본 (#286, 2026-12-29)
+
+**문제:** Python·git을 모르는 사람이 설치 프로그램으로 Hub를 쓰려면(#287) 명령 없이 켜고, 고치고, 업데이트할 수 있어야 합니다. serve 옵션은 작업 인자에만 있어 `autostart register`를 다시 하면 이번에 주지 않은 옵션이 사라졌습니다. `campuslife-hubw`에는 절대 경로가 들어 있어 설치 폴더를 옮기면 깨집니다. `open`은 도는 Hub가 없으면 실패했습니다. `stop`은 프로세스가 끝나기 전에 돌아와서 곧바로 설치 폴더를 지울 수 없었습니다. migration 전으로 돌아갈 길은 사용자가 손으로 한 백업뿐이었습니다.
+
+**결정** (오케스트레이터 결정, #286 계약서의 결정 3·4·5·6·8·9와 PR2 지시)
+- **serve 옵션의 소유자는 data root의 `serve.json` 하나입니다.** 기본값과 다른 옵션만 담고, `serve_settings`만 읽고 씁니다. 임시 파일에 쓰고 바꿔 놓으므로 중간에 끊기면 옛 파일이 남습니다.
+  - 플래그, 파일, 기본값의 순서로 정합니다. 플래그는 그 실행에만 듣고 파일을 바꾸지 않습니다.
+  - `campuslife-hub settings show|set|unset`이 플래그와 같은 검사로 바꿉니다. 도는 Hub는 다음에 시작할 때 따릅니다. 옵션이 든 옛 작업이 켜진 채 남아 있으면 로그온 때는 다릅니다(아래).
+  - 읽고 쓰는 동안 `serve.json.lock`을 잡으므로 동시에 바꿔도 서로 지우지 않습니다. 10초를 기다려도 잡지 못하면 바꾸지 않고 실패합니다.
+  - 읽을 수 없는 파일이나 플래그가 거부할 값이 있으면 serve는 파일, 옵션, 고치는 방법을 말하고 시작하지 않습니다. 기본값으로 조용히 시작하면 포트나 `public_url`이 바뀐 것을 알 수 없습니다. 이 버전이 모르는 옵션은 더 새 버전이 쓴 것이므로 그대로 둡니다.
+  - 백업 세대에 넣지 않습니다. 포트, 경로, `public_url`은 자료가 아니라 그 PC의 것입니다. 비밀 값도 담지 않습니다.
+  - 버린 안: 작업 XML을 읽어 되쓰기(인코딩과 인자 해석을 부르는 쪽마다 알아야 함), 플래그가 파일도 바꾸기(시험 삼아 한 번 준 값이 남음).
+- **작업에는 `--root R serve`만 있습니다.** `autostart register`에 준 옵션은 `serve.json`에 쓰고, 주지 않은 것은 그대로 둡니다.
+  - **옛 버전이 등록한 작업의 옵션은 말없이 사라지지 않습니다**(2026-12-29, PR #294 리뷰). `serve.json`이 없는 동안 이 data root의 설정이 필요한 명령은 모두 한 함수(`task_settings`)로 옵션을 옮깁니다. Hub를 시작하려는 `open`, `settings show`·`set`·`unset`, `autostart register`입니다. 기본값으로 뜬 Hub는 휴지통을 1년 두던 사람의 자료를 한 시간 뒤에 지울 수 있습니다.
+    - 작업은 이름이 아니라 실행하는 것으로 찾습니다. 명령을 해석해 이 Hub의 CLI, `serve`, 같은 data root인 것만 봅니다. 다른 작업은 건드리거나 말하지 않고, 읽을 권한이 없는 작업은 건너뜁니다. 작업 스케줄러의 맨 위 폴더만 봅니다.
+    - 작업이 여럿이고 옵션이 다르거나(옵션이 없는 작업도 셉니다), `serve`가 받지 않는 옵션이 있으면 아무것도 쓰거나 시작하지 않고 작업 이름과 할 일을 말합니다. `open`은 한국어 창으로도 말합니다.
+    - 한국어 창은 명령을 시키지 않습니다. 명령을 모르는 사람은 옛 작업의 옵션을 버리는 명령인지 가릴 수 없기 때문입니다. 받지 않는 옵션은 작업 스케줄러에서 그 작업 안에서 고치게 하고, 작업을 지우면 옵션도 사라진다고 말합니다. 작업 스케줄러가 답하지 않으면 잠시 뒤에, 그다음에는 PC를 다시 시작한 뒤에 다시 열라고 합니다. 명령은 영어 이유에 있고, 옛 작업의 옵션을 함께 주라는 말이 그 앞에 있습니다. 버린 안: 창에 조건을 붙여 명령을 두기(조건을 판단할 수 없음).
+    - 파일이 생긴 뒤에는 작업의 옵션을 옮기지 않습니다. 하지만 옵션이 든 작업이 켜진 채 남아 있으면 로그온 때는 그 옵션이 파일보다 먼저이고, `serve`가 받지 않는 옵션이면 Hub가 시작하지 않습니다. 그래서 `settings show`·`set`·`unset`은 매번 작업을 보고, 어느 작업인지와 끝내는 명령을 말합니다. 꺼 둔 작업(작업이나 모든 트리거가 꺼짐)은 옵션만 옮기고, 로그온이나 `register`는 말하지 않습니다. `register`가 그 작업을 다시 켜기 때문입니다. 작업 스케줄러에 물을 수 없어도 바꾼 것은 그대로이고 종료 코드도 같습니다. 파일이 있을 때 `open`은 작업을 보지 않습니다.
+    - `register`는 바꿔 쓴 작업의 옵션 가운데 설정에 같은 값으로 남지 않은 것만 말합니다. 읽을 수 없던 옵션은 그대로 보여 주고 직접 견주게 합니다. 그 작업이 다른 data root의 것이었으면, 그 작업이 이제 그 Hub를 로그온 때 시작하지 않는다고 말합니다(복원한 root가 기본 이름을 넘겨받아야 하므로 바꿔 쓰기는 함). 같은 data root의 다른 작업은 옵션, 지우는 명령과 함께 알려 주기만 합니다. Hub를 실행하지 않거나 data root가 거부되는 작업은 바꿔 쓰지 않습니다.
+    - 버린 안: 옵션을 옮길 때 작업을 옵션 없이 다시 등록하기(사용자가 고친 작업을 `open`이 바꾸게 되고, 중간에 실패해도 말할 곳이 없으며, `settings`가 없는 버전으로 돌아가면 옵션을 잃음).
+    - 버린 안: 경고만 하기(경고를 본 때는 이미 휴지통이 비었을 수 있음), 기본 이름만 보기(README가 `--name`을 안내함).
+  - 작업은 `schtasks /Query`가 아니라 Task Scheduler의 COM으로 읽습니다. schtasks는 콘솔 코드 페이지로 출력해, 그 페이지에 없는 글자가 든 경로를 잃습니다.
+- **런처는 `pythonw.exe -I -m campuslife_hub.cli`입니다.** 작업과 `open`이 같은 것을 쓰고, 설치한 폴더와 git checkout에서 같습니다. `campuslife-hubw`는 이미 등록된 작업을 위해 남깁니다.
+- **`open`은 도는 Hub가 없으면 시작합니다.** Hub가 답할 때까지 기다려(최대 180초) 1회용 링크를 엽니다. 시작한 Hub는 그 명령과 창보다 오래 살고 콘솔이 없습니다. `--no-browser`도 Hub를 시작합니다. 이 플래그는 링크를 어떻게 줄지만 정합니다.
+  - 여러 번 동시에 열거나 로그온 작업과 겹치면 `hub.lock`을 잡은 하나만 남고, 나머지는 그 Hub의 링크를 엽니다.
+  - 시작하지 못하면 Hub가 파일로 남긴 이유를 말합니다. 터미널에서는 글과 종료 코드 1이고, pythonw에서는 한국어 창입니다. 창에는 할 일, Hub가 말한 이유(영어 그대로), 로그 위치가 있습니다.
+  - 180초가 지나도 시작한 Hub를 끝내지 않습니다. migration 중일 수 있기 때문입니다.
+- **`stop --wait`는 Hub의 프로세스와 그것이 띄운 프로그램이 모두 끝나고 lock이 풀린 뒤에 돌아옵니다.** 도는 Hub가 없으면 성공입니다. 60초가 지나면 실패합니다. Hub만 말합니다. 창을 띄운 `open`이나 죽은 Hub가 남긴 프로그램도 설치 폴더에서 돌 수 있으므로, 설치 프로그램은 폴더를 지우기 전에 그 폴더에서 도는 프로그램을 따로 찾습니다(PR #294 리뷰). 버린 안: `open`도 Job Object에 넣기(설치 프로그램은 어차피 더 넓게 봐야 함).
+  - lock만 보면 안 됩니다. Hub는 도구의 버전을 묻고 나서 lock을 잡고, 프로세스가 끝나기 전에 놓습니다. Windows는 프로세스가 끝날 때까지 실행 파일을 잡고 있습니다. 그래서 serve는 data root 이름을 가진 Job Object에 들어가고, 자식도 함께 들어갑니다. 버린 안: pid 파일(Hub가 죽으면 다른 프로그램의 pid가 됨).
+- **migration 전에 DB 사본 하나를 `database\campuslife-schema-<N>.sqlite3`로 둡니다.** N은 사본의 스키마 번호입니다. SQLite Backup API로 만들고 `integrity_check`를 통과한 뒤에만 migration을 시작합니다. 만들지 못하면 migration을 하지 않습니다. 단점: 업데이트할 때 DB 크기만큼 디스크가 더 필요합니다.
+  - 하나만 둡니다. 다만 migration이 중간에 실패하면 처음 만든 사본을 끝날 때까지 바꾸지 않습니다. 중간 스키마의 사본은 옛 버전도 열지 못하기 때문입니다.
+  - purge(U2)는 사본도 지웁니다. 만든 지 30일이 지나면 Hub가 시작할 때나 1시간마다 하는 정리 때 지웁니다. migration이 끝나지 않은 동안에는 지우지 않습니다. 휴지통에서 만료된 Item은 그때까지 사본에 남습니다. 수동 백업(U3)은 그대로입니다.
+  - 사본을 제자리에 바로 놓지 않습니다. 사본의 `epoch`는 업데이트한 Hub와 같아서, 이미 앞서 간 장치가 바뀐 것을 알지 못합니다(D3). 새 `epoch`를 주는 명령은 `restore`뿐이므로, 옛 버전으로 사본을 백업 세대로 만든 뒤 복원합니다. 순서는 `services/agent/README.md`의 "되돌리기"에 있습니다.
+- **로그인이 끝난 화면은 한국어입니다.** 시작 메뉴에서 CampusLife를 열라고 말하고, git checkout을 위한 명령도 함께 적습니다. 로그인 규칙은 바뀌지 않았습니다.
+
+**대체한 것:** D21 E1의 non-editable 설치에 대한 말, E21의 런처와 작업 인자, D23이 버린 "DB 저장"(설정 파일에 저장함)과 작업 인자의 두 플래그, D30의 autostart 인자.
+
+**결과와 남는 한계:**
+- 가상 환경(`.venv`)의 `pythonw.exe`는 진짜 python을 띄우고 기다리는 작은 프로그램입니다. `stop --wait`는 진짜 python까지만 확인합니다. 이 프로그램은 바로 뒤에 끝나고, 설치 프로그램이 넣는 python에는 없습니다.
+- 이 버전보다 옛 Hub가 도는 동안에는 `stop --wait`가 lock만 봅니다.
+- 직접 실행한 `serve`는 작업을 보지 않습니다. 작업 스케줄러의 하위 폴더에 등록한 작업도 찾지 않습니다.
+- 콘솔 출력과 설정 화면은 아직 영어입니다. 휴대폰 연결 준비 화면이 `public_url`을 `serve.json`에 저장하는 것은 #286의 다음 PR입니다.
 
 ## 미결 결정
 
