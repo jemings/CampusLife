@@ -1,3 +1,4 @@
+import contextlib
 import json
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from campuslife_hub import autostart, host
+from campuslife_hub import autostart, host, opening
 from campuslife_hub.autostart import LogonTask, store_python, task_xml
 from campuslife_hub.cli import main
 
@@ -149,22 +150,31 @@ def test_a_port_outside_0_to_65535_is_refused_before_anything_runs(tmp_path, cap
     assert "0 to 65535" in capsys.readouterr().err
 
 
+OLD_LAUNCHER = r"C:\src\CampusLife\services\agent\.venv\Scripts\campuslife-hubw.exe"
+
+
 class Scheduler:
-    """Task Scheduler as the CLI meets it, off Windows: the arguments of the tasks registered, by name."""
+    """Task Scheduler as the CLI meets it, off Windows: by name, the arguments of each task, and what runs with them when
+    it is not the launcher of an older version."""
 
     def __init__(self, monkeypatch):
-        self.tasks, self.reads = {}, 0
+        self.tasks, self.commands, self.reads, self.refuses = {}, {}, 0, None
         monkeypatch.setattr(autostart, "require_windows", lambda: None)
         monkeypatch.setattr(autostart, "require_launcher", lambda task: None)
-        monkeypatch.setattr(autostart, "registered_arguments", self._read)
-        monkeypatch.setattr(autostart, "register", lambda task, name: self.tasks.__setitem__(name, list(task.arguments)))
+        monkeypatch.setattr(autostart, "registered_tasks", self._read, raising=False)
+        monkeypatch.setattr(autostart, "register", self._register)
 
-    def _read(self, name):
+    def _register(self, task, name):
+        self.tasks[name], self.commands[name] = list(task.arguments), r"C:\CampusLife\python\pythonw.exe"
+
+    def _read(self):
         self.reads += 1
-        found = self.tasks.get(name)
-        if isinstance(found, Exception):
-            raise found
-        return found
+        if self.refuses is not None:
+            raise self.refuses
+        return [
+            autostart.RegisteredTask(name, self.commands.get(name, OLD_LAUNCHER), tuple(arguments), r"C:\Windows\System32")
+            for name, arguments in self.tasks.items()
+        ]
 
 
 OLD = ["--admin-port", "8800", "--public-url", "https://campus-laptop.tail0a1b2c.ts.net", "--no-web-snapshots"]
@@ -197,7 +207,7 @@ def test_register_keeps_the_options_given_and_leaves_those_not_given(tmp_path, m
     assert scheduler.tasks == {autostart.TASK_NAME: ["-I", "-m", "campuslife_hub.cli", "--root", str(root), "serve"]}
 
 
-def test_register_keeps_what_the_task_an_older_version_registered_gave_serve_and_reads_it_once(registered, tmp_path):
+def test_register_keeps_what_the_task_an_older_version_registered_gave_serve_and_takes_it_once(registered, tmp_path):
     root, scheduler = registered
 
     assert hub(root, "autostart", "register", "--admin-port", "8900") == 0
@@ -205,61 +215,233 @@ def test_register_keeps_what_the_task_an_older_version_registered_gave_serve_and
     assert settings_in(root) == {**KEPT, "admin-port": 8900, "ffmpeg": str(tmp_path / "한글 폴더" / "ffmpeg.exe")}
     assert scheduler.tasks[autostart.TASK_NAME][-1] == "serve"
 
-    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--trash-days", "3"]
-    assert hub(root, "autostart", "register") == 0
-    assert "trash-days" not in settings_in(root)
-    assert scheduler.reads == 1
 
-
-def test_a_first_setting_keeps_what_the_task_an_older_version_registered_gives_serve(registered, capsys):
-    """The file is there after it, so register reads no task any more: without this the options would be lost there."""
+def test_what_a_task_was_edited_to_afterwards_gives_way_to_the_file_and_is_said(registered, capsys):
     root, scheduler = registered
+    hub(root, "autostart", "register")
+    scheduler.tasks[autostart.TASK_NAME] = ["-I", "-m", "campuslife_hub.cli", "--root", str(root), "serve", "--trash-days", "3"]
     capsys.readouterr()
 
-    assert hub(root, "settings", "set", "--trash-days", "14") == 0
-    assert "autostart register" in capsys.readouterr().out
     assert hub(root, "autostart", "register") == 0
 
-    assert {name: settings_in(root)[name] for name in KEPT} == KEPT
-    assert settings_in(root)["trash-days"] == 14
+    assert "trash-days" not in settings_in(root)
+    assert "--trash-days 3" in capsys.readouterr().out
 
 
-def test_a_first_setting_takes_nothing_from_a_task_that_serves_another_root(registered, tmp_path):
-    _, scheduler = registered
-    other = tmp_path / "Other"
-    hub(other, "init")
+FIRST_COMMANDS = {
+    "register": ["autostart", "register"],
+    "register under a name of its own": ["autostart", "register", "--name", "My Hub"],
+    "settings set": ["settings", "set", "--backup-keep", "9"],
+    "settings unset": ["settings", "unset", "backup-keep"],
+    "settings show": ["settings", "show"],
+    "open": ["open", "--no-browser"],
+}
+first_command = pytest.mark.parametrize("command", FIRST_COMMANDS.values(), ids=FIRST_COMMANDS)
 
-    assert hub(other, "settings", "set", "--trash-days", "14") == 0
 
-    assert settings_in(other) == {"trash-days": 14}
+@pytest.fixture
+def no_hub_starts(monkeypatch):
+    """open as far as starting a Hub; the arguments it would start one with."""
+    started = []
+
+    class Started:
+        def __init__(self, layout, why):
+            started.append(layout.root)
+
+        def failed(self):
+            return opening.HubDidNotStart("not in this test")
+
+    monkeypatch.setattr(opening, "_Started", Started)
+    return started
+
+
+@first_command
+@pytest.mark.parametrize("name", [autostart.TASK_NAME, "My Hub"])
+def test_whatever_comes_first_keeps_the_options_of_the_old_task_whatever_its_name(registered, tmp_path, no_hub_starts, name, command):
+    root, scheduler = registered
+    scheduler.tasks[name] = scheduler.tasks.pop(autostart.TASK_NAME)
+
+    hub(root, *command)
+    assert hub(root, "autostart", "register") == 0
+    assert hub(root, "autostart", "register", "--name", name) == 0
+
+    held = settings_in(root)
+    assert held.pop("backup-keep", None) == (9 if "9" in command else None)
+    assert held == {**KEPT, "ffmpeg": str(tmp_path / "한글 폴더" / "ffmpeg.exe")}
 
 
 @pytest.mark.parametrize(
-    "task", [autostart.AutostartFailed("access is denied"), ["--root", "R", "serve", "--no-such-option"], ["--root", "R", "status"], ["--root", "R", "serve", "--trash-days", "0"]],
-    ids=["not given", "an option serve does not have", "another command", "a value the flag refuses"],
+    ("launched", "arguments"),
+    [
+        (OLD_LAUNCHER, ["--root", "ROOT", "serve", "--trash-days", "365"]),
+        (OLD_LAUNCHER.lower(), ["--root=ROOT", "serve", "--trash-days=365"]),
+        (r"C:\CampusLife\python\pythonw.exe", ["-I", "-m", "campuslife_hub.cli", "--root", "ROOT", "serve", "--trash-days", "365"]),
+        ("python3.12.exe", ["-X", "utf8", "-m", "campuslife_hub.cli", "--root", "ROOT/database/..", "serve", "--trash-days", "365"]),
+        (OLD_LAUNCHER, ["serve", "--trash-days", "365"]),
+    ],
+    ids=["gui-script", "other letters", "python", "another way to the root", "the default root"],
 )
-@pytest.mark.parametrize("command", [["autostart", "register"], ["settings", "set", "--trash-days", "14"]], ids=["register", "settings"])
-def test_a_task_that_cannot_be_read_stops_the_command_and_says_which_options_to_give(registered, capsys, task, command):
+def test_a_task_is_known_by_what_it_runs(registered, monkeypatch, launched, arguments):
     root, scheduler = registered
-    scheduler.tasks[autostart.TASK_NAME] = task
+    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(root))
+    scheduler.tasks.clear()
+    scheduler.tasks["Mine"], scheduler.commands["Mine"] = [part.replace("ROOT", str(root)) for part in arguments], launched
+
+    assert hub(root, "settings", "show") == 0
+
+    assert settings_in(root) == {"trash-days": 365}
+
+
+@first_command
+@pytest.mark.parametrize(
+    ("launched", "arguments"),
+    [
+        (r"C:\Tools\notes.exe", ["--root", "ROOT", "serve", "--trash-days", "0"]),
+        ("cmd.exe", ["/c", "echo", "campuslife-hubw.exe --root ROOT serve --trash-days 0"]),
+        ("python.exe", ["-c", "pass", "-m", "campuslife_hub.cli", "--root", "ROOT", "serve", "--trash-days", "0"]),
+        (OLD_LAUNCHER, ["--root", "ROOT-other", "serve", "--trash-days", "0"]),
+        (OLD_LAUNCHER, ["--root", "ROOT", "backup", "--to", "E:/Backup"]),
+    ],
+    ids=["another program", "a shell that names it", "python running something else", "another data root", "a backup of this root"],
+)
+def test_a_task_that_does_not_serve_this_root_is_left_alone_and_not_spoken_of(registered, capsys, no_hub_starts, launched, arguments, command):
+    root, scheduler = registered
+    del scheduler.tasks[autostart.TASK_NAME]
+    theirs = [part.replace("ROOT", str(root)) for part in arguments]
+    scheduler.tasks["Theirs"], scheduler.commands["Theirs"] = theirs, launched
+    capsys.readouterr()
+
+    hub(root, *command)
+
+    said = capsys.readouterr()
+    assert "Theirs" not in said.out + said.err
+    assert scheduler.tasks["Theirs"] is theirs
+    assert not (root / "serve.json").exists() or settings_in(root) in ({}, {"backup-keep": 9})
+    assert no_hub_starts == ([root] if "open" in command else [])
+
+
+@pytest.mark.parametrize(
+    ("launched", "arguments"), [(r"C:\Tools\notes.exe", ["daily"]), (OLD_LAUNCHER, ["--root", "ROOT", "backup", "--to", "E:/Backup"])],
+    ids=["another program", "a backup"],
+)
+@pytest.mark.parametrize("settled", [False, True], ids=["before serve.json", "after it"])
+def test_register_does_not_replace_a_task_that_serves_no_hub(registered, capsys, launched, arguments, settled):
+    root, scheduler = registered
+    scheduler.tasks["Theirs"], scheduler.commands["Theirs"] = arguments, launched
+    if settled:
+        hub(root, "settings", "show")
+    capsys.readouterr()
+
+    assert hub(root, "autostart", "register", "--name", "theirs") == 1
+
+    assert "'Theirs'" in capsys.readouterr().err
+    assert scheduler.tasks["Theirs"] is arguments and "theirs" not in scheduler.tasks
+
+
+def test_register_says_what_a_task_of_another_root_it_replaces_gave_serve(registered, tmp_path, capsys):
+    """As after a restore: the restored root takes the default name over from the root it replaces."""
+    root, scheduler = registered
+    restored = (tmp_path / "Restored").resolve()
+    hub(restored, "init")
+    capsys.readouterr()
+
+    assert hub(restored, "autostart", "register") == 0
+
+    said = capsys.readouterr().out
+    assert str(root) in said and "--admin-port 8800" in said and "--no-web-snapshots" in said
+    assert settings_in(restored) == {}
+
+
+def test_two_tasks_with_the_same_options_are_one_and_register_says_the_other_runs_too(registered, capsys):
+    root, scheduler = registered
+    scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", *OLD]
+    scheduler.tasks["My Hub"] = ["--root", str(root), "serve", "--no-web-snapshots", *OLD[:4], "--trash-days", "30"]
+    capsys.readouterr()
+
+    assert hub(root, "autostart", "register") == 0
+
+    assert settings_in(root) == KEPT
+    assert 'campuslife-hub autostart unregister --name "My Hub"' in capsys.readouterr().out
+    assert scheduler.tasks["My Hub"][-1] == "30"
+
+    assert hub(root, "autostart", "register") == 0
+    assert 'campuslife-hub autostart unregister --name "My Hub"' in capsys.readouterr().out
+
+
+@first_command
+def test_two_tasks_that_differ_stop_whatever_comes_first_and_are_named(registered, capsys, no_hub_starts, command):
+    root, scheduler = registered
+    scheduler.tasks["Second"] = ["--root", str(root), "serve", "--trash-days", "365"]
+    before = dict(scheduler.tasks)
     capsys.readouterr()
 
     assert hub(root, *command) == 1
 
     said = capsys.readouterr().err
-    assert "'CampusLife Hub'" in said and "autostart register" in said and "--public-url" in said and "--no-web-snapshots" in said
-    assert scheduler.tasks[autostart.TASK_NAME] is task
-    assert not (root / "serve.json").exists()
+    assert "'CampusLife Hub'" in said and "'Second'" in said and "--trash-days 365" in said and "autostart unregister --name" in said
+    assert not (root / "serve.json").exists() and scheduler.tasks == before and no_hub_starts == []
 
 
-def test_the_options_given_stand_for_those_of_a_task_that_cannot_be_read(registered):
+@first_command
+@pytest.mark.parametrize("options", [["--no-such-option"], ["--trash-days", "0"]], ids=["an option serve does not have", "a value the flag refuses"])
+def test_a_task_that_cannot_be_read_stops_whatever_comes_first_and_says_which_options_to_give(registered, capsys, no_hub_starts, options, command):
     root, scheduler = registered
-    scheduler.tasks[autostart.TASK_NAME] = autostart.AutostartFailed("access is denied")
+    scheduler.tasks = {"Edited": ["--root", str(root), "serve", *options]}
+    before = dict(scheduler.tasks)
+    capsys.readouterr()
+
+    assert hub(root, *command) == 1
+
+    said = capsys.readouterr().err
+    assert "'Edited'" in said and 'autostart register --name "Edited"' in said and "--public-url" in said and "--no-web-snapshots" in said
+    assert not (root / "serve.json").exists() and scheduler.tasks == before and no_hub_starts == []
+
+
+@first_command
+def test_a_task_scheduler_that_does_not_answer_stops_whatever_comes_first(registered, capsys, no_hub_starts, command):
+    root, scheduler = registered
+    scheduler.refuses = autostart.AutostartFailed("no answer")
+    capsys.readouterr()
+
+    assert hub(root, *command) == 1
+
+    said = capsys.readouterr().err
+    assert "no answer" in said and "autostart register" in said
+    assert not (root / "serve.json").exists() and no_hub_starts == []
+
+
+@pytest.mark.parametrize("unread", ["task", "scheduler"])
+def test_the_options_given_stand_for_those_that_cannot_be_read(registered, unread):
+    root, scheduler = registered
+    if unread == "task":
+        scheduler.tasks[autostart.TASK_NAME] = ["--root", str(root), "serve", "--no-such-option"]
+    else:
+        scheduler.refuses = autostart.AutostartFailed("no answer")
 
     assert hub(root, "autostart", "register", *OLD) == 0
 
     assert settings_in(root) == KEPT
     assert scheduler.tasks[autostart.TASK_NAME][-1] == "serve"
+
+
+def test_once_the_file_is_there_a_hub_is_started_without_a_look_at_the_tasks(registered, no_hub_starts):
+    root, scheduler = registered
+    hub(root, "settings", "show")
+    scheduler.refuses = autostart.AutostartFailed("no answer")
+
+    hub(root, "open", "--no-browser")
+    assert hub(root, "settings", "set", "--trash-days", "14") == 0
+
+    assert no_hub_starts == [root]
+    assert settings_in(root)["trash-days"] == 14
+
+
+def test_a_first_unset_goes_back_to_the_default_of_what_the_old_task_gave(registered):
+    root, _ = registered
+
+    assert hub(root, "settings", "unset", "web-snapshots", "ffmpeg") == 0
+
+    assert settings_in(root) == {"admin-port": 8800, "public-url": KEPT["public-url"]}
 
 
 def test_a_task_task_scheduler_refuses_leaves_the_old_task_and_its_options_kept(registered, monkeypatch):
@@ -370,6 +552,12 @@ def schtasks_query(name):
     return ET.fromstring(text.strip())
 
 
+def given_by(name):
+    """What the real task of that name gives the CLI; None when there is none."""
+    found = [task for task in autostart.registered_tasks() if task.name == name]
+    return list(found[0].hub_arguments()) if found else None
+
+
 def scheduled_task_state(name):
     """The task's state, then whether its logon trigger, the task and start on demand are enabled, as Task Scheduler
     reports them: /Query /XML leaves out an element at its default, and these enum and boolean names are not translated
@@ -406,43 +594,65 @@ def test_autostart_register_adds_the_task_task_scheduler_reads_back_and_unregist
         assert value(task, "Principals/Principal/LogonType") == "InteractiveToken"
         assert value(task, "Actions/Exec/Command") == PYTHON
         assert value(task, "Actions/Exec/Arguments") == f'{SERVING} "{root.resolve()}" serve'
-        assert autostart.registered_arguments(name) == ["--root", str(root.resolve()), "serve"]
+        assert given_by(name) == ["--root", str(root.resolve()), "serve"]
         assert hub(root, "autostart", "register", "--name", name, "--sync-port", "8830") == 0
         assert value(schtasks_query(name), "Actions/Exec/Arguments") == f'{SERVING} "{root.resolve()}" serve'
         assert settings_in(root) == {"admin-port": 8800, "sync-port": 8830}
     finally:
         assert hub(root, "autostart", "unregister", "--name", name) == 0
     assert schtasks_query(name) is None
-    assert autostart.registered_arguments(name) is None
+    assert given_by(name) is None
+
+
+@contextlib.contextmanager
+def tasks_of_an_older_version(root, *options):
+    """A real task for each set of options, under names of their own, removed afterwards."""
+    launcher, names = Path(sys.executable).with_name("campuslife-hubw.exe"), []
+    try:
+        for each in options:
+            names.append(f"CampusLife Hub test {uuid.uuid4()} 한글")
+            autostart.register(LogonTask(str(launcher), ("--root", str(root), "serve", *each), str(root), autostart.this_user()), names[-1])
+        yield names
+    finally:
+        for name in names:
+            autostart.unregister(name)
 
 
 @windows_only
-def test_register_keeps_the_options_of_the_task_an_older_version_registered_with_a_path_in_korean(tmp_path):
-    root = tmp_path / "캠퍼스 라이프"
-    soffice = tmp_path / "한글 프로그램" / "LibreOffice 25" / "soffice.exe"
-    name = f"CampusLife Hub test {uuid.uuid4()}"
+@pytest.mark.parametrize("command", [["autostart", "register"], ["settings", "show"], ["open", "--no-browser"]], ids=["register", "show", "open"])
+def test_the_options_of_a_real_task_are_kept_with_its_name_and_paths_in_korean(tmp_path, no_hub_starts, command):
+    root, soffice = tmp_path / "캠퍼스 라이프", tmp_path / "한글 프로그램" / "LibreOffice 25" / "soffice.exe"
     hub(root, "init")
-    old = Path(sys.executable).with_name("campuslife-hubw.exe")
-    autostart.register(LogonTask(str(old), ("--root", str(root), "serve", *OLD, "--libreoffice", str(soffice)), str(root), autostart.this_user()), name)
-    try:
-        assert hub(root, "autostart", "register", "--name", name) == 0
+    with tasks_of_an_older_version(root, [*OLD, "--libreoffice", str(soffice)]) as [name]:
+        hub(root, *command, *(["--name", name] if "register" in command else []))
 
         assert settings_in(root) == {**KEPT, "libreoffice": str(soffice)}
-        assert autostart.registered_arguments(name) == ["--root", str(root.resolve()), "serve"]
-    finally:
-        assert hub(root, "autostart", "unregister", "--name", name) == 0
+        assert given_by(name)[2:] == (["serve"] if "register" in command else ["serve", *OLD, "--libreoffice", str(soffice)])
 
 
 @windows_only
-def test_a_task_that_runs_another_program_is_not_taken_for_one_of_ours(tmp_path, capsys):
+def test_two_real_tasks_that_differ_stop_open_and_are_named(tmp_path, capsys, no_hub_starts):
+    root = tmp_path / "캠퍼스 라이프"
+    hub(root, "init")
+    with tasks_of_an_older_version(root, OLD, ["--trash-days", "365"]) as names:
+        assert hub(root, "open", "--no-browser") == 1
+
+        said = capsys.readouterr().err
+        assert all(name in said for name in names) and "--trash-days 365" in said
+        assert not (root / "serve.json").exists() and no_hub_starts == []
+
+
+@windows_only
+def test_a_real_task_that_runs_another_program_is_left_alone(tmp_path, capsys):
     root = tmp_path / "CampusLife"
     name = f"CampusLife Hub test {uuid.uuid4()}"
     hub(root, "init")
     autostart.register(LogonTask(sys.executable, ("-c", "pass"), str(root), autostart.this_user()), name)
     try:
         assert hub(root, "autostart", "register", "--name", name) == 1
-        assert "could not be read" in capsys.readouterr().err
-        assert autostart.registered_arguments(name) == ["-c", "pass"]
+        assert "serves no Hub" in capsys.readouterr().err
+        [task] = [task for task in autostart.registered_tasks() if task.name == name]
+        assert (list(task.arguments), task.hub_arguments()) == (["-c", "pass"], None)
     finally:
         assert hub(root, "autostart", "unregister", "--name", name) == 0
 

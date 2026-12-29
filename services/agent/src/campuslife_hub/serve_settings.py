@@ -2,17 +2,21 @@
 default, and this module is the only one that reads or writes it.
 
 serve takes an option from its flag, else from the file, else the default; a flag is for that run and never changes the
-file. The file is JSON, one object from the option's name (`admin-port`) to its value, and is written whole or not at all.
+file. The file is JSON, one object from the option's name (`admin-port`) to its value, and is written whole or not at all;
+a change is read and written under a lock of its own (`serve.json.lock`), so none undoes another.
 An option it holds that this version does not know was written by a newer one: it is kept and otherwise left alone. The
 options belong to this PC (ports, paths, the tailnet's name for it), so no backup holds them; none is a secret.
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, Collection, Mapping
+import time
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -22,6 +26,7 @@ from .backup import DEFAULT_KEEP, DEFAULT_WARN_AFTER
 from .devices import DEFAULT_DORMANT_AFTER, MAX_DORMANT_AFTER
 from .files import fsync_directory, with_lock_retry
 from .host import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT
+from .lock import AlreadyRunning, HubLock
 from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
 
 type Value = int | str | bool | Path
@@ -177,6 +182,42 @@ OPTIONS = {option.name: option for option in (
 )}
 
 
+def flag[T](check: Callable[[str], T]) -> Callable[[str], T]:
+    """check as an argparse type; argparse shows a person the words of an ArgumentTypeError only."""
+
+    def of(text: str) -> T:
+        try:
+            return check(text)
+        except Refused as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+
+    return of
+
+
+def add_flags(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """serve's options, each None when it is not given."""
+    for option in OPTIONS.values():
+        if option.check is None:
+            parser.add_argument(f"--{option.name}", action=argparse.BooleanOptionalAction, help=option.said)
+        else:
+            parser.add_argument(f"--{option.name}", metavar=option.metavar, type=flag(option.check), help=option.said)
+    return parser
+
+
+def given_flags(arguments: argparse.Namespace) -> dict[str, Value]:
+    """The options of serve given, by name."""
+    given = {option.name: getattr(arguments, option.field) for option in OPTIONS.values()}
+    return {name: value for name, value in given.items() if value is not None}
+
+
+def as_flags(options: Mapping[str, Value]) -> list[str]:
+    """The flags that give these options."""
+    flags = []
+    for name, value in options.items():
+        flags += [f"--{name}" if value else f"--no-{name}"] if isinstance(value, bool) else [f"--{name}", str(value)]
+    return flags
+
+
 @dataclass(frozen=True)
 class Kept:
     """What serve.json holds, by option name."""
@@ -232,25 +273,60 @@ def resolve(path: Path, given: Mapping[str, Value]) -> ServeOptions:
     return ServeOptions(**{OPTIONS[name].field: value for name, value in {**kept.values, **given}.items()})
 
 
-def change(path: Path, *, given: Mapping[str, Value] | None = None, unset: Collection[str] = ()) -> Kept:
+WRITE_WAIT_S = 10.0
+"""How long a change waits for another to finish; one takes milliseconds, and a scanner may hold its file for a second."""
+
+
+class SettingsBusy(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _sole_writer(path: Path) -> Iterator[None]:
+    deadline = time.monotonic() + WRITE_WAIT_S
+    while True:
+        try:
+            held = HubLock.acquire(path.with_name(f"{path.name}.lock"))
+            break
+        except AlreadyRunning:
+            if time.monotonic() >= deadline:
+                raise SettingsBusy(
+                    f"something else has been changing the settings of serve in {path} for {WRITE_WAIT_S:.0f} s; nothing was changed, so try again"
+                ) from None
+            time.sleep(0.02)
+    with held:
+        yield
+
+
+def change(
+    path: Path, *, given: Mapping[str, Value] | None = None, unset: Collection[str] = (), first: Mapping[str, Value] | None = None,
+) -> Kept:
     """Keep the options given and forget those of unset, leaving the others; the file is there afterwards, also when it
-    holds nothing. Refused, changing nothing, for a value the flag would refuse. A Hub that is serving takes the change
-    at its next start."""
-    held = _load(path)
-    for name in unset:
-        held.pop(name, None)
-    for name, value in (given or {}).items():
-        option, kept = OPTIONS[name], _to_keep(value)
-        if option.value(kept) == option.default:
+    holds nothing. first is what a file that is not there yet starts from. Refused, changing nothing, for a value the flag
+    would refuse; SettingsBusy when another change does not finish. A Hub that is serving takes the change at its next
+    start."""
+    with _sole_writer(path):
+        starts_from = {} if path.exists() else first or {}
+        held = _load(path)
+        for name, value in starts_from.items():
+            _put(held, name, value)
+        for name in unset:
             held.pop(name, None)
-        else:
-            held[name] = kept
-    _write(path, held)
+        for name, value in (given or {}).items():
+            _put(held, name, value)
+        _write(path, held)
     return _sorted_out(held)
 
 
+def _put(held: dict[str, object], name: str, value: Value) -> None:
+    option, kept = OPTIONS[name], _to_keep(value)
+    if option.value(kept) == option.default:
+        held.pop(name, None)
+    else:
+        held[name] = kept
+
+
 def _write(path: Path, held: Mapping[str, object]) -> None:
-    """The file is staged under a name of its own, so of two writes at once each is whole and the later one stays."""
     written = (json.dumps(held, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd, staged = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".new", dir=path.parent)
     try:

@@ -14,9 +14,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
-from . import admin_client, autostart
+from . import admin_client, autostart, host, task_settings
 from .admin_client import HubDidNotAnswer, HubNotServing
 from .data_root import Layout
 from .lock import AlreadyRunning
@@ -84,8 +85,10 @@ class _Started:
             return HubDidNotStart(f"it ended with exit code {code} and gave no reason")
 
 
-def login_url(layout: Layout) -> str:
-    """A one-time login link to the Hub of layout, once it answers; HubDidNotStart with the reason the Hub gave."""
+def login_url(layout: Layout, *, taken: Callable[[task_settings.Held | None], None] = lambda held: None) -> str:
+    """A one-time login link to the Hub of layout, once it answers; HubDidNotStart with the reason the Hub gave. A Hub is
+    started only with the settings its data root has: while it has no serve.json they are those an older version left in
+    Task Scheduler, and taken is told of them (task_settings)."""
     deadline = time.monotonic() + START_WAIT_S
     started, unanswered = None, None
     with tempfile.TemporaryDirectory(prefix="campuslife-open-", ignore_cleanup_errors=True) as folder:
@@ -103,6 +106,8 @@ def login_url(layout: Layout) -> str:
                     raise failed
                 started = None
             if started is None and admin_client.no_hub_holds_the_lock(layout):
+                if host.holds_hub(layout):
+                    taken(task_settings.settle(layout))
                 started = _Started(layout, Path(folder) / "why.json")
             if time.monotonic() >= deadline:
                 raise TooSlow(

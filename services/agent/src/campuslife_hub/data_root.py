@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
+ROOT_ENV = "CAMPUSLIFE_ROOT"
 APP_DIRECTORY = "CampusLife"
 
 
@@ -109,6 +110,11 @@ def default_data_root(env: Mapping[str, str] | None = None) -> Path:
     if sys.platform == "win32":
         return Path(env["LOCALAPPDATA"]) / APP_DIRECTORY
     return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / APP_DIRECTORY
+
+
+def chosen_data_root(given: Path | None) -> Path:
+    """The data root of a command given --root, or not: then ROOT_ENV's, else the platform's default."""
+    return given or Path(os.environ.get(ROOT_ENV) or default_data_root())
 
 
 @dataclass(frozen=True)

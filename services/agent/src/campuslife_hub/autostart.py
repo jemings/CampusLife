@@ -17,6 +17,7 @@ import base64
 import ctypes
 import getpass
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -124,22 +125,19 @@ def refuse_store_python() -> None:
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
-_READ_TASK = """
+_READ_TASKS = """
 $ErrorActionPreference = 'Stop'
-try {
-    $service = New-Object -ComObject Schedule.Service
-    $service.Connect()
-    $xml = $service.GetFolder('\\').GetTask($env:CAMPUSLIFE_TASK).Xml
-} catch {
-    $why = $_.Exception.GetBaseException()
-    if (@(-2147024894, -2147024893) -contains $why.HResult) { 'none'; exit 0 }
-    [Console]::Error.WriteLine($why.Message)
-    exit 1
+function Encoded($text) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) }
+$service = New-Object -ComObject Schedule.Service
+$service.Connect()
+$hidden = 1
+foreach ($task in $service.GetFolder('\').GetTasks($hidden)) {
+    try { $name = $task.Name; $xml = $task.Xml } catch { continue }
+    if ($name -and $xml) { "$(Encoded $name) $(Encoded $xml)" }
 }
-[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($xml))
 """
-"""Prints the task's XML in base64, or none (file or path not found). schtasks /Query prints it in the console's code
-page, which loses the letters of a path that page does not have."""
+"""Prints the name and the XML of each task in the root folder this user may read, in base64: schtasks /Query prints them
+in the console's code page, which loses the letters of a path that page does not have."""
 READ_TIMEOUT_S = 60.0
 
 
@@ -175,24 +173,10 @@ def unregister(name: str = TASK_NAME) -> None:
     _schtasks("/Delete", "/TN", name, "/F")
 
 
-def _registered_xml(name: str) -> str | None:
-    """The XML Task Scheduler keeps for the task of that name; None when there is none."""
-    try:
-        finished = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _READ_TASK], capture_output=True, text=True, errors="replace",
-            timeout=READ_TIMEOUT_S, creationflags=NO_WINDOW, env={**os.environ, "CAMPUSLIFE_TASK": name},
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise AutostartFailed(f"Task Scheduler could not be asked: {error}") from None
-    printed = finished.stdout.strip()
-    if finished.returncode != 0 or not printed:
-        raise AutostartFailed(f"Task Scheduler did not give it: {finished.stderr.strip() or f'powershell exited {finished.returncode}'}")
-    if printed == "none":
-        return None
-    try:
-        return base64.b64decode(printed, validate=True).decode("utf-8")
-    except ValueError:
-        raise AutostartFailed("Task Scheduler answered with something other than the task") from None
+def _expanded(text: str) -> str:
+    import winreg
+
+    return winreg.ExpandEnvironmentStrings(text)
 
 
 def _split(command_line: str) -> list[str]:
@@ -211,18 +195,63 @@ def _split(command_line: str) -> list[str]:
         free(ctypes.cast(found, ctypes.c_void_p))
 
 
-def registered_arguments(name: str) -> list[str] | None:
-    """The arguments the task of that name gives the CLI, ENTRY left out; None when there is no such task, as off
-    Windows. AutostartFailed when the task is there and cannot be read."""
+_SCRIPT = re.compile(r"campuslife-hubw?(\.exe)?", re.IGNORECASE)
+_PYTHON = re.compile(r"(pyw?|pythonw?[\d.]*?)(\.exe)?", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class RegisteredTask:
+    """One program a task in Task Scheduler runs."""
+
+    name: str
+    command: str
+    arguments: Sequence[str]
+    working_directory: str
+
+    def hub_arguments(self) -> Sequence[str] | None:
+        """What it gives the CLI of the Hub; None when it runs another program."""
+        program = PureWindowsPath(self.command.strip('"')).name
+        if _SCRIPT.fullmatch(program):
+            return self.arguments
+        if not _PYTHON.fullmatch(program):
+            return None
+        rest = list(self.arguments)
+        while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c", "-"):
+            del rest[: 2 if rest[0] in ("-X", "-W") else 1]
+        return rest[2:] if rest[:2] == list(ENTRY[-2:]) else None
+
+
+def registered_tasks() -> list[RegisteredTask]:
+    """What the tasks in Task Scheduler's root folder run, those this user may not read left out; none off Windows.
+    AutostartFailed when Task Scheduler cannot be asked."""
     if sys.platform != "win32":
-        return None
-    xml = _registered_xml(name)
-    if xml is None:
-        return None
+        return []
+    try:
+        finished = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _READ_TASKS], capture_output=True, text=True, errors="replace",
+            timeout=READ_TIMEOUT_S, creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AutostartFailed(f"PowerShell did not list the tasks: {error}") from None
+    if finished.returncode != 0:
+        raise AutostartFailed(f"PowerShell did not list the tasks: {finished.stderr.strip() or f'it exited {finished.returncode}'}")
+    try:
+        listed = [[base64.b64decode(part, validate=True).decode("utf-8") for part in line.split()] for line in finished.stdout.splitlines()]
+        return [run for name, xml in listed for run in _runs(name, xml)]
+    except ValueError:
+        raise AutostartFailed("PowerShell answered with something other than the tasks") from None
+
+
+def _runs(name: str, xml: str) -> list[RegisteredTask]:
     try:
         actions = ET.fromstring(xml).findall(f"{{{TASK_NAMESPACE}}}Actions/{{{TASK_NAMESPACE}}}Exec")
-        [run] = actions
-        arguments = _split(run.findtext(f"{{{TASK_NAMESPACE}}}Arguments") or "")
-    except (ET.ParseError, ValueError, OSError) as error:
-        raise AutostartFailed(f"it is not a task this command registered: {error}") from None
-    return arguments[len(ENTRY):] if tuple(arguments[: len(ENTRY)]) == ENTRY else arguments
+    except ET.ParseError:
+        return []
+    runs = []
+    for action in actions:
+        # Task Scheduler puts the values of environment variables in all three.
+        command, arguments, directory = (
+            _expanded(action.findtext(f"{{{TASK_NAMESPACE}}}{part}") or "") for part in ("Command", "Arguments", "WorkingDirectory")
+        )
+        runs.append(RegisteredTask(name, command, _split(arguments), directory or _expanded(r"%SystemRoot%\System32")))
+    return runs
