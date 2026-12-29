@@ -611,7 +611,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **E11. 단일 인스턴스:** `<root>/hub.lock`(`msvcrt.locking`/`fcntl.flock`). 두 번째 실행은 메시지와 함께 0이 아닌 코드로 끝납니다. 쓰기 CLI는 서빙 중인 Hub의 admin API를 거치고, Hub가 없으면 lock을 직접 잡습니다. restore는 채울 빈 root의 lock을 잡습니다.
   - 읽기 명령(`ls`, `fsck`)은 DB에 쓰지 않습니다(2026-11-26, "PR #28 1차"). migrate·신원 발급을 하지 않고, 스키마가 코드와 다르면 거부합니다. 근거: lock을 쥔 옛 Hub가 있는데 새 checkout의 읽기 명령이 DB를 새 버전으로 올리면 옛 Hub가 깨집니다.
 - **E23. data root 검사:** 경로와 알려진 동기화 루트 목록을 받는 순수 함수로 판정하고, 동기화 루트 탐지(`OneDrive*` 환경 변수, Dropbox `info.json`)는 얇은 진입부에 둡니다. `\\`로 시작하는 드라이브(UNC 공유 등)도 거부합니다(2026-11-26, "PR #28 2차": SQLite가 file URI의 authority를 거부함). `\\?\C:\…`는 `C:\…`로 판정합니다.
-- **E21. 설치:** git checkout + `uv sync --frozen` + venv의 gui-script 런처(pythonw)를 Task Scheduler XML로 등록합니다. 로그온 트리거, `ExecutionTimeLimit PT0S`, 배터리 시작·중지 조건 끔, `MultipleInstancesPolicy IgnoreNew`입니다. MS Store Python(`WindowsApps` 경로)은 `%LOCALAPPDATA%` 쓰기를 가상화하므로 거부합니다. *(D44로 대체됨: 런처는 python 옆의 `pythonw.exe -I -m campuslife_hub.cli`)*
+- **E21. 설치:** git checkout + `uv sync --frozen` + venv의 gui-script 런처(pythonw)를 Task Scheduler XML로 등록합니다. 로그온 트리거, `ExecutionTimeLimit PT0S`, 배터리 시작·중지 조건 끔, `MultipleInstancesPolicy IgnoreNew`입니다. MS Store Python(`WindowsApps` 경로)은 `%LOCALAPPDATA%` 쓰기를 가상화하므로 거부합니다. *(D44로 대체됨: 런처는 python 옆의 `pythonw.exe -I -m campuslife_hub.cli`. 사용자의 설치는 D45의 설치 파일이고, git checkout은 개발자의 방법)*
   - 구현자 결정, PR #38 리뷰에서 받아들임(2026-11-27): 런처는 `campuslife-hubw`, 작업은 이 사용자로 `InteractiveToken`·`LeastPrivilege`, 이름은 `CampusLife Hub`이고 `campuslife-hub autostart xml|register|unregister`가 다룹니다. 작업 인자에는 등록 시점의 data root와 준 serve 옵션만 들어갑니다. *(D44로 대체됨: 작업에는 data root만 있고 옵션은 `serve.json`에 있음)* Store Python 거부는 기동만이 아니라 모든 CLI 명령에서 합니다(어느 명령이든 data root를 가상화된 곳에 읽고 쓰게 되므로).
   - pythonw로 뜬 Hub에는 stderr가 없으므로 기동 거부 이유를 `<root>/logs/hub.log`에 남깁니다(2026-11-27, PR #38 리뷰, 오케스트레이터 결정). `run_hub`은 Hub가 있는 data root에서는 로그 파일을 붙인 뒤 Hub를 끝낸 오류를 기록하고, CLI는 stderr가 없을 때 그보다 앞선 실패(Store Python 거부 등)를 같은 파일에 덧붙입니다.
     - `run_hub`의 그 기록은 파일에만 갑니다. 콘솔이 있으면 CLI의 한 줄만 보입니다. `run_hub`과 CLI는 같은 판정(`host.holds_hub`)으로 Hub가 있는 data root(DB 파일이 있는 곳)에만 로그 파일을 붙이거나 덧붙이고, 없으면 `run_hub`은 콘솔 handler만 두어 `open_core`가 거부하게 둡니다. 실패한 init이 root를 남기거나, 거부된 serve·restore가 root를 비어 있지 않게 만들지 않기 위해서입니다(2026-11-27, PR #38 재리뷰, 오케스트레이터 결정. `run_hub`에 적용: #40).
@@ -2577,6 +2577,42 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 이 버전보다 옛 Hub가 도는 동안에는 `stop --wait`가 lock만 봅니다.
 - 직접 실행한 `serve`는 작업을 보지 않습니다. 작업 스케줄러의 하위 폴더에 등록한 작업도 찾지 않습니다.
 - 콘솔 출력과 설정 화면은 아직 영어입니다. 휴대폰 연결 준비 화면이 `public_url`을 `serve.json`에 저장하는 것은 #286의 다음 PR입니다.
+
+## D45. Windows 설치 파일 `CampusLife-Setup.exe` (#286, 2026-12-29)
+
+**문제:** Hub를 설치하려면 git, uv, Python을 깔고 명령을 여덟 번 넣어야 했습니다. 업데이트와 제거도 명령이었습니다. 명령을 모르는 사람은 쓸 수 없고(#287), 순서를 틀리면 도는 Hub가 파일을 쥐어 반만 바뀐 폴더가 남습니다.
+
+**결정** (오케스트레이터 결정, #286 계약서의 결정 1·2·5·7·10·14와 PR3 지시. 이유와 버린 안은 구현자가 적음)
+- **Inno Setup 6으로 만든 설치 파일 하나입니다.** 관리자 권한 없이 이 사용자의 `%LOCALAPPDATA%\Programs\CampusLife`에 설치합니다. Python과 패키지가 모두 들어 있어 설치할 때 내려받는 것이 없습니다.
+- **명령 하나가 커밋에서 설치 파일을 만듭니다**(`packaging/windows/build.py`).
+  - 내려받는 것은 python-build-standalone의 Python 3.12와 Inno Setup 둘이고, 버전과 sha256이 코드에 있습니다. 다르면 쓰지 않습니다. 패키지는 `uv.lock`의 해시로, wheel만, 개발용을 빼고 설치합니다.
+  - Python이 찾는 모듈의 경로는 `python312._pth`가 정합니다. 그 PC의 다른 Python, `PYTHONPATH`, 레지스트리가 끼어들지 못합니다.
+  - 모든 모듈을 미리 컴파일하고, 원본의 시각을 보지 않는 형식(`UNCHECKED_HASH`)으로 둡니다. 쓰는 동안 프로그램 폴더에 아무것도 쓰이지 않으므로, 업데이트와 제거는 설치 파일이 넣은 것만 만납니다.
+  - Python, Python에 든 라이브러리, 모든 패키지, Inno Setup의 라이선스 글을 `licenses` 폴더에 모읍니다. 라이선스 글이 없는 패키지가 있으면 빌드가 실패합니다.
+  - 버린 안: PyInstaller·Nuitka(`sys.executable`이 앱 자신이 되어 자식 실행이 깨짐), MSIX(`WindowsApps`를 Hub가 거부함), embeddable Python(3.12의 새 Windows 바이너리가 없음), 설치할 때 `uv sync`(네트워크에 기댐). 단점: 파일이 크고, Python의 보안 갱신은 새 설치 파일로만 갑니다.
+- **설치 파일은 data root에 아무것도 쓰거나 지우지 않습니다.** Hub의 명령만 합니다. 프로그램을 복사한 뒤 방금 설치한 Python으로 `campuslife_hub.setup_steps`의 단계를 하나씩 실행하고, 단계가 파일에 남긴 한국어를 보여 줍니다. 판단이 Python에 있으므로 Windows 없이 시험합니다. 버린 안: Inno Setup의 스크립트가 `cli`의 영어 출력을 읽어 판단하기.
+- **순서:** 도는 Hub를 끝내기, 옛 `python` 폴더를 치우기, 복사, 그다음 단계 `look`(작업 스케줄러에 바꾸면 안 되는 것이 있는지), `stop`(git checkout의 Hub), `init`, `register`, `start`, `others`(이 Hub를 시작하는 다른 작업)입니다.
+  - 단계가 실패하면 마지막 화면이 이유와 할 일을 말하고, 종료 코드는 101부터 단계의 순서대로입니다. 다시 실행하면 어디서 끊겼든 이어집니다.
+  - 옛 프로그램을 치우지 못하면 7, 더 새 버전이 있으면 1로 끝나고, 프로그램과 자료를 바꾸지 않습니다(7이면 Hub는 멈췄을 수 있음). DB는 옛 버전으로 돌아갈 수 없기 때문입니다.
+- **옛 프로그램은 통째로 옮긴 뒤에만 지웁니다.** `python`을 `python.old`로 바꾸는 것이 되거나 안 되거나 둘 중 하나이므로 반만 지운 폴더가 생기지 않습니다.
+  - 옮기기 전에 그 폴더에서 도는 프로그램을 찾습니다. `open`의 창과, 죽은 Hub가 남긴 파일 읽는 프로그램은 잃을 것이 없으므로 끝냅니다. Hub나 사용자가 직접 실행한 프로그램이면 이름을 말하고 기다렸다가 다시 시도하게 합니다.
+  - 프로그램이 도는 폴더도 Windows는 이름을 바꿔 줍니다(CI에서 확인). 그래서 이름을 바꾸는 것만으로는 알 수 없고, `python.exe`와 `pythonw.exe`에 쓸 수 있는지도 봅니다. 목록에 나오지 않는 다른 사용자의 프로그램도 이것으로 압니다.
+  - 버린 안: Inno Setup의 `CloseApplications`(Restart Manager는 Hub를 하던 일과 함께 끝내고, 무엇을 끝내도 되는지 가리지 못함), 파일을 하나씩 덮어쓰기(옛 버전의 모듈이 남음).
+- **사용자가 정한 것은 업데이트 뒤에도 그대로입니다.**
+  - 꺼 둔 자동 시작은 꺼진 채 등록하고, 마지막 화면이 켜는 방법을 말합니다. `autostart register`를 직접 실행하면 켜집니다.
+  - 옛 작업의 옵션은 `register`처럼 `serve.json`으로 옮깁니다. 작업끼리 옵션이 다르거나, `serve`가 받지 않는 옵션이 있거나, 작업 스케줄러가 답하지 않으면 멈추고 할 일을 말합니다. 설치 파일이 옵션을 대신 정하지 않습니다.
+  - 작업 스케줄러가 답하지 않으면 `serve.json`이 있어도 멈춥니다. 꺼 둔 작업인지 알 수 없기 때문입니다.
+  - 같은 이름의 작업이 다른 data root의 것이면 멈춥니다. `autostart register`는 바꿔 쓰지만, 설치 파일을 실행한 사람은 다른 data root를 고른 적이 없으므로 말없이 다른 자료로 바뀝니다.
+  - 이름이 다른 작업이 이 Hub를 시작하면 지울지 묻습니다. 조용히 설치할 때는 지우지 않고 로그에 남깁니다.
+- **제거는 자료를 남깁니다.** 이 설치를 실행하는 작업만 지우고, 자료의 위치와 `tailscale serve`를 끄는 한 줄을 말합니다.
+- **`hub.yml`의 `installer` job이 설치 파일의 시험입니다.** 한글과 띄어쓰기가 든 이름의 표준 사용자를 만들어 설치, 업데이트, 거부, 제거를 합니다. 아무것도 업로드하지 않습니다. 서명도 릴리스도 아닌 파일을 누가 받아 쓰지 않게 하기 위해서입니다.
+
+**결과와 남는 한계:**
+- 설치 파일에 서명이 없습니다. 버린 안: OV 인증서(유료이고 처음에는 경고가 남), SignPath(OSI 라이선스와 기존 릴리스가 필요함). [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)는 서명이 없는 파일에 "Windows protected your PC"가 나오고 "Run anyway"를 골라야 하며, 새 버전마다 평판을 처음부터 쌓는다고 합니다. 스마트 앱 컨트롤이 켜진 Windows 11은 평판이 없는 서명 없는 파일을 막고, [개별 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
+- Python에 든 Microsoft의 `vcruntime140.dll`에는 따로 된 라이선스 글이 없습니다.
+- x64 Windows만 지원합니다. ARM64 PC에서는 시험하지 않았습니다.
+- 옛 프로그램을 지운 뒤 새 프로그램을 복사하므로, 복사하는 중에 PC가 꺼지면 설치 파일을 다시 실행할 때까지 Hub를 열 수 없습니다. 자료는 그대로입니다.
+- 실제 PC에서의 로그온 자동 시작은 #14가 확인합니다.
 
 ## 미결 결정
 

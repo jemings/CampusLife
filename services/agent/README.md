@@ -2,11 +2,62 @@
 
 Windows 11 노트북에서 도는 CampusLife의 유일한 원천 저장소(Hub)입니다. 이 문서는 설치·업데이트·제거와 운영 방법을 적습니다. 설계는 [ARCHITECTURE §2·§6](../../docs/ARCHITECTURE.md)과 [DECISIONS](../../docs/DECISIONS.md)(D16, #2 Hub 코어 결정)을 봅니다.
 
-명령은 모두 `campuslife-hub`(이 폴더에서 `uv run campuslife-hub …`)이고, `campuslife-hub --help`와 `campuslife-hub <명령> --help`가 옵션을 보여 줍니다. 아래 예시는 PowerShell 기준입니다. 괄호 안 번호는 DECISIONS의 결정이고, E·U 번호는 D21(#2 Hub 코어) 안의 번호입니다.
+보통은 설치 파일로 설치합니다(아래 "설치 파일로 설치"). git checkout으로 설치하는 것은 개발자의 방법입니다. 명령은 모두 `campuslife-hub`이고(checkout에서는 이 폴더에서 `uv run campuslife-hub …`, 설치 파일로 설치했으면 아래 "설치한 Hub의 명령"), `campuslife-hub --help`와 `campuslife-hub <명령> --help`가 옵션을 보여 줍니다. 아래 예시는 PowerShell 기준입니다. 괄호 안 번호는 DECISIONS의 결정이고, E·U 번호는 D21(#2 Hub 코어) 안의 번호입니다.
 
 Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 씁니다. 올리는 방법은 [루트 README의 "버전"](../../README.md#버전)에 있습니다. `hatch_version.py`가 빌드할 때 그 파일을 읽고, `uv sync`·`uv run`은 `VERSION`만 바뀌어도 새 버전으로 다시 설치합니다.
 
-## 준비물
+## 설치 파일로 설치
+
+`CampusLife-Setup.exe` 하나로 설치와 업데이트를 합니다(#286, [D45](../../docs/DECISIONS.md)). x64 Windows가 필요합니다. git, Python, 관리자 권한은 필요 없고, 설치하는 동안 내려받는 것도 없습니다. 아직 게시한 릴리스가 없으므로(#290) 파일은 아래 ["설치 파일 만들기"](#설치-파일-만들기)대로 만듭니다.
+
+1. 설치 파일을 실행하고 **설치**를 누릅니다. `%LOCALAPPDATA%\Programs\CampusLife`에 이 사용자만 쓰도록 설치하고, data root를 만들고, 로그온할 때 시작하도록 등록하고, Hub를 시작합니다.
+2. 마지막 화면에서 **마침**을 누르면 브라우저로 로컬 UI가 열립니다. 그다음부터는 시작 메뉴의 **CampusLife**로 엽니다.
+3. 마지막 화면이 "설치를 마치지 못했습니다"이면 이유와 할 일이 그 화면에 있습니다. 설치 파일을 다시 실행하면 어디서 끊겼든 이어집니다.
+
+- **서명이 없습니다.** [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)에 따르면 서명이 없는 파일에는 SmartScreen의 "Windows protected your PC"가 나오고, "Run anyway"를 골라야 실행됩니다. 인터넷에서 받은 파일로 표시해 실행해 보니(CI의 Windows Server 2025) 이 창에는 처음에 "Don't run"과 "More info"만 보였습니다. Windows 11의 스마트 앱 컨트롤이 켜져 있으면 막히고, [이 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
+- **업데이트:** 새 설치 파일을 실행합니다. 도는 Hub를 끝내고, 옛 프로그램을 통째로 치운 뒤 새 프로그램을 넣고, DB를 옮기고, 다시 시작합니다. 자료, `serve.json`, 꺼 둔 자동 시작은 그대로입니다. 먼저 [백업](#백업-u1-u3-e20)합니다. Hub가 끝나지 않거나 폴더의 파일을 다른 프로그램이 쓰고 있으면 아무것도 지우지 않고 무엇을 닫을지 말합니다. 옛 설치 파일은 새 버전 위에 설치되지 않습니다.
+- **git checkout에서 옮기기:** 그대로 설치 파일을 실행합니다. checkout의 Hub를 끝내고, 같은 data root를 이어 쓰고, 작업 `CampusLife Hub`를 바꿔 쓰며 그 옵션을 `serve.json`으로 옮깁니다. 이름이 다른 작업은 지울지 묻습니다. 기본이 아닌 data root를 쓰면 먼저 사용자 환경 변수 `CAMPUSLIFE_ROOT`에 적고 다시 로그온합니다. 적지 않았는데 작업 `CampusLife Hub`가 다른 data root의 것이면 설치 파일은 그 작업을 바꾸지 않고 멈춥니다.
+- **제거:** Windows 설정의 **설치된 앱**에서 CampusLife를 제거합니다. Hub를 끝내고 작업, 시작 메뉴, 프로그램 폴더를 지웁니다. data root는 남기고 그 위치를 말합니다. `tailscale serve`는 남으므로 쓰지 않으면 `tailscale serve --https=443 off`로 끕니다.
+- **되돌리기:** 옛 설치 파일은 새 버전을 거부하므로 먼저 제거하고 옛 설치 파일을 실행합니다. 새 버전이 DB를 옮겼으면 옛 버전은 `init`에서 멈춥니다. 자료는 아래 ["되돌리기"](#되돌리기)의 순서로 돌립니다.
+
+### 설치한 Hub의 명령
+
+이 문서의 `uv run campuslife-hub <명령>` 대신 PowerShell에서 다음을 씁니다.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\CampusLife\python\python.exe" -I -m campuslife_hub.cli <명령>
+```
+
+작업 디렉터리를 프로그램 폴더 안에 두지 않습니다. 그 창이 열려 있는 동안 업데이트할 수 없습니다.
+
+### 조용히 설치하기
+
+```powershell
+(Start-Process -Wait -PassThru .\CampusLife-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:TEMP\campuslife-setup.log`"").ExitCode
+```
+
+| 종료 코드 | 뜻 |
+|---|---|
+| 0 | 설치했고 Hub가 답함 |
+| 1 | 더 새 버전이 설치되어 있음. 바꾼 것이 없음 |
+| 7 | 도는 Hub나 폴더를 쓰는 프로그램이 끝나지 않음. 지운 것이 없음(Hub는 멈췄을 수 있음) |
+| 101~106 | 프로그램은 설치했으나 단계가 실패함: 101 작업 확인, 102 옛 Hub 끝내기, 103 `init`, 104 작업 등록, 105 Hub 시작, 106 다른 작업 확인 |
+
+이유는 로그에 한국어로 있습니다. 이름이 다른 작업은 지우지 않고 로그에만 적습니다. 제거는 `unins000.exe`에 같은 옵션을 줍니다.
+
+### 설치 파일 만들기
+
+Windows에서 저장소 루트의 명령 하나입니다. 다른 준비는 uv뿐입니다.
+
+```powershell
+uv run --project packaging/windows --frozen python packaging/windows/build.py
+```
+
+`packaging\windows\dist\CampusLife-Setup.exe`가 생깁니다. Python과 Inno Setup은 sha256을 확인하고 `packaging\windows\build`에 받습니다. 둘을 올릴 때는 `build.py`의 URL과 sha256을 함께 바꿉니다. `--only-program`은 설치할 폴더만 만들고, 어느 OS에서나 됩니다. 시험은 `uv run --project packaging/windows --frozen pytest packaging/windows/tests`이고, `CAMPUSLIFE_TRY_SETUP=1`을 주면 Windows 사용자를 만들어 실제로 설치합니다(관리자 권한이 필요하고, 버릴 수 있는 PC에서만).
+
+## 준비물 (git checkout)
+
+(선택)이라고 적은 것은 설치 파일로 설치했을 때도 같습니다. 나머지는 git checkout에만 필요합니다.
 
 - Windows 11, Hub를 돌릴 사용자 계정 하나
 - [Git](https://git-scm.com/)과 [uv](https://docs.astral.sh/uv/)
@@ -20,7 +71,7 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
   - 준비가 됐는지는 `campuslife-hub status`의 `tool libreoffice`·`tool h2orestart` 줄이 말합니다.
 - (선택) 강의 녹음 전사(D36): [ffmpeg](https://ffmpeg.org/)를 설치하고 `serve --ffmpeg <ffmpeg 경로>`로 가리킵니다. 없으면 녹음이 전사되지 않을 뿐 Hub는 돕니다. AI provider의 키와 설정은 아래 "강의 노트와 AI provider"입니다.
 
-## 설치
+## 설치 (git checkout)
 
 ```powershell
 git clone https://github.com/jemings/CampusLife.git $HOME\src\CampusLife
@@ -60,7 +111,7 @@ uv run campuslife-hub status
 
 **한계(D16):** 재부팅 뒤 사용자가 로그인하기 전에는 Hub가 없습니다. 노트북이 잠자거나 꺼져 있는 동안에도 Hub는 멈추고, 각 클라이언트는 Outbox에 쌓았다가 Hub가 돌아오면 다시 보냅니다. 알림은 각 클라이언트가 로컬에서 예약하므로 Hub와 관계없이 울립니다(D19). 실기기에서의 로그온 자동 시작과 장시간 생존은 #14가 확인합니다.
 
-## 업데이트
+## 업데이트 (git checkout)
 
 ```powershell
 cd $HOME\src\CampusLife\services\agent
@@ -104,7 +155,7 @@ uv run campuslife-hub --root D:\CampusLife-back restore --from E:\CampusLifeBack
 - 사본이 없으면(purge했거나 30일이 지남) 업데이트 전에 한 백업에서 같은 방법으로 복원합니다.
 - 잘 돌아온 것을 확인한 뒤 옛 data root를 지웁니다. 개인 자료가 들어 있습니다.
 
-## 제거
+## 제거 (git checkout)
 
 ```powershell
 cd $HOME\src\CampusLife\services\agent
