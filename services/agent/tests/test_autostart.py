@@ -386,6 +386,25 @@ def test_two_tasks_that_differ_stop_whatever_comes_first_and_are_named(registere
     assert not (root / "serve.json").exists() and scheduler.tasks == before and no_hub_starts == []
 
 
+def test_what_is_said_of_deleting_the_file_holds_for_an_old_task_beside_a_new_one_without_options(registered, capsys, no_hub_starts):
+    root, scheduler = registered
+    scheduler.tasks = {"My Hub": ["--root", str(root), "serve", "--trash-days", "90"]}
+    hub(root, "open", "--no-browser")
+    hub(root, "autostart", "register")
+    (root / "serve.json").write_text("{", encoding="utf-8")
+    no_hub_starts.clear()
+    capsys.readouterr()
+
+    assert hub(root, "settings", "show") == 1
+    said = capsys.readouterr().err
+    assert "delete it" in said and "a task without options counts" in said
+    assert "설정이 없는 작업도" in opening.WHAT_TO_DO["SettingsUnusable"]
+
+    (root / "serve.json").unlink()
+    assert hub(root, "open", "--no-browser") == 1
+    assert "'My Hub': --trash-days 90; 'CampusLife Hub': none" in capsys.readouterr().err and no_hub_starts == []
+
+
 @first_command
 @pytest.mark.parametrize("options", [["--no-such-option"], ["--trash-days", "0"]], ids=["an option serve does not have", "a value the flag refuses"])
 def test_a_task_that_cannot_be_read_stops_whatever_comes_first_until_its_options_are_mended_in_it(registered, capsys, no_hub_starts, options, command):

@@ -241,8 +241,9 @@ def _load(path: Path) -> dict[str, object]:
         why = "it holds no JSON object"
     raise SettingsUnusable(
         f"the settings of serve in {path} cannot be read ({why}); mend the file, or delete it and set the options"
-        " again with `campuslife-hub settings set`. Without the file the defaults hold, unless a task in Task Scheduler still gives serve"
-        " options: those are taken up again, and if several such tasks differ only one may stay"
+        " again with `campuslife-hub settings set`. Without the file the defaults hold; but `open`, `settings` and `autostart register`"
+        " first take up what the tasks that serve this data root give serve, and stop while those differ (a task without options counts)"
+        " or cannot be read"
     )
 
 
