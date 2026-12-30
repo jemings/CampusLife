@@ -4,9 +4,10 @@ command that is a process of its own (fake_tailscale)."""
 import asyncio
 import json
 import os
-import sys
 import re
 import secrets
+import sys
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -23,6 +24,7 @@ from campuslife_hub import autostart, host, phone_admin, phone_setup, serve_sett
 from campuslife_hub.core import open_core
 from campuslife_hub.data_root import Layout
 from campuslife_hub.devices import DeviceSettings
+from campuslife_hub.files import replace_whole
 from campuslife_hub.host import HostConfig
 from campuslife_hub.job_runner import JobRegistry
 from campuslife_hub.phone_setup import Step
@@ -32,6 +34,7 @@ TOKEN = secrets.token_urlsafe(32)
 SIGNED = SignedAs(TOKEN)
 URL = f"https://{NAME}"
 OLD_URL = "https://old-name.tail1234.ts.net"
+FOLDER = {"Path": "C:\\share"}
 STAGE = re.compile(r'<h2 id="([a-z_]+)">')
 
 
@@ -640,9 +643,6 @@ async def test_status_says_the_ports_the_hub_listens_on(tmp_path):
     assert status["ports"] == {"admin": browser.admin_port, "sync": browser.sync_port}
 
 
-FOLDER = {"Path": "C:\\share"}
-
-
 @pytest.mark.parametrize(
     "serve",
     [
@@ -739,6 +739,56 @@ async def test_a_change_that_fails_leaves_the_setting_before_it_the_hubs(tmp_pat
         assert json.loads(browser.layout.tailscale_setup.read_text(encoding="utf-8"))["passed"] == [{"name": NAME, "target": browser.sync}]
 
 
+@pytest.mark.parametrize(
+    ("behaves", "expected"),
+    [({"fails": "sending serve config: unexpected EOF"}, Step.NOT_PASSED), ({"prints": f"To enable, visit:\n\n   {CONSENT}\n"}, Step.CONSENT)],
+    ids=["fails", "consent"],
+)
+async def test_what_serve_was_seen_not_to_take_is_not_the_hubs_when_another_program_serves_it(tmp_path, tailscale, behaves, expected):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": behaves})
+        assert step(await browser.connect()) is expected and tailscale.serve == {}
+        assert json.loads(browser.layout.tailscale_setup.read_text(encoding="utf-8"))["passed"] == []
+        attempted = browser.sync
+    somebodys = web(("/", attempted))
+    tailscale.set(behave={}, serve=somebodys)
+    async with serving(tmp_path, create=False) as browser:
+        assert browser.sync != attempted
+        assert step(await browser.connect()) is Step.TAKEN and tailscale.serve == somebodys
+
+
+async def test_the_line_an_administrator_typed_after_the_refusal_is_the_hubs_on_the_next_port_too(tmp_path, tailscale):
+    folder = web(("/", FOLDER), port=8443)
+    tailscale.set(serve=folder)
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        assert step(await browser.connect()) is Step.NO_RIGHTS
+        typed = web(("/", browser.sync))
+    tailscale.set(serve={"TCP": {**folder["TCP"], **typed["TCP"]}, "Web": {**folder["Web"], **typed["Web"]}})
+    async with serving(tmp_path, create=False) as browser:
+        assert web(("/", browser.sync)) != typed
+        assert step(await browser.get()) is Step.READY
+
+
+async def test_a_record_that_cannot_be_narrowed_does_not_hide_what_is_to_be_done(tmp_path, tailscale, monkeypatch):
+    written = []
+
+    def full_after_one(path, *args):
+        if written:
+            raise OSError(28, "No space left on device")
+        written.append(path)
+        replace_whole(path, *args)
+
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": {"prints": f"To enable, visit:\n\n   {CONSENT}\n"}})
+        monkeypatch.setattr(phone_setup, "replace_whole", full_after_one)
+        page = await browser.connect()
+
+    assert step(page) is Step.CONSENT and len(written) == 1
+
+
 async def test_nothing_is_passed_that_could_not_be_kept_in_mind_first(tmp_path, tailscale, monkeypatch):
     def full(*args):
         raise OSError(28, "No space left on device")
@@ -774,6 +824,47 @@ async def test_devices_are_answered_while_tailscale_prints_megabytes_without_a_b
         page = await asking
 
     assert longest < 1.5 and step(page) in (Step.ODD, Step.NOT_RUNNING, Step.NOT_PASSED) and "<ol>" in page.text
+
+
+async def test_devices_are_answered_while_a_folder_on_path_does_not_answer(tmp_path, tailscale, monkeypatch):
+    released, isfile = threading.Event(), os.path.isfile
+
+    def held(path):
+        if "gone-share" in str(path):
+            released.wait(5)
+            return False
+        return isfile(path)
+
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "gone-share"), os.environ["PATH"]]))
+    async with serving(tmp_path) as browser, httpx.AsyncClient(base_url=browser.sync, trust_env=False, timeout=60) as device:
+        monkeypatch.setattr(os.path, "isfile", held)
+        asking, started = asyncio.create_task(browser.get()), time.monotonic()
+        await asyncio.sleep(0.2)
+        assert (await device.get("/v1/hub", headers={"campuslife-contract": "1"})).status_code == 401
+        waited = time.monotonic() - started
+        assert not asking.done()
+        released.set()
+        page = await asking
+
+    assert waited < 2 and step(page) is Step.NAME
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [({"backend": "x" * 200_000}, Step.ODD), ({"version": "1.50." + "1" * 200_000}, Step.TOO_OLD)],
+    ids=["the state", "the version"],
+)
+async def test_a_long_word_in_an_answer_is_cut_and_devices_are_answered_meanwhile(tmp_path, tailscale, state, expected):
+    tailscale.set(**state)
+    async with serving(tmp_path) as browser:
+        asking, longest = asyncio.create_task(browser.get()), 0.0
+        while not asking.done():
+            started = time.monotonic()
+            await asyncio.sleep(0.005)
+            longest = max(longest, time.monotonic() - started)
+        page = await asking
+
+    assert step(page) is expected and len(page.text) < 10_000 and longest < 1
 
 
 async def test_https_or_magicdns_switched_off_later_is_not_done(tmp_path, tailscale):
@@ -823,6 +914,39 @@ async def test_the_same_target_under_this_name_is_not_ours_for_what_was_passed_u
         browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": passed}))
         assert step(await browser.connect()) is Step.TAKEN
     assert tailscale.changes() == []
+
+
+async def test_another_path_to_the_sync_port_beside_the_hubs_own_setting_is_left_alone(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        assert step(await browser.connect()) is Step.DONE
+        both, changes = web(("/", browser.sync), ("/files", browser.sync)), tailscale.changes()
+        tailscale.set(serve=both)
+        assert step(await browser.connect()) is Step.TAKEN
+        beside = web(("/files", browser.sync))
+        tailscale.set(serve=beside)
+        assert step(await browser.connect()) is Step.TAKEN
+    assert tailscale.serve == beside and tailscale.changes() == changes
+
+
+@pytest.mark.parametrize("passed", [[{"name": [], "target": "x"}], [{"name": NAME, "target": {}}]], ids=["name", "target"])
+async def test_a_record_with_other_kinds_in_it_makes_nothing_the_hubs(tmp_path, tailscale, passed):
+    async with serving(tmp_path) as browser:
+        browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": passed}))
+        page = await browser.get()
+
+    assert page.status_code == 200 and step(page) is Step.READY
+
+
+async def test_an_exposed_admin_port_is_not_said_to_be_somebody_elses_when_the_hub_passed_it(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        target = f"http://127.0.0.1:{browser.admin_port}"
+        browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": [{"name": NAME, "target": target}]}))
+        tailscale.set(serve=web(("/", target)))
+        page = await browser.get()
+
+    assert step(page) is Step.ADMIN_EXPOSED
+    assert "여기서 지우지 않습니다" in page.text and "만든 설정이 아니" not in page.text and "이 설정을 넣은 사람" not in page.text
 
 
 async def test_what_is_served_is_shown_escaped(tmp_path, tailscale):

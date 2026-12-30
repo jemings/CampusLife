@@ -223,7 +223,7 @@ def _admin_exposed(found: Found, target: str) -> tuple[str, str]:
     return "이 관리 화면이 네트워크에 나가 있습니다", (
         '<p class="warning">Tailscale이 지금 보고 있는 이 관리 화면의 포트를 다른 기기에 열어 두었습니다. 이 포트는 이 PC 밖으로 나가면 안 되므로, 먼저 꺼야 합니다.</p>'
         + _entries(found.entries)
-        + _p("CampusLife가 만든 설정이 아니어서 여기서는 지우지 않습니다. 이 설정을 넣은 사람이 끄거나, 필요 없는 것이면 시작 메뉴의 <strong>터미널</strong>에 다음을 넣습니다.",
+        + _p("CampusLife는 이 설정을 여기서 지우지 않습니다. 이 설정을 쓰는 프로그램이나 사람이 있으면 그쪽에서 끄세요. 필요 없는 것이면 시작 메뉴의 <strong>터미널</strong>에 다음을 넣습니다.",
              "이 명령은 이 PC가 Tailscale로 내놓은 것을 모두 지웁니다.")
         + "<p><code>tailscale serve reset</code></p>"
     )

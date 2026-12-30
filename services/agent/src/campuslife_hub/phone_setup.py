@@ -5,14 +5,15 @@ look() asks tailscale anew each time and names the one Step that comes next. con
 serve holds then is the address kept, for this run and the next. What something else serves is never replaced.
 
 tailscale.json in the data root keeps the two things tailscale cannot tell: the name the person agreed to have in public
-logs for good, and what connect() passed or was about to pass, by which a setting is known to be the Hub's own. Losing the
-file only means being asked again, and a setting left alone. tailscale is asked when the page is opened or a button on it pressed, and
-at no other time (D23).
+logs for good, and what connect() passed, or may have passed as far as could be seen, by which a setting is known to be the
+Hub's own. Losing the file only means being asked again, and a setting left alone. tailscale is asked when the page is
+opened or a button on it pressed, and at no other time (D23).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import threading
@@ -142,7 +143,7 @@ class Settled:
 
     confirmed: str | None = None
     passed: tuple[tuple[str, str], ...] = ()
-    """Name and target of what connect() had serve take, and of what it was about to."""
+    """Name and target of what connect() had serve take, and of what it was about to and has not seen missing."""
 
     @classmethod
     def read(cls, path: Path) -> Settled:
@@ -292,13 +293,19 @@ async def _connect(admin: Admin) -> Found:
         return await _keep(admin, after)
     if after.name is None:
         return replace(after, unseen=True)
-    if after.step is not Step.READY:
-        return after
-    if link is not None:
-        return replace(after, step=Step.CONSENT, link=link)
-    if trouble is not None and trouble.step is Step.NO_RIGHTS:
-        return replace(after, step=Step.NO_RIGHTS, said=trouble.said)
-    return replace(after, step=Step.NOT_PASSED, said=trouble.said if trouble is not None else "")
+    if after.step is Step.READY:
+        if link is not None:
+            after = replace(after, step=Step.CONSENT, link=link)
+        elif trouble is not None and trouble.step is Step.NO_RIGHTS:
+            # What was about to be passed stays recorded: the page has the person pass it as an administrator.
+            return replace(after, step=Step.NO_RIGHTS, said=trouble.said)
+        else:
+            after = replace(after, step=Step.NOT_PASSED, said=trouble.said if trouble is not None else "")
+    # Seen not to stand, it would make the Hub's own what another program serves there one day. What is to be done now
+    # matters more than a record too long.
+    with contextlib.suppress(OSError):
+        await _settle(admin, passed=after.own)
+    return after
 
 
 async def _keep(admin: Admin, found: Found) -> Found:
