@@ -34,6 +34,7 @@ from campuslife_contracts.timeline import segment_at, segment_starts
 
 from . import answers, artifacts, handwriting, media, store
 from .db import Snapshot
+from .names import shown_name
 from .store import Entity, EntityRef
 
 if TYPE_CHECKING:
@@ -217,10 +218,14 @@ def anchor(locator: dict) -> str | None:
     return None
 
 
-def link(attachment: dict) -> str:
+def link(snap: Snapshot, attachment: dict) -> str:
     """The Attachment's name, linked to its original. Escaped."""
-    name = attachment.get("original_filename") or attachment["blob_sha256"][:12]
-    return f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(name)}</a>'
+    return link_as(attachment, shown_name(snap, attachment))
+
+
+def link_as(attachment: dict, said: str) -> str:
+    """said, linked to the Attachment's original. Escaped."""
+    return f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(said)}</a>'
 
 
 def originals(snap: Snapshot, anchor: str | None) -> str:
@@ -231,7 +236,7 @@ def originals(snap: Snapshot, anchor: str | None) -> str:
     attachments = attachments_opening(snap, identifier) if kind == "blob" else _attachments(snap, "capture_id", identifier)
     if not attachments:
         return " <small>(the Hub no longer holds the file)</small>"
-    return " " + ", ".join(link(attachment) for attachment in attachments)
+    return " " + ", ".join(link(snap, attachment) for attachment in attachments)
 
 
 def player(placed: Placement) -> str:
@@ -259,7 +264,7 @@ def _files(snap: Snapshot, locator: dict, placed: Placement) -> str:
             return f"{originals(snap, anchor(locator))} <small>({escape(reason)})</small>"
         case Playable() | FileOnly():
             attachment = store.get(snap, EntityRef(Entity.ATTACHMENT, placed.attachment_id))
-            return f" {link(attachment)}" if attachment else ""
+            return f" {link(snap, attachment)}" if attachment else ""
         case _:
             return ""
 

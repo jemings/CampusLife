@@ -111,7 +111,7 @@ async def test_every_pdf_with_handwriting_is_listed_once_the_last_saved_first_wi
 
     assert [[pdf for pdf, *_ in page] for page in pages] == [[named["a"], tied[0]], [tied[1], named["d"]], [named["e"]]]
     names = {pdf: (name, said) for page in pages for pdf, name, _, said in page}
-    assert names[named["d"]] == (f"{named['d'][:12]}.pdf", "") and names[named["c"]] == ("c.pdf", "") and names[named["e"]][1] == "No Capture"
+    assert names[named["d"]] == ("파일 2026-03-02 09.30.00", "") and names[named["c"]] == ("c.pdf", "") and names[named["e"]][1] == "No Capture"
     assert LOOK_AFTER[0] in groups[0] and groups[1:] == ["", ""]
     assert again[0][0] == named["a"] and broken == [200] * 3
 

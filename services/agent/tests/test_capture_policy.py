@@ -300,7 +300,7 @@ async def test_each_file_shows_the_n_of_its_own_bytes(tmp_path):
 
     assert len(set(ns.values())) > 1 and min(ns.values()) > 0
     for attachment_id, n in ns.items():
-        assert re.search(rf'href="/attachments/{attachment_id}/original">[^<]*</a> <small>cloud_allowed · {n}{SENT}</small>', page), (attachment_id, n)
+        assert re.search(rf'href="/attachments/{attachment_id}/original">[^<]*</a>(?: <a [^>]*>보기</a>)? <small>cloud_allowed · {n}{SENT}</small>', page), (attachment_id, n)
 
 
 async def test_a_capture_whose_files_are_all_blocked_offers_no_restrict(tmp_path):

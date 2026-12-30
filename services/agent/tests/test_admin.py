@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -738,7 +739,10 @@ async def test_what_the_captures_page_shows_is_escaped(tmp_path, monkeypatch):
     attachment = AttachmentSummary(planted("attachment"), "a" * 64, planted("file"), planted("policy"))
     capture = CaptureSummary("c", planted("taken"), planted("origin"), [attachment])
     monkeypatch.setattr(admin_app, "latest_captures", lambda snap, limit: [capture])
-    async with hub(tmp_path) as (client, _):
+    row = {"id": attachment.id, "capture_id": "c", "blob_sha256": attachment.blob_sha256, "role": "photo", "original_filename": planted("file"),
+           "declared_mime": "image/png", "cloud_policy": planted("policy")}
+    async with hub(tmp_path) as (client, admin):
+        await admin.core.db.write(lambda tx: store.write(tx, EntityRef(Entity.ATTACHMENT, attachment.id), row))
         await log_in(client)
 
         page = (await client.get("/", params={"imported": planted("imported"), "reprocessed": planted("reprocessed")})).text
@@ -850,6 +854,7 @@ async def test_the_captures_page_warns_once_the_last_backup_is_older_than_the_wa
     assert "No backup yet" in never.text
     assert 'class="warning"' not in fresh.text
     assert 'class="warning"' in stale.text and "more than 3 days" in stale.text
+    assert re.search(r"finished \d{4}-\d\d-\d\d \d\d:\d\d \+09:00", stale.text)
 
 
 async def test_the_admin_api_backs_up_and_the_status_reports_the_last_backup(tmp_path):

@@ -132,10 +132,7 @@ def _written(pieces: tuple[Piece, ...]) -> str:
 def files_of(snap: Snapshot, sha256: str) -> str:
     """The files and pages that open the Blob, linked. Escaped."""
     attachments = evidence.attachments_opening(snap, sha256)
-    links = [
-        f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or sha256[:12])}</a>'
-        for attachment in attachments
-    ]
+    links = [evidence.link(snap, attachment) for attachment in attachments]
     pages = snap.execute(
         "SELECT json_extract(data, '$.fetched.final_url') FROM artifacts WHERE content_blob = ? AND artifact_type = 'web_snapshot'", (sha256,)
     )

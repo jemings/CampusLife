@@ -150,8 +150,9 @@ def _offer_html(offer: ink_ocr.Offer) -> str:
     )
 
 
-def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
-    """What of the handwriting no model has read, or nothing when there is nothing to say. Escaped."""
+def _reading_html(admin: Admin, reading: ink_ocr.Reading, names: Mapping[str, str]) -> str:
+    """What of the handwriting no model has read, or nothing when there is nothing to say; names has those of its PDFs.
+    Escaped."""
     said = [_offer_html(reading.offers[which]) for which in ink_ocr.Which if which in reading.offers]
     if said:
         said.append("<p><small>필기한 쪽의 내용은 보내지 않습니다. 형광펜으로 쓴 것은 읽지 않고, 형광펜뿐인 쪽은 보내지 않습니다. "
@@ -168,7 +169,7 @@ def _reading_html(admin: Admin, reading: ink_ocr.Reading) -> str:
         said.append(f'<p class="fact">{escape(provider)}가 허용 목록에 없어 읽지 않는 필기 {pages}쪽: <a href="/providers">Providers</a>에서 허용해야 읽을 수 있습니다.</p>')
     if reading.failed:
         rows = "".join(
-            f'<li><a href="{_address(each.page.target_blob_sha256, each.page.number)}">{escape(each.page.target_blob_sha256[:12])}.pdf p.{each.page.number}</a> '
+            f'<li>{_page_link(each.page, names)} '
             f"<small>{escape(admin.redactor.redact(each.job.error or '')[:ERROR_CHARS])}</small></li>"
             for each in reading.failed[:NOT_READ_ROWS]
         )
@@ -211,7 +212,8 @@ async def _handwriting(request: Request, after: tuple[str, str] | None, *, warni
         groups = [handwriting.summaries(snap, pdfs) for pdfs in (handwriting.unkept_pdfs(snap), handwriting.hidden_pdfs(snap))]
         sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for listed in (found, *groups) for each in listed}))
         reading = ink_ocr.reading(snap, admin.gateway) if after is None else None
-        return found, page_views.names_of(snap, [each.pdf for each in found]), *groups, reading, sent
+        unread = [] if reading is None else [each.page.target_blob_sha256 for each in reading.failed]
+        return found, page_views.names_of(snap, {*(each.pdf for each in found), *unread}), *groups, reading, sent
 
     found, names, left, unopened, reading, sent = await admin.core.db.read(read)
     said = {each.pdf: "No Capture" for each in left} | {each.pdf: "Its document opens a newer PDF" for each in unopened}
@@ -225,7 +227,7 @@ async def _handwriting(request: Request, after: tuple[str, str] | None, *, warni
     table = f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>" if listed else (
         "<p>No PDF has handwriting yet.</p>" if after is None else "<p>No more.</p>")
     rest = f'<p><a rel="next" href="/handwriting?saved={quote(listed[-1].last_saved_at)}&amp;pdf={listed[-1].pdf}">Saved earlier</a></p>' if len(found) > PAGE_ROWS else ""
-    first = "" if reading is None else _to_look_after(left, unopened, sent) + _reading_html(admin, reading)
+    first = "" if reading is None else _to_look_after(left, unopened, sent) + _reading_html(admin, reading, names)
     return page("Handwriting", f"{warning}{first}<h2>Every PDF with handwriting</h2>{table}{rest}", status=status)
 
 

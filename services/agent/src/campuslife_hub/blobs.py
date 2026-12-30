@@ -265,6 +265,10 @@ def _free_space_at(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 
+def path_in(blobs_dir: Path, sha256: str) -> Path:
+    return blobs_dir / sha256[0:2] / sha256[2:4] / sha256
+
+
 class BlobStore:
     def __init__(
         self,
@@ -295,7 +299,7 @@ class BlobStore:
         finalize, a chunk that came too late, a purge, a revoke, the maintenance."""
 
     def path_of(self, sha256: str) -> Path:
-        return self._blobs_dir / sha256[0:2] / sha256[2:4] / sha256
+        return path_in(self._blobs_dir, sha256)
 
     def _retry_while_locked[T](self, fn: Callable[[], T]) -> T:
         return with_lock_retry(fn, sleep=self._files.sleep)

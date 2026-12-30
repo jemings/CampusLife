@@ -32,6 +32,7 @@ from .admin_auth import AUTH_SCOPE_KEY
 from .admin_page import OPEN_CONFLICTS, page
 from .clock import instant
 from .db import Snapshot
+from .names import shown_name
 from .review_admin import UUID, answer, apply_as_hub, displayed, hidden, new_id, normalized, outcome_of, refused, sent_before
 from .store import Entity, EntityRef
 from .user_data import TEXT_COLUMNS, could_be_created, units, value_of, with_value
@@ -76,18 +77,18 @@ def _open(snap: Snapshot) -> list[dict]:
     return [json.loads(data) for (data,) in rows]
 
 
-def _named(target: EntityRef, row: dict | None) -> str:
+def _named(snap: Snapshot, target: EntityRef, row: dict | None) -> str:
     """The entity a record was sent to, in words. Not escaped."""
     if row is None:
         return f"{target.entity.value} {target.id} (gone)"
-    name = {Entity.ITEM: row.get("title"), Entity.TAG: row.get("name"), Entity.ATTACHMENT: row.get("original_filename"),
-            Entity.CAPTURE: row.get("url")}.get(target.entity)
+    name = shown_name(snap, row) if target.entity is Entity.ATTACHMENT else {
+        Entity.ITEM: row.get("title"), Entity.TAG: row.get("name"), Entity.CAPTURE: row.get("url")}.get(target.entity)
     shown = f"{target.entity.value} “{name}”" if name else f"{target.entity.value} {target.id}"
     return f"{shown} (in the trash)" if "deleted_at" in row else shown
 
 
-def _link(target: EntityRef, row: dict | None) -> str:
-    named = escape(_named(target, row))
+def _link(snap: Snapshot, target: EntityRef, row: dict | None) -> str:
+    named = escape(_named(snap, target, row))
     return f'<a href="/items/{escape(target.id)}">{named}</a>' if target.entity is Entity.ITEM and row is not None else named
 
 
@@ -102,7 +103,7 @@ async def conflicts_page(request: Request) -> Response:
             target = conflict_records.target(record)
             keys = ", ".join(record["set"])
             rows.append(
-                f"<tr><td>{_link(target, store.get(snap, target))}</td><td>{escape(keys)}</td>"
+                f"<tr><td>{_link(snap, target, store.get(snap, target))}</td><td>{escape(keys)}</td>"
                 f'<td><a href="/conflicts/{escape(record["id"])}">Compare</a></td></tr>'
             )
         return rows, len(records) > CONFLICT_ROWS
@@ -160,7 +161,7 @@ def _record_page(snap: Snapshot, record: dict) -> str:
     target = conflict_records.target(record)
     row = store.get(snap, target)
     action = f"/conflicts/{escape(record['id'])}/resolve"
-    parts = [f"<p>Sent to {_link(target, row)}.</p>"]
+    parts = [f"<p>Sent to {_link(snap, target, row)}.</p>"]
     if "resolved" in record:
         parts.append(f'<p class="notice">Resolved {escape(record["resolved"]["at"])}.</p>')
         return "".join(parts)

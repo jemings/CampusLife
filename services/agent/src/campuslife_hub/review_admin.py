@@ -187,10 +187,7 @@ def _emptied(capture: dict, attachments: list[dict]) -> bool:
 def _capture_card(snap: Snapshot, capture: dict) -> str:
     cid = capture["id"]
     attachments = [json.loads(data) for (data,) in snap.execute("SELECT data FROM attachments WHERE capture_id = ? ORDER BY id", (cid,))]
-    files = ", ".join(
-        f'<a href="/attachments/{escape(attachment["id"])}/original">{escape(attachment.get("original_filename") or attachment["blob_sha256"][:12])}</a>'
-        for attachment in attachments
-    )
+    files = ", ".join(evidence.link(snap, attachment) for attachment in attachments)
     said = [f"<small>{escape(in_display_zone(capture['created_at']))} · {escape(capture['origin']['type'])}</small>"]
     if files:
         said.append(files)
