@@ -300,11 +300,15 @@ async def test_a_made_name_is_on_the_pages_only_and_goes_to_no_provider_device_i
         feed = await hub.core.db.read(lambda snap: changes.page(snap, 0, 500))
         assert recorded["attachments"][-1]["id"] in str(feed) and not MADE.search(json.dumps(feed, ensure_ascii=False))
         assert len(hub.provider.calls) > 4 and not MADE.search(str(hub.provider.calls))
-        for database in hub.core.layout.root.rglob("*.sqlite3"):
+        databases = list(hub.core.layout.root.rglob("*.sqlite3"))
+        for database in databases:
             with contextlib.closing(sqlite3.connect(database)) as opened:
                 tables = [name for (name,) in opened.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE '%VIRTUAL%'")]
                 held = "".join(str(opened.execute(f'SELECT * FROM "{name}"').fetchall()) for name in tables)
             assert "synthetic" in held or "2026-03-02" in held
             assert not MADE.search(held), database
-        written = [path for path in hub.core.layout.root.rglob("*") if path.is_file() and MADE.search(path.read_bytes().decode("utf-8", "replace"))]
-        assert written == []
+
+    # Only now: while the Hub runs, Windows lets nobody else read the files it holds locked.
+    kept = {path: path.read_bytes() for path in hub.core.layout.root.rglob("*") if path.is_file()}
+    assert databases and {*databases} <= kept.keys() and {camera_photo(), b"synthetic handout"} <= {*kept.values()}
+    assert [path for path, data in kept.items() if MADE.search(data.decode("utf-8", "replace"))] == []
