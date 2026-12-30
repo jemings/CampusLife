@@ -191,7 +191,13 @@ class UITestCase: XCTestCase {
     func turnOn(_ app: XCUIApplication, _ identifier: String) {
         let toggle = app.switches[identifier]
         expect(app, toggle, "no switch \(identifier)")
-        toggle.switches.firstMatch.tap()
+        // tap() lets go after some 66 ms. A busy app may handle that before the switch's own recognizer has begun, and the
+        // switch then stays off (#303). Pressed once only: a switch that still stays off may be the app's defect.
+        toggle.switches.firstMatch.press(forDuration: 0.2)
+        if !eventually({ toggle.value as? String == "1" }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("the switch does not turn on: \(identifier)")
+        }
     }
 
     /// The app against the seeded Hub, on the day the task is due, doing later each time comes(_:) says.

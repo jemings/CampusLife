@@ -18,6 +18,7 @@ iPad Pro 13에서 쓰는 학습 앱입니다(#16). 강의 자료와 AI 노트를
   - Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. 하네스 출력은 계약 fixture와 비교합니다.
   - macOS job은 앱을 빌드해 시뮬레이터에서 단위·UI 시험을 돌리고, 계약 하네스도 Apple Foundation 위에서 한 번 돌려 fixture와 비교합니다.
   - macOS job은 두 절반으로 나뉘어 따로 돕니다(#178). 한 절반은 `-only-testing`으로 `StudyUITests`(문서·필기·강의·노트·카드·수집·Inbox·충돌)만, 다른 절반은 `-skip-testing`으로 그 클래스를 뺀 전부(단위 시험, 나머지 UI 시험)와 계약 하네스를 돌립니다. 그래서 새 UI 시험 클래스는 이름을 어디에 적지 않아도 둘째 절반에서 돕니다. 두 클래스가 쓰는 helper는 시험이 없는 `UITestCase`에 있습니다. 한쪽이 macOS runner를 얻지 못하면 그 job만 다시 돌립니다.
+  - 시뮬레이터 job이 실패하면 그 실행의 xcresult(화면, 누름, 로그)를 artifact로 7일 동안 남깁니다(#303). 자료는 모두 합성입니다.
   - macOS job은 PR에서 `apps/ipados/`, `packages/api-contracts/`, `tools/ipados_ci.py`, `.github/workflows/ipados.yml` 가운데 하나가 바뀌었을 때만 돕니다(`tools/ipados_ci.py`의 `APP_JOB_INPUTS`). 그래서 이 README만 바꿔도 돕니다.
 - **서명:** CI는 시뮬레이터 빌드만 ad-hoc(팀 없음)으로 서명하고, 인증서·프로필·secrets를 두지 않습니다. 실기기에 설치하는 방식(팀, 서명, 배포)은 [사내] #115가 정합니다.
 - store는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`의 내장 사본을 실행합니다. 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D25, D37).
