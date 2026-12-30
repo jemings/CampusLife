@@ -84,12 +84,11 @@ jobs:
                   hold(not (cut := calm.evaluate(OVERFLOW)), f"{what}: everything fits {cut}")
 
                   live = opened(what, width, color_scheme=light)
-                  said = live.locator(".said")
-                  ends = still.locator(".said").all_text_contents()
                   for at, button in enumerate(live.locator(".one-step").all()):
                       button.focus()
+                      first = live.evaluate(SHOWN)[at]
                       live.keyboard.press("Enter")
-                      hold(said.nth(at).text_content() != ends[at], f"{what}: scene {at + 1} goes one step with the keyboard")
+                      hold(live.evaluate(SHOWN)[at] != first, f"{what}: scene {at + 1} goes one step with the keyboard")
                   live.wait_for_timeout(1000)
                   live.evaluate("scrollTo(0, 0)")
                   live.screenshot(path=PICTURES / f"{what}-one-step.png", full_page=True)
