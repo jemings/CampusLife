@@ -8,6 +8,7 @@ isolate runs it, so it has no console window, and neither it nor what a shim in 
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -69,9 +70,14 @@ def find() -> Path | None:
 
 async def ask(arguments: Sequence[str], *, timeout_s: float = ANSWER_S, enough: Callable[[str], bool] | None = None) -> str:
     """What tailscale prints for the arguments, up to ANSWER_BYTES, TailscaleUnavailable when it does not. Once enough says
-    that what it printed is all that is wanted, it is ended and that comes back; enough sees the first SAID_CHARS."""
+    that what it printed is all that is wanted, it is ended and that comes back; enough sees the first SAID_CHARS. Finding the
+    program and running it have timeout_s each."""
     asked = f"tailscale {' '.join(arguments)}"
-    program = find()
+    try:
+        # A folder on PATH may be on a share that is gone, which takes its time to say so.
+        program = await asyncio.wait_for(asyncio.to_thread(find), timeout_s)
+    except TimeoutError:
+        raise DidNotAnswer(f"looking for the tailscale command in the folders on PATH took more than {timeout_s:.0f} seconds") from None
     if program is None:
         raise NotInstalled("no tailscale command on PATH or where its installer puts it; install Tailscale and sign in to the tailnet")
     stop = None if enough is None else lambda printed: enough(_text(printed[:SAID_CHARS]))

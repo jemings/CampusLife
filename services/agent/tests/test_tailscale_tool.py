@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -91,6 +92,19 @@ async def test_a_relative_folder_on_path_does_not_hide_the_installed_program(tmp
 
     assert (len(planted.calls()), len(installed.calls())) == (0, 1)
     assert installed.calls()[0]["cwd"] != str(planted.folder)
+
+
+async def test_a_folder_that_does_not_answer_ends_the_question_at_its_time_limit(tmp_path, nowhere, monkeypatch):
+    released = threading.Event()
+    monkeypatch.setenv("PATH", str(tmp_path / "gone-share"))
+    monkeypatch.setattr(os.path, "isfile", lambda path: released.wait(3))
+    started = time.monotonic()
+    try:
+        with pytest.raises(DidNotAnswer, match="PATH"):
+            await ask(STATUS, timeout_s=0.3)
+        assert time.monotonic() - started < 2
+    finally:
+        released.set()
 
 
 async def test_without_the_program_it_says_so(nowhere):
