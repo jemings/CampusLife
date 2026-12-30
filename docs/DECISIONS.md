@@ -2722,6 +2722,28 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - CLI, purge, 로그는 해시를 그대로 씁니다.
 - **보기**는 신고 MIME을, 확장자는 바이트를 따르므로 신고가 틀린 사진은 둘이 어긋납니다. JPEG라고 신고한 HEIC에는 보기가 있어도 그림이 열리지 않고, 형식을 신고하지 않은 PNG에는 보기가 없습니다.
 
+## D49. 첫 사용 안내 페이지와 GitHub Pages (#288, 2026-12-31)
+
+**문제:** 컴퓨터가 익숙하지 않은 사람은 저장소의 문서로 두 앱을 설치하고 연결할 수 없습니다. 안내는 설치하기 전에, PC와 휴대폰 모두에서 볼 수 있어야 합니다. 앱의 말이 바뀌면 안내가 조용히 틀리게 되고, 받을 파일이 없는데 안내가 먼저 나가면 받기 단추가 404로 갑니다.
+
+**결정** (#288 계약서의 2026-12-28과 2026-12-30 결정. *구현자 판단*이라고 적은 것은 구현하며 정했습니다)
+- **페이지는 `apps/guide/index.html` 하나입니다.** 그림, 스타일, 스크립트가 모두 그 안에 있고 외부에 아무것도 요청하지 않습니다. 스크립트 없이 읽는 모습, 움직임을 줄인 모습, 인쇄한 모습이 모두 각 장면의 끝 그림입니다.
+- **화면의 말은 출처를 페이지에 함께 적습니다**(`data-from`). `tools/test_guide.py`가 `strings.xml`, Hub의 소스, `.iss`와 견주므로, 앱의 말이 바뀌면 안내를 고칠 때까지 시험이 실패합니다. Windows, 삼성, Tailscale의 말은 읽은 주소와 날짜를 페이지 끝의 목록에 둡니다. 공식 문서에서 찾지 못한 말은 `data-unconfirmed`로 표시하고 읽는 사람에게도 그렇게 말합니다. 버린 안: 말의 목록을 다른 파일에 두기(주인이 둘이 됨).
+- **`guide.yml`이 `apps/guide`만 게시합니다.** main에서만 하고, 같은 커밋이 `test_guide.py`와 브라우저 확인을 통과한 뒤에만 합니다. 버린 안: Release에 첨부(열리지 않고 내려받아짐), Hub에 넣기(설치하기 전에 볼 수 없음), `docs/`를 통째로 게시(설계 문서까지 나감).
+- **페이지의 두 받기 링크가 모두 200일 때만 내보냅니다.** `tools/guide_ready.py`가 링크를 페이지에서 읽어 묻습니다. 파일의 내용은 받지 않습니다.
+  - 404처럼 분명한 답이면 아무것도 내보내지 않고 초록으로 끝나며, 실행의 요약에 링크마다의 답과 할 일을 적습니다. 404가 아닌 답은 릴리스가 없다는 뜻이 아니므로 잠시 뒤 새로 실행하라고 합니다. 버린 안: 페이지에 "준비 중" 상태 두기.
+  - 답이 없거나 물을 수 없는 주소이거나 5xx, 408, 429면 세 번 더 묻고, 그래도 같으면 빨강입니다. 릴리스가 없는 것과 알아내지 못한 것은 다릅니다.
+  - 받을 파일이 있는데 Pages가 꺼져 있거나 출처가 GitHub Actions가 아니면 빨강이고, 바꿀 설정(#289)을 말합니다.
+- **`release: published`에는 main에서 `guide`를 새로 실행하기만 합니다**(*구현자 판단*). 릴리스의 실행은 [tag의 ref](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)로 돌고, environment의 브랜치 제한은 [그 ref와 견줍니다](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags). 그래서 main으로 제한한 `github-pages`(#289)는 릴리스의 실행을 거절합니다. main의 안내가 tag의 것보다 새로울 수도 있습니다. 이 job에만 `actions: write`를 주고, 저장소의 코드는 실행하지 않습니다. 버린 안: environment에 tag 허용(tag에 있는 옛 안내가 나갈 수 있음).
+- **권한:** `pages: write`와 `id-token: write`는 `deploy`에만 있습니다([deploy-pages](https://github.com/actions/deploy-pages/blob/v5.0.1/README.md#security-considerations)가 요구하는 둘). `ready`는 `pages: read`로 Pages가 켜져 있는지 봅니다(*구현자 판단*). `deploy`에서 보면 job이 environment의 이름을 쓰는 순간 GitHub가 보호 없이 만들기 때문입니다. `configure-pages`는 쓰지 않습니다. 정적 파일 하나라 맞출 설정이 없고, Pages가 꺼져 있을 때의 말이 영어입니다.
+- **main의 실행은 하나씩 돌고, 도는 것은 취소하지 않습니다.** 기다리는 것 가운데서는 [가장 새것만 남습니다](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+**결과와 남는 한계:**
+- Pages에 실제로 내보내는 것은 첫 게시(#290)에서 처음 봅니다. 그 전에 볼 수 있는 것은 내보내지 않는 길뿐입니다.
+- 페이지는 main의 것이고 받는 파일은 latest 릴리스의 것입니다. 앱의 말을 바꾸면 시험이 안내도 같은 PR에서 고치게 하고, 병합하면 안내가 바로 나갑니다. 그래서 다음 릴리스를 게시할 때까지 안내의 말이 받은 앱과 다를 수 있습니다.
+- 옛 실행을 **Re-run**하면 그 커밋의 옛 페이지가 나갑니다. 그래서 언제나 **Run workflow**로 새로 실행합니다. GitHub는 기다리던 실행의 순서를 보장하지 않으므로, 잇달아 병합했으면 나간 페이지를 봅니다.
+- 릴리스를 거두어도 나가 있는 페이지는 저절로 바뀌지 않습니다. 할 일은 [RELEASE.md](RELEASE.md#안내-페이지)에 있습니다.
+
 ## 미결 결정
 
 모든 수치 기준은 제안값이며, 측정은 합성·공개 데이터로 로컬에서 합니다.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A gh that keeps one repository in github.json beside it: what tools/release.py and tools/signing_key.py ask, and no more.
+"""A gh that keeps one repository in github.json beside it: what the programs of tools/ ask, and no more.
 
 The answers have the shape of api.github.com's own (2026-12-30); a path nobody expected is a 404.
 """
@@ -88,6 +88,8 @@ if match := re.fullmatch(f"{repo}/git/matching-refs/tags/(.+)", path):
 if match := re.fullmatch(f"{repo}/contents/.github/workflows(?:.ref=([0-9a-f]{{40}}))?", path):
     files = {"release.yml": "a" * 40, "hub.yml": "b" * 40, **({} if match[1] else github.get("workflows") or {})}
     end([{"path": f".github/workflows/{name}", "sha": sha, "type": "file"} for name, sha in files.items() if sha])
+if path == f"{repo}/pages":
+    end(github["pages"]) if github["pages"] else missing()
 if path == "user":
     end({"login": "someone", "id": 5})
 if path == f"{repo}/environments/release/secrets?per_page=100":
