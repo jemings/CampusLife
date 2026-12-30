@@ -1,0 +1,3 @@
+# The SHA-256 of the certificate that signs CampusLife.apk, 64 hex digits. "none": there is no key yet (#289).
+# tools/signing_key.py writes it once. A phone takes an update only from the same certificate, so it never changes.
+none
