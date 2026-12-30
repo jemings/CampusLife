@@ -52,7 +52,7 @@ jobs:
           ]"""
           SHOWN = """() => [...document.querySelectorAll(".scene")].map((scene) => [...scene.querySelectorAll("svg, svg *, .said")].map((part) => {
             const at = part.getCTM?.();
-            return [part.tagName, part.checkVisibility(), at && Math.round(at.e), at && Math.round(at.f), part.childElementCount ? "" : part.textContent].join(" ");
+            return [part.tagName, part.checkVisibility(), at && Math.round(at.e), at && Math.round(at.f), part.childElementCount && !part.matches(".said") ? "" : part.textContent].join(" ");
           }))"""
           wrong = []
 
@@ -64,8 +64,8 @@ jobs:
           with sync_playwright() as driver:
               browser = driver.chromium.launch(channel="chrome")
 
-              def opened(what, width, **how):
-                  page = browser.new_context(viewport={"width": width, "height": 900}, **how).new_page()
+              def opened(what, width, height=900, **how):
+                  page = browser.new_context(viewport={"width": width, "height": height}, **how).new_page()
                   page.on("request", lambda request: hold(request.url.startswith((PAGE, "data:")), f"{what}: only the page itself is asked for: {request.url[:80]}"))
                   page.on("pageerror", lambda error: hold(False, f"{what}: {error}"))
                   page.goto(PAGE)
@@ -80,7 +80,9 @@ jobs:
 
                   calm = opened(what, width, color_scheme=light, reduced_motion="reduce")
                   calm.screenshot(path=PICTURES / f"{what}-less-motion.png", full_page=True)
-                  hold(calm.evaluate(SHOWN) == last, f"{what}: less motion shows the last pictures")
+                  calm.locator(".scene svg").first.evaluate("scene => scene.scrollIntoView({ block: 'center' })")
+                  calm.wait_for_timeout(1000)
+                  hold(calm.evaluate(SHOWN) == last and not calm.locator(".controls:visible").count(), f"{what}: less motion shows the last pictures, and no button")
                   hold(not (cut := calm.evaluate(OVERFLOW)), f"{what}: everything fits {cut}")
 
                   live = opened(what, width, color_scheme=light)
@@ -103,6 +105,21 @@ jobs:
                   if width == 1280:
                       code = Image.open(io.BytesIO(still.locator(".page-qr").screenshot()))
                       hold([found.text for found in zxingcpp.read_barcodes(code)] == ["https://jemings.github.io/CampusLife/"], f"{what}: the QR code is the address of the page")
+
+              large = opened("large text", 360, reduced_motion="reduce")
+              large.evaluate("document.documentElement.style.fontSize = '200%'")
+              large.screenshot(path=PICTURES / "360-large-text.png", full_page=True)
+              hold(not (cut := large.evaluate(OVERFLOW)), f"large text: everything fits {cut}")
+
+              last = opened("low window", 740, 320, reduced_motion="reduce").evaluate(SHOWN)
+              low = opened("low window", 740, 320)
+              hold(low.evaluate(SHOWN) == last, "low window: a scene that has not played is its last picture")
+              for at, scene in enumerate(low.locator(".scene svg").all()):
+                  scene.evaluate("scene => scene.scrollIntoView({ block: 'center' })")
+                  low.wait_for_timeout(1000)
+                  hold(low.evaluate(SHOWN)[at] != last[at], f"low window: scene {at + 1} plays when it is reached")
+              low.wait_for_timeout(16_000)
+              hold(low.evaluate(SHOWN) == last, "low window: each scene ends at its last picture")
 
               paper = opened("paper", 1280)
               paper.pdf(path=PICTURES / "paper.pdf", format="A4", margin=dict.fromkeys(("top", "bottom", "left", "right"), "15mm"))
