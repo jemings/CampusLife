@@ -18,9 +18,21 @@ on:
       - "packages/api-contracts/**"
       - "services/agent/**"
       - ".github/workflows/android.yml"
+  workflow_call: # by release.yml
+    inputs:
+      whole:
+        description: Keep the APK that was checked
+        type: boolean
+        required: true
+    outputs: # A job that was skipped leaves the call a success.
+      android:
+        value: ${{ jobs.android.result }}
+      unsigned_sha256:
+        value: ${{ jobs.android.outputs.unsigned_sha256 }}
 
+# In a called workflow github.workflow is the caller's, so the name is written out. A call has a group of its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: android-${{ inputs.whole && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -30,6 +42,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      unsigned_sha256: ${{ steps.apk.outputs.sha256 }}
     defaults:
       run:
         working-directory: apps/android
@@ -67,6 +81,19 @@ jobs:
         run: |
           version="$(uv run --frozen --no-dev --project ../../services/agent python -c "from importlib.metadata import version; print(version('campuslife-hub'))")"
           python3 ../../tools/apk_check.py app/build/outputs/apk/release/app-release-unsigned.apk "$version"
+      # Right after its check: the steps below run Gradle again.
+      - name: The APK that was checked is the one a release signs
+        id: apk
+        if: inputs.whole
+        run: |
+          cd app/build/outputs/apk/release
+          echo "sha256=$(sha256sum app-release-unsigned.apk | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.whole
+        with:
+          name: unsigned-apk
+          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
       - name: Compare the harness output with the contract fixtures
         working-directory: packages/api-contracts
         run: |

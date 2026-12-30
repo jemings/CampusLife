@@ -14,6 +14,7 @@ import shutil
 import socket
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -58,6 +59,9 @@ def setups(tmp_path_factory):
         assert finished.returncode == 0, finished.stdout + finished.stderr
         print(f"built {version} in {time.monotonic() - began:.0f} s: {finished.stdout.strip()}")
         made[name] = (dist / "CampusLife-Setup.exe", work / "program", version)
+    if kept := os.environ.get("CAMPUSLIFE_KEEP_SETUP"):
+        Path(kept).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(made["this"][0], kept)
     return made
 
 
@@ -229,6 +233,19 @@ def test_windows_shows_it_with_its_icon_and_version(pc, setups):
     ).split("|")
     assert Path(target) == pc.app / "python" / "pythonw.exe" and arguments == "-I -m campuslife_hub.cli open"
     assert Path(directory) == pc.user.profile and Path(icon) == pc.app / "campuslife.ico"
+
+
+def test_the_setup_has_the_icon_and_installs_the_licences_of_all_it_brings(pc, setups):
+    setup = setups["this"][0].read_bytes()
+    ico = (pc.app / "campuslife.ico").read_bytes()
+    pictures = [struct.unpack_from("<II", ico, 6 + 16 * number + 8) for number in range(struct.unpack_from("<H", ico, 4)[0])]
+    assert pictures and all(ico[start : start + size] in setup for size, start in pictures)
+
+    licences = {path.name: sum(text.stat().st_size for text in ([path] if path.is_file() else path.rglob("*")) if text.is_file()) for path in (pc.app / "licenses").iterdir()}
+    brought = {re.sub(r"[-_.]+", "-", info.name.removesuffix(".dist-info").rpartition("-")[0]).lower() for info in (pc.app / "python/Lib/site-packages").glob("*.dist-info")}
+    assert len(brought) > 20
+    assert {name.rpartition("-")[0] for name in licences if name not in ("python", "inno-setup.txt")} == brought - set(build.OURS)
+    assert {"python", "inno-setup.txt"} <= set(licences) and min(licences.values()) > 100
 
 
 def test_an_import_is_read_by_the_hubs_child_processes_and_writes_nothing_into_the_program(pc, synthetic):

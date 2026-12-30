@@ -1,0 +1,159 @@
+name: release
+
+# Run by hand on main. Ends in a draft that a person publishes (docs/RELEASE.md, D47).
+on:
+  workflow_dispatch:
+
+# A second run waits for the first, and then finds its draft.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the environment's guard
+      contents: write # GitHub shows drafts only to a token that may write them; with less they would be missing without a word
+    outputs:
+      version: ${{ steps.start.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py start
+
+  hub:
+    needs: start
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hub.yml
+    with:
+      whole: true
+
+  android:
+    needs: start
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+    with:
+      whole: true
+
+  tested:
+    needs: [hub, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 tools/release.py tested
+      # Before the owner is asked to approve: a run that cannot end in a release is not worth a signature.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py current
+
+  # The only job that sees the key. It waits for the owner's approval.
+  sign:
+    needs: [android, tested]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.sign.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          path: ${{ runner.temp }}/unsigned
+      - id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          UNSIGNED_SHA256: ${{ needs.android.outputs.unsigned_sha256 }}
+        run: >
+          python3 tools/apk_sign.py sign
+          "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$UNSIGNED_SHA256" "$RUNNER_TEMP/CampusLife.apk" "$RUNNER_TEMP/signing-key"
+      # The program removes it too, unless the run is cancelled under it.
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/signing-key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-apk
+          path: ${{ runner.temp }}/CampusLife.apk
+          if-no-files-found: error
+
+  check:
+    needs: [start, hub, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/files
+      - env:
+          VERSION: ${{ needs.start.outputs.version }}
+        run: python3 tools/apk_sign.py check "$RUNNER_TEMP/files/CampusLife.apk" "$VERSION"
+      - env:
+          SETUP_SHA256: ${{ needs.hub.outputs.setup_sha256 }}
+          APK_SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: python3 tools/release.py sums "$RUNNER_TEMP/files"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sums
+          path: ${{ runner.temp }}/files/SHA256SUMS.txt
+          if-no-files-found: error
+
+  attest:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sums
+          path: ${{ runner.temp }}/sums
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/sums/SHA256SUMS.txt
+
+  draft:
+    needs: [start, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.start.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/files
+      - run: python3 tools/release.py draft "$RUNNER_TEMP/files" "$VERSION"
+      - if: ${{ !success() }}
+        run: python3 tools/release.py clean "$VERSION"

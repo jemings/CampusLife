@@ -61,6 +61,7 @@ Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 
     ├── services/
     │   └── agent/            # Windows Hub: Sync/admin API, 저장, 작업 큐, AI orchestration
     ├── packaging/
+    │   ├── android/          # CampusLife.apk에 서명한 인증서의 지문
     │   └── windows/          # Hub의 설치 파일 CampusLife-Setup.exe를 만드는 명령과 그 시험
     ├── docs/
     ├── examples/              # synthetic data only
@@ -80,6 +81,7 @@ Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 
 | [강의·문서 파일 수집](docs/FILE-INGESTION.md) | 형식별 extractor, Locator, 파일 안전성 |
 | [보안·개인정보·데이터 수명주기](docs/PRIVACY-SECURITY.md) | cloud policy, 인증, 백업, 위협 모델 |
 | [구현 로드맵](docs/ROADMAP.md) | 단일 MVP 정의, Phase, 이슈 의존성 |
+| [릴리스 내기](docs/RELEASE.md) | 소유자가 새 버전을 내는 순서, 서명 키, 저장소 설정, 멈췄을 때와 되돌리기 |
 | [UX/UI 디자인 기준](docs/UX-DESIGN.md) | Fold8 Cover/Inner, iPad Study Workspace |
 | [Windows Hub](services/agent/README.md) | Hub 설치·업데이트·제거, 파일 처리 상태·재처리, 강의 노트와 AI provider(ffmpeg·키·비용·정책), 백업·복원 운영 |
 | [Android](apps/android/README.md) | Android 앱 빌드, 이 휴대폰에 남는 데이터, 설정과 보존 동작 |
@@ -139,7 +141,7 @@ Hub의 질문(로컬 UI **Ask**)은 검색으로 찾은 파일의 추출 본문,
 
 ### 버전
 
-루트의 `VERSION` 한 줄(`M.m.p`)이 Hub와 Android 앱의 버전입니다. 올릴 때는 이 파일만 고칩니다. lock 파일이나 빌드 파일에 따로 적힌 버전은 없습니다.
+루트의 `VERSION` 한 줄(`M.m.p`)이 Hub와 Android 앱의 버전입니다. 올릴 때는 이 파일만 고칩니다. 새 버전을 내는 순서는 [릴리스 내기](docs/RELEASE.md)에 있습니다. lock 파일이나 빌드 파일에 따로 적힌 버전은 없습니다.
 
 - Hub의 wheel 버전과 Android의 `versionName`은 `VERSION`과 같고, `versionCode`는 `M*1_000_000 + m*1_000 + p`입니다.
 - `m`과 `p`는 999까지, 전체는 `0.0.1`부터 `2100.0.0`까지입니다. 숫자 앞의 0이나 `-rc1` 같은 꼬리는 쓸 수 없습니다. 맞지 않으면 두 빌드가 이 파일을 가리키며 멈춥니다.
