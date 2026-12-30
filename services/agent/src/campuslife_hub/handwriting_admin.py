@@ -92,9 +92,9 @@ def _address(pdf: str, number: int, layer: str | None = None) -> str:
     return escape(_url(pdf, number, layer))
 
 
-def _table(listed: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
+def _table(listed: list[handwriting.Written], names: Mapping[str, str], sent: Mapping[str, Sent]) -> str:
     rows = "".join(
-        f'<tr><td><a href="/handwriting/{escape(each.pdf)}/original">{escape(each.pdf[:12])}.pdf</a></td>'
+        f'<tr><td><a href="/handwriting/{escape(each.pdf)}/original">{escape(names[each.pdf])}</a></td>'
         f'<td>{_pages_link(each.pdf, each.first_page, each.pages, sent)}</td>'
         f'<td>{escape(in_display_zone(each.last_saved_at))}</td><td><a href="/blobs/{escape(each.pdf)}/purge">purge</a></td></tr>'
         for each in listed
@@ -102,18 +102,18 @@ def _table(listed: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
     return f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>"
 
 
-def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written], sent: Mapping[str, Sent]) -> str:
+def _to_look_after(left: list[handwriting.Written], unopened: list[handwriting.Written], names: Mapping[str, str], sent: Mapping[str, Sent]) -> str:
     without_capture = (
         "<h2>Handwriting without a Capture</h2>"
         "<p>An app brought these PDFs back with its handwriting after a restore; the backup was from before their Captures. "
         "No provider gets them. Import the PDF again to have it among the Captures with its handwriting, or purge it.</p>"
-        f"{_table(left, sent)}" if left else ""
+        f"{_table(left, names, sent)}" if left else ""
     )
     not_opened = (
         "<h2>Handwriting its document does not open</h2>"
         "<p>Two PDFs the Hub made of one document have handwriting, and the apps open the newer. These are the older ones. "
         "Once every stroke on the newer is erased, the apps open the older again.</p>"
-        f"{_table(unopened, sent)}" if unopened else ""
+        f"{_table(unopened, names, sent)}" if unopened else ""
     )
     return without_capture + not_opened
 
@@ -213,7 +213,7 @@ async def _handwriting(request: Request, after: tuple[str, str] | None, *, warni
         sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for listed in (found, *groups) for each in listed}))
         reading = ink_ocr.reading(snap, admin.gateway) if after is None else None
         unread = [] if reading is None else [each.page.target_blob_sha256 for each in reading.failed]
-        return found, page_views.names_of(snap, {*(each.pdf for each in found), *unread}), *groups, reading, sent
+        return found, page_views.names_of(snap, {*(each.pdf for listed in (found, *groups) for each in listed), *unread}), *groups, reading, sent
 
     found, names, left, unopened, reading, sent = await admin.core.db.read(read)
     said = {each.pdf: "No Capture" for each in left} | {each.pdf: "Its document opens a newer PDF" for each in unopened}
@@ -227,7 +227,7 @@ async def _handwriting(request: Request, after: tuple[str, str] | None, *, warni
     table = f"<table><tr><th>PDF</th><th>Handwriting</th><th>Last saved</th><th></th></tr>{rows}</table>" if listed else (
         "<p>No PDF has handwriting yet.</p>" if after is None else "<p>No more.</p>")
     rest = f'<p><a rel="next" href="/handwriting?saved={quote(listed[-1].last_saved_at)}&amp;pdf={listed[-1].pdf}">Saved earlier</a></p>' if len(found) > PAGE_ROWS else ""
-    first = "" if reading is None else _to_look_after(left, unopened, sent) + _reading_html(admin, reading, names)
+    first = "" if reading is None else _to_look_after(left, unopened, names, sent) + _reading_html(admin, reading, names)
     return page("Handwriting", f"{warning}{first}<h2>Every PDF with handwriting</h2>{table}{rest}", status=status)
 
 
@@ -236,11 +236,17 @@ async def original(request: Request, blob: str) -> Response:
     from .admin import ORIGINAL_HEADERS
 
     core = _admin(request).core
-    listed = await core.db.read(lambda snap: handwriting.unkept_pdfs(snap) | handwriting.hidden_pdfs(snap))
-    path = core.blobs.path_of(blob) if blob in listed else None
+
+    def read(snap: Snapshot) -> str | None:
+        return page_views.names_of(snap, [blob])[blob] if blob in handwriting.unkept_pdfs(snap) | handwriting.hidden_pdfs(snap) else None
+
+    name = await core.db.read(read)
+    path = None if name is None else core.blobs.path_of(blob)
     if path is None or not path.is_file():
         return page("Not found", "<p>No such PDF is listed under Handwriting.</p>", status=404)
-    return FileResponse(path, media_type="application/octet-stream", filename=f"{blob[:12]}.pdf", headers=ORIGINAL_HEADERS)
+    # The document's own name may be a .pptx, and this is the PDF made of it.
+    saved_as = name if name.lower().endswith(".pdf") else f"{name}.pdf"
+    return FileResponse(path, media_type="application/octet-stream", filename=saved_as, headers=ORIGINAL_HEADERS)
 
 
 @dataclass(frozen=True)
