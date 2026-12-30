@@ -130,7 +130,7 @@ def _kept_by_another(found: Found, target: str) -> tuple[str, str]:
     return "다른 Windows 사용자가 Tailscale을 늘 켜 두었습니다", (
         _p(
             "이 PC의 다른 Windows 사용자가 Tailscale을 무인 모드(Run unattended)로 켜 두었습니다.",
-            "그러면 그 사용자가 로그아웃해도, PC를 다시 시작해도 다른 사용자는 Tailscale을 쓸 수 없습니다. 그 사용자만 끌 수 있습니다.",
+            "그러면 그 사용자가 로그아웃해도, PC를 다시 시작해도 다른 사용자는 Tailscale을 쓸 수 없습니다. 그 사용자가 꺼야 합니다.",
         )
         + _steps(
             "그 사용자로 Windows에 로그인합니다.",
