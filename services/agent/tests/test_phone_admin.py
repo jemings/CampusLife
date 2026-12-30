@@ -246,6 +246,9 @@ async def test_the_button_passes_the_sync_port_only_and_a_device_can_be_added_at
 
         assert (done.status_code, step(done)) == (200, Step.DONE)
         assert URL in done.text and 'action="/devices/pairing-offer"' in done.text and "같은 계정" in done.text
+        assert "처음 연 앱에서는 <strong>Hub에 연결</strong>을 누른 다음 <strong>QR 스캔</strong>을" in done.text
+        assert "태블릿은 처음 열면 나오는 화면에서 바로 <strong>QR 코드 스캔</strong>을" in done.text
+        assert "전에 연결한" not in done.text and "더보기" not in done.text
         assert tailscale.changes() == [f"serve --bg {browser.sync}"]
         assert tailscale.serve == web(("/", browser.sync))
         assert str(browser.admin_port) not in json.dumps(tailscale.serve)
@@ -522,6 +525,8 @@ async def test_a_changed_name_is_noticed_and_said_on_the_page_and_on_devices(tmp
         assert OLD_URL in shown.text and URL in shown.text and "다시 연결" in shown.text
     assert "pairing-offer" not in noticed.text and 'href="/phone"' in noticed.text
     assert step(done) is Step.DONE and OLD_URL not in done.text and "전에 연결한 기기도" in done.text
+    assert "전에 연결한 휴대폰에서는 오른쪽 위의 점 세 개(<strong>더보기</strong>)를 눌러 <strong>연결</strong>을 고르고" in done.text
+    assert "전에 연결한 태블릿에서는 옆 목록의 <strong>Hub 연결</strong>을 고르고" in done.text
     assert "Add a device" in settled.text and OLD_URL not in settled.text
 
 

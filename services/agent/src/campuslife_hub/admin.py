@@ -4,8 +4,8 @@ The app is FastAPI (D16) with its OpenAPI document and /docs and /redoc turned o
 is packages/api-contracts, and nothing here describes the admin surface to whoever asks. Bodies
 are read as they come; no request model stands beside validate() (D17).
 
-The local UI is server-rendered HTML: Captures and their Attachments, each original as a download with
-where its processing stands (S13) and how many times its bytes went out to a provider outside the Hub (D8, #8
+The local UI is server-rendered HTML: Captures and their Attachments, each original as a download, and 보기 for one a
+browser shows as a picture, with where its processing stands (S13) and how many times its bytes went out to a provider outside the Hub (D8, #8
 decision 31), a reprocess of one Capture or of all, and 클라우드 전송 막기 that makes one Capture's files stricter
 (capture_policy); the import form files are dropped on,
 with the lecture session to link them to; and the jobs with retry and cancel (MVP-5); backups to a drive
@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, phone_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, names, overlays, page_views, pages_admin, phone_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, store, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, OPEN_AGAIN, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -42,7 +42,7 @@ from .core import Core
 from .db import Snapshot
 from .devices import DeviceSettings
 from .ingest import FileStatus, NoSuchCapture
-from .item_form import hidden, new_id
+from .item_form import hidden, in_display_zone, new_id
 from .job_runner import JobRegistry, JobRunner
 from .jobs import Job, JobState, NoSuchJob, NotRetryable
 from .listing import CaptureSummary, latest_captures, lecture_session, lecture_sessions
@@ -54,7 +54,7 @@ from .purge import PurgePlan, PurgeRefused, Share
 from .redaction import Redactor
 from .review_admin import UUID
 from .staged_form import FormRefused, stage_form
-from .store import Entity
+from .store import Entity, EntityRef
 from .trash import DEFAULT_TRASH_AFTER
 
 PAGE_ROWS = 200
@@ -149,7 +149,7 @@ async def _backup_warning(admin: Admin) -> str:
     last = await admin.core.db.read(backup.last_backup)
     if not backup.is_overdue(last, now=admin.clock(), warn_after=admin.backup_settings.warn_after):
         return ""
-    said = "No backup yet." if last is None else f"No backup for more than {_period(admin.backup_settings.warn_after)}; the last one finished {escape(last.finished_at)}."
+    said = "No backup yet." if last is None else f"No backup for more than {_period(admin.backup_settings.warn_after)}; the last one finished {escape(in_display_zone(last.finished_at))}."
     return f'<p class="warning">{said} <a href="/backup">Back up to a drive</a>.</p>'
 
 
@@ -161,6 +161,10 @@ def _missing_tools(registry: JobRegistry) -> str:
 @dataclass(frozen=True)
 class _Shown:
     captures: list[CaptureSummary]
+    names: dict[str, str]
+    """Each Attachment's name as it is shown, by its id."""
+    pictures: set[str]
+    """The Attachments a browser shows as a picture (media.STILL), by id."""
     statuses: dict[str, list[FileStatus]]
     """Each Capture's FileStatus by its id (its link's fetch), and each Attachment's by its id."""
     holders: dict[str, list[capture_policy.Holder]]
@@ -193,6 +197,8 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobSto
         capture.id: [found for _, status in registry.capture_statuses if (found := status(snap, capture.id)) is not None]
         for capture in captures
     }
+    files = [json.loads(data) for (data,) in snap.execute(
+        "SELECT data FROM attachments WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(statuses)),))]
     holders = capture_policy.holders_by_capture(snap, [capture.id for capture in captures])
     sent = of_blobs(snap, [attachment.blob_sha256 for capture in captures for attachment in capture.attachments])
     given = capture_policy.snapshot_blobs(snap, [capture.id for capture in captures])
@@ -202,7 +208,9 @@ def _captures_and_statuses(snap: Snapshot, registry: JobRegistry, blobs: BlobSto
     lecture_inputs = capture_policy.holding_lecture_inputs(snap, [capture.id for capture in captures])
     written = page_views.written_on(snap, [attachment.id for capture in captures for attachment in capture.attachments])
     ink_sent = of_groups(snap, handwriting.strokes_on(snap, {each.pdf for each in written.values()}))
-    return _Shown(captures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread, written, ink_sent)
+    called = {each["id"]: names.shown_name(snap, each) for each in files}
+    pictures = {each["id"] for each in files if media.shown_type(each) in media.STILL}
+    return _Shown(captures, called, pictures, statuses, holders, sent, pages, lecture_inputs, snapshots, unread, written, ink_sent)
 
 
 def sent_times(sent: Sent | None) -> str:
@@ -244,6 +252,10 @@ def _loosen_form(capture_id: str, holders: Sequence[capture_policy.Holder], lect
         "<small>cloud_allowed lets it, and what is made of it, go to the providers outside this computer on the allow-list; "
         "the jobs its policy held back run again, costing what they cost.</small></form>"
     )
+
+
+def _view(attachment_id: str, name: str) -> str:
+    return f' <a href="/attachments/{escape(attachment_id)}/media" aria-label="{escape(name)} 보기">보기</a>'
 
 
 def _held_by_conflict(holder: capture_policy.Holder | None) -> str:
@@ -306,7 +318,8 @@ async def captures_page(request: Request) -> Response:
         holders = shown.holders.get(capture.id, [])
         by_id = {holder.ref.id: holder for holder in holders}
         files = "<br>".join(
-            f'<a href="/attachments/{escape(attachment.id)}/original">{escape(attachment.original_filename or attachment.blob_sha256[:12])}</a>'
+            f'<a href="/attachments/{escape(attachment.id)}/original">{escape(shown.names[attachment.id])}</a>'
+            f'{_view(attachment.id, shown.names[attachment.id]) if attachment.id in shown.pictures else ""}'
             f' <small>{escape(attachment.cloud_policy)}{_held_by_conflict(by_id.get(attachment.id))}{sent_times(sent.get(attachment.blob_sha256))}</small>'
             f' <small><a href="/blobs/{escape(attachment.blob_sha256)}/purge">purge</a></small>'
             + handwriting_admin.link(shown.written.get(attachment.id), shown.ink_sent)
@@ -322,19 +335,19 @@ async def captures_page(request: Request) -> Response:
         files = f"{files}{link}" if files else _own_policy(holders, page_sent) + link.removeprefix("<br>")
         again = (f'<form method="post" action="/captures/{escape(capture.id)}/reprocess"><button>Reprocess</button></form>'
                  + _restrict_form(capture.id, holders) + _loosen_form(capture.id, holders, shown.lecture_inputs))
-        rows.append(f"<tr><td>{escape(capture.created_at)}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
+        rows.append(f"<tr><td>{escape(in_display_zone(capture.created_at))}</td><td>{escape(capture.origin_type)}</td><td>{files or '-'}</td><td>{again}</td></tr>")
     notice = f'<p class="notice">Imported as Capture <code>{escape(imported)}</code>.</p>' if imported else ""
     for capture in captures:
         if capture.id == imported:
             notice += "".join(
-                f'<p class="warning">{escape(attachment.original_filename or attachment.blob_sha256[:12])}: {already_sent(sent[attachment.blob_sha256])}. '
+                f'<p class="warning">{escape(shown.names[attachment.id])}: {already_sent(sent[attachment.blob_sha256])}. '
                 "These bytes went to a provider outside this computer before; making the new file stricter does not take that back.</p>"
                 for attachment in capture.attachments if attachment.blob_sha256 in sent
             )
     if reprocessed:
         notice += f'<p class="notice">Reprocessing {escape(reprocessed)} Captures; the jobs page shows them.</p>'
     table = (
-        "<table><tr><th>Taken</th><th>From</th><th>Files</th><th></th></tr>" + "".join(rows) + "</table>"
+        "<table><tr><th>Taken <small>(Asia/Seoul)</small></th><th>From</th><th>Files</th><th></th></tr>" + "".join(rows) + "</table>"
         '<form method="post" action="/captures/reprocess"><p><button>Reprocess every Capture</button> '
         "<small>Reads every file again with the extractors this Hub runs now; the originals stay as they are.</small></p></form>"
         if rows
@@ -437,11 +450,12 @@ def _past_default(holder: capture_policy.Holder) -> str:
     return f"; the default it would take is {escape(holder.default.policy)} now{whose}, and it keeps {escape(holder.shown)} of its own until you restrict it"
 
 
-def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way) -> str:
+def _outcome_row(each: capture_policy.FileOutcome, to: str, way: capture_policy.Way, called: Mapping[str, str]) -> str:
+    """called names the files, by Attachment."""
     holder = each.holder
     if holder is None:
         return f"<li>file {escape(each.ref.id[:8])}: 사라짐 (purged after the page was drawn)</li>"
-    name = escape(holder.name)
+    name = escape(called[holder.ref.id] if holder.name is None else holder.name)
     now = escape(holder.shown)
     waits = "".join(f"; held back: {escape(why)}" for why in each.held)
     if each.change is capture_policy.Change.MADE:
@@ -478,11 +492,13 @@ async def _changed_page(request: Request, capture_id: str, way: capture_policy.W
     gone = tuple(each for each in request.query_params.getlist("gone") if UUID.fullmatch(each))
     if not UUID.fullmatch(capture_id) or not UUID.fullmatch(seed) or to not in way.choices:
         return _refused(words.refused, f"{way.name.capitalize()} from the Captures page.")
-    def read(snap: Snapshot) -> tuple[list[capture_policy.FileOutcome], capture_policy.PageOutcome | None]:
+    def read(snap: Snapshot) -> tuple[list[capture_policy.FileOutcome], capture_policy.PageOutcome | None, dict[str, str]]:
         files = capture_policy.outcome(snap, capture_id, seed, to, gone, way, admin.gateway)
-        return files, capture_policy.page_outcome(snap, capture_id, to, way, admin.gateway, files)
+        held = [store.get(snap, each.ref) for each in files if each.holder is not None and each.holder.name is None]
+        called = {attachment["id"]: names.shown_name(snap, attachment) for attachment in held}
+        return files, capture_policy.page_outcome(snap, capture_id, to, way, admin.gateway, files), called
 
-    found, page_of = await admin.core.db.read(read)
+    found, page_of, called = await admin.core.db.read(read)
     if not found:
         return page("Not found", "<p>No such Capture.</p>", status=404)
     changes = {each.change for each in found}
@@ -500,7 +516,7 @@ async def _changed_page(request: Request, capture_id: str, way: capture_policy.W
         said.append(f"<p>Made {escape(', '.join(stored))}: {words.made}</p>")
     if changes == {capture_policy.Change.UNCHANGED}:
         said.append(f"<p>No file of the Capture was {words.beyond} than {escape(to)}; nothing changed.</p>")
-    rows = "".join(_outcome_row(each, to, way) for each in found) + (_page_row(page_of) if page_of is not None else "")
+    rows = "".join(_outcome_row(each, to, way, called) for each in found) + (_page_row(page_of) if page_of is not None else "")
     return page(words.done, "".join(said) + f"<ul>{rows}</ul>" + '<p><a href="/">Back to the Captures</a></p>')
 
 
@@ -531,15 +547,19 @@ def _held(core: Core, attachment: dict) -> Path | None:
 @router.get("/attachments/{attachment_id}/original")
 async def original(request: Request, attachment_id: str) -> Response:
     core = _admin(request).core
-    attachment = await _attachment(core, attachment_id)
-    if attachment is None:
+
+    def read(snap: Snapshot) -> tuple[dict, str] | None:
+        found = store.get(snap, EntityRef(Entity.ATTACHMENT, attachment_id))
+        return None if found is None else (found, names.shown_name(snap, found))
+
+    found = await core.db.read(read)
+    if found is None:
         return page("Not found", "<p>No such Attachment.</p>", status=404)
+    attachment, name = found
     path = _held(core, attachment)
     if path is None:
         return page("Missing", "<p>The original is missing from the Blob store.</p>", status=404)
-    return FileResponse(
-        path, media_type="application/octet-stream", filename=attachment.get("original_filename") or attachment["blob_sha256"], headers=ORIGINAL_HEADERS,
-    )
+    return FileResponse(path, media_type="application/octet-stream", filename=name, headers=ORIGINAL_HEADERS)
 
 
 @router.get("/attachments/{attachment_id}/media")

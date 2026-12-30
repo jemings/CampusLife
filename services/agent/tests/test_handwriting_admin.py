@@ -3,6 +3,7 @@ ones only it holds."""
 
 import html
 import re
+from urllib.parse import unquote
 
 import pytest
 from handwriting_bench import Bench, add_device, adopt, new_id
@@ -111,7 +112,7 @@ async def test_every_pdf_with_handwriting_is_listed_once_the_last_saved_first_wi
 
     assert [[pdf for pdf, *_ in page] for page in pages] == [[named["a"], tied[0]], [tied[1], named["d"]], [named["e"]]]
     names = {pdf: (name, said) for page in pages for pdf, name, _, said in page}
-    assert names[named["d"]] == (f"{named['d'][:12]}.pdf", "") and names[named["c"]] == ("c.pdf", "") and names[named["e"]][1] == "No Capture"
+    assert names[named["d"]] == ("파일 2026-03-02 09.30.00", "") and names[named["c"]] == ("c.pdf", "") and names[named["e"]][1] == "No Capture"
     assert LOOK_AFTER[0] in groups[0] and groups[1:] == ["", ""]
     assert again[0][0] == named["a"] and broken == [200] * 3
 
@@ -193,6 +194,31 @@ async def test_a_rendition_whose_ink_its_document_does_not_open_is_listed_until_
     looked_after, every = parts(listed)
     assert old in looked_after and new not in looked_after and statuses == [200, 404]
     assert {pdf: (name, said) for pdf, name, _, said in rows(every)} == {old: ("week3.pdf", "Its document opens a newer PDF"), new: ("week3.pdf", "")}
+
+
+@pytest.mark.parametrize(("name", "shown", "saved"), [
+    ("3주차 <정렬>.pptx", "3주차 <정렬>.pptx", "3주차 <정렬>.pptx.pdf"),
+    ("week3.PDF", "week3.PDF", "week3.PDF"),
+    (None, "파일 2026-03-02 09.30.00", "파일 2026-03-02 09.30.00.pdf"),
+])
+async def test_a_rendition_to_look_after_is_shown_and_saved_under_its_documents_name_and_as_the_pdf_it_is(tmp_path, name, shown, saved):
+    async with hub(tmp_path) as (client, admin):
+        await log_in(client)
+        core = admin.core
+        bench, pad = Bench(core.db, core.blobs), await add_device(core.db)
+        office = await bench.put(b"PK synthetic deck")
+        await attached(core, office, name)
+        old, new = [await rendition(bench, office, each) for each in ("old", "new")]
+        for pdf in (old, new):
+            await bench.write(pad, new_id(), pdf, 1)
+
+        looked_after, every = parts((await client.get("/handwriting")).text)
+        download = await client.get(f"/handwriting/{old}/original")
+
+    [(listed, called)] = re.findall(r'<a href="/handwriting/(\w+)/original">([^<]*)</a>', looked_after)
+    assert (listed, html.unescape(called)) == (old, shown) and {each for _, each, *_ in rows(every)} == {shown}
+    said = re.fullmatch(r"attachment; filename(?:\*=utf-8''(.+)|=\"(.+)\")", download.headers["content-disposition"])
+    assert unquote(said[1] or said[2]) == saved and download.content == bench.stored[old]
 
 
 async def test_a_pdf_goes_by_its_own_file_name_before_the_name_of_the_document_it_renders(tmp_path):

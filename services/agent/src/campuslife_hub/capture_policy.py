@@ -156,7 +156,8 @@ class Holder:
     """The Blobs whose sends it decides and N counts: the file's; for a link without a file, every snapshot content it
     was given, its current one first, none before its page was fetched; none for a Capture with files, whose page
     page_outcome counts."""
-    name: str
+    name: str | None
+    """What the pages call it; None for a file, which has the name they show every file under (names.shown_name)."""
     asked: str | None = None
     """The strictest policy its own open ConflictRecords ask for, which holds it back while they are open
     (policy.asked_cloud_policy); None without one."""
@@ -167,8 +168,7 @@ class Holder:
 
     @classmethod
     def file(cls, attachment: dict) -> Holder:
-        return cls(EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, (attachment["blob_sha256"],),
-                   attachment.get("original_filename") or attachment["blob_sha256"][:12])
+        return cls(EntityRef(Entity.ATTACHMENT, attachment["id"]), attachment["cloud_policy"], None, (attachment["blob_sha256"],), None)
 
     @classmethod
     def link(cls, capture: dict, default: policy.Default, snapshots: tuple[str, ...]) -> Holder:

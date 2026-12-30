@@ -255,7 +255,7 @@ def _named(inputs: Sequence[lectures.Input]) -> str:
         role, name = each.attachment["role"], each.attachment.get("original_filename")
         one, many = CALLED.get(role, A_FILE)
         if name or unnamed[role] == 1:
-            said.append(evidence.link({**each.attachment, "original_filename": name or one}))
+            said.append(evidence.link_as(each.attachment, name or one))
         elif count := unnamed.pop(role, 0):
             said.append(f"{count} {many}")
     return ", ".join(said)

@@ -483,7 +483,8 @@ async def test_an_answer_cut_before_any_text_fails_and_is_not_sent_again_by_itse
         assert len(desk.sent) == 1 and (await desk.last(strokes)).state is JobState.FAILED and await desk.text(strokes) is None
         shown = await desk.page()
         assert [form["which"] for form in forms(shown)] == ["again"]
-        assert "reached its output limit" in shown.text.split("읽지 못한 까닭")[1]
+        why = shown.text.split("읽지 못한 까닭")[1]
+        assert "reached its output limit" in why and ">week3.pdf p.1</a>" in why
 
 
 @pytest.mark.parametrize("empty", ["", " \n "])

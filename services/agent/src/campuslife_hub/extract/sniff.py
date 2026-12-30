@@ -120,7 +120,8 @@ def _pdf_after_bom(sample: bytes, whole: bool) -> bool:
     return rest.startswith(PDF_HEADER) and not _decodes(rest, encoding, whole)
 
 
-def _signature(head: bytes) -> str | None:
+def signature(head: bytes) -> str | None:
+    """The family the first HEAD_BYTES of a Blob say by their signature alone; None without one."""
     if head.startswith(PDF_HEADER):
         return formats.PDF
     if head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
@@ -150,7 +151,7 @@ def identify(path: Path, limits: Limits) -> str:
         whole = not source.read(1)
     if sample.startswith(BOMS):
         return formats.PDF if _pdf_after_bom(sample, whole) else formats.TEXT
-    family = _signature(sample[:HEAD_BYTES])
+    family = signature(sample[:HEAD_BYTES])
     if family == formats.ZIP:
         return _zip_family(path, limits)
     if family == formats.CFB:

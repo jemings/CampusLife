@@ -56,10 +56,12 @@ class Tx:
 
 
 class Snapshot:
-    """A read-only statement runner over one consistent view; only a database's read makes one."""
+    """A read-only statement runner over one consistent view; only a database's read makes one. blobs is the directory of
+    the originals its rows name, None for a database opened without its data root."""
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, blobs: Path | None = None):
         self._conn = conn
+        self.blobs = blobs
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:
         return self._conn.execute(sql, params)
@@ -148,10 +150,10 @@ def _run_write[T](conn: sqlite3.Connection, fn: Callable[[Tx], T]) -> T:
     return result
 
 
-def _run_read[T](conn: sqlite3.Connection, fn: Callable[[Snapshot], T]) -> T:
+def _run_read[T](conn: sqlite3.Connection, blobs: Path | None, fn: Callable[[Snapshot], T]) -> T:
     conn.execute("BEGIN")
     try:
-        return fn(Snapshot(conn))
+        return fn(Snapshot(conn, blobs))
     finally:
         conn.execute("ROLLBACK")
 
@@ -165,9 +167,10 @@ async def _open_in(executor: ThreadPoolExecutor, opener: Callable[..., sqlite3.C
 
 
 class ReadOnlyDatabase:
-    def __init__(self, reader: ThreadPoolExecutor, read_conn: sqlite3.Connection):
+    def __init__(self, reader: ThreadPoolExecutor, read_conn: sqlite3.Connection, blobs: Path | None = None):
         self._reader = reader
         self._read_conn = read_conn
+        self._blobs = blobs
 
     @classmethod
     async def open(cls, path: Path, *, probe: Probe = probe_sqlite) -> ReadOnlyDatabase:
@@ -178,7 +181,7 @@ class ReadOnlyDatabase:
 
     async def read[T](self, fn: Callable[[Snapshot], T]) -> T:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._reader, _run_read, self._read_conn, fn)
+        return await loop.run_in_executor(self._reader, _run_read, self._read_conn, self._blobs, fn)
 
     async def close(self) -> None:
         await asyncio.get_running_loop().run_in_executor(self._reader, self._read_conn.close)
@@ -186,8 +189,9 @@ class ReadOnlyDatabase:
 
 
 class Database(ReadOnlyDatabase):
-    def __init__(self, writer: ThreadPoolExecutor, write_conn: sqlite3.Connection, reader: ThreadPoolExecutor, read_conn: sqlite3.Connection):
-        super().__init__(reader, read_conn)
+    def __init__(self, writer: ThreadPoolExecutor, write_conn: sqlite3.Connection, reader: ThreadPoolExecutor, read_conn: sqlite3.Connection,
+                 blobs: Path):
+        super().__init__(reader, read_conn, blobs)
         self._writer = writer
         self._write_conn = write_conn
 
@@ -205,7 +209,7 @@ class Database(ReadOnlyDatabase):
             await asyncio.get_running_loop().run_in_executor(writer, write_conn.close)
             writer.shutdown()
             raise
-        return cls(writer, write_conn, reader, read_conn)
+        return cls(writer, write_conn, reader, read_conn, layout.blobs)
 
     async def write[T](self, fn: Callable[[Tx], T]) -> T:
         loop = asyncio.get_running_loop()

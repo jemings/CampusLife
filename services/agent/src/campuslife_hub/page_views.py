@@ -25,6 +25,7 @@ from .db import Snapshot
 from .extract import page_view
 from .extract.running import Answer, ChildCrashed, run_once
 from .jobs import OutcomeCode
+from .names import shown_name
 
 KEPT_BYTES = 64 << 20
 
@@ -65,15 +66,16 @@ def is_written_on(snap: Snapshot, pdf: str) -> bool:
 
 
 def names_of(snap: Snapshot, pdfs: Iterable[str]) -> dict[str, str]:
-    """The file name each PDF, or the document it renders, came under."""
+    """The name of the file each PDF, or the document it renders, came as (names.shown_name): one that came with a name
+    before one that did not. A PDF no Attachment is of has none, and is called by its hash."""
     pdfs = list(pdfs)
     rows = snap.execute(
         "WITH pdfs AS (SELECT value AS pdf FROM json_each(?)), held AS (SELECT pdf, pdf AS blob, 0 AS rendered FROM pdfs"
         " UNION ALL SELECT pdf, substr(json_extract(data, '$.subject_ref'), 6), 1 FROM pdfs JOIN artifacts ON content_blob = pdf AND artifact_type = 'rendition')"
-        " SELECT pdf, json_extract(attachments.data, '$.original_filename') AS name FROM held JOIN attachments ON blob_sha256 = blob"
-        " WHERE name != '' ORDER BY rendered DESC, attachments.rowid DESC", (json.dumps(pdfs),),
+        " SELECT pdf, attachments.data FROM held JOIN attachments ON blob_sha256 = blob"
+        " ORDER BY json_extract(attachments.data, '$.original_filename') IS NOT NULL, rendered DESC, attachments.rowid DESC", (json.dumps(pdfs),),
     )
-    return {pdf: f"{pdf[:12]}.pdf" for pdf in pdfs} | dict(rows)
+    return {pdf: f"{pdf[:12]}.pdf" for pdf in pdfs} | {pdf: shown_name(snap, json.loads(data)) for pdf, data in dict(rows).items()}
 
 
 @dataclass(frozen=True)
