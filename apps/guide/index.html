@@ -43,6 +43,10 @@ code.press { font-size: .88em; }
 /* However large the letters are, a narrow screen is not to be moved sideways. */
 @media (max-width: 40rem) { b.press, code.press, span.press { white-space: normal; } h1, h2, h3, h4, p, li, .get { overflow-wrap: anywhere; } main .get { padding-inline: 1.1rem; } }
 @media (max-width: 22rem) { :root { --rail: 3rem; } }
+/* What to press stays in one piece where the line has room for it in letters of this size. */
+.step .do, .screen { container-type: inline-size; }
+@container (min-width: 15rem) { .step .press:not(a) { white-space: nowrap; } }
+@container (min-width: 14rem) { .act:not(#met-dns) .press { white-space: nowrap; } }
 a code { color: inherit; overflow-wrap: anywhere; }
 [data-unconfirmed]:is(.ui), .doubted { text-decoration: underline dotted .12em; text-underline-offset: .28em; }
 .get { display: inline-block; max-width: 100%; margin: 1rem 0 .4rem; padding: .85rem 1.6rem; border-radius: .6rem; background: var(--press); color: var(--on-press); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
