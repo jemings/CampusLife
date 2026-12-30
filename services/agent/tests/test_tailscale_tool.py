@@ -1,6 +1,7 @@
 """Finding and running the tailscale command, against a stand-in that is a real process (fake_tailscale)."""
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -193,6 +194,38 @@ def test_half_a_link_is_not_taken_for_one():
     assert tailscale_link("   https://login.tailscale.com/f/ser") is None
 
 
+@contextlib.contextmanager
+def without_backup_privilege():
+    """An elevated process may hold SeBackupPrivilege switched on, as those of GitHub's runners do; it reads past any lock."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Privileges(ctypes.Structure):
+        _fields_ = [("count", wintypes.DWORD), ("low", wintypes.DWORD), ("high", wintypes.LONG), ("attributes", wintypes.DWORD)]
+
+    advapi32, kernel32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+    advapi32.AdjustTokenPrivileges.argtypes = [
+        wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(Privileges), wintypes.DWORD, ctypes.POINTER(Privileges), ctypes.POINTER(wintypes.DWORD),
+    ]
+    token, off, before, size = wintypes.HANDLE(), Privileges(count=1), Privileges(), wintypes.DWORD()
+    adjust_and_query = 0x20 | 0x8
+    assert advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), adjust_and_query, ctypes.byref(token)), ctypes.get_last_error()
+    try:
+        assert advapi32.LookupPrivilegeValueW(None, "SeBackupPrivilege", ctypes.byref(off, Privileges.low.offset)), ctypes.get_last_error()
+        assert advapi32.AdjustTokenPrivileges(token, False, off, ctypes.sizeof(before), before, size), ctypes.get_last_error()
+        try:
+            yield
+        finally:
+            if before.count:
+                assert advapi32.AdjustTokenPrivileges(token, False, before, 0, None, None), ctypes.get_last_error()
+    finally:
+        kernel32.CloseHandle(token)
+
+
 @pytest.fixture
 def locked(tmp_path):
     """A folder with a program of tailscale's name in it, which this user may not look into."""
@@ -201,13 +234,15 @@ def locked(tmp_path):
     (folder / PROGRAM).write_bytes(b"")
     if WINDOWS:
         user = os.environ["USERNAME"]
-        subprocess.run(["icacls", folder, "/deny", f"{user}:(OI)(CI)F"], check=True, capture_output=True)
+        # Not all rights, as taking the refusal away again needs some.
+        subprocess.run(["icacls", folder, "/deny", f"{user}:(OI)(CI)(RD,RA,X)"], check=True, capture_output=True)
     else:
         folder.chmod(0)
     try:
-        with pytest.raises(PermissionError):
-            os.stat(folder / PROGRAM)
-        yield folder
+        with without_backup_privilege() if WINDOWS else contextlib.nullcontext():
+            with pytest.raises(PermissionError):
+                os.stat(folder / PROGRAM)
+            yield folder
     finally:
         if WINDOWS:
             subprocess.run(["icacls", folder, "/remove:d", user], check=True, capture_output=True)

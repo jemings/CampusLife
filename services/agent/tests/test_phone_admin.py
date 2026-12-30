@@ -807,6 +807,24 @@ async def test_our_earlier_target_from_a_window_or_with_company_is_not_ours_to_r
     assert tailscale.changes() == [] and tailscale.serve == serve
 
 
+async def test_a_session_in_some_window_over_the_hubs_own_setting_is_not_the_hubs(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        assert step(await browser.connect()) is Step.DONE
+        tailscale.set(serve={**tailscale.serve, "Foreground": {"session-1": web(("/", browser.sync))}})
+        assert step(await browser.get()) is Step.TAKEN
+
+
+async def test_the_same_target_under_this_name_is_not_ours_for_what_was_passed_under_another(tmp_path, tailscale):
+    before, now = web(("/", OLD_TARGET), name="old.tail1234.ts.net"), web(("/", OLD_TARGET))
+    tailscale.set(serve={"TCP": now["TCP"], "Web": {**before["Web"], **now["Web"]}})
+    async with serving(tmp_path) as browser:
+        passed = [{"name": "old.tail1234.ts.net", "target": OLD_TARGET}]
+        browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": passed}))
+        assert step(await browser.connect()) is Step.TAKEN
+    assert tailscale.changes() == []
+
+
 async def test_what_is_served_is_shown_escaped(tmp_path, tailscale):
     async with serving(tmp_path) as browser:
         tailscale.set(serve=web(("/<i>p", "http://127.0.0.1:3000/<b>t")))
