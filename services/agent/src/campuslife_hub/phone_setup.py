@@ -5,8 +5,8 @@ look() asks tailscale anew each time and names the one Step that comes next. con
 serve holds then is the address kept, for this run and the next. What something else serves is never replaced.
 
 tailscale.json in the data root keeps the two things tailscale cannot tell: the name the person agreed to have in public
-logs for good, and what connect() passed, by which an earlier setting is known to be the Hub's own. Losing the file only
-means being asked again, and a setting left alone. tailscale is asked when the page is opened or a button on it pressed, and
+logs for good, and what connect() passed or was about to pass, by which a setting is known to be the Hub's own. Losing the
+file only means being asked again, and a setting left alone. tailscale is asked when the page is opened or a button on it pressed, and
 at no other time (D23).
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum, auto
@@ -44,6 +45,7 @@ class Step(StrEnum):
     NOT_INSTALLED = auto()
     NOT_RUNNING = auto()
     USED_BY_ANOTHER = auto()
+    KEPT_BY_ANOTHER = auto()
     NO_RIGHTS = auto()
     SILENT = auto()
     ODD = auto()
@@ -73,6 +75,24 @@ BACKEND = {
 """By the ipn.State tailscale names, all but Running."""
 
 
+REFUSALS = (
+    # ipn/ipnlocal/local.go CheckIPNConnectionAllowed; the second also ipn/ipnserver/server.go checkConnIdentityLocked.
+    ("tailscale running in server mode", Step.KEPT_BY_ANOTHER),
+    ("tailscale already in use", Step.USED_BY_ANOTHER),
+    # ipn/localapi/serve.go authorizeServeConfigForGOOSAndUserContext, once anything served is a folder or a Unix socket.
+    ("must be a windows local admin", Step.NO_RIGHTS),
+    ("must be root", Step.NO_RIGHTS),
+    # client/local/local.go AccessDeniedError, which Windows users who may connect never get (ipnserver/server.go Permissions).
+    ("access denied", Step.NO_RIGHTS),
+    # client/local/local.go dialer: what the system says when its pipe or socket is not for this user. Go asks Windows for
+    # its words in English, and takes those of the system's language where it has no English ones (syscall.Errno.Error).
+    ("access is denied", Step.NO_RIGHTS),
+    ("액세스가 거부", Step.NO_RIGHTS),
+    ("permission denied", Step.NO_RIGHTS),
+)
+"""By words in what a failing tailscale says, those of v1.106.7's source."""
+
+
 @dataclass(frozen=True)
 class Found:
     step: Step
@@ -92,6 +112,10 @@ class Found:
     """The public_url pairing hands out now."""
     failure: str = ""
     """The name of the exception that kept the address from being saved."""
+    unseen: bool = False
+    """Whether connect() had tailscale make the change and could not see afterwards how it stands."""
+    own: tuple[tuple[str, str], ...] = ()
+    """Of what connect() passed, what still stands."""
 
     @property
     def url(self) -> str | None:
@@ -117,31 +141,41 @@ class Settled:
     """What tailscale.json holds."""
 
     confirmed: str | None = None
-    passed: tuple[str, str] | None = None
-    """The name and the target connect() last had serve take."""
+    passed: tuple[tuple[str, str], ...] = ()
+    """Name and target of what connect() had serve take, and of what it was about to."""
 
     @classmethod
     def read(cls, path: Path) -> Settled:
         """What the file holds; nothing when it is missing or holds something else, as the person is then asked again."""
         try:
             held = json.loads(path.read_text(encoding="utf-8"))
-            confirmed, passed = held.get("confirmed_name"), held.get("passed") or {}
-            pair = (passed.get("name"), passed.get("target"))
-        except (OSError, ValueError, AttributeError, RecursionError):
+            confirmed = held.get("confirmed_name")
+            passed = tuple((one["name"], one["target"]) for one in held.get("passed") or ())
+        except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError):
             return cls()
-        return cls(confirmed if isinstance(confirmed, str) else None, pair if all(isinstance(part, str) for part in pair) else None)
-
-    def write(self, path: Path) -> None:
-        held: dict[str, object] = {"confirmed_name": self.confirmed}
-        if self.passed is not None:
-            held["passed"] = dict(zip(("name", "target"), self.passed, strict=True))
-        replace_whole(path, (json.dumps(held, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        known = all(isinstance(part, str) for pair in passed for part in pair)
+        return cls(confirmed if isinstance(confirmed, str) else None, passed if known else ())
 
 
-def confirm(admin: Admin, name: str) -> None:
-    """Keep that the person agreed to name; it counts only while this PC has that name."""
+_writing = threading.Lock()
+
+
+async def _settle(admin: Admin, **change: object) -> None:
     path = admin.core.layout.tailscale_setup
-    replace(Settled.read(path), confirmed=name).write(path)
+
+    def write() -> None:
+        with _writing:
+            settled = replace(Settled.read(path), **change)
+            passed = [{"name": name, "target": target} for name, target in settled.passed]
+            held = {"confirmed_name": settled.confirmed, "passed": passed}
+            replace_whole(path, (json.dumps(held, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+    await asyncio.to_thread(write)
+
+
+async def confirm(admin: Admin, name: str) -> None:
+    """Keep that the person agreed to name; it counts only while this PC has that name."""
+    await _settle(admin, confirmed=name)
 
 
 def _step_of(error: TailscaleUnavailable) -> Found:
@@ -151,17 +185,12 @@ def _step_of(error: TailscaleUnavailable) -> Found:
         return Found(Step.SILENT, str(error))
     if not isinstance(error, Failed):
         return Found(Step.ODD, str(error))
-    # tailscale says its own words in English everywhere; those of Windows are in its language.
     said = error.said.casefold()
-    if "already in use" in said:
-        return Found(Step.USED_BY_ANOTHER, error.said)
-    if any(words in said for words in ("access denied", "access is denied", "permission denied", "액세스가 거부")):
-        return Found(Step.NO_RIGHTS, error.said)
-    return Found(Step.NOT_RUNNING, error.said)
+    return Found(next((step for words, step in REFUSALS if words in said), Step.NOT_RUNNING), error.said)
 
 
 def _too_old(status: Mapping) -> bool:
-    version = re.match(r"(\d+)\.(\d+)", status.get("Version") or "")
+    version = re.match(r"(\d{1,4})\.(\d{1,4})\b", status.get("Version") or "")
     return version is not None and tuple(map(int, version.groups())) < FIRST_WITH_BG
 
 
@@ -199,10 +228,15 @@ async def _look(admin: Admin) -> Found:
         entry for entry in tailscale_check.entries(serve) if entry.foreground and entry.port == "443" and entry.site == name
     ]
     verdict = tailscale_check.judge(serve, status, sync_port=admin.sync_port, admin_port=admin.admin_port, public_url=None)
+    standing = {
+        (entry.site, entry.target) for entry in tailscale_check.entries(serve)
+        if (entry.port, entry.path, entry.service, entry.foreground) == ("443", "/", "", False)
+    }
     magicdns = (status.get("CurrentTailnet") or {}).get("MagicDNSEnabled") is not False
     found = Found(
         Step.READY, name=name, served=verdict.ok and not others, https_on=name in (status.get("CertDomains") or ()),
         in_use=any(entry.port == "443" and entry.site == name for entry in tailscale_check.entries(serve)), address=settings.public_url,
+        own=tuple(pair for pair in settled.passed if pair in standing),
     )
     if exposed := tailscale_check.reaching(serve, admin.admin_port):
         return replace(found, step=Step.ADMIN_EXPOSED, entries=tuple(exposed))
@@ -210,7 +244,7 @@ async def _look(admin: Admin) -> Found:
         return replace(found, step=Step.FUNNEL_ON)
     if settings.public_url_given and settings.public_url != url:
         return replace(found, step=Step.ADDRESS_GIVEN)
-    if others and not _passed_by_us(others, settled, name):
+    if others and not _passed_by_us(others, found.own):
         return replace(found, step=Step.TAKEN, entries=tuple(others))
     if found.served and found.https_on and magicdns and settings.public_url == url:
         return replace(found, step=Step.DONE)
@@ -221,11 +255,10 @@ async def _look(admin: Admin) -> Found:
     return found if found.https_on else replace(found, step=Step.HTTPS)
 
 
-def _passed_by_us(entries: Sequence[Entry], settled: Settled, name: str) -> bool:
-    """Whether entries are the one connect() had serve take under name, and nothing beside it."""
-    if settled.passed is None or settled.passed[0] != name:
-        return False
-    return [(entry.site, entry.path, entry.target, entry.foreground) for entry in entries] == [(name, "/", settled.passed[1], False)]
+def _passed_by_us(entries: Sequence[Entry], own: Sequence[tuple[str, str]]) -> bool:
+    """Whether entries are one connect() had serve take, and nothing beside it."""
+    [entry, *beside] = entries
+    return not beside and not entry.foreground and entry.path == "/" and (entry.site, entry.target) in own
 
 
 async def connect(admin: Admin) -> Found:
@@ -244,6 +277,11 @@ async def _connect(admin: Admin) -> Found:
     if before.served:
         return await _keep(admin, before)
     target = tailscale_check.sync_target(admin.sync_port)
+    try:
+        # Before the command, as it may take effect without an answer; what stands is not forgotten, as it may fail too.
+        await _settle(admin, passed=(*before.own, (before.name, target)))
+    except OSError as error:
+        return replace(before, step=Step.NOT_SAVED, said=str(error), failure=type(error).__name__)
     link, trouble = None, None
     try:
         link = tailscale_link(await tailscale_tool.ask(["serve", "--bg", target], timeout_s=CHANGE_S, enough=lambda said: tailscale_link(said) is not None))
@@ -251,7 +289,9 @@ async def _connect(admin: Admin) -> Found:
         trouble = _step_of(error)
     after = await look(admin)
     if after.step in (Step.READY, Step.DONE) and after.served:
-        return await _keep(admin, after, passed=target)
+        return await _keep(admin, after)
+    if after.name is None:
+        return replace(after, unseen=True)
     if after.step is not Step.READY:
         return after
     if link is not None:
@@ -261,17 +301,11 @@ async def _connect(admin: Admin) -> Found:
     return replace(after, step=Step.NOT_PASSED, said=trouble.said if trouble is not None else "")
 
 
-async def _keep(admin: Admin, found: Found, *, passed: str | None = None) -> Found:
+async def _keep(admin: Admin, found: Found) -> Found:
     """Keep the address of found for the next runs and, unless a flag gave it, for this one."""
-    layout = admin.core.layout
-
-    def write() -> None:
-        if passed is not None:
-            replace(Settled.read(layout.tailscale_setup), passed=(found.name, passed)).write(layout.tailscale_setup)
-        task_settings.settle(layout, given={"public-url": found.url})
-
     try:
-        await asyncio.to_thread(write)
+        await _settle(admin, passed=found.own)
+        await asyncio.to_thread(task_settings.settle, admin.core.layout, given={"public-url": found.url})
     except (SettingsBusy, SettingsUnusable, AutostartFailed, OSError) as error:
         return replace(found, step=Step.NOT_SAVED, said=str(error), failure=type(error).__name__)
     admin.device_settings = replace(admin.device_settings, public_url=found.url)

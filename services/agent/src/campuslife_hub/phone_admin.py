@@ -35,6 +35,7 @@ DOWNLOAD = "https://tailscale.com/download/windows"
 DNS_PAGE = "https://console.tailscale.com/admin/dns"
 MACHINES_PAGE = "https://console.tailscale.com/admin/machines"
 SAID_CHARS = 600
+VERSION_CHARS = 60
 AGAIN = f'<form method="get" action="{PATH}"><p><button>다시 확인</button></p></form>'
 NOT_READY = f'휴대폰 연결 준비가 아직 끝나지 않아 장치를 추가할 수 없습니다. <a href="{PATH}">휴대폰 연결</a>에서 준비를 마쳐 주세요.'
 """Said wherever adding a device needs the address the page keeps."""
@@ -58,7 +59,8 @@ def _steps(*items: str) -> str:
 
 def _said(words: str, by: str = "Tailscale이 답한 말") -> str:
     """The words of a program, for a person to look up or pass on; its links are left out."""
-    kept = re.sub(r"\S*://\S+", "(주소 생략)", words).strip()
+    # Word by word: a pattern that may start anywhere in a word takes a time that grows with its square.
+    kept = re.sub(r"\S+", lambda word: "(주소 생략)" if "://" in word[0] else word[0], words).strip()
     return f"<p><small>{by}:</small></p><pre><small>{escape(kept[:SAID_CHARS])}</small></pre>" if kept else ""
 
 
@@ -119,26 +121,58 @@ def _not_running(found: Found, target: str) -> tuple[str, str]:
 def _used_by_another(found: Found, target: str) -> tuple[str, str]:
     return "다른 Windows 사용자가 Tailscale을 쓰고 있습니다", (
         _p("이 PC의 다른 Windows 사용자가 Tailscale을 쓰는 동안에는 여기서 준비할 수 없습니다.")
-        + _steps("그 사용자로 전환해 Tailscale 아이콘에서 연결을 끊거나, 그 사용자를 Windows에서 로그아웃합니다.", "이 사용자로 돌아와 Tailscale을 열고 로그인합니다.")
+        + _steps("그 사용자로 전환해 Windows에서 로그아웃합니다. 화면만 잠그면 계속 쓰는 것으로 남습니다.", "이 사용자로 돌아와 Tailscale을 열고 로그인합니다.")
+        + _said(found.said)
+    )
+
+
+def _kept_by_another(found: Found, target: str) -> tuple[str, str]:
+    return "다른 Windows 사용자가 Tailscale을 늘 켜 두었습니다", (
+        _p(
+            "이 PC의 다른 Windows 사용자가 Tailscale을 무인 모드(Run unattended)로 켜 두었습니다.",
+            "그러면 그 사용자가 로그아웃해도, PC를 다시 시작해도 다른 사용자는 Tailscale을 쓸 수 없습니다. 그 사용자만 끌 수 있습니다.",
+        )
+        + _steps(
+            "그 사용자로 Windows에 로그인합니다.",
+            "화면 오른쪽 아래 시계 옆의 Tailscale 아이콘을 눌러 <strong>Preferences</strong>에서 <strong>Run unattended</strong>의 체크를 끕니다.",
+            "그 사용자를 Windows에서 로그아웃합니다.", "이 사용자로 돌아와 Tailscale을 열고 로그인합니다.",
+        )
         + _said(found.said)
     )
 
 
 def _no_rights(found: Found, target: str) -> tuple[str, str]:
-    return "Tailscale을 바꿀 권한이 없습니다", (
-        _p("지금 쓰는 사용자에게는 이 PC의 Tailscale 설정을 바꿀 권한이 없습니다.")
-        + _steps(
-            "Tailscale에 로그인한 바로 그 Windows 사용자로 CampusLife를 열었는지 확인합니다. 다르면 그 사용자로 다시 엽니다.",
-            "같은 사용자인데도 이 화면이 나오면, 시작 메뉴에서 <strong>터미널</strong>을 오른쪽 단추로 눌러 <strong>관리자 권한으로 실행</strong>을 고르고 "
-            f"다음 한 줄을 넣은 뒤 Enter를 누릅니다.<br><code>tailscale serve --bg {escape(target)}</code>",
+    if found.name is None:
+        return "이 사용자는 Tailscale을 쓸 수 없습니다", (
+            _p("Windows가 지금 쓰는 사용자에게 이 PC의 Tailscale을 열어 주지 않았습니다.")
+            + _steps(
+                "Tailscale을 설치하고 로그인한 Windows 사용자로 CampusLife를 엽니다.",
+                f"같은 사용자인데도 이 화면이 나오면 {_link(DOWNLOAD, 'Tailscale 공식 내려받기 화면')}에서 받아 다시 설치하고 PC를 다시 시작합니다.",
+            )
+            + _said(found.said)
         )
+    return "관리자 권한이 한 번 필요합니다", (
+        _p(
+            "이 PC가 이미 Tailscale로 폴더를 내놓고 있으면, Tailscale은 다른 설정을 더할 때도 Windows 관리자 권한을 요구합니다.",
+            "CampusLife는 관리자 권한 없이 돌기 때문에 켜지 못했습니다. 주소는 저장하지 않았습니다.",
+        )
+        + _steps(
+            "시작 메뉴에서 <strong>터미널</strong>을 오른쪽 단추로 눌러 <strong>관리자 권한으로 실행</strong>을 고릅니다.",
+            f"다음 한 줄을 넣고 Enter를 누릅니다.<br><code>tailscale serve --bg {escape(target)}</code>",
+            "이 화면으로 돌아와 '다시 확인'을 누르고, 나오는 단추를 누릅니다.",
+        )
+        + _p(
+            "관리자 권한으로 열 때 다른 사용자의 암호를 물으면 이 방법은 듣지 않습니다. Tailscale은 지금 쓰는 사용자의 말만 듣습니다. 그때는 내놓은 폴더를 끄고 다시 해 보세요.",
+            "다음 명령은 관리자 권한이 필요 없고, 이 PC가 Tailscale로 내놓은 것을 모두 지웁니다.",
+        )
+        + "<p><code>tailscale serve reset</code></p>"
         + _said(found.said)
     )
 
 
 def _silent(found: Found, target: str) -> tuple[str, str]:
     return "Tailscale이 답하지 않습니다", (
-        _p("Tailscale이 정해 둔 시간 안에 답하지 않아 기다리기를 멈췄습니다. 바뀐 것은 없습니다.")
+        _p("Tailscale이 정해 둔 시간 안에 답하지 않아 기다리기를 멈췄습니다.")
         + _steps("잠시 뒤 '다시 확인'을 누릅니다.", "그래도 같으면 PC를 다시 시작한 뒤 다시 해 보세요.")
         + _said(found.said, "멈춘 곳")
     )
@@ -146,7 +180,7 @@ def _silent(found: Found, target: str) -> tuple[str, str]:
 
 def _odd(found: Found, target: str) -> tuple[str, str]:
     return "Tailscale의 답을 이해하지 못했습니다", (
-        _p("이 PC의 Tailscale이 CampusLife가 아는 것과 다르게 답했습니다. 바뀐 것은 없습니다.")
+        _p("이 PC의 Tailscale이 CampusLife가 아는 것과 다르게 답했습니다.")
         + _steps(f"{_link(DOWNLOAD, 'Tailscale 공식 내려받기 화면')}에서 새 버전을 받아 설치합니다.", "그래도 같으면 CampusLife도 최신 버전으로 설치합니다.")
         + _said(found.said, "받은 답")
     )
@@ -154,7 +188,7 @@ def _odd(found: Found, target: str) -> tuple[str, str]:
 
 def _too_old(found: Found, target: str) -> tuple[str, str]:
     return "Tailscale을 새 버전으로 바꾸세요", (
-        _p(f"이 PC의 Tailscale은 버전 <code>{escape(found.said)}</code>입니다. 휴대폰 연결에는 1.52 이상이 필요합니다.")
+        _p(f"이 PC의 Tailscale은 버전 <code>{escape(found.said[:VERSION_CHARS])}</code>입니다. 휴대폰 연결에는 1.52 이상이 필요합니다.")
         + _steps(f"{_link(DOWNLOAD, 'Tailscale 공식 내려받기 화면')}을 엽니다.", "내려받은 파일을 실행합니다. 로그인과 설정은 그대로 남습니다.")
     )
 
@@ -311,6 +345,8 @@ OTHERWISE_NOT_SAVED = "자료 폴더에 쓰지 못했습니다. 디스크에 자
 
 
 def _not_saved(found: Found, target: str) -> tuple[str, str]:
+    if not found.served:
+        return "연결을 켜지 않았습니다", _p("켜기 전에 적어 둘 것을 저장하지 못해, Tailscale에는 아무것도 부탁하지 않았습니다.") + _p(OTHERWISE_NOT_SAVED) + _said(found.said, "이유")
     return "연결은 켰지만 주소를 저장하지 못했습니다", (
         _p("Tailscale은 이제 휴대폰을 CampusLife로 넘깁니다. 하지만 주소를 저장하지 못해 아직 장치를 추가할 수 없습니다.")
         + _p(NOT_SAVED_BECAUSE.get(found.failure, OTHERWISE_NOT_SAVED))
@@ -333,7 +369,8 @@ def _done(found: Found, target: str) -> tuple[str, str]:
 
 
 SHOWN: dict[Step, Callable[[Found, str], tuple[str, str]]] = {
-    Step.NOT_INSTALLED: _not_installed, Step.NOT_RUNNING: _not_running, Step.USED_BY_ANOTHER: _used_by_another, Step.NO_RIGHTS: _no_rights,
+    Step.NOT_INSTALLED: _not_installed, Step.NOT_RUNNING: _not_running, Step.USED_BY_ANOTHER: _used_by_another, Step.KEPT_BY_ANOTHER: _kept_by_another,
+    Step.NO_RIGHTS: _no_rights,
     Step.SILENT: _silent, Step.ODD: _odd, Step.TOO_OLD: _too_old, Step.SIGN_IN: _sign_in, Step.SWITCHED_OFF: _switched_off, Step.STARTING: _starting,
     Step.WAITS_FOR_APPROVAL: _waits_for_approval, Step.ADMIN_EXPOSED: _admin_exposed, Step.FUNNEL_ON: _funnel_on, Step.ADDRESS_GIVEN: _address_given,
     Step.TAKEN: _taken, Step.NAME: _name, Step.MAGICDNS: _magicdns, Step.HTTPS: _https, Step.READY: _ready, Step.CONSENT: _consent,
@@ -344,6 +381,11 @@ SHOWN: dict[Step, Callable[[Found, str], tuple[str, str]]] = {
 def _shown(admin: Admin, found: Found, *, status: int = 200) -> Response:
     title, body = SHOWN[found.step](found, tailscale_check.sync_target(admin.sync_port))
     moved = moved_warning(found.address, found.url) if found.moved and found.step not in (Step.ADDRESS_GIVEN, Step.DONE) else ""
+    if found.unseen:
+        body = _p(
+            "연결을 켜라고 Tailscale에 부탁했지만, 그 뒤에 어떻게 되었는지 확인하지 못했습니다. <strong>켜졌을 수도 있습니다.</strong> 주소는 아직 저장하지 않았습니다.",
+            "아래를 하고 '다시 확인'을 누르면 이어서 합니다.",
+        ) + body
     return page(TITLE, f'{moved}<h2 id="{found.step}">{escape(title)}</h2>{body}{AGAIN}', status=status, lang="ko")
 
 
@@ -359,7 +401,7 @@ async def name_form(request: Request) -> Response:
     if not isinstance(name, str) or not name:
         return page(TITLE, f"<p>확인할 이름이 없습니다.</p>{AGAIN}", status=400, lang="ko")
     try:
-        phone_setup.confirm(_admin(request), name)
+        await phone_setup.confirm(_admin(request), name)
     except OSError as error:
         return page(TITLE, f"<p>확인한 이름을 저장하지 못했습니다. {OTHERWISE_NOT_SAVED}</p>{_said(str(error), '이유')}{AGAIN}", status=409, lang="ko")
     return RedirectResponse(PATH, status_code=303)

@@ -4,6 +4,7 @@ command that is a process of its own (fake_tailscale)."""
 import asyncio
 import json
 import os
+import sys
 import re
 import secrets
 import time
@@ -14,7 +15,7 @@ from html import unescape
 import httpx
 import pytest
 from conftest import SignedAs
-from fake_tailscale import CONSENT, NAME, NOT_RUNNING, Tailscale, web
+from fake_tailscale import CONSENT, DENIED, IN_USE, KEPT_IN_USE, NAME, NEEDS_ROOT, NOT_RUNNING, PIPE_DENIED, SERVER_MODE, Tailscale, web
 from task_scheduler import Scheduler
 from test_tailscale_tool import outlives
 
@@ -113,8 +114,15 @@ async def test_without_tailscale_the_page_says_what_it_is_and_where_to_get_it(tm
     [
         ({"behave": {"status --json": {"fails": NOT_RUNNING}}}, Step.NOT_RUNNING),
         ({"behave": {"status --json": {"fails": "로컬 서비스에 연결할 수 없습니다."}}}, Step.NOT_RUNNING),
-        ({"behave": {"status --json": {"fails": "Tailscale already in use by PC\\other, pid 77"}}}, Step.USED_BY_ANOTHER),
-        ({"behave": {"status --json": {"fails": "open pipe: 액세스가 거부되었습니다."}}}, Step.NO_RIGHTS),
+        ({"behave": {"status --json": {"fails": IN_USE}}}, Step.USED_BY_ANOTHER),
+        ({"behave": {"status --json": {"fails": KEPT_IN_USE}}}, Step.USED_BY_ANOTHER),
+        ({"behave": {"serve status --json": {"fails": IN_USE}}}, Step.USED_BY_ANOTHER),
+        ({"behave": {"status --json": {"fails": SERVER_MODE}}}, Step.KEPT_BY_ANOTHER),
+        ({"behave": {"status --json": {"fails": f"{PIPE_DENIED}Access is denied."}}}, Step.NO_RIGHTS),
+        ({"behave": {"status --json": {"fails": f"{PIPE_DENIED}액세스가 거부되었습니다."}}}, Step.NO_RIGHTS),
+        ({"behave": {"status --json": {"prints": "x", "times": 1 << 20}}}, Step.ODD),
+        ({"behave": {"status --json": {"prints": "x", "times": 200_000, "fails": ""}}}, Step.NOT_RUNNING),
+        ({"version": "9" * 5000 + ".1"}, Step.NAME),
         ({"behave": {"status --json": {"prints": "Tailscale is stopped."}}}, Step.ODD),
         ({"behave": {"status --json": {"prints": "\x00\xff\xfe<script>"}}}, Step.ODD),
         ({"behave": {"status --json": {"prints": ""}}}, Step.ODD),
@@ -139,7 +147,7 @@ async def test_what_tailscale_answers_decides_the_one_thing_to_do_and_nothing_is
         pressed = await browser.connect()
 
     assert (page.status_code, step(page), step(pressed)) == (200, expected, expected)
-    assert "다시 확인" in page.text and "휴대폰 연결 켜기" not in page.text
+    assert "다시 확인" in page.text and "휴대폰 연결 켜기" not in page.text and len(page.text) < 10_000
     assert "<script" not in page.text
     assert tailscale.changes() == []
 
@@ -336,7 +344,9 @@ async def test_an_earlier_setting_of_this_page_gives_way_to_another_sync_port(tm
         assert tailscale.serve == web(("/", browser.sync))
 
 
-@pytest.mark.parametrize("passed", [None, {"name": "other.tail1234.ts.net", "target": "http://127.0.0.1:8730"}, {"name": NAME, "target": "http://127.0.0.1:9999"}, "garbage"])
+@pytest.mark.parametrize("passed",
+    [None, [{"name": "other.tail1234.ts.net", "target": "http://127.0.0.1:8730"}], [{"name": NAME, "target": "http://127.0.0.1:9999"}], "garbage", ["garbage"], [{"name": NAME}], 7],
+)
 async def test_an_earlier_setting_that_is_not_certainly_ours_is_left_alone(tmp_path, tailscale, passed):
     tailscale.set(serve=web(("/", "http://127.0.0.1:8730")))
     async with serving(tmp_path) as browser:
@@ -417,21 +427,24 @@ async def test_a_consent_link_to_another_host_is_not_shown(tmp_path, tailscale, 
 @pytest.mark.parametrize(
     ("behaves", "expected"),
     [
-        ({"fails": "sending serve config: Access denied: serve config denied\n\nUse 'sudo tailscale serve'."}, Step.NO_RIGHTS),
+        ({"fails": DENIED}, Step.NO_RIGHTS),
+        ({"fails": NEEDS_ROOT}, Step.NO_RIGHTS),
         ({"fails": "want to serve \"https\", but <b>port</b> 443 is busy, see http://evil.example/x"}, Step.NOT_PASSED),
         ({"prints": "done\n"}, Step.NOT_PASSED),
         ({"never_ends": True}, Step.NOT_PASSED),
     ],
-    ids=["no rights", "fails", "says done and did nothing", "silent"],
+    ids=["no rights", "not root", "fails", "says done and did nothing", "silent"],
 )
 async def test_a_change_serve_did_not_take_keeps_no_address_and_says_so(tmp_path, tailscale, monkeypatch, behaves, expected):
     monkeypatch.setattr(phone_setup, "CHANGE_S", 3.0)
     tailscale.set(behave={"serve": behaves})
     async with serving(tmp_path) as browser:
         await browser.confirm()
+        started = time.monotonic()
         page = await browser.connect()
 
         assert (page.status_code, step(page)) == (409, expected)
+        assert time.monotonic() - started < 12, "a change has its own time limit"
         assert "<b>port" not in page.text and "evil" not in page.text
         assert browser.kept() == {} and "pairing-offer" not in (await browser.get("/devices")).text
     assert not any(outlives(call["pid"]) for call in tailscale.calls())
@@ -625,3 +638,209 @@ async def test_status_says_the_ports_the_hub_listens_on(tmp_path):
         status = (await browser.client.get("/api/status", auth=SIGNED)).json()
 
     assert status["ports"] == {"admin": browser.admin_port, "sync": browser.sync_port}
+
+
+FOLDER = {"Path": "C:\\share"}
+
+
+@pytest.mark.parametrize(
+    "serve",
+    [
+        web(("/", FOLDER), port=8443),
+        {"Services": {"svc:files": web(("/", FOLDER), name="files.tail1234.ts.net")}},
+        {"Foreground": {"session-1": web(("/", FOLDER), port=8443)}},
+        {"TCP": {"8443": {"TCPForward": "unix:/run/some.sock"}}},
+    ],
+    ids=["a folder", "a folder of a Service", "a folder from some window", "a Unix socket"],
+)
+async def test_where_windows_wants_an_administrator_the_page_says_the_line_and_goes_on_after_it(tmp_path, tailscale, serve):
+    """Anything served from a folder makes tailscale refuse every change by one who is no administrator (fake_tailscale.NEEDS_ADMIN)."""
+    tailscale.set(serve=serve)
+    async with serving(tmp_path) as browser:
+        assert step(await browser.confirm()) is Step.READY
+        refused = await browser.connect()
+
+        assert (refused.status_code, step(refused), browser.kept()) == (409, Step.NO_RIGHTS, {})
+        assert tailscale.serve == serve
+        line = f"tailscale serve --bg {browser.sync}"
+        assert line in refused.text and "관리자 권한으로 실행" in refused.text and "tailscale serve reset" in refused.text
+
+        tailscale.set(admin=True)
+        ran = await asyncio.create_subprocess_exec(str(tailscale.program), *line.split()[1:], stdout=asyncio.subprocess.DEVNULL)
+        assert await ran.wait() == 0
+        tailscale.set(admin=False)
+
+        assert step(await browser.get()) is Step.READY
+        assert step(await browser.connect()) is Step.DONE and browser.kept() == {"public-url": URL}
+
+
+async def test_a_user_who_may_not_ask_tailscale_is_not_sent_to_an_administrators_window(tmp_path, tailscale):
+    tailscale.set(behave={"status --json": {"fails": f"{PIPE_DENIED}Access is denied."}})
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+
+    assert step(page) is Step.NO_RIGHTS and "serve --bg" not in page.text and "Windows 사용자" in page.text
+
+
+async def test_another_users_unattended_mode_is_named_as_that_user_has_to_end_it(tmp_path, tailscale):
+    tailscale.set(behave={"status --json": {"fails": SERVER_MODE}})
+    async with serving(tmp_path) as browser:
+        page = await browser.get()
+
+    assert step(page) is Step.KEPT_BY_ANOTHER and "Run unattended" in page.text
+
+
+@pytest.mark.parametrize(
+    ("then", "expected"),
+    [
+        ({"behave": {"status --json": {"never_ends": True}}}, Step.SILENT),
+        ({"behave": {"serve status --json": {"never_ends": True}}}, Step.SILENT),
+        ({"behave": {"status --json": {"prints": "?"}}}, Step.ODD),
+        ({"behave": {"serve status --json": {"prints": "[]"}}}, Step.ODD),
+        ({"behave": {"status --json": {"fails": NOT_RUNNING}}}, Step.NOT_RUNNING),
+        ({"backend": "Stopped"}, Step.SWITCHED_OFF),
+    ],
+    ids=["silent", "serve silent", "odd", "serve odd", "fails", "switched off"],
+)
+async def test_when_it_cannot_be_seen_what_the_button_did_the_page_says_so_and_the_setting_stays_the_hubs(tmp_path, tailscale, monkeypatch, then, expected):
+    monkeypatch.setattr(phone_setup, "ANSWER_S", 3.0)
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        tailscale.set(behave={"serve": {"then": then}})
+        page = await browser.connect()
+
+        assert (page.status_code, step(page), browser.kept()) == (409, expected, {})
+        assert "켜졌을 수도 있습니다" in page.text and "바뀐 것은 없습니다" not in page.text
+        assert tailscale.serve == web(("/", browser.sync))
+        again = await browser.get()
+        assert step(again) is expected and "바뀐 것은 없습니다" not in again.text
+        first = browser.sync
+    tailscale.set(behave={}, backend="Running")
+    async with serving(tmp_path, create=False) as browser:
+        assert browser.sync != first
+        assert step(await browser.get()) is Step.READY
+        assert step(await browser.connect()) is Step.DONE and tailscale.serve == web(("/", browser.sync))
+
+
+async def test_a_change_that_fails_leaves_the_setting_before_it_the_hubs(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        assert step(await browser.connect()) is Step.DONE
+        first = tailscale.serve
+    for _ in range(2):
+        async with serving(tmp_path, create=False) as browser:
+            tailscale.set(behave={"serve": {"fails": "sending serve config: unexpected EOF"}})
+            assert step(await browser.connect()) is Step.NOT_PASSED
+            assert tailscale.serve == first
+            assert step(await browser.get()) is Step.READY
+    tailscale.set(behave={})
+    async with serving(tmp_path, create=False) as browser:
+        assert step(await browser.connect()) is Step.DONE and tailscale.serve == web(("/", browser.sync))
+        assert json.loads(browser.layout.tailscale_setup.read_text(encoding="utf-8"))["passed"] == [{"name": NAME, "target": browser.sync}]
+
+
+async def test_nothing_is_passed_that_could_not_be_kept_in_mind_first(tmp_path, tailscale, monkeypatch):
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    async with serving(tmp_path) as browser:
+        await browser.confirm()
+        monkeypatch.setattr(phone_setup, "replace_whole", full)
+        page = await browser.connect()
+
+        assert (page.status_code, step(page)) == (409, Step.NOT_SAVED) and "디스크" in page.text and "연결은 켰지만" not in page.text
+    assert tailscale.changes() == [] and tailscale.serve == {}
+
+
+@pytest.mark.parametrize(
+    ("behave", "press"),
+    [
+        ({"status --json": {"prints": "x" * 1000, "times": 5000, "fails": ""}}, False),
+        ({"status --json": {"prints": "x" * 1000, "times": 250, "fails": ""}}, False),
+        ({"serve": {"prints": "https://" * 1000, "times": 5000, "never_ends": True}}, True),
+        ({"serve": {"prints": "https://" * 1000, "times": 30, "fails": ""}}, True),
+    ],
+    ids=["past the bound", "the words of a failure", "links past the bound", "links"],
+)
+async def test_devices_are_answered_while_tailscale_prints_megabytes_without_a_blank(tmp_path, tailscale, behave, press):
+    async with serving(tmp_path) as browser, httpx.AsyncClient(base_url=browser.sync, trust_env=False, timeout=60) as device:
+        await browser.confirm()
+        tailscale.set(behave=behave)
+        asking, longest = asyncio.create_task(browser.connect() if press else browser.get()), 0.0
+        while not asking.done():
+            started = time.monotonic()
+            assert (await device.get("/v1/hub", headers={"campuslife-contract": "1"})).status_code == 401
+            longest = max(longest, time.monotonic() - started)
+        page = await asking
+
+    assert longest < 1.5 and step(page) in (Step.ODD, Step.NOT_RUNNING, Step.NOT_PASSED) and "<ol>" in page.text
+
+
+async def test_https_or_magicdns_switched_off_later_is_not_done(tmp_path, tailscale):
+    async with serving(tmp_path, devices=DeviceSettings(URL)) as browser:
+        tailscale.set(serve=web(("/", browser.sync)), https=False)
+        assert step(await browser.confirm()) is Step.HTTPS
+        tailscale.set(https=True, magicdns=False)
+        assert step(await browser.get()) is Step.MAGICDNS
+        tailscale.set(magicdns=True)
+        assert step(await browser.get()) is Step.DONE
+
+
+async def test_https_for_another_name_only_is_not_on(tmp_path, tailscale):
+    tailscale.set(cert_domains=["other.tail1234.ts.net"])
+    async with serving(tmp_path) as browser:
+        assert step(await browser.confirm()) is Step.HTTPS
+
+
+OLD_TARGET = "http://127.0.0.1:8730"
+
+
+@pytest.mark.parametrize(
+    "serve", [{"Foreground": {"session-1": web(("/", OLD_TARGET))}}, web(("/", OLD_TARGET), ("/files", "http://127.0.0.1:3001"))],
+    ids=["from some window", "with a path beside it"],
+)
+async def test_our_earlier_target_from_a_window_or_with_company_is_not_ours_to_replace(tmp_path, tailscale, serve):
+    tailscale.set(serve=serve)
+    async with serving(tmp_path) as browser:
+        browser.layout.tailscale_setup.write_text(json.dumps({"confirmed_name": NAME, "passed": [{"name": NAME, "target": OLD_TARGET}]}))
+        assert step(await browser.connect()) is Step.TAKEN
+    assert tailscale.changes() == [] and tailscale.serve == serve
+
+
+async def test_what_is_served_is_shown_escaped(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        tailscale.set(serve=web(("/<i>p", "http://127.0.0.1:3000/<b>t")))
+        taken = await browser.get()
+        tailscale.set(serve={"Services": {"svc:<u>s": {"TCP": {"80": {"TCPForward": f"127.0.0.1:{browser.admin_port}"}}}}})
+        exposed = await browser.get()
+
+    assert step(taken) is Step.TAKEN and "/<i>p" in unescape(taken.text) and "/<b>t" in unescape(taken.text)
+    assert step(exposed) is Step.ADMIN_EXPOSED and "svc:<u>s" in unescape(exposed.text)
+    assert not any(tag in taken.text + exposed.text for tag in ("<i>", "<b>", "<u>"))
+
+
+async def test_a_login_link_and_a_version_are_shown_escaped(tmp_path, tailscale):
+    async with serving(tmp_path) as browser:
+        tailscale.set(backend="NeedsLogin", auth_url='https://login.tailscale.com/a/1"onclick="x')
+        login = await browser.get()
+        tailscale.set(backend="Running", version="1.50.1<b>v")
+        old = await browser.get()
+
+    assert step(login) is Step.SIGN_IN and 'a/1"onclick="x' in unescape(login.text) and '"onclick' not in login.text
+    assert step(old) is Step.TOO_OLD and "1.50.1<b>v" in unescape(old.text) and "<b>" not in old.text
+
+
+async def test_funnel_of_a_session_in_some_window_stops_the_page_too(tmp_path, tailscale):
+    session = {**web(("/", "http://127.0.0.1:3000"), port=8443), "AllowFunnel": {f"{NAME}:8443": True}}
+    tailscale.set(serve={"Foreground": {"session-1": session}})
+    async with serving(tmp_path) as browser:
+        assert step(await browser.get()) is Step.FUNNEL_ON
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="test_tailscale_tool locks one on Windows")
+async def test_a_locked_folder_on_path_does_not_keep_the_page_from_opening(tmp_path, tailscale, monkeypatch):
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(locked), os.environ["PATH"]]))
+    async with serving(tmp_path) as browser:
+        assert step(await browser.get()) is Step.NAME
