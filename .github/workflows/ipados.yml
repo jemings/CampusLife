@@ -57,8 +57,10 @@ jobs:
             echo "::error::the image holds libsqlite3-0 $image; the job expects $SQLITE_VERSION"
             exit 1
           fi
-          apt-get -q update --snapshot "$UBUNTU_SNAPSHOT"
-          apt-get -q install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" "libsqlite3-dev=$SQLITE_VERSION"
+          # The snapshot server answers 503 at times. Eight retries make this apt wait 1+2+4+8+16+30+30+30 = 121 s
+          # before it gives up; the default three give up after 7 s.
+          apt-get -q -o Acquire::Retries=8 update --snapshot "$UBUNTU_SNAPSHOT"
+          apt-get -q -o Acquire::Retries=8 install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" "libsqlite3-dev=$SQLITE_VERSION"
       - run: swift build --build-tests
       - run: swift test --skip-build --xunit-output "$RUNNER_TEMP/xunit.xml"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
