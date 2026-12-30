@@ -12,7 +12,7 @@
   color-scheme: light dark;
   --paper: #fff; --ink: #1b1b1f; --quiet: #55555d; --soft: #c6c6cd; --tint: #eeeef1;
   --press: #6750a4; --on-press: #fff;
-  --rail: 3.5rem;
+  --rail: 56px; /* and all that stands beside the words, so that larger letters do not lose their room to it */
 }
 @media (prefers-color-scheme: dark) {
   :root { --paper: #151517; --ink: #ececf0; --quiet: #b4b4bd; --soft: #4d4d56; --tint: #2a2a30; --press: #d0bcff; --on-press: #21163a; }
@@ -41,8 +41,8 @@ a:hover { text-decoration-thickness: 3px; }
 b.press, code.press, span.press { white-space: nowrap; color: var(--press); background: none; font-weight: 750; padding: .08em .32em; border-radius: .3em; box-shadow: inset 0 0 0 .1em var(--press); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 code.press { font-size: .88em; }
 /* However large the letters are, a narrow screen is not to be moved sideways. */
-@media (max-width: 40rem) { b.press, code.press, span.press { white-space: normal; } h1, h2, h3, h4, p, li, .get { overflow-wrap: anywhere; } main .get { padding-inline: 1.1rem; } }
-@media (max-width: 22rem) { :root { --rail: 3rem; } }
+@media (max-width: 40rem) { b.press, code.press, span.press { white-space: normal; } h1, h2, h3, h4, p, li, .get { overflow-wrap: anywhere; } main .get { padding-inline: 17.6px; } }
+@media (max-width: 22rem) { :root { --rail: 48px; } }
 /* What to press stays in one piece where the line has room for it in letters of this size. */
 .step .do, .screen { container-type: inline-size; }
 @container (min-width: 15rem) { .step .press:not(a) { white-space: nowrap; } }
@@ -78,7 +78,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .icon { width: 2.5rem; height: 2.5rem; flex: none; }
 
 /* A phone, and every narrow screen: one line on the left, and what is in the hand stays on top. */
-.top, .before, .after, .end { padding: 0 1.25rem; }
+.top, .before, .after, .end { padding: 0 20px; }
 .top { padding-top: 2rem; padding-bottom: 3.5rem; }
 .starts { display: flex; align-items: flex-end; gap: 1.5rem; margin-top: 2.25rem; }
 .starts .narrow:first-child { width: 7.5rem; }
@@ -93,10 +93,10 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .key { margin-top: .75rem; }
 .key li { padding: .3rem 0; }
 
-.rails, .meeting { position: relative; padding: 0 1.25rem 5rem calc(var(--rail) + 1rem); }
-.rails::before, .meeting::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--rail) / 2 + .5rem); transform: translateX(-50%); border-left: 6px solid var(--ink); }
+.rails, .meeting { position: relative; padding: 0 20px 5rem calc(var(--rail) + 16px); }
+.rails::before, .meeting::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--rail) / 2 + 8px); transform: translateX(-50%); border-left: 6px solid var(--ink); }
 .rails[data-device="phone"]::before { border-left: 9px double var(--ink); }
-.hand { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .6rem; margin: 0 -1.25rem 2.5rem calc(-1 * var(--rail) - 1rem); padding: .55rem 1.25rem .55rem .75rem; background: var(--paper); border-block: 1px solid var(--soft); }
+.hand { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .6rem; margin: 0 -20px 2.5rem calc(-1 * var(--rail) - 16px); padding: .55rem 20px .55rem 12px; background: var(--paper); border-block: 1px solid var(--soft); }
 .rails h2 { margin-bottom: 1.25rem; }
 .why { max-width: 34em; margin-bottom: 2.5rem; }
 .rails h2 + .part { margin-top: 2.5rem; }
@@ -105,9 +105,9 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .steps { list-style: none; }
 .step { position: relative; padding-bottom: 3.25rem; }
 .step::before {
-  content: counter(list-item); position: absolute; top: .05em; left: calc(-1 * var(--rail) / 2 - .5rem); transform: translateX(-50%);
-  min-width: 2.6rem; height: 2.6rem; border: 3px solid var(--ink); border-radius: 1.3rem; background: var(--paper);
-  font-weight: 750; line-height: calc(2.6rem - 6px); text-align: center; font-variant-numeric: tabular-nums;
+  content: counter(list-item); position: absolute; top: .05em; left: calc(-1 * var(--rail) / 2 - 8px); transform: translateX(-50%);
+  --round: min(2.6rem, 56px); min-width: var(--round); height: var(--round); border: 3px solid var(--ink); border-radius: 28px; background: var(--paper);
+  font-weight: 750; line-height: calc(var(--round) - 6px); text-align: center; font-variant-numeric: tabular-nums;
 }
 .step.now::before { background: var(--ink); color: var(--paper); }
 .do { font-size: 1.4rem; line-height: 1.6; font-weight: 600; text-wrap: pretty; }
@@ -115,8 +115,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .more .ui { color: var(--ink); }
 .on { display: flex; align-items: center; gap: .4rem; font-weight: 600; color: var(--quiet); }
 .on .icon { width: 1.75rem; height: 1.75rem; }
-.note { margin-top: 1.5rem; padding: 1.25rem 1.4rem; border: 2px solid var(--ink); border-radius: .75rem; font-size: 1.0625rem; }
-.note ul { margin-top: .5rem; padding-left: 1.1em; }
+.note { margin-top: 1.5rem; padding: 1.25rem 22.4px; border: 2px solid var(--ink); border-radius: .75rem; font-size: 1.0625rem; }
+.note ul { margin-top: .5rem; padding-left: 18.7px; }
 .note li + li, .note p { margin-top: .6rem; }
 /* Screens met on the way: no step of the line, so they carry no number of it. */
 .met-head { position: relative; margin: 0 0 1.75rem; }
@@ -124,8 +124,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .met-head p { margin-top: .4rem; max-width: 34em; color: var(--quiet); }
 .part.met { margin: 0 0 2.5rem; }
 .screens { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-content: start; min-width: 0; margin-bottom: 1.75rem; }
-.screen { border: 2px solid var(--ink); border-radius: .5rem; padding: 0 1.1rem 1.1rem; background: var(--paper); }
-.screen h4 { margin: 0 -1.1rem .9rem; padding: .5rem 1.1rem; border-bottom: 2px solid var(--ink); font-size: 1.0625rem; }
+.screen { border: 2px solid var(--ink); border-radius: .5rem; padding: 0 17.6px 1.1rem; background: var(--paper); }
+.screen h4 { margin: 0 -17.6px .9rem; padding: .5rem 17.6px; border-bottom: 2px solid var(--ink); font-size: 1.0625rem; }
 .screen h4 .ui { padding: 0; background: none; }
 .acts { padding-left: 1.6em; list-style: hangul; }
 .act + .act { margin-top: 1rem; }
@@ -134,7 +134,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .act.now::marker { font-weight: 800; }
 .unsure { color: var(--quiet); }
 
-.scene { margin: 0 0 3rem calc(-1 * var(--rail) + .75rem); position: relative; z-index: 1; background: var(--paper); }
+.scene { margin: 0 0 3rem calc(-1 * var(--rail) + 12px); position: relative; z-index: 1; background: var(--paper); }
 .scene svg { width: 100%; height: auto; }
 .said { min-height: 3.6em; margin-top: .75rem; }
 .controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .75rem; }
@@ -155,8 +155,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .page-qr svg { width: 14rem; height: 14rem; margin-bottom: 1rem; }
 .wide { display: none; }
 
-.end { position: relative; padding: 3rem 1.25rem 5rem calc(var(--rail) + 1rem); }
-.end::before { content: ""; position: absolute; top: 0; left: calc(var(--rail) / 2 + .5rem); transform: translateX(-50%); width: 2.6rem; height: 2.6rem; border: 9px solid var(--ink); border-radius: 50%; }
+.end { position: relative; padding: 3rem 20px 5rem calc(var(--rail) + 16px); }
+.end::before { content: ""; position: absolute; top: 0; left: calc(var(--rail) / 2 + 8px); transform: translateX(-50%); width: 2.6rem; height: 2.6rem; border: 9px solid var(--ink); border-radius: 50%; }
 .end p { margin-top: 1rem; max-width: 34em; }
 .after { max-width: 48rem; margin: 0 auto; padding-top: 4rem; padding-bottom: 1rem; }
 .after h2 { margin-bottom: 1.5rem; }
@@ -436,12 +436,14 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <div class="part">
 <ol class="steps" start="9" role="list">
 <li class="step" id="setup-install"><p class="do"><b class="ui press" data-from="outside:inno">설치(I)</b>를 누릅니다.</p>
-<p class="more">위쪽에 <b class="ui" data-from="setup:campuslife.iss">CampusLife 설치</b>라고 적힌 창입니다. 누른 뒤에는 <b class="ui" data-from="setup:campuslife.iss">CampusLife를 설치하고 있습니다. 1~2분 걸릴 수 있습니다.</b>가 보입니다.</p></li>
+<p class="more">위쪽에 <b class="ui" data-from="setup:campuslife.iss">CampusLife 설치</b>라고 적힌 창입니다.</p>
+<p class="more" id="setup-wait">설치가 끝날 때까지 기다립니다.</p>
+<p class="more">그동안 <b class="ui" data-from="setup:campuslife.iss">CampusLife를 설치하고 있습니다. 1~2분 걸릴 수 있습니다.</b>가 보입니다.</p></li>
 <li class="step" id="setup-finish"><p class="do"><b class="ui" data-from="setup:campuslife.iss">CampusLife를 설치했습니다</b>가 보이면 <b class="ui press" data-from="outside:inno">마침(F)</b>을 누릅니다.</p>
 <p class="more"><b class="ui" data-from="setup:campuslife.iss">CampusLife 열기</b>에 표시를 그대로 두면 브라우저에 CampusLife가 열립니다. 다음부터는 시작 메뉴의 CampusLife로 엽니다.</p>
 <p class="more">다른 말이 보이면 <a href="#stuck-setup">설치가 끝나지 않을 때</a>를 봅니다.</p></li>
 </ol>
-<figure class="scene" id="scene-setup" data-says="setup-install setup-install setup-finish">
+<figure class="scene" id="scene-setup" data-says="setup-install setup-wait setup-finish">
 <svg viewBox="0 0 360 250" role="img" aria-labelledby="scene-setup-said">
 <use href="#window"/>
 <g data-at="1" data-until="1">
@@ -684,19 +686,19 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <li class="step" id="blocker-open"><p class="do">휴대폰의 설정에서 <b class="ui press" data-from="outside:samsung-members">보안 및 개인정보 보호</b>를 누릅니다.</p></li>
 <li class="step" id="blocker-menu"><p class="do"><b class="ui press" data-from="outside:samsung-members">보안 위험 자동 차단</b>을 누릅니다.</p></li>
 <li class="step" id="blocker-off"><p class="do"><span class="press">스위치</span>를 눌러 끕니다.</p>
-<p class="more">꺼져 있는 동안에는 다른 앱도 막지 않습니다. CampusLife 말고 다른 앱은 설치하지 않습니다.</p>
-<p class="more">USB 케이블로 들어오는 명령을 막는 기능과 메시지 앱 보호도 함께 꺼집니다. 다시 켜면 돌아옵니다.</p></li>
+<p class="more">이미 꺼져 있으면 그대로 둡니다. 꺼져 있는 동안에는 다른 앱도 막지 않습니다. CampusLife 말고 다른 앱은 설치하지 않습니다.</p>
+<p class="more">USB 케이블로 들어오는 명령을 막는 기능과 메시지 앱 보호도 함께 꺼질 수 있습니다.</p></li>
 <li class="step" id="get-apk"><p class="do">휴대폰에서 앱을 받습니다.</p>
 <p><a class="get" href="https://github.com/jemings/CampusLife/releases/latest/download/CampusLife.apk">Android 앱 받기</a></p>
 <p class="more">이 페이지를 휴대폰에서 열고 누릅니다. PC에서 받으면 휴대폰에 설치되지 않습니다.</p>
 <p class="more">브라우저가 위험할 수 있는 파일이라고 물으면 계속 받겠다고 답합니다. 이 페이지의 단추로 방금 받은 파일일 때만 그렇게 합니다.</p></li>
 <li class="step" id="run-apk"><p class="do">받은 <code class="press">CampusLife.apk</code>를 엽니다.</p>
-<p class="more">전에 받은 적이 있으면 이름에 (1) 같은 번호가 붙습니다. 그래도 방금 받은 파일이면 됩니다.</p>
+<p class="more">브라우저의 내려받기 목록에서 맨 위에 있는 파일입니다. 전에 받은 적이 있으면 이름에 (1) 같은 번호가 붙습니다. 그래도 방금 받은 파일이면 됩니다.</p>
 <p class="more">이 브라우저가 앱을 설치해도 되는지 휴대폰이 묻습니다. 이 페이지의 단추로 방금 받은 파일일 때만 허용합니다.</p></li>
 <li class="step" id="install-apk"><p class="do">앱을 설치할지 물으면 설치합니다.</p>
 <p class="more"><b class="ui" data-from="outside:play-protect">Play 프로텍트</b>가 앱을 검사하자고 하면 검사하게 둡니다.</p></li>
-<li class="step" id="browser-off"><p class="do">브라우저에 준 앱 설치 허용을 다시 끕니다.</p>
-<p class="more">휴대폰의 설정에서 <b class="ui" data-from="outside:samsung-members">출처를 알 수 없는 앱 설치</b>를 찾아, 앱을 받은 브라우저를 끕니다. 보안 위험 자동 차단을 켠 뒤에는 이 설정을 바꿀 수 없어서 먼저 합니다. 휴대폰이 허용을 묻지 않았으면 지나갑니다.</p></li>
+<li class="step" id="browser-off"><p class="do">방금 허용한 앱(보통 브라우저)의 허용을 다시 끕니다.</p>
+<p class="more">휴대폰의 설정에서 <b class="ui" data-from="outside:samsung-members">출처를 알 수 없는 앱 설치</b>를 찾아 그 앱의 허용을 끕니다. 보안 위험 자동 차단을 켠 뒤에는 이 설정을 바꿀 수 없어서 먼저 합니다. 휴대폰이 허용을 묻지 않았으면 지나갑니다.</p></li>
 <li class="step" id="blocker-on"><p class="do"><b class="ui" data-from="outside:samsung-members">보안 및 개인정보 보호</b>로 돌아가 <b class="ui press" data-from="outside:samsung-members">보안 위험 자동 차단</b>을 다시 켭니다.</p>
 <p class="more">잊지 않게 지금 켭니다. 설치한 앱은 그대로 쓸 수 있습니다. <a href="#update">업데이트할 때</a>만 잠시 끕니다. 휴대폰에 이 메뉴가 없으면 지나갑니다.</p></li>
 </ol>
@@ -711,27 +713,39 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <text x="88" y="159" class="press" data-from="outside:samsung-members">보안 위험 자동 차단</text>
 <path class="thin" d="M80 204h130M80 232h90"/>
 </g>
-<g data-at="2">
+<g data-at="2" data-until="2">
+<text x="80" y="56" class="big" data-from="outside:samsung-members">보안 위험 자동 차단</text>
+<path class="thin" d="M80 82h180M80 98h140"/>
+<rect x="80" y="118" width="60" height="32" rx="16"/>
+</g>
+<g data-at="4">
 <text x="80" y="56" class="big" data-from="outside:samsung-members">보안 위험 자동 차단</text>
 <path class="thin" d="M80 82h180M80 98h140"/>
 <rect x="80" y="118" width="60" height="32" rx="16"/>
 </g>
 <rect class="fill" x="80" y="118" width="60" height="32" rx="16" data-at="2" data-until="2"/>
 <rect class="fill" x="80" y="118" width="60" height="32" rx="16" data-at="5"/>
-<g data-at="2"><circle class="knob" r="11" data-to="124,134 124,134 96,134 96,134 124,134" transform="translate(124,134)"/></g>
+<circle class="knob" cx="124" cy="134" r="11" data-at="2" data-until="2"/>
+<g data-at="4"><circle class="knob" r="11" data-to="96,134 96,134 96,134 96,134 124,134" transform="translate(124,134)"/></g>
 <rect class="press" x="74" y="112" width="72" height="44" rx="22" data-at="2" data-until="2"/>
 <rect class="press" x="74" y="112" width="72" height="44" rx="22" data-at="4" data-until="4"/>
 <g data-at="3" data-until="3">
-<rect class="press" x="74" y="190" width="212" height="48" rx="5"/>
-<path d="M88 200h14l7 7v21h-21z"/>
-<text class="file press" x="120" y="219">CampusLife.apk</text>
+<rect x="80" y="40" width="200" height="24" rx="12"/>
+<path class="thin" d="M96 52h110"/>
+<path d="M87 80v14m-6-6l6 6 6-6M80 101h14"/>
+<path class="thin" d="M106 91h90"/>
+<rect class="press" x="74" y="116" width="212" height="48" rx="5"/>
+<path d="M88 126h14l7 7v21h-21z"/>
+<text class="file press" x="120" y="145">CampusLife.apk</text>
+<path class="thin" d="M88 180h14l7 7v21h-21zM88 232h14l7 7v21h-21z"/>
+<path class="thin" d="M120 194h120M120 246h90"/>
 </g>
 <g data-at="4">
 <rect x="88" y="188" width="56" height="56" rx="14"/>
 <path d="M116 200l18 8-18 8-18-8zM105 212v12l11 6 11-6v-12"/>
 <path class="thin" d="M160 208h90M160 226h60"/>
 </g>
-<g data-until="4" data-to="258,162 110,138 258,220 110,138 110,138" transform="translate(110,138)">
+<g data-until="4" data-to="258,162 110,138 258,148 110,138 110,138" transform="translate(110,138)">
 <circle class="finger" r="10"/><circle class="wave" r="4"/>
 </g>
 </svg>
@@ -922,8 +936,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <h2 id="update-h">새 버전으로 업데이트하기</h2>
 <ul>
 <li><strong>PC 먼저</strong> <a href="#get-setup">설치 파일</a>을 다시 받아 실행합니다. 담아 둔 자료는 그대로 있습니다. 새 버전마다 파란 창이 다시 뜰 수 있습니다. 전에 받은 파일이 남아 있으면 새 파일의 이름에 번호가 붙으니, 방금 받은 파일인지 보고 엽니다.</li>
-<li><strong>휴대폰은 그다음</strong> <a href="#get-apk">앱 파일</a>을 다시 받아 그대로 설치합니다. 먼저 있던 앱을 지울 필요가 없습니다. 여기서도 이름에 번호가 붙을 수 있으니 방금 받은 파일을 엽니다. 보안 위험 자동 차단이 켜져 있으면 업데이트도 막히므로 <a href="#blocker-open">잠시 끕니다</a>. 설치가 끝나면 보안 위험 자동 차단을 다시 켭니다.</li>
-<li id="keep-app"><strong>앱을 지우지 않습니다</strong> 휴대폰 앱을 지우면 아직 보내지 않은 자료가 사라집니다. 꼭 지워야 하면 먼저 두 화면을 봅니다. <b class="ui" data-from="android:tab_home">홈</b>에서는 <b class="ui" data-from="android:home_to_send">보낼 수집</b>이 0이고 <b class="ui" data-from="android:capture_transfer_needs_attention">확인 필요</b>가 없고, <b class="ui" data-from="android:tab_capture">수집</b>에서는 <b class="ui" data-from="android:capture_recent">최근에 담은 것</b>이 모두 <b class="ui" data-from="android:capture_transfer_committed">보냄</b>이어야 합니다. 녹음 중인 것은 <b class="ui" data-from="android:home_to_send">보낼 수집</b>에 들어가지 않으니 녹음도 끝냅니다. 이 표시들은 담은 자료만 셉니다. 앱에서 고친 할 일이나 메모가 있으면 PC에 나타났는지 따로 봅니다.</li>
+<li><strong>휴대폰은 그다음</strong> <a href="#get-apk">앱 파일</a>을 다시 받아 그대로 설치합니다. 먼저 있던 앱을 지울 필요가 없습니다. 여기서도 이름에 번호가 붙을 수 있으니 방금 받은 파일을 엽니다. 보안 위험 자동 차단이 켜져 있으면 업데이트도 막히므로 <a href="#blocker-open">잠시 끕니다</a>. 설치가 끝나면 처음처럼 <a href="#browser-off">방금 허용한 앱의 허용을 다시 끄고</a> <a href="#blocker-on">보안 위험 자동 차단을 다시 켭니다</a>.</li>
+<li id="keep-app"><strong>앱을 지우지 않습니다</strong> 휴대폰 앱을 지우면 아직 보내지 않은 자료가 사라집니다. 꼭 지워야 하면 먼저 두 화면을 봅니다. <b class="ui" data-from="android:tab_home">홈</b>에서는 <b class="ui" data-from="android:home_to_send">보낼 수집</b>이 0이고 <b class="ui" data-from="android:capture_transfer_needs_attention">확인 필요</b>가 없고, <b class="ui" data-from="android:tab_capture">수집</b>에서는 <b class="ui" data-from="android:capture_recent">최근에 담은 것</b>이 모두 <b class="ui" data-from="android:capture_transfer_committed">보냄</b>이어야 합니다. 녹음 중인 것은 <b class="ui" data-from="android:home_to_send">보낼 수집</b>에 들어가지 않으니 녹음도 끝냅니다. 이 표시들은 담은 자료만 셉니다. 앱에서 고친 할 일이나 메모, 카드 복습 기록은 세지 않습니다. 그런 것이 있으면 PC에 나타났는지 따로 봅니다.</li>
 </ul>
 </section>
 
@@ -1034,9 +1048,9 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
         part.getBoundingClientRect(); // so that the same wave starts again
         part.classList.toggle("taps", frame < last && Boolean(scene.querySelector(".press.on-now, .on-now .press")));
       }
-      steps.forEach((step, at) => step.classList.toggle("now", step === steps[frame - 1]));
+      steps.forEach((step) => step.closest("li").classList.toggle("now", step.closest("li") === steps[frame - 1]?.closest("li")));
       said.setAttribute("aria-live", aloud ? "polite" : "off");
-      said.replaceChildren(...(frame === last ? [ending] : steps[frame - 1].querySelector(".do").cloneNode(true).childNodes));
+      said.replaceChildren(...(frame === last ? [ending] : (steps[frame - 1].querySelector(".do") ?? steps[frame - 1]).cloneNode(true).childNodes));
     };
     const play = (aloud) => {
       clearTimeout(next);
