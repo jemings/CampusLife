@@ -14,7 +14,6 @@ Both need ANDROID_HOME, and a certificate in packaging/android/signing-certifica
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import os
 import re
@@ -108,7 +107,7 @@ def sign(unsigned: Path, sha256: str, signed: Path, key_folder: Path) -> None:
         raise Stop(f"{unsigned.name}에 이미 서명이 있습니다. Gradle은 키 없이 빌드해야 하므로 apps/android의 빌드 설정에서 서명을 빼세요.")
     try:
         keystore = base64.b64decode(os.environ["KEYSTORE_BASE64"], validate=True)
-    except binascii.Error:
+    except ValueError:
         raise Stop(f"secret ANDROID_KEYSTORE_BASE64를 읽지 못했습니다. {PUT_THE_KEY_AGAIN}") from None
     key_folder.mkdir(mode=0o700)
     try:

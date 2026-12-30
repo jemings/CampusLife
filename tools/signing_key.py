@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import ssl
 import subprocess
@@ -77,6 +78,22 @@ def run(*command: str | Path, password: str | None = None, told: str | None = No
     return ran.stdout
 
 
+def upload_command(folder: Path) -> str:
+    return f"`python3 tools/signing_key.py upload {shlex.quote(str(folder))}`"
+
+
+def upload_again(folder: Path) -> str:
+    return f"키는 {folder}에 잘 있습니다. make를 다시 하지 말고 {upload_command(folder)}로 이어 하세요."
+
+
+def how_to_go_on(command: str, folder: Path) -> str:
+    """After Ctrl-C or a file that could not be read or written."""
+    if command == "check":
+        return "같은 명령을 다시 실행하세요."
+    folder = folder.expanduser().resolve()
+    return upload_again(folder) if command == "upload" or folder.exists() else "아직 키를 만들지 않았습니다. make를 다시 실행하세요."
+
+
 def look_for(*tools: str) -> None:
     if os.environ.get("GITHUB_ACTIONS"):
         raise Stop("진짜 키는 GitHub Actions에서 만들지 않습니다. 소유자의 PC에서 실행하세요.")
@@ -131,8 +148,12 @@ def in_a_repository(folder: Path) -> bool:
 def make(folder: Path) -> None:
     folder = folder.expanduser().resolve()
     step("1/5 필요한 것과 이미 있는 키를 봅니다")
+    unfinished = f".{folder.name}-"
+    for left in sorted(folder.parent.iterdir()) if folder.parent.is_dir() else []:
+        if left.name.startswith(unfinished):
+            print(f"{left}는 앞서 make가 끝나기 전에 끊기면서 남긴 폴더입니다. 그 안의 키는 쓰인 적이 없으니 지워도 됩니다. 이 스크립트는 지우지 않습니다.")
     if folder.exists():
-        raise Stop(f"{folder}가 이미 있습니다. 있는 키를 덮어쓰지 않습니다. 그 키를 GitHub에 넣으려면 `python3 tools/signing_key.py upload {folder}`를 실행하세요.")
+        raise Stop(f"{folder}가 이미 있습니다. 있는 키를 덮어쓰지 않습니다. 그 키를 GitHub에 넣으려면 {upload_command(folder)}를 실행하세요.")
     if recorded_certificate():
         raise Stop(f"{CERTIFICATE.name}에 인증서가 적혀 있으니 키가 이미 있습니다. 새 키로는 설치한 앱을 업데이트할 수 없습니다. 보관한 사본으로 upload를 실행하세요.")
     if in_a_repository(folder):
@@ -144,7 +165,7 @@ def make(folder: Path) -> None:
 
     step("2/5 키와 암호를 만듭니다. 암호는 보이지 않고 파일에만 남습니다")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=f".{folder.name}-") as temporary:
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=unfinished) as temporary:
         made = Path(temporary, folder.name)
         made.mkdir(mode=0o700)
         if made.stat().st_mode & 0o077:
@@ -169,7 +190,7 @@ def make(folder: Path) -> None:
     try:
         put_into(repository, folder)
     except Stop as stop:
-        raise Stop(f"{stop}\n키는 {folder}에 잘 있습니다. make를 다시 하지 말고 `python3 tools/signing_key.py upload {folder}`로 이어 하세요.") from None
+        raise Stop(f"{stop}\n{upload_again(folder)}") from None
     say_what_to_keep(folder)
 
 
@@ -181,10 +202,10 @@ def record(certificate: str) -> None:
 
 def say_what_to_keep(folder: Path) -> None:
     step("이제 할 일")
-    print(f"""1. {folder} 폴더를 통째로 USB 메모리 두 개에 복사합니다. (WSL에서는 explorer.exe로 폴더를 열 수 있습니다)
+    print(f"""1. {folder} 폴더를 통째로 USB 메모리 두 개에 복사합니다. 이미 두 사본이 있으면 3으로 갑니다. (WSL에서는 explorer.exe로 폴더를 열 수 있습니다)
 2. 사본마다 `python3 tools/signing_key.py check 사본_폴더`를 실행해 온전한지 봅니다.
 3. USB 둘을 서로 다른 곳에 둡니다. 하나를 잃어도 남도록 하는 것입니다.
-4. 두 사본이 온전하면 이 PC의 {folder}를 지웁니다.
+4. 두 사본이 온전하면 이 PC에 남은 키 폴더를 지웁니다. USB의 사본은 지우지 않습니다.
 
 키를 잃으면 설치한 앱을 업데이트할 수 없습니다. 휴대폰에서 앱을 지우고(아직 Hub로 보내지 않은 자료가 사라집니다)
 다시 설치해야 합니다. GitHub에 넣은 secret은 다시 꺼내 볼 수 없어 사본을 대신하지 못합니다.""")
@@ -204,13 +225,36 @@ def check(folder: Path) -> None:
 def upload(folder: Path) -> None:
     folder = folder.expanduser().resolve()
     certificate = certificate_of(folder)
-    if recorded_certificate() is None:
-        record(certificate)
-    stop_unless_recorded(folder, certificate)
+    first = recorded_certificate() is None
+    if not first:
+        stop_unless_recorded(folder, certificate)
     repository = github()
     if (there := secrets_there(repository)) and not agrees(f"{', '.join(sorted(there))}가 이미 있습니다. 이 폴더의 키로 바꿀까요?"):
         raise Stop("바꾸지 않았습니다.")
     put_into(repository, folder)
+    if first:
+        record(certificate)
+    say_what_to_keep(folder)
+
+
+def what_is_replaced(path: str, me: str) -> tuple[list[str], int]:
+    """What the new guard does to the one that is there, and the minutes a deployment waits, which stay."""
+    try:
+        environment = ask(f"{path}/environments/{ENVIRONMENT}")
+    except Refused as refused:
+        if refused.missing:
+            return [], 0
+        raise
+    rules = {rule["type"]: rule for rule in environment["protection_rules"]}
+    said, wait = [], rules.get("wait_timer", {}).get("wait_timer", 0)
+    reviewers = [each["reviewer"].get("login") or each["reviewer"]["slug"] for each in rules.get("required_reviewers", {}).get("reviewers", [])]
+    if others := [name for name in reviewers if name != me]:
+        said.append(f"지금의 승인자 {', '.join(others)}를 뺍니다")
+    if (environment["deployment_branch_policy"] or {}).get("protected_branches"):
+        said.append("지금의 브랜치 규칙(Protected branches only)을 없앱니다")
+    if wait:
+        said.append(f"대기 시간 {wait}분은 그대로 둡니다")
+    return said, wait
 
 
 def guard_the_environment(repository: str) -> None:
@@ -219,15 +263,17 @@ def guard_the_environment(repository: str) -> None:
         print(f"environment `{ENVIRONMENT}`는 main만 쓸 수 있고 승인자가 있습니다.")
         return
     me = ask("user")
+    replaced, wait = what_is_replaced(path, me['login'])
     print(
         f"{', '.join(wrong)}. {repository}의 설정을 이렇게 바꾸려고 합니다.\n"
         f"  - environment `{ENVIRONMENT}`: 없으면 만들고, 승인자를 {me['login']} 한 사람으로 합니다(스스로 승인할 수 있음)\n"
         f"  - 이 environment를 쓸 수 있는 브랜치를 main으로 제한합니다"
+        + "".join(f"\n  - {each}" for each in replaced)
     )
     if not agrees("바꿀까요?"):
         raise Stop(f"설정을 바꾸지 않았고 키도 넣지 않았습니다.\n{BY_HAND}")
     ask("--method", "PUT", f"{path}/environments/{ENVIRONMENT}", body={
-        "wait_timer": 0, "prevent_self_review": False, "reviewers": [{"type": "User", "id": me["id"]}],
+        "wait_timer": wait, "prevent_self_review": False, "reviewers": [{"type": "User", "id": me["id"]}],
         "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
     })
     policies = f"{path}/environments/{ENVIRONMENT}/deployment-branch-policies"
@@ -265,6 +311,10 @@ def main(argv: list[str]) -> int:
                 return 2
     except Stop as stop:
         print(f"\n멈춤: {stop}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, OSError) as stopped:
+        why = "Ctrl-C를 눌렀습니다" if isinstance(stopped, KeyboardInterrupt) else f"파일을 읽거나 쓰지 못했습니다: {stopped}"
+        print(f"\n멈춤: {why}\n{how_to_go_on(argv[0], Path(argv[1]) if argv[1:] else DEFAULT_FOLDER)}", file=sys.stderr)
         return 1
     return 0
 

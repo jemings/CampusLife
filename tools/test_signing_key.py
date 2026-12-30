@@ -4,7 +4,9 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -52,12 +54,20 @@ class SigningKeyTest(unittest.TestCase):
     def now(self) -> dict:
         return json.loads(self.state.read_text())
 
-    def script(self, *arguments, answers: str = "", **environment) -> subprocess.CompletedProcess:
+    def script(self, *arguments, answers: str | None = "", **environment) -> subprocess.CompletedProcess:
+        """answers: what is typed at the questions; None presses Ctrl-C at the first."""
         outside = {name: value for name, value in os.environ.items() if name not in ("GITHUB_ACTIONS", "PYTHONPATH")}
-        ran = subprocess.run(
-            [sys.executable, self.checkout / "tools/signing_key.py", *map(str, arguments)], input=answers, capture_output=True, text=True,
-            env={**outside, "HOME": str(self.home), "PATH": f"{self.home / 'bin'}:{outside['PATH']}", **environment},
-        )
+        with subprocess.Popen(
+            [sys.executable, self.checkout / "tools/signing_key.py", *map(str, arguments)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env={**outside, "HOME": str(self.home), "PATH": f"{self.home / 'bin'}:{outside['PATH']}", **environment},
+        ) as running:
+            shown = ""
+            if answers is None:
+                while not shown.endswith("[y/N] ") and (read := running.stdout.read(1)):
+                    shown += read
+                running.send_signal(signal.SIGINT)
+            out, err = running.communicate(answers)
+        ran = subprocess.CompletedProcess(running.args, running.returncode, shown + out, err)
         self.said += ran.stdout + ran.stderr
         self.assertNotIn("Traceback", ran.stderr)
         return ran
@@ -125,6 +135,96 @@ class SigningKeyTest(unittest.TestCase):
         ran = self.script("upload", self.folder, answers="y\n")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(set(self.now()["secrets"]), set(signing_key.SECRETS))
+
+    def test_a_no_leaves_the_certificate_file_as_it_was(self):
+        """The folder may be the wrong one, and nobody looks at the file again after a no."""
+        self.assertStops(self.script("make", answers="n\n"))
+        self.recorded.write_text("none\n")
+        self.assertStops(self.script("upload", self.folder, answers="n\n"), "바꾸지 않았고")
+        self.assertEqual(self.recorded.read_text(), "none\n")
+        self.github(environment={"protection_rules": [], "deployment_branch_policy": None}, secrets={"ANDROID_KEYSTORE_BASE64": {}})
+        self.assertStops(self.script("upload", self.folder, answers="n\n"), "바꾸지 않았습니다")
+        self.assertEqual(self.recorded.read_text(), "none\n")
+
+    def assertGoesOnWith(self, ran: subprocess.CompletedProcess, folder: Path) -> None:
+        """The command on the screen, typed as it stands, finishes the work and says what the owner still has to do."""
+        self.assertStops(ran, "make를 다시 하지 말고")
+        command = shlex.split(re.search(r"`python3 tools/signing_key.py (.+?)`", ran.stderr)[1])
+        finished = self.script(*command, answers="y\ny\n")
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        self.assertRegex(apk_sign.recorded_certificate(self.recorded), "^[0-9a-f]{64}$")
+        self.assertEqual(set(self.now()["secrets"]), set(signing_key.SECRETS))
+        self.assertIn(f"{folder} 폴더를 통째로 USB 메모리 두 개에", finished.stdout)
+
+    def test_a_folder_with_a_space_in_its_name_goes_on_with_the_command_on_the_screen(self):
+        self.assertGoesOnWith(self.script("make", self.home / "my key", answers="n\n"), self.home / "my key")
+        self.github()
+        self.recorded.write_text("none\n")
+        self.assertStops(self.script("make", self.home / "my key"), f"upload '{self.home / 'my key'}'")
+
+    def test_ctrl_c_at_a_question_says_how_to_go_on(self):
+        self.assertGoesOnWith(self.script("make", answers=None), self.folder)
+
+    def test_a_certificate_file_that_cannot_be_written_says_how_to_go_on(self):
+        self.recorded.chmod(0o444)
+        ran = self.script("make", answers="y\n")
+        self.assertStops(ran, str(self.recorded))
+        self.recorded.chmod(0o644)
+        self.assertGoesOnWith(ran, self.folder)
+
+    def test_a_place_that_cannot_be_written_says_that_there_is_no_key_yet(self):
+        closed = self.home / "closed"
+        closed.mkdir(mode=0o500)
+        self.assertStops(self.script("make", closed / "key", answers="y\n"), str(closed), "make를 다시 실행하세요")
+
+    def test_a_place_where_other_users_can_read_everything_gets_no_key(self):
+        """As /mnt/c in WSL, where the mode of a new folder is not heard."""
+        (self.home / "deaf").mkdir()
+        (self.home / "deaf/sitecustomize.py").write_text(
+            "import pathlib\nmkdir = pathlib.Path.mkdir\npathlib.Path.mkdir = lambda self, mode=0o777, **more: (mkdir(self, **more), self.chmod(0o755))[0]\n")
+        self.assertStops(self.script("make", answers="y\n", PYTHONPATH=str(self.home / "deaf")), "/mnt/c")
+        self.assertFalse(self.folder.exists() or (self.home / "commands").exists())
+
+    def test_what_a_closed_terminal_left_is_named_and_not_deleted(self):
+        left = self.home / f".{self.folder.name}-abc123"
+        left.mkdir()
+        self.made()
+        self.assertIn(str(left), self.said)
+        self.assertIn("지워도 됩니다", self.said)
+        self.assertTrue(left.exists())
+
+    def test_a_secret_that_did_not_arrive_is_said(self):
+        self.github(drops=["ANDROID_KEYSTORE_PASSWORD"])
+        self.assertStops(self.script("make", answers="y\n"), "ANDROID_KEYSTORE_PASSWORD이 보이지 않습니다", "make를 다시 하지 말고")
+
+    def test_what_the_environment_has_already_is_kept_or_named_before_it_is_replaced(self):
+        self.github(environment={
+            "protection_rules": [
+                {"id": 1, "type": "required_reviewers", "prevent_self_review": True, "reviewers": []}, {"id": 2, "type": "wait_timer", "wait_timer": 30},
+            ], "deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False},
+        })
+        self.made()
+        self.assertIn("대기 시간 30분은 그대로", self.said)
+        self.assertIn("Protected branches", self.said)
+        rules = {rule["type"]: rule for rule in self.now()["environment"]["protection_rules"]}
+        self.assertEqual(rules["wait_timer"]["wait_timer"], 30)
+
+        for name in signing_key.SECRETS:
+            self.assertIn(name, self.now()["secrets"])
+        someone_else = {"type": "User", "reviewer": {"login": "someone", "id": 5}}, {"type": "User", "reviewer": {"login": "another", "id": 9}}, {"type": "Team", "reviewer": {"slug": "some-team", "id": 8}}
+        self.github(environment={"protection_rules": [{"id": 1, "type": "required_reviewers", "reviewers": someone_else}], "deployment_branch_policy": None})
+        self.assertStops(self.script("upload", self.folder, answers="n\n"))
+        self.assertIn("승인자 another, some-team를 뺍니다", self.said)
+
+    def test_a_key_whose_certificate_another_one_signed_is_not_this_apps(self):
+        self.script("make", answers="n\n")
+        environment = {**os.environ, "P": self.password()}
+        tool = ["keytool", "-keystore", self.folder / signing_key.KEYSTORE, "-storepass:env", "P"]
+        run = lambda *more, given=None: subprocess.run([*tool, *more], env=environment, input=given, capture_output=True, check=True).stdout
+        run("-genkeypair", "-alias", "authority", "-keyalg", "RSA", "-dname", "CN=authority", "-ext", "bc:c")
+        request = run("-certreq", "-alias", apk_sign.KEY_ALIAS)
+        run("-importcert", "-noprompt", "-alias", apk_sign.KEY_ALIAS, given=run("-gencert", "-rfc", "-alias", "authority", given=request))
+        self.assertStops(self.script("check", self.folder), "하나가 아니라 2개")
 
     def test_an_environment_that_stays_open_gets_no_key(self):
         self.github(branches=[["main", "branch"], ["fix", "branch"]])

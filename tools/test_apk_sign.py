@@ -83,9 +83,14 @@ class SignedApkTest(unittest.TestCase):
         self.records(self.keys["right"][1])
         real = apk_check.newest_aapt2().parent
         self.sdk, self.commands = self.folder / "sdk", self.folder / "commands"
+        self.seen = self.folder / "seen"
         (self.sdk / "build-tools/1.0.0").mkdir(parents=True)
         (self.sdk / "build-tools/1.0.0/aapt2").symlink_to(real / "aapt2")
-        (self.sdk / "build-tools/1.0.0/apksigner").write_text(f'#!/bin/sh\necho "$@" >> "{self.commands}"\nexec "{real}/apksigner" "$@"\n')
+        (self.sdk / "build-tools/1.0.0/apksigner").write_text(f"""#!/bin/sh
+echo "$@" >> "{self.commands}"
+[ "$1" != sign ] || {{ stat -c %a "{self.folder}/signing-key" "{self.folder}/signing-key/key"; env | grep -o ^KEYSTORE_BASE64; }} >> "{self.seen}"
+exec "{real}/apksigner" "$@"
+""")
         (self.sdk / "build-tools/1.0.0/apksigner").chmod(0o755)
         self.signed, self.key_folder, self.outputs = self.folder / "CampusLife.apk", self.folder / "signing-key", self.folder / "outputs"
 
@@ -124,6 +129,10 @@ class SignedApkTest(unittest.TestCase):
         checked = self.program("check", self.signed, "1.2.3")
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
+    def test_only_the_one_who_signs_can_read_the_key_and_apksigner_gets_it_as_that_file_only(self):
+        self.assertEqual(self.sign().returncode, 0)
+        self.assertEqual(self.seen.read_text().split(), ["700", "600"])
+
     def test_another_key_stops_the_signing_and_leaves_no_apk(self):
         self.assertStops(self.sign("other"), "인증서", self.keys["other"][1], "signing_key.py upload")
         self.assertFalse(self.signed.exists())
@@ -132,7 +141,8 @@ class SignedApkTest(unittest.TestCase):
         self.assertStops(self.sign(KEYSTORE_PASSWORD="another"), "암호", "signing_key.py upload")
         self.assertStops(self.sign(KEYSTORE_PASSWORD=""), "ANDROID_KEYSTORE_PASSWORD")
         self.assertStops(self.sign(KEYSTORE_BASE64=""), "ANDROID_KEYSTORE_BASE64")
-        self.assertStops(self.sign(KEYSTORE_BASE64="%%%"), "ANDROID_KEYSTORE_BASE64")
+        for broken in ("%%%", "키"):
+            self.assertStops(self.sign(KEYSTORE_BASE64=broken), "ANDROID_KEYSTORE_BASE64", "signing_key.py upload")
         self.assertFalse(self.signed.exists())
 
     def test_an_apk_that_is_not_the_one_that_was_checked_is_not_signed(self):
