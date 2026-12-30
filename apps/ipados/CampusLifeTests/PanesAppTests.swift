@@ -492,6 +492,35 @@ final class PanesAppTests {
         #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(pdf, in: window) && frame(pdf).minX == 0 && frame(pdf).width == 420 }, "\(frame(pdf))")
     }
 
+    /// What the list of "할 일" says while the user is at the sidebar of a compact window, nobody saw.
+    @Test func whatFailsWhileTheUserIsAtTheSidebarOfACompactWindowIsToldOnceTheyAreBack() async throws {
+        let window = try await viewers.window(at: .agenda, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let split = try #require(splitView(in: window.rootViewController))
+        window.traitOverrides.horizontalSizeClass = .compact
+        try await resize(window, to: CGSize(width: 420, height: 900))
+        split.children.lazy.compactMap { $0 as? UINavigationController }.first?.popViewController(animated: true)
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return lists(in: window).contains { Self.isSidebar($0) && isBeforeTheUser($0, in: window) }
+        }, "nothing leads to the sidebar")
+        try app.parts.link.betweenPasses { try UITestHub.fillTheDisk(in: app.directory) }
+        let elsewhere = app.services.agenda.window(), release = await app.holdTheStore()
+        elsewhere.startNew()
+        elsewhere.fill { $0.title = "보고서" }
+        elsewhere.saveNew()
+        elsewhere.closeNew()
+        release.signal()
+
+        #expect(try await app.eventually { !app.services.agenda.state.lost.isEmpty })
+        #expect(try await !app.eventually(times: 20) { !app.told.texts.isEmpty }, "told while the sidebar is before the list: \(app.told.texts)")
+
+        window.traitOverrides.horizontalSizeClass = .regular
+        try await resize(window, to: Self.wide)
+        #expect(try await app.eventually { app.told.texts.count == 1 }, "never told: \(app.told.texts)")
+    }
+
     private static func isSidebar(_ list: UICollectionView) -> Bool {
         list.numberOfSections == 1 && list.numberOfItems(inSection: 0) == SidebarSection.allCases.count
     }
