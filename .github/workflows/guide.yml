@@ -1,11 +1,15 @@
 name: guide
 
+# Looks at the page, and from main publishes it once both of its downloads are there (docs/RELEASE.md, D49).
 on:
   push:
     branches: [main]
     paths: ["apps/guide/**", "tools/test_guide.py", ".github/workflows/guide.yml"]
   pull_request:
     paths: ["apps/guide/**", "tools/test_guide.py", ".github/workflows/guide.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -15,7 +19,19 @@ permissions:
   contents: read
 
 jobs:
+  # A release runs on its tag. The environment lets nothing out from there, and main may hold a newer page.
+  release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # to start a run
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run guide.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   look:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -135,3 +151,40 @@ jobs:
         with:
           name: guide-pictures
           path: guide-pictures
+
+  ready:
+    needs: look
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read # is Pages on? Asked before a job names the environment, which would make it without its guard
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/guide_ready.py apps/guide/index.html
+      - if: steps.ready.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: apps/guide
+
+  deploy:
+    needs: ready
+    if: needs.ready.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
