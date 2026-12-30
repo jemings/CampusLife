@@ -3,6 +3,7 @@ package campuslife.android.play
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -132,6 +133,33 @@ class PlayerTest {
 
         assertEquals(listOf(7_000L to 7_000L, 0L to 0L), told.distinctBy { it.first.placed }.map { (heard, rests) -> heard.ms to rests })
     }
+
+    /**
+     * What is told with a length from the opening of a ten-second file at [ms], till it stands as [playing]: each the place
+     * told and where the player is as it is told.
+     */
+    private fun toldOfOpening(ms: Long, playing: Playing): List<Pair<Long, Long>> {
+        val told = CopyOnWriteArrayList<Pair<Long, Long>>()
+        // Unconfined: it looks as each telling is made, and not when this thread gets to it.
+        scope.launch(Dispatchers.Unconfined) {
+            player.heard.filterNotNull().collect { if (it.lengthMs != null) told += it.ms to sounds.made.last().atMs }
+        }
+        val file = folder.newFile()
+        sounds.lengths[file.name] = 10_000
+        player.begin(ms, Playing.Waiting())
+        player.load(file, 1)
+        until(playing)
+        return told
+    }
+
+    /** Who hears how long it is looks at once where it is, as LecturesListenTest does. */
+    @Test
+    fun `its length is told only with the player at its place`() =
+        assertEquals(7_000L to 7_000L, toldOfOpening(7_000, Playing.Sounding).first())
+
+    @Test
+    fun `no place past its length is told`() =
+        assertEquals(listOf(0L to 0L), toldOfOpening(50_000, Playing.Paused(Stop.PAST_END)).distinct())
 
     @Test
     fun `the phone's player dying does not make the file a broken one, and it plays on when asked`() {
