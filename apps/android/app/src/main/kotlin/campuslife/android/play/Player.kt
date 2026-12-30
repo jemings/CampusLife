@@ -123,11 +123,10 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
             }
         }
 
-        /** Holding [lock]: its file is [lengthMs] long. False when the place it is at is past that. */
+        /** Holding [lock]: its file is [lengthMs] long, told together with the place. False when the place it is at is past that. */
         private fun measured(lengthMs: Long?): Boolean {
             val was = now.value ?: return false
-            now.value = was.copy(lengthMs = lengthMs)
-            return put(was.ms)
+            return put(was.copy(lengthMs = lengthMs), was.ms)
         }
 
         /** Holding [lock]: whether the player is this one's, or would be without another's sound, had or awaited, ending. */
@@ -199,7 +198,8 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
 
         /** To [ms] of the file, sounding on from there or silent as it was; false when that is past its end. */
         fun seek(ms: Long): Boolean = synchronized(lock) {
-            put(ms, asked = true).also { there -> if (there) happened(PlayEvent.Moved) }
+            val was = now.value ?: return@synchronized false
+            put(was, ms, asked = true).also { there -> if (there) happened(PlayEvent.Moved) }
         }
 
         /** Sounds from [ms] of the file, silent as it was or not. */
@@ -241,10 +241,9 @@ class Player(private val speaker: Speaker, private val scope: CoroutineScope) {
 
         /**
          * Holding [lock]: at [ms] of the file, which the user [asked] for or it was at, or, when that is past its end, silent
-         * at its start; false then.
+         * at its start; false then. [was] is told with that place, in one.
          */
-        private fun put(ms: Long, asked: Boolean = false): Boolean {
-            val was = now.value ?: return false
+        private fun put(was: Heard, ms: Long, asked: Boolean = false): Boolean {
             val length = was.lengthMs
             val past = length != null && ms > length + SLACK_MS
             val at = if (past) 0 else ms.coerceIn(0, length ?: Long.MAX_VALUE)
