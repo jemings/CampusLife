@@ -18,6 +18,7 @@ SIGNING_BLOCK_MAGIC = b"APK Sig Block 42"
 JAR_SIGNATURE = re.compile(r"META-INF/[^/]+\.(SF|RSA|DSA|EC)", re.IGNORECASE)
 
 # Texts that the libraries' own packages leave out, by where the APK holds them; each with how it starts and ends.
+NOTICE = "=" * 73
 LICENCES = {
     "META-INF/licenses/public-suffix-list.txt": ("Note that public_suffix_list.dat is compiled from", "in MPL-2.0.txt."),
     "META-INF/licenses/MPL-2.0.txt": ("Mozilla Public License Version 2.0", "defined by the Mozilla Public License, v. 2.0."),
@@ -26,6 +27,11 @@ LICENCES = {
         "Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.", "SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."),
     "META-INF/licenses/boost.txt": ("Boost Software License - Version 1.0", "DEALINGS IN THE SOFTWARE."),
     "META-INF/licenses/zxing-notice.txt": ("-" * 80 + "\nNOTICES FOR BARCODE4J", "Copyright 2010 Cedric Beust cedric@beust.com"),
+    "META-INF/licenses/unicode-idna.txt": ("# IdnaMappingTable.txt", "authorization of the copyright holder."),
+    "META-INF/licenses/kotlin-notice.txt": (NOTICE, "Copyright 2010-2024 JetBrains s.r.o and respective authors and developers"),
+    "META-INF/licenses/kotlinx-coroutines-notice.txt": (NOTICE, "Copyright 2016-2025 JetBrains s.r.o and contributors"),
+    "META-INF/licenses/kotlinx-serialization-notice.txt": (NOTICE, "Copyright 2017-2019 JetBrains s.r.o and respective authors and developers"),
+    "META-INF/licenses/atomicfu-notice.txt": (NOTICE, "Copyright 2017 JetBrains s.r.o and respective authors and developers"),
 }
 
 
