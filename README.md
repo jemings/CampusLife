@@ -36,6 +36,13 @@ CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, �
 
 Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 설치한 뒤 휴대폰은 로컬 UI의 **휴대폰 연결** 화면이 한 단계씩 안내합니다. 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
 
+## 첫 사용 안내
+
+컴퓨터가 익숙하지 않은 사람을 위해 두 앱의 설치부터 첫 사진까지 한 단계씩 보여 주는 페이지가 [`apps/guide/index.html`](apps/guide/index.html)에 있습니다. 첫 릴리스를 게시하면(#290) `https://jemings.github.io/CampusLife/`로 나갑니다. **지금은 이 주소도, 페이지의 두 받기 단추도 열리지 않습니다.** 언제 나가는지는 [릴리스 내기](docs/RELEASE.md#안내-페이지)에, 왜 이렇게 했는지는 [D49](docs/DECISIONS.md)에 있습니다.
+
+- 보기: 저장소를 받아 `apps/guide/index.html`을 브라우저로 엽니다. 서버도 인터넷도 필요 없습니다.
+- 시험: `python3 -m unittest tools/test_guide.py`. 안내에 적힌 화면의 말이 앱의 말과 같은지도 봅니다. 앱의 말을 바꾸면 안내도 함께 고칩니다. CI의 `guide`는 Chrome으로 열어 보고 그림을 artifact `guide-pictures`로 남깁니다.
+
 ## 기능 영역
 
 | 영역 | 관리 대상 |
@@ -53,6 +60,7 @@ Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 
     CampusLife/
     ├── apps/
     │   ├── android/          # Kotlin + Jetpack Compose (Fold8)
+    │   ├── guide/            # 첫 사용 안내 페이지 (HTML 하나, GitHub Pages로 게시)
     │   ├── ipados/           # SwiftUI + PDFKit (iPad Pro), PencilKit은 #17
     │   ├── windows/          # (선택) Windows 로컬 UI — Agent의 localhost admin API만 사용
     │   └── prototype/        # Responsive web design prototype
@@ -81,7 +89,7 @@ Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 
 | [강의·문서 파일 수집](docs/FILE-INGESTION.md) | 형식별 extractor, Locator, 파일 안전성 |
 | [보안·개인정보·데이터 수명주기](docs/PRIVACY-SECURITY.md) | cloud policy, 인증, 백업, 위협 모델 |
 | [구현 로드맵](docs/ROADMAP.md) | 단일 MVP 정의, Phase, 이슈 의존성 |
-| [릴리스 내기](docs/RELEASE.md) | 소유자가 새 버전을 내는 순서, 서명 키, 저장소 설정, 멈췄을 때와 되돌리기 |
+| [릴리스 내기](docs/RELEASE.md) | 소유자가 새 버전을 내는 순서, 서명 키, 저장소 설정, 안내 페이지의 게시, 멈췄을 때와 되돌리기 |
 | [UX/UI 디자인 기준](docs/UX-DESIGN.md) | Fold8 Cover/Inner, iPad Study Workspace |
 | [Windows Hub](services/agent/README.md) | Hub 설치·업데이트·제거, 파일 처리 상태·재처리, 강의 노트와 AI provider(ffmpeg·키·비용·정책), 백업·복원 운영 |
 | [Android](apps/android/README.md) | Android 앱 빌드, 이 휴대폰에 남는 데이터, 설정과 보존 동작 |

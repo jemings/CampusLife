@@ -70,7 +70,9 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 2. GitHub의 **Actions → release → Run workflow**에서 Branch를 `main`으로 두고 실행합니다. 명령으로는 `gh workflow run release.yml --ref main`입니다.
 3. 시험이 1시간 반쯤 걸립니다. 끝나면 GitHub가 승인을 요청합니다. 실행 화면의 **Review deployments**에서 `release`를 고르고 **Approve and deploy**를 누릅니다. 30일 안에 누르지 않으면 실패로 끝납니다.
 4. 몇 분 뒤 **Releases**에 draft `v<VERSION>`이 생깁니다. 노트에서 "(게시하기 전에 채웁니다: …)"를 모두 채우거나 지웁니다.
-5. **Set as a pre-release는 끄고 Set as the latest release는 켠 채** 게시합니다. `/releases/latest/download/…` 링크는 pre-release와 draft를 보지 않습니다. 이때 그 커밋에 tag `v<VERSION>`이 생깁니다.
+5. **게시하기 전에** draft의 파일로 안내 페이지를 실제 기기에서 따라가 봅니다([안내 페이지](#안내-페이지)). 게시하면 안내가 바로 나갑니다.
+6. **Set as a pre-release는 끄고 Set as the latest release는 켠 채** 게시합니다. `/releases/latest/download/…` 링크는 pre-release와 draft를 보지 않습니다. 이때 그 커밋에 tag `v<VERSION>`이 생깁니다.
+7. 안내 페이지가 나갔는지 봅니다([게시한 뒤](#안내-페이지)).
 
 실행은 시작한 커밋으로 끝까지 갑니다. 도중에 main이 바뀌어도 되지만, **`.github/workflows/`의 파일이 바뀌면 멈춥니다.** GitHub는 workflow 파일이 main과 다른 커밋에 릴리스를 만들게 해 주지 않습니다. 그래서 릴리스가 도는 동안(승인을 기다리는 동안도)에는 workflow를 바꾸는 PR을 병합하지 않습니다.
 
@@ -97,11 +99,39 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 
 **Re-run failed jobs**는 같은 커밋의 이미 시험한 파일로 이어 갑니다. 실행을 처음 시작한 때부터 30일까지만 누를 수 있고, 승인을 기다린 시간도 거기에 듭니다. 그 뒤에는 새로 실행합니다.
 
+## 안내 페이지
+
+두 앱을 받고 처음 쓰는 방법은 `apps/guide/index.html`이 안내합니다. `guide` 실행이 이 페이지를 확인하고, 페이지의 두 받기 링크가 모두 200으로 답할 때만 <https://jemings.github.io/CampusLife/>로 내보냅니다. **첫 릴리스(#290)를 게시하기 전에는 이 주소가 열리지 않습니다.** 왜 이렇게 했는지는 [D49](DECISIONS.md)에 있습니다.
+
+**게시하기 전.** 게시하면 페이지가 바로 나갑니다. 그래서 draft일 때 확인합니다.
+
+1. [README의 방법](../README.md#첫-사용-안내)으로 main의 안내를 엽니다.
+2. draft의 `CampusLife-Setup.exe`와 `CampusLife.apk`를 받아, 실제 PC와 휴대폰에서 안내를 처음부터 끝까지 따라갑니다. 안내의 받기 단추는 아직 404이므로 받는 단계만 draft에서 받는 것으로 대신합니다.
+3. 점선 밑줄이 있는 말(공식 문서에서 확인하지 못한 말)을 실제 화면과 견줍니다. 그 밖에 #290이 적은 화면도 봅니다. 다르면 안내를 고쳐 main에 넣고 나서 게시합니다. 안내만 고쳤으면 draft를 다시 만들지 않아도 됩니다. 페이지는 main에서 나갑니다.
+
+**게시한 뒤.** 게시하면 `guide`가 두 번 돕니다. 첫 실행은 main에서 둘째 실행을 시작하기만 하고, 둘째가 페이지를 확인하고 내보냅니다. 실행을 열면 요약에 결과가 있습니다.
+
+| 둘째 실행의 모습 | 뜻 | 할 일 |
+|---|---|---|
+| 초록, `deploy`에 페이지의 주소가 있음 | 나갔습니다 | 주소를 열고, PC와 휴대폰에서 받기 단추를 한 번씩 눌러 봅니다. 옛 페이지가 보이면 잠시 뒤 새로 고칩니다 |
+| 초록, `deploy`를 건너뜀 | 받기 링크가 200이 아니어서 내보내지 않았습니다. 요약에 링크마다의 답이 있습니다 | Release가 pre-release가 아니고 latest인지, 파일 이름이 맞는지 보고, 고친 뒤 아래처럼 새로 실행합니다 |
+| `ready`가 빨강 | 링크나 GitHub가 답하지 않았거나, Pages가 꺼져 있습니다 | 요약이 말하는 대로 하고 새로 실행합니다. Pages의 설정은 #289에 있습니다 |
+| `look`이 빨강 | 안내가 시험을 통과하지 못했습니다 | 고쳐 main에 넣습니다 |
+| `deploy`가 빨강 | GitHub Pages가 받지 않았습니다 | 로그를 보고 새로 실행합니다. environment `github-pages`가 막았으면 main을 허용하는지 봅니다(#289) |
+| 둘째 실행이 없음 | 첫 실행이 시작하지 못했습니다 | 새로 실행합니다 |
+
+새로 실행하는 방법은 **Actions → guide → Run workflow**에서 Branch `main`입니다. 명령으로는 `gh workflow run guide.yml --ref main`입니다. **Re-run은 쓰지 않습니다.** 옛 커밋의 페이지가 나갑니다.
+
+**릴리스를 거두었을 때.** 나가 있는 페이지는 그대로 있습니다.
+
+- 앞 버전을 latest로 돌렸으면 받기 단추가 앞 버전을 줍니다. 할 일이 없습니다.
+- 앞 버전이 없어 Release를 지웠으면 받기 단추가 404로 갑니다. 새 버전을 곧 낼 수 없으면 페이지를 내립니다: **Settings → Pages**에서 주소 옆의 **⋯ → Unpublish site**([GitHub 문서](https://docs.github.com/en/pages/getting-started-with-github-pages/unpublishing-a-github-pages-site)). 새 릴리스를 게시하면 다시 나갑니다.
+
 ## 되돌리기
 
 - **게시하기 전:** draft를 지우면 끝입니다. 같은 `VERSION`으로 다시 실행할 수 있습니다.
 - **게시한 뒤 문제가 있을 때:** 고쳐서 `VERSION`을 올려 새로 냅니다. 같은 번호로 다시 내지 않습니다. 이미 받은 사람의 파일과 구별할 수 없고, 휴대폰은 `versionCode`가 낮은 앱으로 바꾸지 않습니다.
-- **고치는 동안 새로 받는 사람을 막으려면:** 앞 버전의 Release를 열어 **Set as the latest release**를 켭니다. 받기 링크가 앞 버전을 가리킵니다. 앞 버전이 없으면 문제가 있는 Release를 지웁니다. tag는 그대로 둡니다.
+- **고치는 동안 새로 받는 사람을 막으려면:** 앞 버전의 Release를 열어 **Set as the latest release**를 켭니다. 받기 링크가 앞 버전을 가리킵니다. 앞 버전이 없으면 문제가 있는 Release를 지웁니다. tag는 그대로 둡니다. 나가 있는 안내 페이지는 [따로 봅니다](#안내-페이지).
 - **이미 설치한 사람:** Windows는 [Hub README의 "되돌리기"](../services/agent/README.md#되돌리기), Android는 앱을 지우고 앞 버전을 설치합니다. 앱을 지우면 아직 Hub로 보내지 않은 자료가 사라지므로 먼저 보냅니다.
 
 ## 받은 파일 확인하기
