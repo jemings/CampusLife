@@ -192,6 +192,11 @@ class UITestCase: XCTestCase {
         let toggle = app.switches[identifier]
         expect(app, toggle, "no switch \(identifier)")
         toggle.switches.firstMatch.tap()
+        // Not tapped again: a switch that does not turn on, or goes back off, may be the app's defect (#303).
+        if !eventually({ toggle.value as? String == "1" }) {
+            print("UITREE-BEGIN\n\(app.debugDescription)\nUITREE-END")
+            XCTFail("스위치가 켜지지 않았다: \(identifier)")
+        }
     }
 
     /// The app against the seeded Hub, on the day the task is due, doing later each time comes(_:) says.
