@@ -17,19 +17,26 @@ def jobs(workflow: str) -> dict[str, str]:
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
-def steps(job: str) -> list[str]:
-    return job.partition("\n    steps:\n")[2].removeprefix("      - ").split("\n      - ")
+def fields(text: str, indent: int) -> dict[str, str]:
+    """The keys that stand at this depth, each with what follows it, without comments."""
+    lines = [re.sub(r"(^| )#.*", "", line).rstrip() for line in text.splitlines()]
+    found = re.split(rf"^ {{{indent}}}([\w-]+):", "\n".join(line for line in lines if line), flags=re.MULTILINE)
+    assert not found[0].strip(), found[0]
+    return {key: value.strip() for key, value in zip(found[1::2], found[2::2], strict=True)}
 
 
-def does(step: str) -> str:
-    """A step in one line: its condition, and the action without its version or the whole command."""
-    step = re.sub(r"^ *#.*\n?", "", f"        {step}", flags=re.MULTILINE)
-    condition = re.search(r"^        if: (.+)$", step, re.MULTILINE)
-    uses = re.search(r"^        uses: ([^@\s]+)", step, re.MULTILINE)
-    run = re.search(r"^        run: (.*(?:\n {10}.*)*)", step, re.MULTILINE)
-    assert bool(uses) != bool(run), step
-    what = uses[1] if uses else " ".join(run[1].removeprefix(">").split())
-    return f"if {condition[1]}: {what}" if condition else what
+def steps(job: str) -> list[dict[str, str]]:
+    each = job.partition("\n    steps:\n")[2].removeprefix("      - ").split("\n      - ")
+    return [fields(f"        {re.sub(r'(?m)^      #.*', '', step)}", 8) for step in each]
+
+
+def does(step: dict[str, str]) -> tuple:
+    """Everything a step says but its id: a condition, the action without its version or the whole command, what each gets."""
+    assert step.keys() <= {"id", "if", "env", "run", "uses", "with"} and ("uses" in step) != ("run" in step), step
+    what = step["uses"].partition("@")[0] if "uses" in step else " ".join(step["run"].removeprefix(">").split())
+    given = fields("          " + (step.get("with") or step.get("env") or ""), 10)
+    assert not ("with" in step and "env" in step), step
+    return (*([f"if {step['if']}"] if "if" in step else []), what, *([given] if given else []))
 
 
 def having(line: str) -> set[str]:
@@ -50,32 +57,57 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(having(r"\n    if: "), set(), "a job with a condition of its own could run after one that failed")
 
     def test_every_job_does_exactly_this(self):
-        """A gate that is gone, that is told to go on, or that looks at another commit lets a bad release through."""
-        checkout, download, upload = "actions/checkout", "actions/download-artifact", "actions/upload-artifact"
-        self.assertEqual({name: [does(step) for step in steps(text)] for name, text in jobs(RELEASE).items() if name not in ("hub", "android")}, {
-            "start": [checkout, "python3 tools/release.py start"],
-            "tested": [checkout, "python3 tools/release.py tested", "python3 tools/release.py current"],
+        """A gate that is gone, that is told to go on, or that gets something else than it should lets a bad release through."""
+        checkout = ("actions/checkout", {"persist-credentials": "false"})
+        token = {"GH_TOKEN": "${{ github.token }}"}
+
+        def upload(name: str, path: str) -> tuple:
+            return "actions/upload-artifact", {"name": name, "path": "${{ runner.temp }}/" + path, "if-no-files-found": "error"}
+
+        def download(path: str, **which: str) -> tuple:
+            return "actions/download-artifact", {**which, "path": "${{ runner.temp }}/" + path}
+
+        all_of_the_release = download("files", pattern="release-*", **{"merge-multiple": "true"})
+        own = {name: text for name, text in jobs(RELEASE).items() if name not in ("hub", "android")}
+        self.assertEqual({name: [does(step) for step in steps(text)] for name, text in own.items()}, {
+            "start": [checkout, ("python3 tools/release.py start", token)],
+            "tested": [checkout, ("python3 tools/release.py tested", {"RESULTS": "${{ toJSON(needs) }}"}), ("python3 tools/release.py current", token)],
             "sign": [
-                checkout, download,
-                'python3 tools/apk_sign.py sign "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$UNSIGNED_SHA256" "$RUNNER_TEMP/CampusLife.apk" "$RUNNER_TEMP/signing-key"',
-                'if always(): rm -rf "$RUNNER_TEMP/signing-key"', upload,
+                checkout, download("unsigned", name="unsigned-apk"),
+                ('python3 tools/apk_sign.py sign "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$UNSIGNED_SHA256" "$RUNNER_TEMP/CampusLife.apk" "$RUNNER_TEMP/signing-key"', {
+                    "KEYSTORE_BASE64": "${{ secrets.ANDROID_KEYSTORE_BASE64 }}", "KEYSTORE_PASSWORD": "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}",
+                    "UNSIGNED_SHA256": "${{ needs.android.outputs.unsigned_sha256 }}",
+                }),
+                ("if always()", 'rm -rf "$RUNNER_TEMP/signing-key"'), upload("release-apk", "CampusLife.apk"),
             ],
             "check": [
-                checkout, download, 'python3 tools/apk_sign.py check "$RUNNER_TEMP/files/CampusLife.apk" "$VERSION"',
-                'python3 tools/release.py sums "$RUNNER_TEMP/files"', upload,
+                checkout, all_of_the_release,
+                ('python3 tools/apk_sign.py check "$RUNNER_TEMP/files/CampusLife.apk" "$VERSION"', {"VERSION": "${{ needs.start.outputs.version }}"}),
+                ('python3 tools/release.py sums "$RUNNER_TEMP/files"', {
+                    "SETUP_SHA256": "${{ needs.hub.outputs.setup_sha256 }}", "APK_SHA256": "${{ needs.sign.outputs.sha256 }}",
+                }),
+                upload("release-sums", "files/SHA256SUMS.txt"),
             ],
-            "attest": [download, "actions/attest"],
-            "draft": [checkout, download, 'python3 tools/release.py draft "$RUNNER_TEMP/files" "$VERSION"', 'if ${{ !success() }}: python3 tools/release.py clean "$VERSION"'],
+            # subject-checksums attests the files that the sums name; subject-path would attest the list of sums.
+            "attest": [download("sums", name="release-sums"), ("actions/attest", {"subject-checksums": "${{ runner.temp }}/sums/SHA256SUMS.txt"})],
+            "draft": [
+                checkout, all_of_the_release, ('python3 tools/release.py draft "$RUNNER_TEMP/files" "$VERSION"',),
+                ("if ${{ !success() }}", 'python3 tools/release.py clean "$VERSION"'),
+            ],
         })
-        for line in ("continue-on-error", "ref", "repository", "shell", "defaults"):
-            self.assertNotRegex(RELEASE, rf"(?m)^[ -]*{line}:")
+        around = {name: {key: value for key, value in fields(text, 4).items() if key not in ("needs", "permissions", "steps")} for name, text in own.items()}
+        runner = {"runs-on": "ubuntu-latest"}
+        self.assertEqual(around, {
+            "start": {**runner, "outputs": "version: ${{ steps.start.outputs.version }}"}, "tested": runner, "check": runner, "attest": runner,
+            "sign": {**runner, "environment": "release", "outputs": "sha256: ${{ steps.sign.outputs.sha256 }}"},
+            "draft": {**runner, "env": "GH_TOKEN: ${{ github.token }}\n      VERSION: ${{ needs.start.outputs.version }}"},
+        })
+        self.assertEqual([step["id"] for text in own.values() for step in steps(text) if "id" in step], ["start", "sign"])
+        self.assertEqual(set(fields(RELEASE, 0)), {"name", "on", "concurrency", "permissions", "jobs"})
 
     def test_only_the_signing_step_of_the_job_in_the_environment_sees_the_key(self):
-        """The context has other spellings than `secrets.NAME`, and a called workflow can inherit all of it."""
+        """That the two are there, the test above says. The context has other spellings, and a called workflow can inherit it."""
         self.assertEqual(having(r"\n    environment: release\n"), {"sign"})
-        (signing,) = [step for step in steps(jobs(RELEASE)["sign"]) if step.startswith("id: sign\n")]
-        self.assertEqual(re.findall(r"^          (\w+): \$\{\{ secrets\.(\w+) \}\}$", signing, re.MULTILINE),
-                         [("KEYSTORE_BASE64", "ANDROID_KEYSTORE_BASE64"), ("KEYSTORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD")])
         self.assertEqual(len(re.findall(r"\bsecrets\b", RELEASE, re.IGNORECASE)), 2)
         self.assertNotRegex(HUB + ANDROID, r"(?i)\bsecrets\b")
 
@@ -119,6 +151,12 @@ class CalledWorkflowsTest(unittest.TestCase):
                 self.assertIn(f"\n        if: inputs.whole\n        with:\n          name: {name}\n          path: {path}\n          if-no-files-found: error", upload)
                 (hashed,) = [step for step in re.split(r"\n      - ", workflow) if "sha256sum" in step]
                 self.assertIn("\n        if: inputs.whole\n", hashed)
+
+    def test_the_android_job_goes_by_what_the_check_of_the_apk_says(self):
+        (check,) = [step for step in steps(jobs(ANDROID)["android"]) if "apk_check.py" in step.get("run", "")]
+        self.assertEqual(check["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
+        self.assertEqual(check["run"].splitlines()[-1].strip(), 'python3 ../../tools/apk_check.py app/build/outputs/apk/release/app-release-unsigned.apk "$version"')
+        self.assertEqual(check.keys(), {"name", "if", "run"})
 
     def test_only_a_newer_push_to_a_pull_request_cancels_a_run(self):
         for workflow in (HUB, ANDROID):
