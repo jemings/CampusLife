@@ -119,8 +119,9 @@ struct RootView: View {
     @ObservedObject var lectures: LecturesScreen
     @ObservedObject var cards: CardsScreen
     @ObservedObject var routes: ItemRoutes
-    /// This window's part of the Inbox, of "할 일" and of "카드 복습".
+    /// This window's part of the Inbox, of "노트", of "할 일" and of "카드 복습".
     @StateObject private var inboxWindow: InboxWindowScreen
+    @StateObject private var notesWindow: NotesWindowScreen
     @StateObject private var agenda: AgendaWindowScreen
     @StateObject private var review: CardsWindowScreen
     /// What this window has open of "Hub의 자료", whatever section it shows (#178).
@@ -168,6 +169,7 @@ struct RootView: View {
         cards = services.cards
         routes = services.routes
         _inboxWindow = StateObject(wrappedValue: services.inbox.window())
+        _notesWindow = StateObject(wrappedValue: services.notes.window())
         _agenda = StateObject(wrappedValue: services.agenda.window())
         _review = StateObject(wrappedValue: services.cards.window())
         _viewer = StateObject(wrappedValue: viewer?() ?? services.materials.window(works: services.ink))
@@ -286,7 +288,7 @@ struct RootView: View {
             )
         case .notes:
             NotesView(
-                screen: services.notes, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
+                screen: services.notes, window: notesWindow, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
                 toConflict: open(conflict:), jump: open(evidence:),
                 toLecture: { session in
                     lectureFocus = session

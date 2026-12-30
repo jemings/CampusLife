@@ -79,26 +79,70 @@ final class UserDataScreensTests {
         try? FileManager.default.removeItem(at: root)
     }
 
-    @Test func aNoteMadeOnTheScreenShowsInItsListAndTheScreenSaysItWent() throws {
+    @Test func aNoteMadeInTheEditorShowsInTheListAndClosesTheEditor() throws {
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
-        var made: Bool?
+        let window = screen.window()
+        window.startNew()
+        window.type(title: "트리 정리")
+        window.type(body: "본문")
 
-        screen.create(NewNote(title: "트리 정리", body: "본문")) { made = $0 }
+        window.save()
 
-        #expect(made == true)
+        #expect(window.state.editor == nil)
         #expect(screen.notes.map(\.title) == ["트리 정리"])
         #expect(gate.passes >= 2)
     }
 
-    @Test func aNoteWithNoTitleIsNotMadeAndTheScreenSaysWhy() throws {
+    /// Another device deleted the note for good while its text was typed: the store takes no edit of it.
+    @Test func aSaveThatFailsLeavesTheTextInTheEditor() throws {
+        try pullNote("트리")
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
-        var made: Bool?
+        screen.reload()
+        let window = screen.window(), note = try #require(screen.notes.first)
+        window.open(note)
+        window.type(body: "고친 본문")
+        rev += 1
+        try pull(Change(entity: .item, id: note.id, rev: rev, deleted: true))
 
-        screen.create(NewNote(title: "", body: "본문")) { made = $0 }
+        window.save()
 
-        #expect(made == false)
         #expect(screen.failure != nil)
-        #expect(screen.notes.isEmpty)
+        #expect(window.state.editor?.body == "고친 본문" && window.state.editor?.canSave == true)
+        #expect(!window.leave(by: .close) && window.state.asking == .close)
+    }
+
+    @Test func whatIsTypedInOneWindowIsNotInAnother() throws {
+        try pullNote("트리")
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
+        screen.reload()
+        let one = screen.window(), other = screen.window(), note = try #require(screen.notes.first)
+        one.open(note)
+        other.open(note)
+        one.type(body: "한 창의 글")
+        other.type(body: "다른 창의 글")
+
+        #expect(one.state.editor?.body == "한 창의 글" && other.state.editor?.body == "다른 창의 글")
+        one.save()
+        #expect(one.state.editor == nil && other.state.editor?.body == "다른 창의 글")
+    }
+
+    /// Only a move after the editor opened takes its evidence away, and one opened after that shows its own.
+    @Test func anEditorOpenedAfterAMoveToAnotherHubShowsItsEvidence() throws {
+        try pullNote("트리", refs: [.object(["key": .string("1"), "locators": .array([
+            .object(["kind": .string("pdf_page"), "blob": .string(String(repeating: "ab", count: 32)), "page": .integer(2)]),
+        ])])])
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)
+        screen.reload()
+        let window = screen.window(), note = try #require(screen.notes.first)
+        window.open(note)
+        #expect(window.offersEvidence)
+
+        screen.hubMoved()
+        #expect(!window.offersEvidence)
+
+        window.leave(by: .close)
+        window.open(note)
+        #expect(window.offersEvidence)
     }
 
     /// It is the user's own and goes to the new Hub, as all that is unsent does.
@@ -487,42 +531,6 @@ final class UserDataScreensTests {
         #expect(gate.passes == 1)
     }
 
-    @Test func anUnchangedNoteLeavesByEveryWayAtOnce() throws {
-        var left: [NoteEditor.Exit] = []
-        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
-        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
-
-        editor.request(.close)
-        editor.request(.conflict("record"))
-        editor.request(.evidence(place))
-
-        #expect(left == [.close, .conflict("record"), .evidence(place)])
-        #expect(editor.asking == nil)
-    }
-
-    @Test func aChangedNoteAsksBeforeTheBannerOrAnEvidenceTakesItAway() throws {
-        var left: [NoteEditor.Exit] = []
-        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
-        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
-        editor.draft.body = "고친 본문"
-
-        editor.request(.conflict("record"))
-        #expect(left.isEmpty)
-        #expect(editor.asking == .conflict("record"))
-        editor.keepEditing()
-        #expect(editor.asking == nil)
-        #expect(editor.draft.body == "고친 본문")
-
-        editor.request(.evidence(place))
-        #expect(editor.asking == .evidence(place))
-        editor.discard(.evidence(place))
-        #expect(left == [.evidence(place)])
-        #expect(editor.asking == nil)
-
-        editor.request(.close)
-        #expect(editor.asking == .close)
-    }
-
     @Test func theAnswerTimeShowsInTheDisplayZoneWhateverTheDevicesZone() throws {
         let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
 
@@ -537,22 +545,6 @@ final class UserDataScreensTests {
         #expect(RejectedView.way(entity: "conflict_record", entityID: "r", notes: [], records: ["other"]) == nil)
         #expect(RejectedView.way(entity: "item", entityID: "n", notes: ["n"], records: []) == .note("n"))
         #expect(RejectedView.way(entity: "item", entityID: "n", notes: [], records: []) == nil)
-    }
-
-    @Test func aNoteWhoseTitleWasEmptiedStillAsksBeforeAnEvidenceOrTheBannerTakesItAway() throws {
-        var left: [NoteEditor.Exit] = []
-        let editor = NoteEditor(note: try note(), leave: { left.append($0) })
-        let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
-        editor.draft.title = ""
-        #expect(!editor.draft.canSave)
-
-        editor.request(.evidence(place))
-        #expect(editor.asking == .evidence(place))
-        editor.keepEditing()
-        editor.request(.conflict("record"))
-
-        #expect(editor.asking == .conflict("record"))
-        #expect(left.isEmpty)
     }
 
     // MARK: helpers
@@ -585,12 +577,12 @@ final class UserDataScreensTests {
         ]))
     }
 
-    func pullNote(_ title: String, hub: String = UserDataScreensTests.hub) throws {
+    func pullNote(_ title: String, refs: [JSONValue] = [], hub: String = UserDataScreensTests.hub) throws {
         rev += 1
         let id = UUID().uuidString.lowercased()
         try pull(Change(entity: .item, id: id, rev: rev, deleted: false, data: [
             "id": .string(id), "kind": .string("note"), "schema_version": .integer(1), "title": .string(title),
-            "fields": .object([:]), "rev": .integer(rev),
+            "fields": .object(refs.isEmpty ? [:] : ["refs": .array(refs)]), "rev": .integer(rev),
         ]), hub: hub)
     }
 

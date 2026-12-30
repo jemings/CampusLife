@@ -401,8 +401,13 @@ final class ViewerAppTests {
         services.notes.reload()
         #expect(try await app.eventually { services.notes.notes.contains { !$0.refs.isEmpty } })
         let note = try #require(services.notes.notes.first { !$0.refs.isEmpty })
+        let window = services.notes.window()
+        window.open(note)
         let (shown, _) = try app.show(AnyView(
-            NoteEditorSheet(screen: services.notes, note: note, conflicted: nil) { _ in }
+            NotesView(
+                screen: services.notes, window: window, conflicts: services.conflicts, focus: .constant(nil), forks: [:],
+                toConflict: { _ in }, jump: { _ in }, toLecture: { _ in }
+            )
                 .environmentObject(WindowText(routes: services.routes, announcer: services.announcer))
         ))
         defer { shown.isHidden = true }

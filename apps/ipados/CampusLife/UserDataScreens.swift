@@ -40,18 +40,13 @@ final class NotesScreen: ObservableObject {
     /// Whether an editor opened after the first opened moves still offers the evidence of note: its documents are of that Hub.
     func offersEvidence(of note: Notes.Note, since opened: Int) -> Bool { !note.refs.isEmpty && moves == opened }
 
-    /// Makes a note; done hears whether it was queued. The same new note saved again makes nothing more.
-    func create(_ new: NewNote, done: @escaping @MainActor (Bool) -> Void) {
-        let model = model
-        work.perform({ try model.create(new) }, then: { [weak self] result in
-            self?.ended(result.map { _ in () }, done)
-        })
-    }
+    /// The state of one window of its own.
+    func window() -> NotesWindowScreen { NotesWindowScreen(notes: self) }
 
-    /// Sends what the user changed in draft; done hears whether it went.
-    func save(_ draft: NoteDraft, done: @escaping @MainActor (Bool) -> Void) {
+    /// Makes the note of editor, or sends what was changed of it; done hears whether it was queued.
+    func store(_ editor: NotesWindow.Editor, done: @escaping @MainActor (Bool) -> Void) {
         let model = model
-        work.perform({ try model.save(draft) }, then: { [weak self] result in
+        work.perform({ try editor.store(in: model) }, then: { [weak self] result in
             self?.ended(result, done)
         })
     }
@@ -65,6 +60,57 @@ final class NotesScreen: ObservableObject {
             failure = "\(error)"
             done(false)
         }
+    }
+}
+
+/// What one window of "노트" has open (NotesWindow), and the save of it (#178 decision 9).
+@MainActor
+final class NotesWindowScreen: ObservableObject {
+    @Published private(set) var state = NotesWindow()
+    private let notes: NotesScreen
+    /// The editor left last, drawn on as it goes from the screen.
+    private var left: NotesWindow.Editor?
+    /// The moves to another Hub there had been as the editor opened on its note.
+    private var moves = 0
+
+    init(notes: NotesScreen) { self.notes = notes }
+
+    /// Whether the editor still offers the evidence of its note.
+    var offersEvidence: Bool { state.editor?.note.map { notes.offersEvidence(of: $0, since: moves) } == true }
+
+    /// The editor of that opening: the one open, or as it was left.
+    func editor(_ id: UUID) -> NotesWindow.Editor? { [state.editor, left].lazy.compactMap { $0 }.first { $0.id == id } }
+
+    func open(_ note: Notes.Note) { update { $0.open(note) } }
+
+    func startNew() { update { $0.startNew() } }
+
+    /// Whether the editor was left by exit; it asks first when something would be lost.
+    @discardableResult func leave(by exit: NotesWindow.Exit) -> Bool { update { $0.leave(by: exit) } != nil }
+
+    func discard(for exit: NotesWindow.Exit) { update { $0.discard(for: exit) } }
+
+    func keepEditing() { update { $0.keepEditing() } }
+
+    func type(title: String) { update { $0.type(title: title) } }
+
+    func type(body: String) { update { $0.type(body: body) } }
+
+    func save() {
+        guard let asked = update({ $0.save() }) else { return }
+        notes.store(asked) { [weak self] stored in self?.update { $0.ended(asked, stored: stored) } }
+    }
+
+    /// The user is back at "노트".
+    func entered() { update { $0.entered(among: notes.notes) } }
+
+    @discardableResult private func update<T>(_ change: (inout NotesWindow) -> T) -> T {
+        var next = state
+        let answer = change(&next)
+        if next.editor?.id != state.editor?.id || next.editor?.note != state.editor?.note { moves = notes.moves }
+        if next.editor?.id != state.editor?.id { left = state.editor }
+        if next != state { state = next }
+        return answer
     }
 }
 
@@ -218,43 +264,5 @@ final class RejectedScreen: ObservableObject {
         let text = why.map { "\(what) \($0)" } ?? changed
         notDropped = NotDropped(seq: seq, text: text, hasRow: hasRow)
         announcer.tell(text, once: UUID())
-    }
-}
-
-/// A note open in the editor and the ways out of it: closing, the open conflict and each evidence all ask before an
-/// unsaved change goes (#16 PR8 decision 6).
-@MainActor
-final class NoteEditor: ObservableObject {
-    enum Exit: Equatable {
-        case close
-        case conflict(String)
-        case evidence(Locator)
-        /// "강의 상세" of the session whose note this one was forked from.
-        case lecture(String)
-    }
-
-    @Published var draft: NoteDraft
-    @Published private(set) var asking: Exit?
-    private let leave: (Exit) -> Void
-
-    init(note: Notes.Note, leave: @escaping (Exit) -> Void) {
-        draft = NoteDraft(note)
-        self.leave = leave
-    }
-
-    /// Leaves by exit at once when nothing changed; otherwise asks first.
-    func request(_ exit: Exit) {
-        if draft.isChanged { asking = exit } else { leave(exit) }
-    }
-
-    /// The answer "저장 안 함" to the question about exit: the draft goes and the editor leaves by exit.
-    func discard(_ exit: Exit) {
-        asking = nil
-        leave(exit)
-    }
-
-    /// The answer "취소": the editor stays with the draft as it is.
-    func keepEditing() {
-        asking = nil
     }
 }
