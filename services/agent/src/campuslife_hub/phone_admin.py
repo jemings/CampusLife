@@ -357,11 +357,14 @@ def _not_saved(found: Found, target: str) -> tuple[str, str]:
 def _done(found: Found, target: str) -> tuple[str, str]:
     return "이 PC는 준비가 끝났습니다", (
         f'<p class="notice">휴대폰과 태블릿은 이 주소로 이 PC에 닿습니다.<br><code>{escape(found.url or "")}</code></p>'
-        + (_p("주소가 바뀌었으므로 전에 연결한 기기도 하나씩 '장치 추가'로 다시 연결해 주세요. 그 뒤 Devices에서 옛 항목의 Revoke를 누릅니다.") if found.moved else "")
+        + (_p("주소가 바뀌었으므로 전에 연결한 기기도 하나씩 '장치 추가'로 다시 연결해 주세요. 그 뒤 Devices에서 옛 항목의 Revoke를 누릅니다.") + _p(
+            "전에 연결한 휴대폰에서는 오른쪽 위의 점 세 개(<strong>더보기</strong>)를 눌러 <strong>연결</strong>을 고르고 <strong>QR 스캔</strong>을 누릅니다. 접는 휴대폰을 펼쳐 메뉴가 옆에 늘어서 있으면 거기서 바로 <strong>연결</strong>을 고릅니다.",
+            "전에 연결한 태블릿에서는 옆 목록의 <strong>Hub 연결</strong>을 고르고 <strong>QR 코드 스캔</strong>을 누릅니다.",
+        ) if found.moved else "")
         + _p("이제 휴대폰이나 태블릿에서 다음과 같이 합니다.")
         + _steps(
             "<strong>Tailscale</strong> 앱을 설치하고, 이 PC와 <strong>같은 계정</strong>으로 로그인해 연결을 켭니다.",
-            "<strong>CampusLife</strong> 앱을 열고 <strong>Hub에 연결</strong>을 누른 다음 <strong>QR 스캔</strong>을 누릅니다. 태블릿은 열면 나오는 화면에서 바로 <strong>QR 코드 스캔</strong>을 누릅니다.",
+            "<strong>CampusLife</strong> 앱을 엽니다. 처음 연 앱에서는 <strong>Hub에 연결</strong>을 누른 다음 <strong>QR 스캔</strong>을 누릅니다. 태블릿은 처음 열면 나오는 화면에서 바로 <strong>QR 코드 스캔</strong>을 누릅니다.",
             "아래의 '장치 추가'를 누르면 나오는 QR 코드를 찍습니다. 코드는 5분 동안 한 번만 쓸 수 있습니다.",
         )
         + '<form method="post" action="/devices/pairing-offer"><p><button>장치 추가</button></p></form>'
