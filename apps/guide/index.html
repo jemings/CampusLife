@@ -40,10 +40,12 @@ a:hover { text-decoration-thickness: 3px; }
 .ui, .sample, code { padding: .08em .32em; border-radius: .3em; background: var(--tint); font: inherit; font-weight: 600; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 b.press, code.press, span.press { white-space: nowrap; color: var(--press); background: none; font-weight: 750; padding: .08em .32em; border-radius: .3em; box-shadow: inset 0 0 0 .1em var(--press); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 code.press { font-size: .88em; }
-@media (max-width: 22rem) { b.press, code.press { white-space: normal; } }
+/* However large the letters are, a narrow screen is not to be moved sideways. */
+@media (max-width: 40rem) { b.press, code.press, span.press { white-space: normal; } h1, h2, h3, h4, p, li, .get { overflow-wrap: anywhere; } main .get { padding-inline: 1.1rem; } }
+@media (max-width: 22rem) { :root { --rail: 3rem; } }
 a code { color: inherit; overflow-wrap: anywhere; }
 [data-unconfirmed]:is(.ui), .doubted { text-decoration: underline dotted .12em; text-underline-offset: .28em; }
-.get { display: inline-block; margin: 1rem 0 .4rem; padding: .85rem 1.6rem; border-radius: .6rem; background: var(--press); color: var(--on-press); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
+.get { display: inline-block; max-width: 100%; margin: 1rem 0 .4rem; padding: .85rem 1.6rem; border-radius: .6rem; background: var(--press); color: var(--on-press); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
 .get:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 
 /* The devices, and what they show. */
@@ -112,6 +114,20 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 .note { margin-top: 1.5rem; padding: 1.25rem 1.4rem; border: 2px solid var(--ink); border-radius: .75rem; font-size: 1.0625rem; }
 .note ul { margin-top: .5rem; padding-left: 1.1em; }
 .note li + li, .note p { margin-top: .6rem; }
+/* Screens met on the way: no step of the line, so they carry no number of it. */
+.met-head { position: relative; margin: 0 0 1.75rem; }
+.met-head h3 { font-size: 1.4rem; }
+.met-head p { margin-top: .4rem; max-width: 34em; color: var(--quiet); }
+.part.met { margin: 0 0 2.5rem; }
+.screens { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-content: start; min-width: 0; margin-bottom: 1.75rem; }
+.screen { border: 2px solid var(--ink); border-radius: .5rem; padding: 0 1.1rem 1.1rem; background: var(--paper); }
+.screen h4 { margin: 0 -1.1rem .9rem; padding: .5rem 1.1rem; border-bottom: 2px solid var(--ink); font-size: 1.0625rem; }
+.screen h4 .ui { padding: 0; background: none; }
+.acts { padding-left: 1.6em; list-style: hangul; }
+.act + .act { margin-top: 1rem; }
+.act:only-child { list-style: none; margin-left: -1.6em; }
+.act .do { font-size: 1.1875rem; }
+.act.now::marker { font-weight: 800; }
 .unsure { color: var(--quiet); }
 
 .scene { margin: 0 0 3rem calc(-1 * var(--rail) + .75rem); position: relative; z-index: 1; background: var(--paper); }
@@ -239,9 +255,10 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <symbol id="window" viewBox="0 0 360 250"><rect class="face" x="9" y="9" width="342" height="232" rx="8"/><path d="M9 35h342"/><path class="thin" d="M284 22h8M306 18h8v8h-8zM328 18l8 8m0-8l-8 8"/></symbol>
 </svg>
 <main>
-<header class="top">
+<header class="top" id="top">
 <h1>휴대폰으로 찍은 사진이 내 PC에 보일 때까지</h1>
 <p class="lead">CampusLife는 휴대폰에서 담은 사진, 녹음, 파일을 내 PC에 모아 두는 앱입니다. 이 페이지는 설치부터 첫 사진까지 한 번에 하나씩 안내합니다. PC에서 읽기 시작합니다.</p>
+<p class="lead">PC 준비를 마치고 휴대폰으로 이 페이지를 열었으면 <a href="#tailscale">휴대폰에 Tailscale 설치하기</a>부터 이어 갑니다.</p>
 <div class="starts" aria-hidden="true">
 <svg class="narrow" viewBox="0 0 120 84" aria-hidden="true"><rect x="16" y="6" width="88" height="58" rx="5"/><path d="M4 78h112M12 78l6-14h84l6 14"/></svg>
 <svg class="narrow" viewBox="0 0 48 84" aria-hidden="true"><rect x="4" y="4" width="40" height="76" rx="8"/><path d="M19 71h10"/></svg>
@@ -253,16 +270,16 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <section class="before" id="ready-list" aria-labelledby="ready-list-h">
 <h2 id="ready-list-h">준비할 것</h2>
 <ul class="need">
-<li><strong>PC</strong> Windows 11이고 x64 프로세서인 PC입니다. Windows의 <b class="ui" data-from="outside:ms-version">설정</b>에서 <b class="ui" data-from="outside:ms-version">시스템</b>, <b class="ui" data-from="outside:ms-version">정보</b>를 차례로 누르면 볼 수 있습니다. ARM이라고 적힌 PC에는 <a href="#stuck-arm">설치할 수 없습니다</a>.</li>
-<li><strong>휴대폰</strong> Android 12 이상인 휴대폰입니다. 휴대폰의 설정에 있는 <b class="ui" data-from="outside:android-version">휴대전화 정보</b>에서 <b class="ui" data-from="outside:android-version">Android 버전</b>을 봅니다.</li>
+<li><strong>PC</strong> Windows 11이고 x64 프로세서인 PC입니다. Windows의 <b class="ui" data-from="outside:ms-version">설정</b>에서 <b class="ui" data-from="outside:ms-version">시스템</b>, <b class="ui" data-from="outside:ms-version">정보</b>를 차례로 누르면 볼 수 있습니다. ARM64에서는 시험하지 않아 <a href="#stuck-arm">지원하지 않습니다</a>.</li>
+<li><strong>휴대폰</strong> Android 12 이상인 휴대폰입니다. 휴대폰의 설정에서 <b class="ui" data-from="outside:android-version">휴대전화 정보</b>를 열어 <b class="ui" data-from="outside:android-version">Android 버전</b>을 봅니다. 갤럭시에서는 그 안의 <b class="ui" data-from="outside:android-version" data-unconfirmed>소프트웨어 정보</b><span class="sr">(확인하지 못한 말)</span>에 있습니다.</li>
 <li><strong>내 Google 계정</strong> 학교에서 받은 계정이 아니라 <a href="#stuck-school">내가 만든 개인 계정</a>입니다.</li>
 <li><strong>인터넷</strong> PC와 휴대폰이 모두 인터넷에 연결되어 있어야 합니다.</li>
 </ul>
 <h3>이 페이지를 읽는 법</h3>
 <ul class="key">
-<li><b class="press">보라색</b>은 누를 곳입니다.</li>
+<li><b class="press">보라색 테두리</b>는 누를 곳입니다.</li>
 <li><b class="sample">회색 바탕</b>은 화면에 보이는 말입니다.</li>
-<li><b class="sample doubted">점선 밑줄</b>은 공식 문서에서 찾지 못한 말입니다. 내 화면에서는 조금 다를 수 있습니다.</li>
+<li class="unsure"><b class="sample doubted">점선 밑줄</b>은 공식 문서에서 찾지 못한 말입니다. 내 화면에서는 조금 다를 수 있습니다.</li>
 <li>화면에 Hub라는 말이 나오면 PC에 설치한 CampusLife를 뜻합니다.</li>
 </ul>
 </section>
@@ -270,23 +287,23 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <section class="leg rails" id="sac" data-device="pc" aria-labelledby="sac-h">
 <p class="hand"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg><span>지금은 <strong>PC</strong></span></p>
 <h2 id="sac-h">스마트 앱 컨트롤 확인하기</h2>
-<p class="why">Windows 11에는 믿을 수 있는지 알 수 없는 프로그램을 막는 스마트 앱 컨트롤이 있습니다. CampusLife의 설치 파일에는 누가 만들었는지 보증하는 서명이 아직 없습니다. 그래서 이 기능이 켜져 있으면 설치할 수 없습니다. 설치 파일을 받기 전에 먼저 봅니다.</p>
+<p class="why">Windows 11에는 믿을 수 있는지 알 수 없는 프로그램을 막는 스마트 앱 컨트롤이 있습니다. CampusLife의 설치 파일에는 누가 만들었는지 보증하는 서명이 아직 없습니다. 그래서 이 기능이 켜져 있으면 설치할 수 없습니다. 설치 파일을 받기 전에 먼저 확인합니다.</p>
 <div class="part">
 <ol class="steps" role="list">
 <li class="step" id="sac-open"><p class="do">PC의 시작 메뉴에서 <b class="ui press" data-from="outside:ms-control">Windows 보안</b>을 찾아 엽니다.</p>
-<p class="more">시작 메뉴를 연 뒤 그대로 이름을 입력하면 찾아 줍니다.</p></li>
+<p class="more">시작 메뉴를 열고 이름을 입력하면 나옵니다.</p></li>
 <li class="step" id="sac-control"><p class="do"><b class="ui press" data-from="outside:ms-control">앱 &amp; 브라우저 컨트롤</b>을 누릅니다.</p>
 <p class="more"><b class="ui" data-from="outside:ms-control">앱 및 브라우저 컨트롤</b>이라고 적힌 PC도 있습니다.</p></li>
 <li class="step" id="sac-settings"><p class="do"><b class="ui press" data-from="outside:ms-control">스마트 앱 컨트롤 설정</b>을 누릅니다.</p>
 <p class="more">이 항목이 아예 없으면 끌 것도 없습니다. <a href="#get">설치 파일 받기</a>로 갑니다.</p></li>
-<li class="step" id="sac-off"><p class="do"><b class="ui press" data-from="outside:ms-control">끄기</b>를 누릅니다. 이미 골라져 있으면 그대로 둡니다.</p>
-<p class="more"><b class="ui" data-from="outside:ms-control">평가 모드</b>여도 끕니다. 평가 모드는 아무것도 막지 않지만, 나중에 저절로 켜질 수 있습니다.</p>
+<li class="step" id="sac-off"><p class="do"><b class="ui press" data-from="outside:ms-control">끄기</b>를 누릅니다.</p>
+<p class="more">이미 골라져 있으면 그대로 둡니다. <b class="ui" data-from="outside:ms-control">평가 모드</b>여도 끕니다. 평가 모드는 아무것도 막지 않지만, 나중에 저절로 켜질 수 있습니다.</p>
 <div class="note" id="what-goes-off">
 <h3>끄면 달라지는 것</h3>
 <ul>
 <li>PC 전체에서 이 보호가 꺼집니다. CampusLife 하나만 허용하는 방법은 없습니다.</li>
 <li>바이러스를 막는 Microsoft Defender는 다른 기능입니다. 그대로 켜 둡니다.</li>
-<li>나중에 다시 켤 수 있다고 하지만, 안 되는 PC도 있습니다. 다시 켜면 CampusLife가 막힐 수 있습니다.</li>
+<li>나중에 다시 켤 수 있지만, 켜지지 않는 PC도 있습니다. 다시 켜면 CampusLife가 막힐 수 있습니다.</li>
 <li>끄고 싶지 않으면 여기서 멈춥니다. 그 PC에는 지금 CampusLife를 설치할 수 없습니다.</li>
 </ul>
 </div></li>
@@ -348,13 +365,13 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <ol class="steps" start="5" role="list">
 <li class="step" id="get-setup"><p class="do">설치 파일을 받습니다.</p>
 <p><a class="get" href="https://github.com/jemings/CampusLife/releases/latest/download/CampusLife-Setup.exe">Windows용 설치 파일 받기</a></p>
-<p class="more">브라우저가 이 파일을 두어도 되는지 물으면, 이름이 <code>CampusLife-Setup.exe</code>인지 보고 그대로 두는 쪽을 고릅니다. 묻는 말은 브라우저마다 다릅니다.</p></li>
+<p class="more">브라우저가 위험할 수 있는 파일이라고 물으면 계속 받겠다고 답합니다. 이 페이지의 단추로 방금 받은 파일일 때만 그렇게 합니다. 묻는 말은 브라우저마다 다릅니다.</p></li>
 <li class="step" id="run-setup"><p class="do">받은 <code class="press">CampusLife-Setup.exe</code>를 엽니다.</p>
-<p class="more">브라우저의 내려받기 목록에서 누르면 됩니다.</p></li>
-<li class="step" id="smartscreen-more"><p class="do">파란 창이 뜨면 <b class="ui press" data-from="outside:smartscreen" data-unconfirmed>추가 정보</b>를 누릅니다.</p>
-<p class="more">제목이 <b class="ui" data-from="outside:smartscreen" data-unconfirmed>Windows의 PC 보호</b>인 창입니다. 서명이 없는 파일은 새 버전이 나올 때마다 Windows에게 처음 보는 파일이라서 묻습니다. 창이 뜨지 않으면 <a href="#setup">설치하고 마치기</a>로 갑니다.</p></li>
-<li class="step" id="smartscreen-run"><p class="do"><b class="ui press" data-from="outside:smartscreen" data-unconfirmed>실행</b>을 누릅니다.</p>
-<p class="more">앞 단계를 하기 전에는 <b class="ui" data-from="outside:smartscreen" data-unconfirmed>실행 안 함</b>만 보입니다.</p></li>
+<p class="more">브라우저의 내려받기 목록에서 맨 위에 있는 파일입니다. 전에 받은 적이 있으면 이름 끝에 (1) 같은 번호가 붙습니다. 그래도 방금 받은 파일이면 됩니다.</p></li>
+<li class="step" id="smartscreen-more"><p class="do">파란 창이 뜨면 <b class="ui press" data-from="outside:smartscreen" data-unconfirmed>추가 정보</b><span class="sr">(확인하지 못한 말)</span>를 누릅니다.</p>
+<p class="more">제목이 <b class="ui" data-from="outside:smartscreen" data-unconfirmed>Windows의 PC 보호</b><span class="sr">(확인하지 못한 말)</span>인 창입니다. 설치 파일에 서명이 없어서, Windows는 새 버전이 나올 때마다 처음 보는 파일로 여기고 묻습니다. 창이 뜨지 않으면 <a href="#setup">설치하고 마치기</a>로 갑니다.</p></li>
+<li class="step" id="smartscreen-run"><p class="do"><b class="ui press" data-from="outside:smartscreen" data-unconfirmed>실행</b><span class="sr">(확인하지 못한 말)</span>을 누릅니다.</p>
+<p class="more">앞 단계를 하기 전에는 <b class="ui" data-from="outside:smartscreen" data-unconfirmed>실행 안 함</b><span class="sr">(확인하지 못한 말)</span>만 보입니다.</p></li>
 </ol>
 <figure class="scene" id="scene-smartscreen" data-says="run-setup smartscreen-more smartscreen-run">
 <svg viewBox="0 0 360 250" role="img" aria-labelledby="scene-smartscreen-said">
@@ -402,10 +419,10 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 </figcaption>
 </figure>
 </div>
-<div class="note">
+<div class="note" id="only-ours">
 <h3>이 페이지에서 받은 파일일 때만</h3>
-<p>파란 창은 모르는 프로그램을 막아 주는 좋은 경고입니다. 이 페이지의 단추로 받은 <code>CampusLife-Setup.exe</code>일 때만 계속하고, 다른 파일에서 뜨면 실행하지 않습니다.</p>
-<p class="unsure">점선 밑줄의 말은 영어로만 확인했습니다. 한국어 Windows에서는 조금 다를 수 있습니다.</p>
+<p>파란 창은 모르는 프로그램이 함부로 실행되지 않게 막아 줍니다. 이 페이지의 단추로 방금 받은 파일일 때만 계속합니다. 다른 파일에서 뜨면 실행하지 않습니다.</p>
+<p class="unsure">점선 밑줄의 말은 영어 문서로만 확인했습니다. 한국어 Windows에서는 조금 다를 수 있습니다.</p>
 </div>
 </section>
 
@@ -452,7 +469,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <path class="thin" d="M9 72h342"/>
 <text x="26" y="104" class="big" data-from="hub:admin.py">Captures</text>
 <rect class="gray" x="26" y="122" width="308" height="34" rx="4"/>
-<text x="40" y="144" data-from="hub:phone_admin.py">휴대폰 연결</text>
+<text x="40" y="144" data-from="hub:admin.py">휴대폰 연결</text>
 <path class="thin" d="M128 139h180M26 184h200"/>
 </g>
 <g data-until="3" data-to="226,223 226,223 326,223 326,223" transform="translate(326,223)">
@@ -470,19 +487,38 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <section class="leg rails" id="ready" data-device="pc" aria-labelledby="ready-h">
 <p class="hand"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg><span>지금은 <strong>PC</strong></span></p>
 <h2 id="ready-h">PC에서 휴대폰 연결 준비하기</h2>
-<p class="why">휴대폰이 밖에서도 내 PC에 닿으려면 Tailscale이라는 프로그램이 두 기기에 모두 있어야 합니다. 내 기기끼리만 통하는 길을 만들어 주고, 개인은 무료로 씁니다. 무엇을 할지는 CampusLife의 화면이 하나씩 말해 줍니다. 여기에는 그 화면에 없는 것만 적었습니다.</p>
+<p class="why">집 밖에서도 휴대폰과 내 PC를 이으려면 Tailscale이라는 프로그램이 두 기기에 모두 있어야 합니다. 내 기기끼리만 통하는 길을 만들어 주고, 개인은 무료로 씁니다. 무엇을 할지는 CampusLife의 화면이 하나씩 말해 줍니다.</p>
 <div class="part">
 <ol class="steps" start="11" role="list">
-<li class="step" id="ready-open"><p class="do">방금 열린 화면의 위쪽 메뉴에서 <b class="ui press" data-from="hub:phone_admin.py">휴대폰 연결</b>을 누릅니다.</p>
+<li class="step" id="ready-open"><p class="do">방금 열린 화면의 위쪽 메뉴에서 <b class="ui press" data-from="hub:admin_page.py">휴대폰 연결</b>을 누릅니다.</p>
 <p class="more">이 화면의 이름은 <b class="ui" lang="en" data-from="hub:admin.py">Captures</b><wbr>(담은 것)입니다. 영어로 적힌 경고는 지금은 무시해도 됩니다.</p></li>
-<li class="step" id="ready-again"><p class="do">화면이 말하는 일을 하나 하고 <b class="ui press" data-from="hub:phone_admin.py">다시 확인</b>을 누릅니다.</p>
-<p class="more">그러면 다음에 할 일이 나옵니다. 준비가 끝날 때까지 되풀이합니다. 아래는 하다가 만나는 화면입니다.</p></li>
-<li class="step" id="ready-tray"><p class="do">Tailscale이 안 보이면 시계 옆의 <span class="press">위쪽 화살표(^)</span>를 누릅니다.</p>
+<li class="step" id="ready-do"><p class="do">화면이 말하는 일을 합니다.</p>
+<p class="more">처음 할 일은 보통 Tailscale 설치입니다. <b class="ui" data-from="hub:phone_admin.py">Tailscale을 설치하세요</b> 화면에 받는 곳의 링크가 있습니다.</p></li>
+<li class="step" id="ready-again"><p class="do">일을 마치고 돌아와 <b class="ui press" data-from="hub:phone_admin.py">다시 확인</b>을 누릅니다.</p>
+<p class="more">그러면 다음에 할 일이 나옵니다. <b class="ui" data-from="hub:phone_admin.py">이 PC는 준비가 끝났습니다</b>가 보일 때까지 앞 단계와 이 단계를 되풀이합니다.</p></li>
+</ol>
+</div>
+<div class="met-head">
+<h3>하다가 만나는 화면</h3>
+<p>차례대로 하는 단계가 아닙니다. PC에 같은 제목의 화면이 나왔을 때 그 부분만 봅니다.</p>
+</div>
+<div class="part met">
+<div class="screens">
+<div class="screen" id="screen-login">
+<h4><b class="ui" data-from="hub:phone_admin.py">Tailscale에 로그인하세요</b></h4>
+<ol class="acts">
+<li class="act" id="met-arrow"><p class="do">시계 옆의 <span class="press">위쪽 화살표(^)</span>를 누릅니다.</p>
 <p class="more">Tailscale은 창이 아니라 점이 모인 작은 아이콘으로 숨어 있을 때가 많습니다.</p></li>
-<li class="step" id="ready-login"><p class="do">아이콘을 누르고, <b class="ui press" lang="en" data-from="hub:phone_admin.py">Log in</b><wbr>(로그인)에서 개인 Google 계정을 고릅니다.</p>
+<li class="act" id="met-icon"><p class="do">Tailscale 아이콘을 누릅니다.</p>
+<p class="more">메뉴가 열리지 않으면 아이콘을 마우스 오른쪽 단추로 누릅니다.</p></li>
+<li class="act" id="met-login"><p class="do"><b class="ui press" lang="en" data-from="outside:tailscale-windows">Log in</b><wbr>(로그인)을 누릅니다.</p>
+<p class="more">로그인할 화면이 브라우저에 열립니다.</p></li>
+<li class="act" id="met-account"><p class="do">개인 Google 계정을 고릅니다.</p>
 <p class="more">어느 계정인지 기억해 둡니다. 휴대폰에서도 같은 계정으로 로그인합니다. 학교 계정은 <a href="#stuck-school">막혀 있을 수 있습니다</a>.</p></li>
 </ol>
-<figure class="scene" id="scene-tray" data-says="ready-tray ready-login">
+</div>
+</div>
+<figure class="scene" id="scene-tray" data-says="met-arrow met-icon met-login">
 <svg viewBox="0 0 360 250" role="img" aria-labelledby="scene-tray-said">
 <path class="thin" d="M8 200V20a8 8 0 0 1 8-8h328a8 8 0 0 1 8 8v180"/>
 <rect class="gray" x="8" y="200" width="344" height="42"/>
@@ -492,75 +528,112 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <path class="press" d="M216 224l7-7 7 7" data-at="1" data-until="1"/>
 <rect class="press" x="208" y="207" width="30" height="28" rx="5" data-at="1" data-until="1"/>
 <path class="thin" d="M252 216h12M252 226h12M280 216h56M290 226h46"/>
-<g data-at="2">
+<g data-at="2" data-until="3">
 <rect class="face" x="160" y="118" width="126" height="68" rx="8"/>
 <rect class="gray" x="176" y="140" width="20" height="20" rx="4"/>
 <rect class="gray" x="246" y="140" width="20" height="20" rx="4"/>
 <circle class="fill" cx="214" cy="143" r="2.2"/><circle class="fill" cx="214" cy="150" r="2.2"/><circle class="fill" cx="214" cy="157" r="2.2"/><circle class="fill" cx="221" cy="143" r="2.2"/><circle class="fill" cx="221" cy="150" r="2.2"/><circle class="fill" cx="221" cy="157" r="2.2"/><circle class="fill" cx="228" cy="143" r="2.2"/><circle class="fill" cx="228" cy="150" r="2.2"/><circle class="fill" cx="228" cy="157" r="2.2"/>
 </g>
 <rect class="press" x="206" y="135" width="30" height="30" rx="5" data-at="2" data-until="2"/>
-<g data-at="3">
+<g data-at="3" data-until="3">
 <rect class="face" x="82" y="26" width="140" height="80" rx="8"/>
 <path class="thin" d="M98 46h70"/>
 <rect class="press" x="92" y="60" width="120" height="34" rx="5"/>
-<text x="152" y="82" class="mid press" data-from="hub:phone_admin.py">Log in</text>
+<text x="152" y="82" class="mid press" data-from="outside:tailscale-windows">Log in</text>
 </g>
-<g data-to="226,224 224,154 180,82" transform="translate(180,82)">
+<g data-at="4">
+<rect class="face" x="40" y="28" width="280" height="152" rx="8"/><path d="M40 52h280"/><path class="thin" d="M258 40h8M278 36h8v8h-8zM298 36l8 8m0-8l-8 8"/>
+<path class="thin" d="M130 76h100M110 92h140"/>
+<rect x="90" y="110" width="180" height="24" rx="5"/>
+<rect x="90" y="144" width="180" height="24" rx="5"/>
+<path class="thin" d="M120 122h120M120 156h120"/>
+</g>
+<g data-until="3" data-to="226,224 224,154 180,82 180,82" transform="translate(180,82)">
 <path class="fill arrow" d="M0 0v19l5-4 3 7 4-2-3-7h6z"/><circle class="wave" r="4"/>
 </g>
 </svg>
 <figcaption>
-<p class="said" id="scene-tray-said" role="status">숨어 있던 Tailscale 아이콘을 누르니 로그인할 자리가 나왔습니다.</p>
+<p class="said" id="scene-tray-said" role="status">숨어 있던 아이콘에서 로그인할 화면을 열었습니다.</p>
 <p class="controls" hidden><button type="button" class="again">다시 보기<span class="sr">: 숨은 Tailscale 아이콘을 찾는 장면</span></button> <button type="button" class="one-step">한 단계씩<span class="sr">: 숨은 Tailscale 아이콘을 찾는 장면</span></button></p>
 </figcaption>
-</figure>
+</figure></div>
+<div class="part met">
+<div class="screens">
+<div class="screen" id="screen-name">
+<h4><b class="ui" data-from="hub:phone_admin.py">이 PC의 이름을 확인하세요</b></h4>
+<ol class="acts">
+<li class="act" id="met-name"><p class="do">이름에 실명, 학교, 학번이 없으면 <b class="ui press" data-from="hub:phone_admin.py">이 이름으로 계속</b>을 누릅니다.</p></li>
+</ol>
+<p class="more">다음 화면에서 HTTPS를 켜면 이 이름이 누구나 볼 수 있는 기록에 영구히 남습니다. 그래서 이름을 먼저 정합니다.</p>
+<p class="more">실명, 학교, 학번이 있으면 먼저 바꿉니다. 그 화면에 방법이 있습니다. Tailscale 관리 화면에서 내 PC 오른쪽의 점 세 개를 누르고 <b class="ui" lang="en" data-from="outside:tailscale-names">Edit machine name</b><wbr>(기기 이름 바꾸기)을 고릅니다. <code>study-hub</code> 같은 이름이면 됩니다.</p>
 </div>
+<div class="screen" id="screen-https">
+<h4><b class="ui" data-from="hub:phone_admin.py">HTTPS 인증서를 켜세요</b></h4>
+<ol class="acts">
+<li class="act" id="met-dns"><p class="do">링크 <b class="ui press" data-from="hub:phone_admin.py">Tailscale 관리 화면의 DNS</b>를 누릅니다.</p></li>
+<li class="act" id="met-https"><p class="do">열린 Tailscale 화면의 아래쪽에서 <b class="ui press" lang="en" data-from="outside:tailscale-https">Enable HTTPS</b><wbr>(HTTPS 켜기)를 누릅니다.</p>
+<p class="more"><b class="ui" lang="en" data-from="outside:tailscale-https">HTTPS Certificates</b><wbr>(HTTPS 인증서)라고 적힌 곳에 있습니다.</p></li>
+<li class="act" id="met-agree"><p class="do">이름이 공개된다는 안내에 동의합니다.</p></li>
+</ol>
+<p class="more">HTTPS는 휴대폰과 PC가 주고받는 것을 다른 사람이 읽지 못하게 잠그는 방법입니다.</p>
+</div>
+<div class="screen" id="screen-on">
+<h4><b class="ui" data-from="hub:phone_admin.py">이제 연결을 켜세요</b></h4>
+<ol class="acts">
+<li class="act" id="met-on"><p class="do"><b class="ui press" data-from="hub:phone_admin.py">휴대폰 연결 켜기</b>를 누릅니다.</p>
+<p class="more">인터넷의 다른 사람에게는 열리지 않습니다. 내 계정으로 로그인한 기기만 들어옵니다.</p></li>
+</ol>
+</div>
+</div>
+<figure class="scene" id="scene-name" data-says="met-name met-dns met-https">
+<svg viewBox="0 0 360 300" role="img" aria-labelledby="scene-name-said">
+<rect class="face" x="9" y="10" width="342" height="280" rx="8"/><path d="M9 36h342"/><path class="thin" d="M284 23h8M306 19h8v8h-8zM328 19l8 8m0-8l-8 8"/>
+<g data-at="1" data-until="1">
+<text x="26" y="72" class="big" data-from="hub:phone_admin.py">이 PC의 이름을 확인하세요</text>
+<rect class="gray" x="26" y="88" width="250" height="28" rx="4"/>
+<text class="quiet" x="36" y="107" data-example>study-hub.tail1234.ts.net</text>
+<path class="thin" d="M26 142h280M26 160h200"/>
+<rect class="press" x="26" y="184" width="142" height="34" rx="5"/>
+<text x="97" y="206" class="mid press" data-from="hub:phone_admin.py">이 이름으로 계속</text>
+<path class="thin" d="M26 246h60"/>
+</g>
+<g data-at="2" data-until="2">
+<text x="26" y="72" class="big" data-from="hub:phone_admin.py">HTTPS 인증서를 켜세요</text>
+<path class="thin" d="M26 100h280M26 118h200"/>
+<rect class="press" x="26" y="140" width="216" height="32" rx="5"/>
+<text x="38" y="161" class="press" data-from="hub:phone_admin.py">Tailscale 관리 화면의 DNS</text>
+<path class="press" style="stroke-width:1.5" d="M38 166h180"/>
+<path class="thin" d="M26 200h250M26 218h180M26 246h60"/>
+</g>
+<g data-at="3">
+<path class="thin" d="M26 56h40M80 56h50M144 56h30"/>
+<path class="thin" d="M9 72h342"/>
+<path class="thin" d="M26 100h90M26 124h280M26 142h220"/>
+<path class="thin" d="M26 166h308"/>
+<text x="26" y="196" class="big" data-from="outside:tailscale-https">HTTPS Certificates</text>
+<path class="thin" d="M26 216h250"/>
+</g>
+<g data-at="3" data-until="3">
+<rect class="press" x="26" y="236" width="128" height="34" rx="5"/>
+<text x="90" y="258" class="mid press" data-from="outside:tailscale-https">Enable HTTPS</text>
+</g>
+<g data-at="4">
+<circle class="fill" cx="42" cy="252" r="14"/><path class="tick" d="M35 252l5 5 9-10"/>
+</g>
+<g data-until="3" data-to="156,208 230,164 142,260 142,260" transform="translate(142,260)">
+<path class="fill arrow" d="M0 0v19l5-4 3 7 4-2-3-7h6z"/><circle class="wave" r="4"/>
+</g>
+</svg>
+<figcaption>
+<p class="said" id="scene-name-said" role="status">이름을 먼저 정한 다음, Tailscale 관리 화면에서 HTTPS를 켰습니다.</p>
+<p class="controls" hidden><button type="button" class="again">다시 보기<span class="sr">: 이름을 정한 다음 HTTPS를 켜는 장면</span></button> <button type="button" class="one-step">한 단계씩<span class="sr">: 이름을 정한 다음 HTTPS를 켜는 장면</span></button></p>
+</figcaption>
+</figure></div>
 <div class="part">
-<ol class="steps" start="15" role="list">
-<li class="step" id="ready-name"><p class="do">이름에 실명, 학교, 학번이 없으면 <b class="ui press" data-from="hub:phone_admin.py">이 이름으로 계속</b>을 누릅니다.</p>
-<p class="more"><b class="ui" data-from="hub:phone_admin.py">이 PC의 이름을 확인하세요</b> 화면입니다. 다음 단계에서 HTTPS를 켜면 이 이름이 누구나 볼 수 있는 기록에 영구히 남습니다. 그래서 이름을 먼저 정합니다.</p>
-<p class="more">바꾸려면 그 화면의 링크로 Tailscale 관리 화면을 열고, 내 PC 오른쪽의 점 세 개에서 <b class="ui" lang="en" data-from="hub:phone_admin.py">Edit machine name</b><wbr>(기기 이름 바꾸기)을 고릅니다. <code>study-hub</code> 같은 이름이면 됩니다.</p></li>
-<li class="step" id="ready-https"><p class="do">이름을 정한 다음에 <b class="ui press" lang="en" data-from="hub:phone_admin.py">Enable HTTPS</b><wbr>(HTTPS 켜기)를 누릅니다.</p>
-<p class="more"><b class="ui" data-from="hub:phone_admin.py">HTTPS 인증서를 켜세요</b> 화면의 링크로 엽니다. HTTPS는 휴대폰과 PC가 주고받는 것을 다른 사람이 읽지 못하게 잠그는 방법입니다.</p></li>
-<li class="step" id="ready-on"><p class="do"><b class="ui press" data-from="hub:phone_admin.py">휴대폰 연결 켜기</b>를 누릅니다.</p>
-<p class="more">인터넷의 다른 사람에게는 열리지 않습니다. 내 계정으로 로그인한 기기만 닿습니다.</p></li>
+<ol class="steps" start="14" role="list">
 <li class="step" id="ready-done"><p class="do"><b class="ui" data-from="hub:phone_admin.py">이 PC는 준비가 끝났습니다</b>가 보이면 그 화면을 그대로 둡니다.</p>
 <p class="more">그 아래의 <b class="ui" data-from="hub:phone_admin.py">장치 추가</b>는 아직 누르지 않습니다. 누르면 나오는 코드를 5분 동안만 쓸 수 있기 때문입니다.</p></li>
 </ol>
-<figure class="scene" id="scene-name" data-says="ready-name ready-https">
-<svg viewBox="0 0 360 290" role="img" aria-labelledby="scene-name-said">
-<rect class="face" x="9" y="10" width="342" height="128" rx="8"/>
-<text x="26" y="42" class="big" data-from="hub:phone_admin.py">이 PC의 이름을 확인하세요</text>
-<rect class="gray" x="26" y="54" width="250" height="28" rx="4"/>
-<text class="quiet" x="36" y="73" data-example>study-hub.tail1234.ts.net</text>
-<rect x="26" y="94" width="142" height="32" rx="5"/>
-<text x="97" y="115" class="mid" data-from="hub:phone_admin.py" data-at="2">이 이름으로 계속</text>
-<rect class="press" x="26" y="94" width="142" height="32" rx="5" data-at="1" data-until="1"/>
-<text x="97" y="115" class="mid press" data-from="hub:phone_admin.py" data-at="1" data-until="1">이 이름으로 계속</text>
-<g data-at="2">
-<circle class="fill" cx="322" cy="110" r="14"/><path class="tick" d="M315 110l5 5 9-10"/>
-</g>
-<path d="M60 138v24M53 155l7 8 7-8"/>
-<rect class="face" x="9" y="166" width="342" height="114" rx="8"/>
-<text x="26" y="198" class="big" data-from="hub:phone_admin.py">HTTPS 인증서를 켜세요</text>
-<path class="thin" d="M26 216h220"/>
-<rect x="26" y="234" width="142" height="32" rx="5"/>
-<text x="97" y="255" class="mid" data-from="hub:phone_admin.py" data-at="1" data-until="1">Enable HTTPS</text>
-<text x="97" y="255" class="mid" data-from="hub:phone_admin.py" data-at="3">Enable HTTPS</text>
-<rect class="press" x="26" y="234" width="142" height="32" rx="5" data-at="2" data-until="2"/>
-<text x="97" y="255" class="mid press" data-from="hub:phone_admin.py" data-at="2" data-until="2">Enable HTTPS</text>
-<g data-at="3">
-<circle class="fill" cx="322" cy="250" r="14"/><path class="tick" d="M315 250l5 5 9-10"/>
-</g>
-<g data-until="2" data-to="157,120 157,260 157,260" transform="translate(157,260)">
-<path class="fill arrow" d="M0 0v19l5-4 3 7 4-2-3-7h6z"/><circle class="wave" r="4"/>
-</g>
-</svg>
-<figcaption>
-<p class="said" id="scene-name-said" role="status">이름을 먼저 정하고, 그다음에 HTTPS를 켰습니다.</p>
-<p class="controls" hidden><button type="button" class="again">다시 보기<span class="sr">: 이름을 정한 다음 HTTPS를 켜는 장면</span></button> <button type="button" class="one-step">한 단계씩<span class="sr">: 이름을 정한 다음 HTTPS를 켜는 장면</span></button></p>
-</figcaption>
-</figure>
 </div>
 </section>
 
@@ -568,9 +641,9 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <p class="hand"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg><span>이제 <strong>휴대폰</strong></span></p>
 <h2 id="hop-h">휴대폰에서 이어 읽기</h2>
 <div class="part">
-<ol class="steps" start="19" role="list">
+<ol class="steps" start="15" role="list">
 <li class="step" id="hop-open"><p class="do">휴대폰에서 이 페이지를 엽니다.</p>
-<p class="more">주소는 <a href="https://jemings.github.io/CampusLife/"><code>https://jemings.github.io/CampusLife/</code></a>입니다. 이미 휴대폰으로 읽고 있으면 그대로 내려갑니다.</p></li>
+<p class="more">주소는 <a href="https://jemings.github.io/CampusLife/"><code>https://jemings.github.io/CampusLife/</code></a>입니다. 휴대폰에서 지금 처음 열었으면 <a href="#tailscale">휴대폰에 Tailscale 설치하기</a>로 바로 갑니다. 이미 휴대폰으로 읽고 있었으면 그대로 내려갑니다.</p></li>
 </ol>
 <figure class="page-qr wide">
 <svg viewBox="-4 -4 37 37" role="img" aria-labelledby="page-qr-title"><title id="page-qr-title">이 페이지 주소의 QR 코드</title><path class="light" d="M-4-4h37v37h-37z"/><path class="dark" d="M0 0h7v1h-7zM8 0h1v1h-1zM10 0h3v1h-3zM14 0h2v1h-2zM17 0h2v1h-2zM20 0h1v1h-1zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM10 1h1v1h-1zM12 1h1v1h-1zM16 1h2v1h-2zM19 1h2v1h-2zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM9 2h2v1h-2zM12 2h1v1h-1zM14 2h2v1h-2zM17 2h1v1h-1zM19 2h1v1h-1zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM11 3h1v1h-1zM15 3h2v1h-2zM18 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h1v1h-1zM11 4h1v1h-1zM13 4h6v1h-6zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM10 5h5v1h-5zM18 5h2v1h-2zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM8 7h1v1h-1zM11 7h2v1h-2zM17 7h2v1h-2zM20 7h1v1h-1zM0 8h1v1h-1zM4 8h1v1h-1zM6 8h3v1h-3zM10 8h1v1h-1zM13 8h2v1h-2zM17 8h1v1h-1zM19 8h1v1h-1zM21 8h5v1h-5zM28 8h1v1h-1zM4 9h1v1h-1zM8 9h5v1h-5zM14 9h5v1h-5zM22 9h7v1h-7zM0 10h2v1h-2zM6 10h5v1h-5zM12 10h4v1h-4zM18 10h1v1h-1zM28 10h1v1h-1zM1 11h2v1h-2zM4 11h2v1h-2zM7 11h1v1h-1zM9 11h1v1h-1zM13 11h1v1h-1zM15 11h4v1h-4zM21 11h1v1h-1zM23 11h3v1h-3zM27 11h2v1h-2zM0 12h2v1h-2zM6 12h1v1h-1zM8 12h3v1h-3zM13 12h1v1h-1zM15 12h1v1h-1zM17 12h2v1h-2zM20 12h2v1h-2zM27 12h1v1h-1zM1 13h1v1h-1zM3 13h1v1h-1zM8 13h1v1h-1zM10 13h2v1h-2zM13 13h6v1h-6zM22 13h7v1h-7zM0 14h1v1h-1zM2 14h5v1h-5zM8 14h5v1h-5zM15 14h2v1h-2zM18 14h1v1h-1zM22 14h1v1h-1zM25 14h2v1h-2zM28 14h1v1h-1zM2 15h1v1h-1zM4 15h1v1h-1zM7 15h1v1h-1zM9 15h3v1h-3zM14 15h2v1h-2zM17 15h2v1h-2zM20 15h1v1h-1zM24 15h1v1h-1zM27 15h2v1h-2zM0 16h2v1h-2zM3 16h1v1h-1zM5 16h2v1h-2zM11 16h5v1h-5zM19 16h1v1h-1zM21 16h1v1h-1zM27 16h1v1h-1zM0 17h2v1h-2zM5 17h1v1h-1zM11 17h2v1h-2zM16 17h1v1h-1zM18 17h1v1h-1zM21 17h5v1h-5zM27 17h2v1h-2zM2 18h1v1h-1zM5 18h3v1h-3zM9 18h3v1h-3zM13 18h3v1h-3zM20 18h3v1h-3zM26 18h1v1h-1zM28 18h1v1h-1zM4 19h2v1h-2zM10 19h1v1h-1zM12 19h2v1h-2zM16 19h3v1h-3zM27 19h2v1h-2zM0 20h2v1h-2zM5 20h4v1h-4zM10 20h2v1h-2zM13 20h1v1h-1zM16 20h2v1h-2zM20 20h6v1h-6zM28 20h1v1h-1zM8 21h2v1h-2zM12 21h5v1h-5zM18 21h3v1h-3zM24 21h1v1h-1zM28 21h1v1h-1zM0 22h7v1h-7zM8 22h2v1h-2zM11 22h2v1h-2zM15 22h1v1h-1zM17 22h1v1h-1zM19 22h2v1h-2zM22 22h1v1h-1zM24 22h3v1h-3zM28 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM9 23h1v1h-1zM11 23h2v1h-2zM14 23h2v1h-2zM17 23h4v1h-4zM24 23h1v1h-1zM28 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM8 24h1v1h-1zM10 24h1v1h-1zM12 24h3v1h-3zM16 24h2v1h-2zM19 24h7v1h-7zM27 24h1v1h-1zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM10 25h3v1h-3zM15 25h4v1h-4zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM9 26h2v1h-2zM12 26h2v1h-2zM15 26h5v1h-5zM21 26h1v1h-1zM25 26h4v1h-4zM0 27h1v1h-1zM6 27h1v1h-1zM11 27h2v1h-2zM14 27h5v1h-5zM20 27h1v1h-1zM23 27h3v1h-3zM27 27h2v1h-2zM0 28h7v1h-7zM8 28h2v1h-2zM12 28h1v1h-1zM16 28h2v1h-2zM20 28h1v1h-1zM22 28h1v1h-1zM25 28h1v1h-1zM27 28h1v1h-1z"/></svg>
@@ -583,14 +656,17 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <p class="hand"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg><span>지금은 <strong>휴대폰</strong></span></p>
 <h2 id="tailscale-h">휴대폰에 Tailscale 설치하기</h2>
 <div class="part">
-<ol class="steps" start="20" role="list">
+<ol class="steps" start="16" role="list">
 <li class="step" id="ts-install"><p class="do"><a class="press" href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Play 스토어의 Tailscale</a>을 설치합니다.</p>
 <p class="more">만든 곳이 <b class="ui" lang="en" data-from="outside:play">Tailscale Inc.</b>인지 봅니다.</p></li>
-<li class="step" id="ts-start"><p class="do">Tailscale을 열고 <b class="ui press" lang="en" data-from="outside:tailscale-app">Get Started</b><wbr>(시작하기)를 누릅니다.</p></li>
+<li class="step" id="ts-open"><p class="do">설치한 Tailscale 앱을 엽니다.</p></li>
+<li class="step" id="ts-start"><p class="do"><b class="ui press" lang="en" data-from="outside:tailscale-app">Get Started</b><wbr>(시작하기)를 누릅니다.</p></li>
 <li class="step" id="ts-vpn"><p class="do">VPN 연결을 만들어도 되는지 물으면 허용합니다.</p>
-<p class="more">Tailscale은 내 기기끼리의 길을 VPN이라는 방법으로 만듭니다. 다른 VPN을 쓰고 있으면 <a href="#stuck-vpn">함께 켤 수 없습니다</a>.</p></li>
-<li class="step" id="ts-login"><p class="do"><b class="ui press" lang="en" data-from="outside:tailscale-android">Sign in with Google</b><wbr>(Google로 로그인)을 누르고 PC와 같은 계정을 고릅니다.</p>
-<p class="more">계정이 다르면 휴대폰이 PC를 찾지 못합니다.</p></li>
+<p class="more">Tailscale은 내 기기끼리의 길을 VPN이라는 방법으로 만듭니다. 다른 VPN을 쓰고 있으면 <a href="#stuck-vpn">함께 켤 수 없습니다</a>.</p>
+<p class="more">알림을 보내도 되는지 물으면 그것도 허용합니다. 그러면 다시 로그인할 때가 되었을 때 알려 줍니다.</p></li>
+<li class="step" id="ts-login"><p class="do"><b class="ui press" lang="en" data-from="outside:tailscale-android">Sign in with Google</b><wbr>(Google로 로그인)을 누릅니다.</p></li>
+<li class="step" id="ts-account"><p class="do">PC와 같은 계정을 고릅니다.</p>
+<p class="more">계정이 다르면 두 기기가 서로 찾지 못합니다.</p></li>
 </ol>
 </div>
 </section>
@@ -600,20 +676,25 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <h2 id="app-h">휴대폰에 CampusLife 설치하기</h2>
 <p class="why">갤럭시 휴대폰에는 스토어 밖에서 받은 앱을 막는 보안 위험 자동 차단이 있습니다. 나쁜 앱이 몰래 설치되는 것을 막는 기능입니다. CampusLife는 스토어에 없어서 설치하는 동안만 끕니다. 휴대폰에 이 메뉴가 없으면 <a href="#get-apk">앱 받기</a>로 갑니다.</p>
 <div class="part">
-<ol class="steps" start="24" role="list">
+<ol class="steps" start="22" role="list">
 <li class="step" id="blocker-open"><p class="do">휴대폰의 설정에서 <b class="ui press" data-from="outside:samsung-members">보안 및 개인정보 보호</b>를 누릅니다.</p></li>
 <li class="step" id="blocker-menu"><p class="do"><b class="ui press" data-from="outside:samsung-members">보안 위험 자동 차단</b>을 누릅니다.</p></li>
 <li class="step" id="blocker-off"><p class="do"><span class="press">스위치</span>를 눌러 끕니다.</p>
-<p class="more">꺼져 있는 동안에는 다른 앱도 막지 않습니다. CampusLife 말고 다른 앱은 설치하지 않습니다.</p></li>
+<p class="more">꺼져 있는 동안에는 다른 앱도 막지 않습니다. CampusLife 말고 다른 앱은 설치하지 않습니다.</p>
+<p class="more">USB 케이블로 들어오는 명령을 막는 기능과 메시지 앱 보호도 함께 꺼집니다. 다시 켜면 돌아옵니다.</p></li>
 <li class="step" id="get-apk"><p class="do">휴대폰에서 앱을 받습니다.</p>
 <p><a class="get" href="https://github.com/jemings/CampusLife/releases/latest/download/CampusLife.apk">Android 앱 받기</a></p>
-<p class="more">PC에서 받으면 휴대폰에 설치되지 않습니다. 이 페이지를 휴대폰에서 열고 누릅니다.</p></li>
+<p class="more">이 페이지를 휴대폰에서 열고 누릅니다. PC에서 받으면 휴대폰에 설치되지 않습니다.</p>
+<p class="more">브라우저가 위험할 수 있는 파일이라고 물으면 계속 받겠다고 답합니다. 이 페이지의 단추로 방금 받은 파일일 때만 그렇게 합니다.</p></li>
 <li class="step" id="run-apk"><p class="do">받은 <code class="press">CampusLife.apk</code>를 엽니다.</p>
-<p class="more">이 브라우저가 앱을 설치해도 되는지 휴대폰이 물으면 허용합니다. 이 페이지에서 받은 <code>CampusLife.apk</code>일 때만 그렇게 합니다.</p></li>
+<p class="more">전에 받은 적이 있으면 이름에 (1) 같은 번호가 붙습니다. 그래도 방금 받은 파일이면 됩니다.</p>
+<p class="more">이 브라우저가 앱을 설치해도 되는지 휴대폰이 묻습니다. 이 페이지의 단추로 방금 받은 파일일 때만 허용합니다.</p></li>
 <li class="step" id="install-apk"><p class="do">앱을 설치할지 물으면 설치합니다.</p>
 <p class="more"><b class="ui" data-from="outside:play-protect">Play 프로텍트</b>가 앱을 검사하자고 하면 검사하게 둡니다.</p></li>
-<li class="step" id="blocker-on"><p class="do">같은 자리로 돌아가 <b class="ui press" data-from="outside:samsung-members">보안 위험 자동 차단</b>을 다시 켭니다.</p>
-<p class="more">잊지 않게 지금 켭니다. 설치한 앱은 그대로 쓸 수 있습니다. <a href="#update">업데이트할 때</a>만 잠시 다시 끕니다.</p></li>
+<li class="step" id="browser-off"><p class="do">브라우저에 준 앱 설치 허용을 다시 끕니다.</p>
+<p class="more">휴대폰의 설정에서 <b class="ui" data-from="outside:samsung-members">출처를 알 수 없는 앱 설치</b>를 찾아, 앱을 받은 브라우저를 끕니다. 보안 위험 자동 차단을 켠 뒤에는 이 설정을 바꿀 수 없어서 먼저 합니다. 휴대폰이 허용을 묻지 않았으면 지나갑니다.</p></li>
+<li class="step" id="blocker-on"><p class="do"><b class="ui" data-from="outside:samsung-members">보안 및 개인정보 보호</b>로 돌아가 <b class="ui press" data-from="outside:samsung-members">보안 위험 자동 차단</b>을 다시 켭니다.</p>
+<p class="more">잊지 않게 지금 켭니다. 설치한 앱은 그대로 쓸 수 있습니다. <a href="#update">업데이트할 때</a>만 잠시 끕니다. 휴대폰에 이 메뉴가 없으면 지나갑니다.</p></li>
 </ol>
 <figure class="scene" id="scene-blocker" data-says="blocker-menu blocker-off run-apk blocker-on">
 <svg viewBox="0 0 360 330" role="img" aria-labelledby="scene-blocker-said">
@@ -663,18 +744,20 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <p class="hand"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg><span><strong>PC와 휴대폰</strong>을 나란히</span><svg class="icon" aria-hidden="true"><use href="#phone"/></svg></p>
 <h2 id="meet-h">QR 코드로 연결하기</h2>
 <div class="part">
-<ol class="steps" start="31" role="list">
+<ol class="steps" start="30" role="list">
+<li class="step" id="app-open" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
+<p class="do">CampusLife 앱을 엽니다.</p></li>
 <li class="step" id="meet-connect" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
-<p class="do">CampusLife 앱을 열고 <b class="ui press" data-from="android:home_connect">Hub에 연결</b>을 누릅니다.</p></li>
+<p class="do"><b class="ui press" data-from="android:home_connect">Hub에 연결</b>을 누릅니다.</p></li>
 <li class="step" id="meet-scan" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
 <p class="do"><b class="ui press" data-from="android:pairing_scan">QR 스캔</b>을 누릅니다.</p>
 <p class="more">카메라를 써도 되는지 물으면 허용합니다.</p></li>
 <li class="step" id="meet-add" data-device="pc"><p class="on"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg>PC에서</p>
-<p class="do">아까 그대로 둔 화면에서 <b class="ui press" data-from="hub:phone_admin.py">장치 추가</b>를 누릅니다.</p>
-<p class="more"><b class="ui" lang="en" data-from="hub:device_admin.py">Add a device</b><wbr>(장치 추가) 화면에 QR 코드가 나옵니다. 5분 동안 한 번만 쓸 수 있습니다. 화면을 닫았으면 시작 메뉴의 CampusLife를 열고 <b class="ui" data-from="hub:phone_admin.py">휴대폰 연결</b>을 누릅니다.</p></li>
+<p class="do">그대로 둔 PC 화면에서 <b class="ui press" data-from="hub:phone_admin.py">장치 추가</b>를 누릅니다.</p>
+<p class="more"><b class="ui" lang="en" data-from="hub:device_admin.py">Add a device</b><wbr>(장치 추가) 화면에 QR 코드가 나옵니다. 5분 동안 한 번만 쓸 수 있습니다. 화면을 닫았으면 시작 메뉴의 CampusLife를 열고 위쪽 메뉴의 <b class="ui" data-from="hub:admin_page.py">휴대폰 연결</b>을 누릅니다.</p></li>
 <li class="step" id="meet-point" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
 <p class="do">휴대폰으로 PC 화면의 QR 코드를 비춥니다.</p>
-<p class="more">휴대폰에 <b class="ui" data-from="android:notice_paired">Hub와 연결했습니다.</b>가 보이면 됐습니다. 다른 말이 보이면 <a href="#stuck-qr">연결이 안 될 때</a>를 봅니다.</p></li>
+<p class="more">휴대폰에 <b class="ui" data-from="android:notice_paired">Hub와 연결했습니다.</b>가 보이면 연결된 것입니다. 다른 말이 보이면 <a href="#stuck-qr">연결이 안 될 때</a>를 봅니다.</p></li>
 </ol>
 </div>
 </div>
@@ -741,12 +824,12 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 </section>
 
 <section class="leg rails one" id="photo" data-device="both" aria-labelledby="photo-h">
-<p class="hand"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg><span>이제 <strong>하나로</strong></span><svg class="icon" aria-hidden="true"><use href="#phone"/></svg></p>
+<p class="hand"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg><span><strong>휴대폰</strong>, 그다음 <strong>PC</strong></span><svg class="icon" aria-hidden="true"><use href="#phone"/></svg></p>
 <h2 id="photo-h">첫 사진 보내기</h2>
 <div class="part">
 <ol class="steps" start="35" role="list">
 <li class="step" id="photo-tab" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
-<p class="do">CampusLife 앱의 메뉴에서 <b class="ui press" data-from="android:tab_capture">수집</b>을 누릅니다.</p></li>
+<p class="do">앱 화면의 아래쪽 줄에서 <b class="ui press" data-from="android:tab_capture">수집</b>을 누릅니다.</p></li>
 <li class="step" id="photo-open" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
 <p class="do"><b class="ui press" data-from="android:capture_photo">사진 찍기</b>를 누릅니다.</p></li>
 <li class="step" id="photo-shoot" data-device="phone"><p class="on"><svg class="icon" aria-hidden="true"><use href="#phone"/></svg>휴대폰에서</p>
@@ -760,7 +843,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <p class="more">처음에는 <b class="ui" data-from="android:capture_transfer_pending">보낼 차례</b>입니다. <b class="ui" data-from="android:capture_transfer_retry_wait">다시 시도 대기</b>가 보이면 <a href="#stuck-sleep">PC가 깨어 있는지</a> 봅니다.</p></li>
 <li class="step" id="pc-open" data-device="pc"><p class="on"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg>PC에서</p>
 <p class="do">PC의 시작 메뉴에서 <b class="ui press" lang="en" data-from="setup:campuslife.iss">CampusLife</b>를 엽니다.</p>
-<p class="more">이미 열려 있으면 위쪽 메뉴의 <b class="ui" lang="en" data-from="hub:admin.py">Captures</b><wbr>(담은 것)를 누릅니다.</p></li>
+<p class="more">이미 열려 있으면 위쪽 메뉴의 <b class="ui" lang="en" data-from="hub:admin_page.py">Captures</b><wbr>(담은 것)를 누릅니다.</p></li>
 <li class="step" id="pc-view" data-device="pc"><p class="on"><svg class="icon" aria-hidden="true"><use href="#pc"/></svg>PC에서</p>
 <p class="do">맨 위 사진 이름 옆의 <b class="ui press" data-from="hub:admin.py">보기</b>를 누릅니다.</p>
 <p class="more">이름은 <b class="ui"><span data-from="hub:names.py">사진</span> <span data-example>2026-12-30 14.12.33.jpg</span></b>처럼 찍은 시각으로 되어 있습니다. 이름을 누르면 파일로 받습니다.</p>
@@ -819,7 +902,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 
 <section class="end" id="arrived" aria-labelledby="arrived-h">
 <h2 id="arrived-h">첫 사진이 PC에 왔습니다</h2>
-<p>이제 휴대폰에서 담은 것은 PC로 옵니다. PC가 꺼져 있거나 잠자는 동안에는 휴대폰이 갖고 있다가 다시 닿을 때 보냅니다.</p>
+<p>이제 휴대폰에서 담은 것은 PC로 옵니다. PC가 꺼져 있거나 잠자는 동안에는 휴대폰이 갖고 있다가, PC가 다시 켜지면 보냅니다.</p>
 </section>
 
 <section class="after" id="later" aria-labelledby="later-h">
@@ -834,9 +917,9 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <section class="after" id="update" aria-labelledby="update-h">
 <h2 id="update-h">새 버전으로 업데이트하기</h2>
 <ul>
-<li><strong>PC 먼저</strong> <a href="#get-setup">설치 파일</a>을 다시 받아 실행합니다. 담아 둔 자료는 그대로 있습니다. 새 버전마다 파란 창이 다시 뜹니다.</li>
-<li><strong>휴대폰은 그다음</strong> <a href="#get-apk">앱 파일</a>을 다시 받아 그 위에 설치합니다. 보안 위험 자동 차단이 켜져 있으면 업데이트도 막히므로, <a href="#blocker-open">그때만 잠시 끄고</a> 다시 켭니다.</li>
-<li><strong>앱을 지우지 않습니다</strong> 휴대폰 앱을 지우면 아직 보내지 않은 자료가 사라집니다. 꼭 지워야 하면 먼저 앱의 <b class="ui" data-from="android:tab_home">홈</b>에서 <b class="ui" data-from="android:home_to_send">보낼 수집</b>이 0인지 봅니다.</li>
+<li><strong>PC 먼저</strong> <a href="#get-setup">설치 파일</a>을 다시 받아 실행합니다. 담아 둔 자료는 그대로 있습니다. 새 버전마다 파란 창이 다시 뜰 수 있습니다. 전에 받은 파일이 남아 있으면 새 파일의 이름에 번호가 붙으니, 방금 받은 파일인지 보고 엽니다.</li>
+<li><strong>휴대폰은 그다음</strong> <a href="#get-apk">앱 파일</a>을 다시 받아 그대로 설치합니다. 먼저 있던 앱을 지울 필요가 없습니다. 여기서도 이름에 번호가 붙을 수 있으니 방금 받은 파일을 엽니다. 보안 위험 자동 차단이 켜져 있으면 업데이트도 막히므로 <a href="#blocker-open">잠시 끕니다</a>. 설치가 끝나면 보안 위험 자동 차단을 다시 켭니다.</li>
+<li id="keep-app"><strong>앱을 지우지 않습니다</strong> 휴대폰 앱을 지우면 아직 보내지 않은 자료가 사라집니다. 꼭 지워야 하면 먼저 두 화면을 봅니다. <b class="ui" data-from="android:tab_home">홈</b>에서는 <b class="ui" data-from="android:home_to_send">보낼 수집</b>이 0이고 <b class="ui" data-from="android:capture_transfer_needs_attention">확인 필요</b>가 없고, <b class="ui" data-from="android:tab_capture">수집</b>에서는 <b class="ui" data-from="android:capture_recent">최근에 담은 것</b>이 모두 <b class="ui" data-from="android:capture_transfer_committed">보냄</b>이어야 합니다. 녹음 중인 것은 <b class="ui" data-from="android:home_to_send">보낼 수집</b>에 들어가지 않으니 녹음도 끝냅니다. 이 표시들은 담은 자료만 셉니다. 앱에서 고친 할 일이나 메모가 있으면 PC에 나타났는지 따로 봅니다.</li>
 </ul>
 </section>
 
@@ -845,21 +928,21 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 
 <h3 id="stuck-window">파란 창과 막는 창은 다릅니다</h3>
 <div class="windows">
-<svg viewBox="0 0 360 250" role="img" aria-labelledby="window-asks"><title id="window-asks">물어보는 창. 제목은 Windows의 PC 보호이고, 추가 정보를 누를 수 있습니다.</title>
+<svg viewBox="0 0 360 250" role="img" aria-labelledby="window-asks"><title id="window-asks">물어보는 창. 제목과 단추의 말은 확인하지 못했습니다.</title>
 <use href="#window"/>
 <text x="30" y="74" class="big" data-from="outside:smartscreen" data-unconfirmed>Windows의 PC 보호</text>
 <path class="thin" d="M30 100h280M30 118h210"/>
 <rect class="press" x="24" y="132" width="84" height="30" rx="5"/><text x="36" y="152" class="press" data-from="outside:smartscreen" data-unconfirmed>추가 정보</text>
 <rect x="228" y="194" width="108" height="34" rx="5"/><text x="282" y="216" class="mid" data-from="outside:smartscreen" data-unconfirmed>실행 안 함</text>
 </svg>
-<svg viewBox="0 0 360 250" role="img" aria-labelledby="window-stops"><title id="window-stops">막는 창. 스마트 앱 컨트롤이라는 말이 있고, 계속하는 단추가 없습니다.</title>
+<svg viewBox="0 0 360 250" role="img" aria-labelledby="window-stops"><title id="window-stops">막는 창. 계속하는 단추가 없습니다.</title>
 <use href="#window"/>
 <text x="30" y="74" class="big" data-from="outside:ms-control">스마트 앱 컨트롤</text>
 <path class="thin" d="M30 100h280M30 118h240M30 136h160"/>
 <rect x="228" y="194" width="108" height="34" rx="5"/><path class="thin" d="M262 211h40"/>
 </svg>
 </div>
-<p><b class="ui" data-from="outside:smartscreen" data-unconfirmed>Windows의 PC 보호</b>는 물어보는 창입니다. <b class="ui" data-from="outside:smartscreen" data-unconfirmed>추가 정보</b>를 누르면 <a href="#smartscreen-more">계속할 수 있습니다</a>. 스마트 앱 컨트롤이라는 말이 있는 창은 막는 창입니다. 거기서는 계속할 길이 없으므로 <a href="#sac">스마트 앱 컨트롤 확인하기</a>로 돌아갑니다.</p>
+<p id="stuck-window-says"><b class="ui" data-from="outside:smartscreen" data-unconfirmed>Windows의 PC 보호</b><span class="sr">(확인하지 못한 말)</span>는 물어보는 창입니다. <b class="ui" data-from="outside:smartscreen" data-unconfirmed>추가 정보</b><span class="sr">(확인하지 못한 말)</span>를 누르면 <a href="#smartscreen-more">계속할 수 있습니다</a>. 스마트 앱 컨트롤이라는 말이 있는 창은 막는 창입니다. 거기서는 계속할 길이 없으므로 <a href="#sac">스마트 앱 컨트롤 확인하기</a>로 돌아갑니다.</p>
 <p class="unsure">점선 밑줄의 말과 두 창의 모양은 한국어 Windows에서 확인하지 못했습니다. 조금 다를 수 있습니다.</p>
 
 <h3 id="stuck-setup">설치가 끝나지 않을 때</h3>
@@ -869,59 +952,62 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <p>관리자가 설정이나 설치를 막아 두었을 수 있습니다. 직접 풀려고 하지 말고 관리자에게 묻거나 내 PC에서 합니다.</p>
 
 <h3 id="stuck-arm">ARM 프로세서인 PC</h3>
-<p>설치 파일은 x64 프로세서인 PC에서만 실행됩니다. ARM이라고 적힌 PC에는 설치할 수 없습니다.</p>
+<p>ARM64에서는 시험하지 않아 지원하지 않습니다. x64 프로세서인 PC에 설치합니다.</p>
 
 <h3 id="stuck-school">학교 Google 계정으로 로그인이 안 될 때</h3>
 <p><b class="ui" lang="en" data-from="outside:tailscale-google">Error 400: admin_policy_enforced</b><wbr>(관리자가 막음)가 보이면 학교가 Tailscale을 막아 둔 것입니다. PC와 휴대폰 모두 개인 Google 계정으로 로그인합니다.</p>
 
 <h3 id="stuck-vpn">학교 VPN 같은 다른 VPN을 쓸 때</h3>
-<p>휴대폰은 VPN을 한 번에 하나만 켭니다. 다른 VPN을 켜면 Tailscale이 꺼지고 PC에 닿지 못합니다. 그동안 담은 것은 휴대폰에 남아 있습니다. 다 쓴 뒤 Tailscale 앱에서 다시 켭니다.</p>
+<p>휴대폰은 VPN을 한 번에 하나만 켭니다. 다른 VPN을 켜면 Tailscale이 꺼지고 PC로 보내지 못합니다. 그동안 담은 것은 휴대폰에 남아 있습니다. 다른 VPN을 다 쓴 뒤 Tailscale 앱에서 다시 켭니다.</p>
 
 <h3 id="stuck-qr">QR 코드를 찍었는데 연결이 안 될 때</h3>
 <ul>
 <li>코드는 5분 동안 한 번만 쓸 수 있습니다. PC에서 <b class="ui" data-from="hub:phone_admin.py">장치 추가</b>를 다시 눌러 새 코드를 받습니다.</li>
 <li><b class="ui" data-from="android:notice_not_reached">Hub에 닿지 못했습니다. 다시 하려면 Hub에서 새 QR이나 코드를 받으세요.</b>가 보이면 휴대폰의 Tailscale이 켜져 있는지, PC와 같은 계정인지 봅니다.</li>
 <li>맨 처음 연결은 인증서를 받느라 늦거나 한 번 실패할 수 있습니다. 잠시 뒤 새 코드로 다시 합니다.</li>
-<li><b class="ui" data-from="android:notice_not_an_offer">CampusLife Hub의 QR이 아닙니다.</b>가 보이면 이 페이지의 QR 코드를 찍은 것입니다. PC의 CampusLife에 나온 코드를 찍습니다.</li>
+<li><b class="ui" data-from="android:notice_not_an_offer">CampusLife Hub의 QR이 아닙니다.</b>가 보이면 다른 QR 코드(이 페이지의 QR 등)를 찍은 것입니다. PC의 CampusLife에 나온 코드를 찍습니다.</li>
 </ul>
 
 <h3 id="stuck-sleep">사진이 PC로 가지 않을 때</h3>
-<p>PC가 꺼져 있거나 잠자는 동안에는 닿지 않습니다. PC를 깨우고, 두 기기의 Tailscale이 켜져 있는지 봅니다. 담은 것은 휴대폰에 남아 있고, 다시 닿으면 저절로 보냅니다.</p>
+<p>PC가 꺼져 있거나 잠자는 동안에는 받지 못합니다. PC를 깨우고, 두 기기의 Tailscale이 켜져 있는지 봅니다. 담은 것은 휴대폰에 남아 있다가 연결이 돌아오면 저절로 갑니다.</p>
 </section>
 
 <section class="after" id="sources" aria-labelledby="sources-h">
 <h2 id="sources-h">화면의 말을 확인한 곳</h2>
 <p>CampusLife의 화면에 나오는 말은 앱의 코드와 같은지 자동으로 검사합니다. 다른 회사의 화면에 나오는 말은 아래에서 읽었습니다.</p>
 <ul>
-<li id="source-ms-version"><a href="https://support.microsoft.com/ko-kr/windows/628bec99-476a-2c13-5296-9dd081cdd808">Microsoft: Windows 장치에 대한 정보 찾기</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-android-version"><a href="https://support.google.com/android/answer/7680439?hl=ko">Google: Android 버전 확인 및 업데이트</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-ms-control"><a href="https://support.microsoft.com/ko-kr/windows/8f68fb65-ebb4-3cfb-4bd7-ef0f376f3dc3">Microsoft: 앱 &amp; 브라우저 컨트롤</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-smartscreen" data-unconfirmed><a href="https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation">Microsoft: SmartScreen reputation</a> <time datetime="2026-12-31">2026-12-31</time> 영어 문서입니다. 한국어 창의 말은 여기에 없습니다.</li>
-<li id="source-inno"><a href="https://github.com/jrsoftware/issrc/blob/main/Files/Languages/Korean.isl">Inno Setup: 설치 창의 한국어</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-play"><a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Play 스토어: Tailscale</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-tailscale-app"><a href="https://github.com/tailscale/tailscale-android/blob/main/android/src/main/res/values/strings.xml">Tailscale: Android 앱의 글</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-tailscale-android"><a href="https://tailscale.com/docs/install/android">Tailscale: Android에 설치하기</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-tailscale-google"><a href="https://tailscale.com/docs/integrations/identity/google-sso">Tailscale: Google 계정</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-samsung-members"><a href="https://r1.community.samsung.com/t5/%EC%86%90%EC%89%AC%EC%9A%B4-%ED%95%B4%EA%B2%B0-%EB%B0%A9%EB%B2%95/x/ba-p/24297589">삼성 멤버스: 보안 위험 자동 차단</a> <time datetime="2026-12-31">2026-12-31</time></li>
-<li id="source-play-protect"><a href="https://support.google.com/googleplay/answer/2812853?hl=ko">Google: Play 프로텍트</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-ms-version" data-confirms="설정|시스템|정보"><a href="https://support.microsoft.com/ko-kr/windows/628bec99-476a-2c13-5296-9dd081cdd808">Microsoft: Windows 장치에 대한 정보 찾기</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-android-version" data-confirms="휴대전화 정보|Android 버전" data-lacks="소프트웨어 정보"><a href="https://support.google.com/android/answer/7680439?hl=ko">Google: Android 버전 확인 및 업데이트</a> <time datetime="2026-12-31">2026-12-31</time> 갤럭시에만 있는 메뉴는 여기에 없습니다.</li>
+<li id="source-ms-control" data-confirms="Windows 보안|앱 &amp; 브라우저 컨트롤|앱 및 브라우저 컨트롤|스마트 앱 컨트롤 설정|스마트 앱 컨트롤|켜기|끄기|평가 모드"><a href="https://support.microsoft.com/ko-kr/windows/8f68fb65-ebb4-3cfb-4bd7-ef0f376f3dc3">Microsoft: 앱 &amp; 브라우저 컨트롤</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-smartscreen" data-lacks="Windows의 PC 보호|추가 정보|실행|실행 안 함"><a href="https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation">Microsoft: SmartScreen reputation</a> <time datetime="2026-12-31">2026-12-31</time> 영어 문서입니다. 한국어 창의 말은 여기에 없습니다.</li>
+<li id="source-inno" data-confirms="설치(I)|마침(F)"><a href="https://github.com/jrsoftware/issrc/blob/main/Files/Languages/Korean.isl">Inno Setup: 설치 창의 한국어</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-play" data-confirms="Tailscale Inc."><a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Play 스토어: Tailscale</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-windows" data-confirms="Log in"><a href="https://tailscale.com/docs/install/windows">Tailscale: Windows에 설치하기</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-names" data-confirms="Edit machine name"><a href="https://tailscale.com/docs/concepts/machine-names">Tailscale: 기기 이름</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-https" data-confirms="HTTPS Certificates|Enable HTTPS"><a href="https://tailscale.com/docs/how-to/set-up-https-certificates">Tailscale: HTTPS 켜기</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-app" data-confirms="Get Started"><a href="https://github.com/tailscale/tailscale-android/blob/main/android/src/main/res/values/strings.xml">Tailscale: Android 앱의 글</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-android" data-confirms="Sign in with Google"><a href="https://tailscale.com/docs/install/android">Tailscale: Android에 설치하기</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-tailscale-google" data-confirms="Error 400: admin_policy_enforced"><a href="https://tailscale.com/docs/integrations/identity/google-sso">Tailscale: Google 계정</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-samsung-members" data-confirms="보안 및 개인정보 보호|보안 위험 자동 차단|출처를 알 수 없는 앱 설치"><a href="https://r1.community.samsung.com/t5/%EC%86%90%EC%89%AC%EC%9A%B4-%ED%95%B4%EA%B2%B0-%EB%B0%A9%EB%B2%95/x/ba-p/24297589">삼성 멤버스: 보안 위험 자동 차단</a> <time datetime="2026-12-31">2026-12-31</time></li>
+<li id="source-play-protect" data-confirms="Play 프로텍트"><a href="https://support.google.com/googleplay/answer/2812853?hl=ko">Google: Play 프로텍트</a> <time datetime="2026-12-31">2026-12-31</time></li>
 </ul>
-<p>말이 아니라 사실을 확인한 곳: <a href="https://support.microsoft.com/ko-kr/topic/285ea03d-fa88-4d56-882e-6698afdb7003">스마트 앱 컨트롤에 자주 묻는 것</a>, <a href="https://tailscale.com/docs/install/windows">Windows의 Tailscale</a>, <a href="https://tailscale.com/pricing">Tailscale의 요금</a>, <a href="https://www.samsungsvc.co.kr/solution/1711930">삼성전자서비스: 보안 위험 자동 차단</a>.</p>
+<p>화면의 말이 아닌 설명은 여기에서 확인했습니다: <a href="https://support.microsoft.com/ko-kr/topic/285ea03d-fa88-4d56-882e-6698afdb7003">스마트 앱 컨트롤에 자주 묻는 것</a>, <a href="https://tailscale.com/pricing">Tailscale의 요금</a>, <a href="https://www.samsungsvc.co.kr/solution/1711930">삼성전자서비스: 보안 위험 자동 차단</a>.</p>
 <p>CampusLife의 코드는 <a href="https://github.com/jemings/CampusLife">GitHub</a>에 공개되어 있습니다.</p>
 </section>
 </main>
 <script>
-// Plays the scenes. Without it, when less motion is asked for, and on paper, each is its last picture.
+// Plays the scenes. Until one plays, without this, when less motion is asked for, and on paper, it is its last picture.
 (() => {
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   if (calm.matches || !("IntersectionObserver" in window)) return;
   const EACH = 2600;
   const all = [];
   const seen = new IntersectionObserver((entries) => {
-    for (const entry of entries) if (entry.isIntersecting) {
+    for (const entry of entries) if (entry.isIntersecting && !entry.target.classList.contains("live")) {
       seen.unobserve(entry.target);
       all.find((one) => one.scene === entry.target).play(false);
     }
-  }, { threshold: 0.5 });
+  }, { rootMargin: "-50% 0px -49%" }); // It comes to the middle of the window, however low the window is.
   for (const scene of document.querySelectorAll(".scene")) {
     const steps = scene.dataset.says.split(" ").map((id) => document.getElementById(id));
     const last = steps.length + 1;
@@ -946,7 +1032,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
       }
       steps.forEach((step, at) => step.classList.toggle("now", step === steps[frame - 1]));
       said.setAttribute("aria-live", aloud ? "polite" : "off");
-      said.textContent = frame === last ? ending : steps[frame - 1].querySelector(".do").textContent;
+      said.replaceChildren(...(frame === last ? [ending] : steps[frame - 1].querySelector(".do").cloneNode(true).childNodes));
     };
     const play = (aloud) => {
       clearTimeout(next);
@@ -970,8 +1056,6 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
       show(now === last ? 1 : now + 1, true);
     });
     all.push({ scene, play, end });
-    show(1, false);
-    steps[0].classList.remove("now");
     seen.observe(scene);
   }
   const endAll = () => all.forEach((one) => one.end());

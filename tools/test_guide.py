@@ -1,9 +1,10 @@
 """What the page for a first use, apps/guide/index.html, must hold (#288). How it looks is for guide.yml and a person.
 
 In the page, class="ui" and the text of a picture are words a person sees on a screen. data-from says where they come from:
-android:<name in strings.xml>, hub:<file>, setup:<file>, or outside:<id of a line in the list of sources>. data-example is
-the part of such words that is different for everybody, class="file" the name of a file this page gives. data-unconfirmed is
-on words that their source does not have, and on that source: it tells of the screen in other words.
+android:<name in strings.xml>, hub:<file>, setup:<file>, or outside:<id of a line in the list of sources>. That line holds the
+words it confirms, data-confirms, and those the page uses though the line does not have them, data-lacks; only the latter are
+marked data-unconfirmed where they stand. data-example is the part of such words that is different for everybody, class="file"
+the name of a file this page gives.
 """
 
 import ast
@@ -37,6 +38,8 @@ READ_ON = {
     "https://support.microsoft.com/ko-kr/topic/285ea03d-fa88-4d56-882e-6698afdb7003",
     "https://support.microsoft.com/ko-kr/windows/628bec99-476a-2c13-5296-9dd081cdd808",
     "https://support.microsoft.com/ko-kr/windows/8f68fb65-ebb4-3cfb-4bd7-ef0f376f3dc3",
+    "https://tailscale.com/docs/concepts/machine-names",
+    "https://tailscale.com/docs/how-to/set-up-https-certificates",
     "https://tailscale.com/docs/install/android",
     "https://tailscale.com/docs/install/windows",
     "https://tailscale.com/docs/integrations/identity/google-sso",
@@ -45,18 +48,88 @@ READ_ON = {
 }
 """Links a person may follow. The page itself asks for none of them."""
 
-STEPS = {
-    "pc": "sac-open sac-control sac-settings sac-off get-setup run-setup smartscreen-more smartscreen-run setup-install setup-finish "
-          "ready-open ready-again ready-tray ready-login ready-name ready-https ready-on ready-done meet-add pc-open pc-view",
-    "phone": "hop-open ts-install ts-start ts-vpn ts-login blocker-open blocker-menu blocker-off get-apk run-apk install-apk blocker-on "
-             "meet-connect meet-scan meet-point photo-tab photo-open photo-shoot photo-close photo-sent",
+PATH = [
+    line.split(" ", 2)
+    for line in """\
+sac-open pc outside:ms-control Windows 보안
+sac-control pc outside:ms-control 앱 & 브라우저 컨트롤
+sac-settings pc outside:ms-control 스마트 앱 컨트롤 설정
+sac-off pc outside:ms-control 끄기
+get-setup pc 설치 파일을 받습니다.
+run-setup pc CampusLife-Setup.exe
+smartscreen-more pc outside:smartscreen 추가 정보
+smartscreen-run pc outside:smartscreen 실행
+setup-install pc outside:inno 설치(I)
+setup-finish pc outside:inno 마침(F)
+ready-open pc hub:admin_page.py 휴대폰 연결
+ready-do pc 화면이 말하는 일을 합니다.
+ready-again pc hub:phone_admin.py 다시 확인
+met-arrow pc 위쪽 화살표(^)
+met-icon pc Tailscale 아이콘을 누릅니다.
+met-login pc outside:tailscale-windows Log in
+met-account pc 개인 Google 계정을 고릅니다.
+met-name pc hub:phone_admin.py 이 이름으로 계속
+met-dns pc hub:phone_admin.py Tailscale 관리 화면의 DNS
+met-https pc outside:tailscale-https Enable HTTPS
+met-agree pc 이름이 공개된다는 안내에 동의합니다.
+met-on pc hub:phone_admin.py 휴대폰 연결 켜기
+ready-done pc 그 화면을 그대로 둡니다.
+hop-open phone 휴대폰에서 이 페이지를 엽니다.
+ts-install phone Play 스토어의 Tailscale
+ts-open phone Tailscale 앱을 엽니다.
+ts-start phone outside:tailscale-app Get Started
+ts-vpn phone VPN 연결을 만들어도 되는지 물으면 허용합니다.
+ts-login phone outside:tailscale-android Sign in with Google
+ts-account phone PC와 같은 계정을 고릅니다.
+blocker-open phone outside:samsung-members 보안 및 개인정보 보호
+blocker-menu phone outside:samsung-members 보안 위험 자동 차단
+blocker-off phone 스위치
+get-apk phone 휴대폰에서 앱을 받습니다.
+run-apk phone CampusLife.apk
+install-apk phone 앱을 설치할지 물으면 설치합니다.
+browser-off phone 브라우저에 준 앱 설치 허용을 다시 끕니다.
+blocker-on phone outside:samsung-members 보안 위험 자동 차단
+app-open phone CampusLife 앱을 엽니다.
+meet-connect phone android:home_connect Hub에 연결
+meet-scan phone android:pairing_scan QR 스캔
+meet-add pc hub:phone_admin.py 장치 추가
+meet-point phone 휴대폰으로 PC 화면의 QR 코드를 비춥니다.
+photo-tab phone android:tab_capture 수집
+photo-open phone android:capture_photo 사진 찍기
+photo-shoot phone android:capture_shutter 찍기
+photo-close phone android:capture_close 닫기
+photo-sent phone 보냄이 나올 때까지 기다립니다.
+pc-open pc setup:campuslife.iss CampusLife
+pc-view pc hub:admin.py 보기""".splitlines()
+]
+"""Each step, and each act on a screen met on the way: its id, its device, and what is pressed, with its source, or what else it says to do."""
+SAFE = {
+    "what-goes-off": [
+        "PC 전체에서 이 보호가 꺼집니다.", "Microsoft Defender는 다른 기능입니다. 그대로 켜 둡니다.",
+        "다시 켜면 CampusLife가 막힐 수 있습니다.", "끄고 싶지 않으면 여기서 멈춥니다.",
+    ],
+    "get-setup": ["이 페이지의 단추로 방금 받은 파일일 때만 그렇게 합니다."],
+    "only-ours": ["이 페이지의 단추로 방금 받은 파일일 때만 계속합니다.", "다른 파일에서 뜨면 실행하지 않습니다."],
+    "screen-name": ["이 이름이 누구나 볼 수 있는 기록에 영구히 남습니다."],
+    "hop": ["이 QR 코드는 앱을 연결하는 코드가 아닙니다."],
+    "blocker-off": ["CampusLife 말고 다른 앱은 설치하지 않습니다."],
+    "get-apk": ["이 페이지의 단추로 방금 받은 파일일 때만 그렇게 합니다."],
+    "run-apk": ["이 페이지의 단추로 방금 받은 파일일 때만 허용합니다."],
+    "blocker-on": ["보안 위험 자동 차단을 다시 켭니다."],
+    "browser-off": ["허용을 다시 끕니다."],
+    "pc-view": ["purge(지우기)는 누르지 않습니다. 자료를 지우는 단추입니다."],
+    "update": ["보안 위험 자동 차단을 다시 켭니다."],
+    "keep-app": ["보낼 수집이 0", "확인 필요가 없고", "최근에 담은 것이 모두 보냄"],
+    "stuck-window-says": ["거기서는 계속할 길이 없으므로"],
 }
-ORDER = (
-    "sac-open sac-control sac-settings sac-off get-setup run-setup smartscreen-more smartscreen-run setup-install setup-finish "
-    "ready-open ready-again ready-tray ready-login ready-name ready-https ready-on ready-done "
-    "hop-open ts-install ts-start ts-vpn ts-login blocker-open blocker-menu blocker-off get-apk run-apk install-apk blocker-on "
-    "meet-connect meet-scan meet-add meet-point photo-tab photo-open photo-shoot photo-close photo-sent pc-open pc-view"
-).split()
+"""What keeps a person or their data safe, by the part of the page that must say it."""
+OWN_WORDS = {
+    "보라색 테두리", "회색 바탕", "점선 밑줄", "위쪽 화살표(^)", "스위치",
+    "PC", "휴대폰", "PC와 휴대폰", "내 Google 계정", "인터넷", "백업", "사진 말고 다른 것", "AI 노트", "PC 먼저", "휴대폰은 그다음", "앱을 지우지 않습니다",
+    "CampusLife 첫 사용 안내", "이 페이지 주소의 QR 코드", "물어보는 창. 제목과 단추의 말은 확인하지 못했습니다.", "막는 창. 계속하는 단추가 없습니다.",
+}
+"""Words that stand out, or name a picture, and are the page's own: they are on no screen, or tell where to look."""
+UNSURE = "(확인하지 못한 말)"
 SCENES = "sac smartscreen setup tray name blocker qr photo".split()
 LATER = ["later", "update", "stuck"]
 EXAMPLES = {"2026-12-30 14.12.33.jpg", "12/30 14:12", "study-hub.tail1234.ts.net"}
@@ -84,6 +157,11 @@ class Node:
         if self.parent is not None:
             yield self.parent
             yield from self.parent.above()
+
+    def after(self) -> str:
+        """The words that follow in the same parent."""
+        beside = self.parent.children[self.parent.children.index(self) + 1:]
+        return " ".join("".join(child if isinstance(child, str) else child.text() for child in beside).split())
 
     def text(self, leave: Callable[["Node"], bool] = lambda node: False) -> str:
         said = "".join(child if isinstance(child, str) else child.text(leave) for child in self.children if isinstance(child, str) or not leave(child))
@@ -160,6 +238,7 @@ def _android_text(source: str, name: str) -> str | None:
 
 def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
     lines = {node.attrs["id"].removeprefix("source-"): node for node in page.walk() if node.attrs.get("id", "").startswith("source-")}
+    confirms, lacks = ({(name, text) for name, line in lines.items() for text in line.attrs.get(which, "").split("|") if text} for which in ("data-confirms", "data-lacks"))
     used = set()
     for node in page.walk():
         drawn = node.tag == "text"
@@ -181,10 +260,12 @@ def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
                 texts = _hub_texts if kind == "hub" else _setup_texts
                 known = bool(said) and said in texts(read((HUB if kind == "hub" else SETUP) + name))
             elif kind == "outside":
-                known = name in lines
-                used.add(name)
-                if known and ("data-unconfirmed" in piece.attrs) != ("data-unconfirmed" in lines[name].attrs):
+                known = (name, said) in confirms | lacks
+                used.add((name, said))
+                if known and ("data-unconfirmed" in piece.attrs) != ((name, said) in lacks):
                     yield f"confirmed by {name} or not: {said}"
+                if "data-unconfirmed" in piece.attrs and not drawn and not piece.after().startswith(UNSURE):
+                    yield f"does not tell who listens that it was not confirmed: {said}"
             else:
                 yield f"a screen text without a source: {node.words()}"
                 continue
@@ -204,20 +285,30 @@ def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
         address, day = line.all("a"), line.all("time")
         if len(address) != 1 or not address[0].attrs.get("href", "").startswith("https://") or len(day) != 1 or not day[0].attrs.get("datetime", "") >= FIRST_READ:
             yield f"a source without an address and the day it was read: {name}"
-        if name not in used:
+        if name not in {source for source, _ in confirms | lacks}:
             yield f"a source of nothing: {name}"
+    for name, text in sorted((confirms | lacks) - used):
+        yield f"a source of what the page does not say: {name}: {text}"
+    for name, text in sorted(confirms & lacks):
+        yield f"both confirmed and not by {name}: {text}"
     for section in page.all("section"):
         if any("data-unconfirmed" in node.attrs for node in section.all(name="ui")) and not section.all(name="unsure"):
             yield f"does not say that a text was not confirmed: {section.attrs.get('id')}"
-    quoted = re.search("[\"'“”‘’「」『』].{0,18}", page.all("body")[0].words(lambda node: node.tag in ("script", "style") or node.has("ui")))
+    quoted = re.search("[\"'“”‘’«»‹›〈〉《》「」『』].{0,18}", page.all("body")[0].words(lambda node: node.tag in ("script", "style") or node.has("ui")))
     if quoted:
         yield f"words in quotation marks have no source: {quoted[0]}"
+    for node in page.walk():
+        for name in sorted({"aria-label", "aria-description", "aria-roledescription", "aria-valuetext", "title", "alt", "placeholder", "label"} & set(node.attrs)):
+            yield f"words nobody looks up in {name}: {node.attrs[name]}"
+        own = node.tag in ("title", "b", "strong", "em", "i", "u", "mark", "kbd", "samp", "q", "cite", "dfn", "var") or node.has("press") and node.tag not in ("text", "rect", "circle", "path", "a", "code")
+        if own and not node.has("ui") and node.words() not in OWN_WORDS:
+            yield f"a text that stands out has no source: {node.words()}"
 
 
 def _requests(page: Node) -> Iterator[str]:
     for node in page.walk():
         for name, value in node.attrs.items():
-            if name in ASKS or name.startswith("on") or name == "style" and re.search(r"url\(|image-set", value):
+            if name in ASKS or name.startswith("on") or re.search(r"url\(\s*[\"']?(?!#)|image-set", value):
                 yield f"<{node.tag} {name}> may ask for something"
             if name in ("href", "xlink:href") and not value.startswith("#") and node.tag != "a" and not (node.tag == "link" and node.attrs.get("rel") == "icon" and value.startswith("data:")):
                 yield f"<{node.tag} href> asks for {value}"
@@ -225,7 +316,7 @@ def _requests(page: Node) -> Iterator[str]:
             yield f"<{node.tag}> may ask for something"
         if node.tag == "meta" and "http-equiv" in node.attrs and node.attrs != {"http-equiv": "Content-Security-Policy", "content": NO_REQUEST}:
             yield "a <meta http-equiv> that is not the ban on requests"
-        if node.tag == "style" and (found := re.search(r"url\((?!#)|@import|image-set|@font-face|://", node.words())):
+        if node.tag == "style" and (found := re.search(r"url\(\s*[\"']?(?!#)|@import|image-set|@font-face|://", node.words())):
             yield f"the style asks for something: {found[0]}"
         if node.tag == "script" and (found := re.search(r"fetch|XMLHttp|sendBeacon|WebSocket|EventSource|import|Worker|Image|location|open\(|innerHTML|createElement|\.src|://", node.words())):
             yield f"the script asks for something: {found[0]}"
@@ -241,17 +332,28 @@ def _requests(page: Node) -> Iterator[str]:
         yield f"the downloads are {gets}"
 
 
+def _squashed(text: str) -> str:
+    return "".join(text.split())
+
+
 def _path(page: Node) -> Iterator[str]:
-    steps = page.all("li", "step")
+    steps = [node for node in page.all("li") if node.has("step") or node.has("act")]
     order = [step.attrs.get("id", "") for step in steps]
-    if order != ORDER:
+    if order != [name for name, *_ in PATH]:
         yield f"the steps are {' '.join(order)}"
+    listed = {name: (device, what) for name, device, what in PATH}
     for step in steps:
+        name = step.attrs.get("id", "")
+        device, what = listed.get(name, ("", ""))
         does, held = step.all("p", "do"), [up.attrs["data-device"] for up in (step, *step.above()) if "data-device" in up.attrs]
         if len(does) != 1 or len(does[0].all(name="press")) > 1:
-            yield f"not one thing to do: {step.attrs.get('id')}"
-        if not held or step.attrs.get("id") not in STEPS.get(held[0], "").split():
-            yield f"on the wrong device: {step.attrs.get('id')}"
+            yield f"not one thing to do: {name}"
+            continue
+        if held[:1] != [device]:
+            yield f"on the wrong device: {name}"
+        pressed = [f"{press.attrs['data-from']} {press.words()}" for press in does[0].all(name="press") if "data-from" in press.attrs]
+        if pressed != [what] if pressed or ":" in what else _squashed(what) not in _squashed(does[0].words()):
+            yield f"does another thing: {name}: {' '.join(pressed) or does[0].words()}"
     at = 1
     for listed in page.all("ol", "steps"):
         if int(listed.attrs.get("start", "1")) != at:
@@ -262,9 +364,14 @@ def _path(page: Node) -> Iterator[str]:
     places = [ids.index(name) if name in ids else -1 for name in ("sac", "what-goes-off", "get-setup", "run-setup", "smartscreen-run", *LATER)]
     if -1 in places or places != sorted(places):
         yield "Smart App Control does not come before the setup, or what is for later does not come after it"
-    goes_off = everything[places[1]].words() if places[1] >= 0 else ""
-    if not re.search("PC 전체에서.*보호가 꺼집니다", goes_off):
-        yield "does not say what protection goes off"
+    said = {node.attrs["id"]: _squashed(node.words(lambda part: part.has("sr"))) for node in everything if "id" in node.attrs}
+    for name, sentences in SAFE.items():
+        for sentence in sentences:
+            if _squashed(sentence) not in said.get(name, ""):
+                yield f"{name} does not say: {sentence}"
+    for name in ("top", "hop"):
+        if "#tailscale" not in [link.attrs.get("href") for node in everything if node.attrs.get("id") == name for link in node.all("a")]:
+            yield f"no way on for who opens the page on the phone: {name}"
     for node in page.all("section") + page.all("header"):
         if "AI" in node.words() and node.attrs.get("id") != "later":
             yield "AI is promised outside what is for later"
@@ -279,12 +386,13 @@ def _scenes(page: Node) -> Iterator[str]:
         yield "a scene as it stands is not its last picture"
     if "prefers-reduced-motion" not in script:
         yield "a scene plays though less motion is asked for"
-    if re.search("infinite|alternate", style) or re.search("setInterval|requestAnimationFrame", script) or [node for node in page.walk() if node.tag.startswith("animate") or node.tag in ("marquee", "blink")]:
+    repeats = [float(count) for rule in re.findall(r"animation(?:-iteration-count)?:([^;}]*)", re.sub(r"\([^)]*\)", "", style)) for count in re.findall(r"(?<![\w.-])\d*\.?\d+(?![\w.%])", rule)]
+    if re.search("infinite|alternate", style) or any(count > 3 for count in repeats) or re.search("setInterval|requestAnimationFrame", script) or [node for node in page.walk() if node.tag.startswith("animate") or node.tag in ("marquee", "blink")]:
         yield "something may play for ever"
     for scene in scenes:
         name, says = scene.attrs.get("id"), scene.attrs.get("data-says", "").split()
         leg = next(up for up in scene.above() if up.tag == "section")
-        steps = [step for step in leg.all("li", "step") if step.attrs.get("id") in says]
+        steps = [step for step in leg.all("li") if step.attrs.get("id") in says]
         if not says or {step.attrs["id"] for step in steps} != set(says):
             yield f"{name} shows a step that is not beside it"
         to_press = {press.words() for step in steps for press in step.all(name="press")} | {text.words() for step in steps for text in step.all(name="ui")}
@@ -367,6 +475,9 @@ class GuideTest(unittest.TestCase):
             (STRINGS, 'name="capture_kept"', 'name="capture_is_kept"', "not at its source android:capture_kept: 담았습니다."),
             # Both are still in the module's docstring.
             (HUB + "phone_admin.py", "<button>다시 확인</button>", "<button>한 번 더</button>", "not at its source hub:phone_admin.py: 다시 확인"),
+            (HUB + "admin_page.py", ">휴대폰 연결</a>", ">휴대폰 잇기</a>", "not at its source hub:admin_page.py: 휴대폰 연결"),
+            (HUB + "admin_page.py", ">Captures</a>", ">담은 것</a>", "not at its source hub:admin_page.py: Captures"),
+            (HUB + "admin.py", '{phone_admin.PATH}">휴대폰 연결</a>', '{phone_admin.PATH}">휴대폰 잇기</a>', "not at its source hub:admin.py: 휴대폰 연결"),
             (HUB + "admin.py", ">보기<", ">그림 열기<", "not at its source hub:admin.py: 보기"),
             (SETUP + "campuslife.iss", "FinishedHeadingLabel=CampusLife를 설치했습니다", "; CampusLife를 설치했습니다\nFinishedHeadingLabel=설치 끝", "not at its source setup:campuslife.iss: CampusLife를 설치했습니다"),
         ):
@@ -378,9 +489,11 @@ class GuideTest(unittest.TestCase):
     def test_a_page_that_does_not_hold_is_found(self):
         page = in_the_repository(GUIDE)
         first, second = (re.search(rf'<li class="step" id="{name}".*?</li>\n', page, re.DOTALL)[0] for name in ("sac-control", "sac-settings"))
+        start, scan = (re.search(rf'<li class="step" id="{name}"[^>]*>.*?(<p class="do">.*?</p>)', page, re.DOTALL)[1] for name in ("photo-open", "photo-shoot"))
         sac, get = (re.search(rf'<section class="leg rails" id="{name}".*?</section>\n\n', page, re.DOTALL)[0] for name in ("sac", "get"))
         for old, new, expected in (
             ('<b class="ui press" data-from="android:pairing_scan">', '<b class="ui press">', "a screen text without a source: QR 스캔"),
+            (' data-confirms="Tailscale Inc."', "", "a source of nothing: play"),
             ('data-from="outside:play"', 'data-from="outside:shop"', "not at its source outside:shop: Tailscale Inc."),
             (' <time datetime="2026-12-31">2026-12-31</time> 영어', " 영어", "a source without an address and the day it was read: smartscreen"),
             ('data-unconfirmed>실행<', '>실행<', "confirmed by smartscreen or not: 실행"),
@@ -392,8 +505,20 @@ class GuideTest(unittest.TestCase):
             ("</main>", '<p><a href="https://example.com/">가</a></p></main>', "a link nobody listed: https://example.com/"),
             ("latest/download/CampusLife.apk", "download/v0.1.0/CampusLife.apk", "a link nobody listed: https://github.com/jemings/CampusLife/releases/download/v0.1.0/CampusLife.apk"),
             (first + second, second + first, None),
+            (start, scan, "does another thing: photo-open: android:capture_shutter 찍기"),
             (sac + get, get + sac, "Smart App Control does not come before the setup, or what is for later does not come after it"),
-            ("이 보호가 꺼집니다", "이 기능이 바뀝니다", "does not say what protection goes off"),
+            ('data-from="outside:smartscreen" data-unconfirmed>실행 안 함<', 'data-from="outside:ms-control">실행 안 함<', "not at its source outside:ms-control: 실행 안 함"),
+            ('data-from="outside:ms-control">앱 &amp; 브라우저 컨트롤<', 'data-from="outside:ms-control">앱 &amp; 브라우저 제어<', "not at its source outside:ms-control: 앱 & 브라우저 제어"),
+            ('data-lacks="Windows의 PC 보호|추가 정보|실행|', 'data-confirms="실행" data-lacks="Windows의 PC 보호|추가 정보|', "confirmed by smartscreen or not: 실행"),
+            (f'<span class="sr">{UNSURE}</span>', "", "does not tell who listens that it was not confirmed: 소프트웨어 정보"),
+            ('<b class="ui press" data-from="android:tab_capture">수집</b>', '<b class="press">담기</b>', "a text that stands out has no source: 담기"),
+            ("</main>", "<p><strong>담기</strong>를 누릅니다.</p></main>", "a text that stands out has no source: 담기"),
+            ("</main>", "<p><q>담기</q>를 누릅니다.</p></main>", "a text that stands out has no source: 담기"),
+            ("</main>", "<p>〈담기〉를 누릅니다.</p></main>", "words in quotation marks have no source: 〈담기〉를 누릅니다."),
+            ('<ol class="steps"', '<ol aria-label="담기를 누르는 순서" class="steps"', "words nobody looks up in aria-label: 담기를 누르는 순서"),
+            ("막는 창. 계속하는 단추가 없습니다.", "막는 창. 확인을 누릅니다.", "a text that stands out has no source: 막는 창. 확인을 누릅니다."),
+            ('fill-rule="evenodd"', 'fill="url(https://example.com/a.svg#b)"', "<path fill> may ask for something"),
+            (".6s .9s ease-out both", ".6s .9s ease-out 9999 both", "something may play for ever"),
             ('id="stuck-vpn"', 'id="stuck-arm"', "two of one id: stuck-arm"),
             ('id="stuck-vpn"', 'id="stuck-other"', "points at nothing: stuck-vpn"),
             ("첫 사진 보내기</h2>", "엄마의 첫 사진 보내기</h2>", "names a person: 엄마"),
@@ -413,6 +538,26 @@ class GuideTest(unittest.TestCase):
                 self.assertNotEqual(found, [])
                 if expected:
                     self.assertIn(expected, found)
+
+    def test_two_steps_that_swap_their_words_are_found(self):
+        page = in_the_repository(GUIDE)
+        does = re.findall(r'<li class="(?:step|act)" id="([\w-]+)"[^>]*>.*?(<p class="do">.*?</p>)', page, re.DOTALL)
+        self.assertEqual([name for name, _ in does], [name for name, *_ in PATH])
+        for (one, first), (other, second) in zip(does, does[1:]):
+            with self.subTest(one=one, other=other):
+                swapped = page.replace(first, "\0", 1).replace(second, first, 1).replace("\0", second, 1)
+                self.assertTrue([said for said in problems(swapped, in_the_repository) if said.startswith("does another thing")])
+
+    def test_a_sentence_that_keeps_a_person_safe_cannot_go(self):
+        page = in_the_repository(GUIDE)
+        for name, sentences in SAFE.items():
+            for sentence in sentences:
+                with self.subTest(name=name, sentence=sentence):
+                    # A tag may stand between any two characters, as in the pressed words.
+                    said = re.compile(r"(?:<[^>]*>|\s)*".join(map(re.escape, _squashed(sentence))))
+                    here = page.index(f'id="{name}"')
+                    without = page[:here] + said.sub(lambda found: "".join(re.findall("<[^>]*>", found[0])), page[here:], count=1)
+                    self.assertIn(f"{name} does not say: {sentence}", problems(without, in_the_repository))
 
 
 if __name__ == "__main__":
