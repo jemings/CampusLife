@@ -13,8 +13,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
-import tempfile
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -24,12 +22,14 @@ from pathlib import Path
 from . import devices
 from .backup import DEFAULT_KEEP, DEFAULT_WARN_AFTER
 from .devices import DEFAULT_DORMANT_AFTER, MAX_DORMANT_AFTER
-from .files import fsync_directory, with_lock_retry
-from .host import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT
+from .files import replace_whole
 from .lock import AlreadyRunning, HubLock
 from .trash import DEFAULT_TRASH_AFTER, MAX_TRASH_AFTER
 
 type Value = int | str | bool | Path
+
+DEFAULT_SYNC_PORT = 8730
+DEFAULT_ADMIN_PORT = 8731
 
 
 class Refused(ValueError):
@@ -329,15 +329,4 @@ def _put(held: dict[str, object], name: str, value: Value) -> None:
 
 
 def _write(path: Path, held: Mapping[str, object]) -> None:
-    written = (json.dumps(held, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    fd, staged = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".new", dir=path.parent)
-    try:
-        with open(fd, "wb") as file:
-            file.write(written)
-            file.flush()
-            os.fsync(file.fileno())
-        with_lock_retry(lambda: os.replace(staged, path))
-    except BaseException:
-        os.unlink(staged)
-        raise
-    fsync_directory(path.parent)
+    replace_whole(path, (json.dumps(held, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

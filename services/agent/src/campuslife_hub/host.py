@@ -49,12 +49,11 @@ from .mutations import forget_old_results
 from .providers.gateway import ProviderGateway, adapters
 from .providers.keys import KeyStore
 from .redaction import RedactingFormatter, Redactor, file_handler
+from .serve_settings import DEFAULT_ADMIN_PORT, DEFAULT_SYNC_PORT
 
 log = logging.getLogger(__name__)
 
 LOOPBACK = "127.0.0.1"
-DEFAULT_SYNC_PORT = 8730
-DEFAULT_ADMIN_PORT = 8731
 LOG_FILE = "hub.log"
 LOGGED = "logged in logs/hub.log"
 """The note run_hub adds to the error it logged, so the CLI does not leave it in the log a second time."""
@@ -261,10 +260,11 @@ async def serve(
     tasks: list[asyncio.Task] = []
     listeners: list[_Listener] = []
     try:
-        admin_port = sockets[0].getsockname()[1]
+        admin.admin_port = admin_port = sockets[0].getsockname()[1]
         listeners = [_listener(create_app(admin, port=admin_port, routers=admin_routers), config)]
         if sync_app is not None:
             sockets.append(_bind(config.sync_port))
+            admin.sync_port = sockets[1].getsockname()[1]
             listeners.append(_listener(sync_app(Hosted(core, runner, redactor, config.devices)), config, keep_alive=config.sync_keep_alive))
         tasks = [asyncio.create_task(listener.serve(sockets=[bound])) for listener, bound in zip(listeners, sockets, strict=True)]
         tasks += [

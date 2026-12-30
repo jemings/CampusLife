@@ -253,7 +253,7 @@ async def test_a_pairing_offer_is_made_only_by_a_request_from_the_local_ui_itsel
     assert (refused.status_code, offers) == (403, 0)
 
 
-async def test_without_a_public_url_adding_a_device_says_how_to_set_one_and_makes_no_offer(tmp_path):
+async def test_without_a_public_url_adding_a_device_leads_to_the_page_that_gets_one_and_makes_no_offer(tmp_path):
     async with hub(tmp_path) as (client, admin):
         await log_in(client)
         listed = (await client.get("/devices")).text
@@ -261,8 +261,8 @@ async def test_without_a_public_url_adding_a_device_says_how_to_set_one_and_make
         offers = await admin.core.db.read(lambda snap: snap.execute("SELECT count(*) FROM pairing_secrets").fetchone()[0])
 
     assert 'action="/devices/pairing-offer"' not in listed
-    assert "--public-url" in listed and "tailscale-check" in listed
-    assert (refused.status_code, "--public-url" in refused.text, offers) == (409, True, 0)
+    assert '아직 끝나지 않아' in listed
+    assert (refused.status_code, '<a href="/phone">휴대폰 연결</a>에서' in refused.text, offers) == (409, True, 0)
 
 
 async def test_revoking_from_the_local_ui_asks_first_then_revokes_that_device_only(tmp_path):

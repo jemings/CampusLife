@@ -11,7 +11,7 @@ Hub의 버전은 저장소 루트의 `VERSION`에 있고 Android 앱과 함께 �
 `CampusLife-Setup.exe` 하나로 설치와 업데이트를 합니다(#286, [D45](../../docs/DECISIONS.md)). x64 Windows가 필요합니다. git, Python, 관리자 권한은 필요 없고, 설치하는 동안 내려받는 것도 없습니다. 아직 게시한 릴리스가 없으므로(#290) 파일은 아래 ["설치 파일 만들기"](#설치-파일-만들기)대로 만듭니다.
 
 1. 설치 파일을 실행하고 **설치**를 누릅니다. `%LOCALAPPDATA%\Programs\CampusLife`에 이 사용자만 쓰도록 설치하고, data root를 만들고, 로그온할 때 시작하도록 등록하고, Hub를 시작합니다.
-2. 마지막 화면에서 **마침**을 누르면 브라우저로 로컬 UI가 열립니다. 그다음부터는 시작 메뉴의 **CampusLife**로 엽니다.
+2. 마지막 화면에서 **마침**을 누르면 브라우저로 로컬 UI가 열립니다. 그다음부터는 시작 메뉴의 **CampusLife**로 엽니다. 휴대폰과 태블릿은 [휴대폰 연결](#휴대폰-연결-d46) 화면에서 준비합니다.
 3. 마지막 화면이 "설치를 마치지 못했습니다"이면 이유와 할 일이 그 화면에 있습니다. 설치 파일을 다시 실행하면 어디서 끊겼든 이어집니다.
 
 - **서명이 없습니다.** [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)에 따르면 서명이 없는 파일에는 SmartScreen의 "Windows protected your PC"가 나오고, "Run anyway"를 골라야 실행됩니다. 인터넷에서 받은 파일로 표시해 실행해 보니(CI의 Windows Server 2025) 이 창에는 처음에 "Don't run"과 "More info"만 보였습니다. Windows 11의 스마트 앱 컨트롤이 켜져 있으면 막히고, [이 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
@@ -109,7 +109,7 @@ uv run campuslife-hub status
    - 최대 180초를 기다립니다. LibreOffice·ffmpeg의 버전을 묻고 업데이트 뒤 DB를 옮기는 시간이 들어 있습니다. 시작하지 못하면 Hub가 말한 이유와 로그 위치를 출력하고 1로 끝납니다. 콘솔 없이(pythonw) 실행했으면 한국어 창으로 보여 줍니다.
    - `--no-browser`는 링크를 출력만 합니다. Hub는 똑같이 시작합니다. 이 옵션은 링크를 어떻게 받을지만 정하기 때문입니다.
 6. 로그인은 12시간 뒤에 끝납니다. 그러면 `open`을 다시 실행합니다.
-7. 휴대폰·태블릿이 Hub에 닿도록 [sync 리스너와 tailscale serve](#sync-리스너와-tailscale-serve-d5-d22)대로 `tailscale serve`를 한 번 설정하고, `tailscale-check`가 출력한 `hub_url`을 `settings set --public-url <hub_url>`로 저장하고 Hub를 다시 시작합니다. 이 값이 없으면 장치를 추가할 수 없습니다([장치](#장치-d6-d23)).
+7. 휴대폰·태블릿이 Hub에 닿도록 로컬 UI의 [휴대폰 연결](#휴대폰-연결-d46)을 끝까지 마칩니다. 마치기 전에는 장치를 추가할 수 없습니다([장치](#장치-d6-d23)).
 
 **한계(D16):** 재부팅 뒤 사용자가 로그인하기 전에는 Hub가 없습니다. 노트북이 잠자거나 꺼져 있는 동안에도 Hub는 멈추고, 각 클라이언트는 Outbox에 쌓았다가 Hub가 돌아오면 다시 보냅니다. 알림은 각 클라이언트가 로컬에서 예약하므로 Hub와 관계없이 울립니다(D19). 실기기에서의 로그온 자동 시작과 장시간 생존은 #14가 확인합니다.
 
@@ -192,9 +192,9 @@ uv run campuslife-hub autostart unregister
 | `revoke <id>` | 장치를 revoke(되돌릴 수 없음). 다음 요청부터 `device_revoked`이고 끝나지 않은 업로드를 지움 |
 | `approve <id>` | dormant 장치를 다시 승인. 같은 id와 토큰으로 이어서 동기화함 |
 | `provider-key set\|remove <provider>` | AI provider 키를 stdin으로 받아 이 Windows 사용자의 DPAPI로 봉인해 data root에 둠(백업하지 않음), 또는 지움. 잠그지 않으며 도는 Hub는 전송마다 이 파일을 읽음 |
-| `tailscale-check` | `tailscale serve`가 sync 리스너만 노출하는지 확인하고 기대 `hub_url`을 출력(`--sync-port`, `--admin-port`, `--public-url`) |
+| `tailscale-check` | `tailscale serve`가 sync 리스너만 노출하는지 확인하고 기대 `hub_url`을 출력. 포트와 `public_url`은 플래그(`--sync-port`, `--admin-port`, `--public-url`), 도는 Hub, `serve.json`, 기본값의 순서 |
 
-Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `status`·`stop`은 도는 Hub가 있어야 합니다. `settings`는 잠그지 않습니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--public-url`을 주지 않으면 그 root에서 도는 Hub에게 `public_url`을 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 비교 없이 노출 검사를 계속합니다.
+Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `status`·`stop`은 도는 Hub가 있어야 합니다. `settings`는 잠그지 않습니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--sync-port`, `--admin-port`, `--public-url` 가운데 주지 않은 것은 그 root에서 도는 Hub에게 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 `serve.json`의 값, 없으면 기본값으로 검사를 계속합니다. `serve.json`도 읽지 못하면 그것도 `warning:`으로 알립니다. `public_url`은 기본값이 없으므로 어디에도 없으면 비교하지 않습니다.
 
 CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백업이나 큰 import는 CLI가 시간 초과로 끝나도 Hub가 계속 처리합니다. 백업은 `status`의 `backup last`로, import는 `ls`로 끝났는지 확인합니다. 시간 초과 뒤 import를 다시 하면 같은 파일의 Capture가 둘 생깁니다.
 
@@ -413,26 +413,48 @@ uv run campuslife-hub settings unset ffmpeg
 - **한계:** 보냈는지는 `audit_log`로 압니다. 전송보다 앞선 백업으로 복원하면 그 기록이 없어, 예전 화면에서 다시 보낼 수 있고 비용이 다시 듭니다.
 - 저장한 요약은 바탕이 된 녹음이나 파일을 나중에 purge할 때 "같이 지울까요?" 목록에 나옵니다. 인용하지 않은 강의의 것이어도 나옵니다. 남기면 근거를 잃었다고 표시됩니다. 자세한 것은 아래 purge 줄에 있습니다.
 
+### 휴대폰 연결 (D46)
+
+로컬 UI의 **휴대폰 연결**(첫 화면과 Devices에도 링크가 있음)이 휴대폰이 이 PC에 닿도록 준비합니다. 지금 할 일 하나를 보여 주고, 하고 나서 **다시 확인**을 누르면 다음 일이 나옵니다. 명령은 필요 없습니다.
+
+1. Tailscale을 설치하고 로그인합니다.
+2. **이 PC의 Tailscale 이름을 확인합니다.** HTTPS 인증서를 받으면 이름 전체가 공개 기록에 영구히 남습니다. 실명, 학교 이름, 학번이 들어 있으면 먼저 바꿉니다.
+3. Tailscale 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켭니다.
+4. **휴대폰 연결 켜기**를 누릅니다. `tailscale serve`에 sync 포트만 넘기고, 확인한 주소를 `serve.json`의 `public-url`로 저장합니다. Hub를 다시 시작하지 않아도 됩니다.
+5. 휴대폰과 태블릿에 Tailscale을 설치해 같은 계정으로 로그인하고, **장치 추가**의 QR을 찍습니다.
+
+- 이미 443에 다른 것을 내놓고 있거나, Funnel이 켜져 있거나, admin 포트가 나가 있으면 무엇인지 보여 주고 멈춥니다. 남의 설정을 바꾸거나 지우지 않습니다.
+- 이 PC가 이미 Tailscale로 폴더를 내놓고 있으면 Tailscale이 어떤 변경에도 Windows 관리자 권한을 요구합니다. 그때는 관리자 터미널에 넣을 한 줄을 보여 줍니다.
+- `serve`를 이름과 다른 `--public-url` 플래그로 시작했으면 플래그가 먼저이므로 저장하지 않고 그렇게 말합니다.
+- PC의 Tailscale 이름을 바꾼 뒤 이 화면을 열면 전에 연결한 기기에 어떻게 되는지 말합니다. 이름을 되돌리거나, 새 이름으로 마친 뒤 기기마다 다시 추가하고 옛 항목을 Revoke합니다.
+- 확인한 이름과 이 화면이 serve에 넣은 것은 data root의 `tailscale.json`에 있습니다. 지우면 이름을 다시 묻고, 이미 있는 serve 설정은 스스로 바꾸지 않습니다.
+- `tailscale`은 이 화면을 열거나 단추를 누를 때만 실행합니다.
+
 ### sync 리스너와 tailscale serve (D5, D22)
+
+위 화면 대신 명령으로 하는 방법과, 되었는지 확인하는 방법입니다.
 
 `serve`는 sync 리스너를 `127.0.0.1:8730`(`--sync-port`)에만 엽니다. 휴대폰·태블릿은 `tailscale serve`를 거쳐 닿습니다. serve가 이 노트북의 MagicDNS 이름(`<이름>.<tailnet>.ts.net`)의 공인 인증서로 HTTPS를 종단하고, 443을 sync 리스너로 넘깁니다. admin 포트(8731)는 넘기지 않습니다.
 
 ```powershell
 tailscale serve --bg http://127.0.0.1:8730
 uv run campuslife-hub tailscale-check
+uv run campuslife-hub settings set --public-url <tailscale-check가 출력한 hub_url>
 ```
+
+마지막 명령은 Hub를 다시 시작해야 듣습니다.
 
 1. 먼저 tailnet 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켭니다.
 2. **인증서를 켜기 전에 이 노트북의 Tailscale 장치 이름을 실명이나 학교명이 들어가지 않은 것으로 바꿉니다.** HTTPS 인증서를 발급하면 장치 FQDN이 공개 Certificate Transparency 로그에 영구히 남습니다.
 3. `tailscale serve --bg …`는 설정을 tailscale에 저장하므로 한 번만 하면 되고, 재부팅 뒤에도 남습니다. `--sync-port`를 바꿨으면 그 포트를 씁니다.
 4. `tailscale-check`는 `tailscale serve status --json`과 `tailscale status --json`을 읽기만 하고 아무것도 바꾸지 않습니다. 다음을 확인합니다.
-   - 443의 HTTPS가 경로 `/`로 `http://127.0.0.1:<sync 포트>`에만 갑니다.
+   - 443의 HTTPS가 경로 `/`로 `http://127.0.0.1:<sync 포트>`에만 갑니다. 지금의 MagicDNS 이름으로 낸 것만 셉니다. 이름을 바꾸기 전의 설정은 아무에게도 답하지 않으므로 `tailscale serve --bg …`를 다시 실행합니다.
    - 어느 포트·경로·TCP forward도 admin 포트로 가지 않습니다. 이 노트북이 내놓는 Tailscale Service의 설정도 봅니다.
    - Funnel이 꺼져 있습니다. Funnel은 Hub를 인터넷에 엽니다.
    - tailscale이 로그인되어 있고 MagicDNS 이름이 있습니다.
-5. 모두 맞으면 `hub_url https://<이름>.<tailnet>.ts.net`과 `ok`를 출력합니다. 하나라도 틀리면 `problem:` 줄을 출력하고 0이 아닌 코드로 끝납니다. 포트를 바꿨으면 `--sync-port`, `--admin-port`를 같은 값으로 줍니다.
+5. 모두 맞으면 `hub_url https://<이름>.<tailnet>.ts.net`과 `ok`를 출력합니다. 하나라도 틀리면 `problem:` 줄을 출력하고 0이 아닌 코드로 끝납니다. 확인할 포트와 `public_url`은 플래그, 그 data root에서 도는 Hub, `serve.json`, 기본값의 순서로 정하고, 어느 것을 썼는지 출력합니다(`sync_port 8730 (the serving Hub's)`).
    - pairing QR에 들어가는 `hub_url`은 `serve --public-url`의 값입니다(D23). `tailscale-check`는 그 값을 출력하고(`public_url …`), MagicDNS 이름과 다르면 `warning:`을 출력합니다. 노트북의 Tailscale 이름을 바꾼 뒤 옛 주소를 주고 있는 Hub를 이것으로 찾습니다.
-   - 비교할 값은 `--public-url`을 주면 그 값이고, 아니면 그 data root에서 도는 Hub의 값입니다. Hub가 `--public-url` 없이 돌고 있으면 장치를 추가할 수 없다는 `warning:`과 줄 값을 출력합니다. 도는 Hub가 없으면 비교하지 않습니다. serve 전에 확인하려면 `--public-url`을 줍니다.
+   - Hub가 `public_url` 없이 돌고 있으면 장치를 추가할 수 없다는 `warning:`과 줄 값을 출력합니다. 도는 Hub도 `serve.json`의 값도 없으면 비교하지 않습니다.
    - 두 명령 모두 `hub_url`이 아닌 값(`http://`, 대문자 호스트, 경로나 끝의 `/`)과 `:443`을 붙인 값을 거부하고, 비교는 글자 그대로 합니다.
    - 두 JSON의 모양은 tailscale 소스에서 읽은 것이라, 실제 tailnet에서는 #39가 확인합니다.
 6. 연결 확인: pairing한 장치의 토큰이 없는 요청은 sync 리스너가 400이나 401로 거절합니다. 그래도 응답에 `CampusLife-Hub-Id` 헤더가 있으면 serve를 거쳐 Hub까지 닿은 것입니다. Hub가 꺼져 있으면 serve가 이 헤더 없는 502로 답합니다.
@@ -444,7 +466,7 @@ uv run campuslife-hub tailscale-check
 
 장치는 로컬 UI의 **Devices**에서 관리합니다. 같은 일을 CLI `devices`·`revoke <id>`·`approve <id>`로도 합니다.
 
-1. `serve`를 `--public-url https://<이름>.<tailnet>.ts.net`(`tailscale-check`가 출력하는 `hub_url`)과 함께 돌립니다. 늘 쓰려면 `settings set --public-url …`로 저장하고 Hub를 다시 시작합니다. 이 값이 없으면 Devices 화면은 장치 추가 대신 설정 방법을 보여 줍니다.
+1. 먼저 [휴대폰 연결](#휴대폰-연결-d46)을 마칩니다. 마치기 전에는 Devices 화면이 장치 추가 대신 그 화면으로 보냅니다. 마치면 그 화면의 **장치 추가**와 Devices의 **Add a device**가 같은 일을 합니다. 그 실행에만 다른 주소를 쓰려면 `serve --public-url …`을 줍니다.
 2. Devices에서 **Add a device**를 누르면 QR과 수동 코드(`xxxx-xxxx-…`, 소문자 hex 4자 8묶음)가 뜹니다. 5분 동안 한 번만 쓸 수 있고, 새 코드를 만들면 이전 코드는 끝납니다. 앱으로 QR을 찍거나, 카메라 없이 `hub_url`과 수동 코드를 입력합니다.
 3. 목록은 이름 옆에 장치 id 앞 8자와 pairing 시각을 보여 줍니다. 이름이 같아 보이는 장치는 이것으로 가립니다. 마지막 접속, 마지막 거부, 장치가 보낸 마지막 상태도 보입니다.
 4. 분실한 장치는 **Revoke**합니다(되돌릴 수 없음). 그 장치의 다음 요청은 401 `device_revoked`이고 끝나지 않은 업로드는 지워집니다. 다른 장치와 데이터는 그대로입니다. 그 기기를 다시 쓰려면 새 장치로 pairing합니다.
@@ -516,6 +538,7 @@ uv run campuslife-hub --root D:\CampusLife-restored restore --from E:\CampusLife
 | 백업 세대 | 드라이브마다 최근 N개(기본 5) |
 | migration 전 DB 사본 `database\campuslife-schema-<N>.sqlite3` | 하나. 다음 migration이 새 사본으로 바꿈. 무엇이든 purge하면 함께 지우고, 만든 지 30일이 지나면 Hub가 시작할 때나 1시간마다 하는 정리 때 지움. 휴지통이 만료되어 없어진 Item은 그때까지 사본에 남아 있음. 백업에 없음 |
 | serve 설정 `serve.json` | 지울 때까지. 백업에 없음 |
+| 확인한 PC 이름과 이 Hub가 넣은 serve 설정 `tailscale.json` | 지울 때까지. 백업에 없음 |
 | `audit_log`(pairing·revoke·재승인·dormant 전환·토큰 재발급, 충돌 해소 `conflict_resolved`, 휴지통 만료 `trash_expired` 기록) | 무기한, 지우지 않음(append-only). 토큰·secret은 담지 않음. 백업에 함께 들어감 |
 | purge 기록(`purge_journal`) | 무기한. 지운 것의 id와 sha256, 지운 Artifact의 바탕이던 Blob과 그 내용이던 Blob의 sha256만 담고 글이나 파일명은 없음. 다음 purge가 근거를 잇는 데 씀. 동기화하지 않음. 백업에 함께 들어감 |
 | 외부 전송이 닿은 Blob의 기록(`provider_send_blobs`, "N회 전송됨"의 근거) | 무기한, 지우지 않음(append-only). 파일을 purge해도 남음(sha256만 담고 내용은 없음). 동기화하지 않음. 백업에 함께 들어감 |

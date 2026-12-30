@@ -3,11 +3,12 @@ output; CI has no tailscale. The shapes follow tailscale's ServeConfig and Statu
 inference #39 confirms on a real tailnet."""
 
 import json
-import subprocess
+import os
 
 import pytest
+from fake_tailscale import NOT_RUNNING, Tailscale
 
-from campuslife_hub import admin_client, cli, tailscale_check
+from campuslife_hub import admin_client, cli, serve_settings, tailscale_check
 from campuslife_hub.admin_client import AdminRefused, HubDidNotAnswer
 from campuslife_hub.admin_token import AdminTokenUnusable
 from campuslife_hub.tailscale_check import TailscaleUnavailable, check, hub_url, judge
@@ -16,9 +17,13 @@ NAME = "hub-laptop.tail1234.ts.net"
 
 
 @pytest.fixture(autouse=True)
-def root_without_a_hub(tmp_path, monkeypatch):
-    """The command asks the Hub serving the data root for its public_url; no test's default root holds a Hub."""
-    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(tmp_path / "CampusLife"))
+def root(tmp_path, monkeypatch):
+    """The command asks the Hub serving the data root for its ports and public_url; no test's default root holds a Hub."""
+    root = tmp_path / "CampusLife"
+    monkeypatch.setenv("CAMPUSLIFE_ROOT", str(root))
+    return root
+
+
 STATUS = {"BackendState": "Running", "Self": {"DNSName": f"{NAME}.", "HostName": "hub-laptop"}}
 
 
@@ -88,13 +93,38 @@ def test_any_mapping_of_the_admin_port_is_a_problem_naming_it(serve):
 
 
 @pytest.mark.parametrize(
-    "target", ["http://[::ffff:127.0.0.1]:8731", "http://127.1.2.3:8731", "[::ffff:127.0.0.1]:8731"],
-    ids=["ipv4-mapped ipv6 loopback", "another 127/8 address", "a TCP forward to ipv4-mapped loopback"],
+    "target", ["http://[::ffff:127.0.0.1]:8731", "http://127.1.2.3:8731", "[::ffff:127.0.0.1]:8731", "https+insecure://localhost:8731", "8731", "http://0.0.0.0:8731"],
+    ids=["ipv4-mapped ipv6 loopback", "another 127/8 address", "a TCP forward to ipv4-mapped loopback", "https to localhost", "a port alone", "every address"],
 )
 def test_every_spelling_of_a_loopback_address_is_named_the_admin_port(target):
-    serve = on_8443(forward=target) if "://" not in target else on_8443(proxy=target)
+    serve = on_8443(forward=target) if target.startswith("[") else on_8443(proxy=target)
 
     assert any(ADMIN_MAPPED in problem for problem in judged(serve).problems)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["localhost.", "LocalHost", "hub.localhost", "127.1", "127.0.1", "2130706433", "0x7f.1", "0x7f000001", "0177.0.0.1", "017700000001", "127.0.0.1.",
+     "0", "[::ffff:7f00:1]", "[0:0:0:0:0:0:0:1]", "[::1%251]", "me@127.0.0.1", ""],
+)
+def test_a_host_is_read_as_the_resolver_reads_it(host):
+    """What `tailscale serve` takes (ipn/serve.go ExpandProxyTargetValue: any valid host name or address) goes to the resolver."""
+    for serve in (on_8443(proxy=f"http://{host}:8731"), on_8443(proxy=f"http://{host}:08731/path?x=1"), on_8443(forward=f"{host}:8731")):
+        assert any(ADMIN_MAPPED in problem for problem in judged(serve).problems), serve
+
+
+@pytest.mark.parametrize(("target", "port"), [("http://127.0.0.1", 80), ("https://localhost/", 443), ("https+insecure://127.1", 443)])
+def test_a_target_without_a_port_goes_to_that_of_its_scheme(target, port):
+    assert tailscale_check.reaching(on_8443(proxy=target), port)
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["http://128.1:8731", "http://1270.0.0.1:8731", "http://127.example:8731", "http://localhost.example:8731", "http://notlocalhost:8731", "http://127.0.0.1:87310",
+     "http://127.0.0.1:x", "9" * 5000, "http://" + "9" * 5000 + ":8731", "http://127.0.0.1:" + "9" * 5000, "http://[broken:8731", "unix:/127.0.0.1:8731", "http://%31:8731"],
+)
+def test_what_does_not_reach_this_machines_port_is_not_said_to(target):
+    assert not tailscale_check.reaching(on_8443(proxy=target), 8731)
 
 
 def with_service(service):
@@ -195,6 +225,25 @@ def test_a_serve_session_in_the_foreground_is_judged_too():
     assert not verdict.ok
 
 
+def under_an_old_name(proxy):
+    """What stays of a site when the machine is renamed: serve finds a site by the name a client asks for."""
+    return {"TCP": {"443": {"HTTPS": True}}, "Web": {"old-name.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": proxy}}}}}
+
+
+def test_a_site_under_a_name_this_machine_no_longer_has_does_not_serve_it():
+    verdict = judged(under_an_old_name("http://127.0.0.1:8730"))
+
+    assert not verdict.ok
+    assert any("nothing serves https on 443" in problem for problem in verdict.problems)
+
+
+def test_what_is_left_under_an_old_name_does_not_spoil_the_site_of_this_one():
+    left = under_an_old_name("http://127.0.0.1:9000")
+
+    assert judged({**GOOD, "Web": {**GOOD["Web"], **left["Web"]}}).ok
+    assert not judged({**GOOD, "Web": {**GOOD["Web"], **under_an_old_name("http://127.0.0.1:8731")["Web"]}}).ok
+
+
 def test_another_sync_port_is_judged_against_that_port():
     assert judged(serving(("/", "http://127.0.0.1:9730")), sync_port=9730).ok
     assert not judged(GOOD, sync_port=9730).ok
@@ -230,7 +279,7 @@ def fake_tailscale(serve=GOOD, status=STATUS):
 
     def run(arguments):
         asked.append(tuple(arguments))
-        return json.dumps({("serve", "status", "--json"): serve, ("status", "--json"): status}[tuple(arguments)])
+        return json.dumps({("serve", "status", "--json"): serve, tailscale_check.STATUS: status}[tuple(arguments)])
 
     return run, asked
 
@@ -241,7 +290,7 @@ def test_check_reads_the_serve_config_and_the_status_through_the_command_it_is_g
     verdict = check(run, sync_port=8730, admin_port=8731, public_url=None)
 
     assert verdict.ok
-    assert sorted(asked) == [("serve", "status", "--json"), ("status", "--json")]
+    assert sorted(asked) == [("serve", "status", "--json"), ("status", "--json", "--peers=false")]
 
 
 @pytest.mark.parametrize("printed", ["No serve config", "[]", "null"], ids=["not json", "a list", "null"])
@@ -251,20 +300,48 @@ def test_output_that_is_not_a_json_object_is_tailscale_unavailable(printed):
 
 
 @pytest.mark.parametrize(
-    "outcome",
-    [FileNotFoundError(2, "No such file"), subprocess.TimeoutExpired(["tailscale"], 15), subprocess.CompletedProcess(["tailscale"], 1, "", "not running")],
-    ids=["not installed", "hangs", "fails"],
+    "serve",
+    [
+        {"TCP": []}, {"TCP": {"443": "https"}}, {"Web": "none"}, {"Web": {f"{NAME}:443": {"Handlers": ["/"]}}},
+        {"Web": {f"{NAME}:443": {"Handlers": {"/": {"Proxy": 8730}}}}}, {"Services": [1]}, {"Services": {"svc:a": 1}},
+        {"Foreground": {"1": []}}, {"AllowFunnel": True}, {"TCP": {"8443": {"TCPForward": 1}}},
+    ],
 )
-def test_a_tailscale_command_that_cannot_answer_is_tailscale_unavailable(monkeypatch, outcome):
-    def run(*args, **kwargs):
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
+def test_a_serve_config_of_another_shape_is_tailscale_unavailable(serve):
+    run, _ = fake_tailscale(serve=serve)
 
-    monkeypatch.setattr(tailscale_check.subprocess, "run", run)
+    with pytest.raises(TailscaleUnavailable, match="serve status"):
+        check(run, sync_port=8730, admin_port=8731, public_url=None)
 
-    with pytest.raises(TailscaleUnavailable):
-        tailscale_check.tailscale(["status", "--json"])
+
+@pytest.mark.parametrize(
+    "status",
+    [{"BackendState": 1}, {"Self": "me"}, {"Self": {"DNSName": 5}}, {"CertDomains": "a"}, {"CertDomains": [1]}, {"CurrentTailnet": []}, {"Version": 1}, {"AuthURL": 1}],
+)
+def test_a_status_of_another_shape_is_tailscale_unavailable(status):
+    run, _ = fake_tailscale(status={**STATUS, **status})
+
+    with pytest.raises(TailscaleUnavailable, match="status"):
+        check(run, sync_port=8730, admin_port=8731, public_url=None)
+
+
+def test_the_command_runs_the_tailscale_there_is(monkeypatch, tmp_path, capsys):
+    installed = Tailscale(tmp_path / "tailscale", serve=GOOD, name=NAME)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(installed.folder), os.environ["PATH"]]))
+
+    assert cli.main(["tailscale-check"]) == 0
+
+    assert f"hub_url https://{NAME}" in capsys.readouterr().out
+    assert sorted(installed.asked()) == ["serve status --json", "status --json"]
+
+
+def test_the_command_says_what_a_tailscale_that_fails_said(monkeypatch, tmp_path, capsys):
+    installed = Tailscale(tmp_path / "tailscale", behave={"serve status --json": {"fails": NOT_RUNNING}})
+    monkeypatch.setenv("PATH", os.pathsep.join([str(installed.folder), os.environ["PATH"]]))
+
+    assert cli.main(["tailscale-check"]) == 1
+
+    assert NOT_RUNNING in capsys.readouterr().err
 
 
 def test_the_command_prints_the_expected_hub_url_and_succeeds(monkeypatch, capsys):
@@ -304,12 +381,12 @@ def test_the_command_without_tailscale_says_so_and_fails(monkeypatch, capsys):
     assert "no tailscale command" in capsys.readouterr().err
 
 
-def serving_hub_with(public_url):
+def serving_hub_with(public_url, sync_port=8730, admin_port=8731):
     """admin_client.call as the Hub serving the data root answers GET /api/status, started with public_url."""
 
     def call(layout, method, target, body=None):
         assert (method, target) == ("GET", "/api/status")
-        return {"devices": {"public_url": public_url, "dormant_after_days": 90}}
+        return {"devices": {"public_url": public_url, "dormant_after_days": 90}, "ports": {"sync": sync_port, "admin": admin_port}}
 
     return call
 
@@ -361,7 +438,7 @@ def test_with_no_hub_serving_and_no_public_url_given_nothing_is_compared(monkeyp
     assert warnings_in(printed) == []
 
 
-def test_a_public_url_given_is_compared_without_asking_the_hub(monkeypatch, capsys):
+def test_with_everything_given_the_hub_is_not_asked(monkeypatch, capsys):
     run, _ = fake_tailscale()
     monkeypatch.setattr(tailscale_check, "tailscale", run)
 
@@ -370,7 +447,7 @@ def test_a_public_url_given_is_compared_without_asking_the_hub(monkeypatch, caps
 
     monkeypatch.setattr(admin_client, "call", unasked)
 
-    assert cli.main(["tailscale-check", "--public-url", f"https://{NAME}"]) == 0
+    assert cli.main(["tailscale-check", "--public-url", f"https://{NAME}", "--sync-port", "8730", "--admin-port", "8731"]) == 0
     assert f"public_url https://{NAME} (given)" in capsys.readouterr().out
 
 
@@ -406,3 +483,88 @@ def test_a_hub_that_cannot_be_asked_leaves_a_good_setup_ok(monkeypatch, capsys):
 
     assert cli.main(["tailscale-check"]) == 0
     assert "ok:" in capsys.readouterr().out
+
+
+def on_port(port):
+    return serving(("/", f"http://127.0.0.1:{port}"))
+
+
+def kept(root, **options):
+    root.mkdir(exist_ok=True)
+    serve_settings.change(root / "serve.json", given={name.replace("_", "-"): value for name, value in options.items()})
+
+
+def test_the_ports_are_the_serving_hubs(monkeypatch, capsys, root):
+    run, _ = fake_tailscale(serve=on_port(9730))
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    monkeypatch.setattr(admin_client, "call", serving_hub_with(None, 9730, 9731))
+    kept(root, sync_port=7730, admin_port=7731)
+
+    assert cli.main(["tailscale-check"]) == 0
+
+    printed = capsys.readouterr().out
+    assert "sync_port 9730 (the serving Hub's)" in printed and "admin_port 9731 (the serving Hub's)" in printed
+
+
+def test_the_admin_port_looked_for_is_the_serving_hubs(monkeypatch, capsys):
+    run, _ = fake_tailscale(serve={**on_port(9730), "TCP": {"443": {"HTTPS": True}, "8443": {"TCPForward": "127.0.0.1:9731"}}})
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    monkeypatch.setattr(admin_client, "call", serving_hub_with(None, 9730, 9731))
+
+    assert cli.main(["tailscale-check"]) == 1
+    assert "admin port 9731" in capsys.readouterr().out
+
+
+def test_a_flag_comes_before_the_serving_hub(monkeypatch, capsys):
+    run, _ = fake_tailscale(serve=on_port(6730))
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    monkeypatch.setattr(admin_client, "call", serving_hub_with(f"https://{NAME}", 9730, 9731))
+
+    assert cli.main(["tailscale-check", "--sync-port", "6730"]) == 0
+
+    printed = capsys.readouterr().out
+    assert "sync_port 6730 (given)" in printed and "admin_port 9731 (the serving Hub's)" in printed
+    assert f"public_url https://{NAME} (the serving Hub's)" in printed
+
+
+def test_with_no_hub_serving_the_settings_say_the_ports_and_the_public_url(monkeypatch, capsys, root):
+    run, _ = fake_tailscale(serve=on_port(7730))
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    kept(root, sync_port=7730, public_url="https://old-name.tail1234.ts.net")
+
+    assert cli.main(["tailscale-check"]) == 0
+
+    printed = capsys.readouterr().out
+    assert "sync_port 7730 (serve.json's)" in printed and "admin_port 8731 (the default)" in printed
+    assert "public_url https://old-name.tail1234.ts.net (serve.json's)" in printed
+    assert len(warnings_in(printed)) == 1
+
+
+def test_a_hub_that_cannot_be_asked_leaves_the_settings_to_say_them(monkeypatch, capsys, root):
+    run, _ = fake_tailscale(serve=on_port(7730))
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    kept(root, sync_port=7730, public_url="https://old-name.tail1234.ts.net")
+
+    def failing(*arguments):
+        raise AdminTokenUnusable("the admin token file cannot be read")
+
+    monkeypatch.setattr(admin_client, "call", failing)
+
+    assert cli.main(["tailscale-check"]) == 0
+
+    printed = capsys.readouterr().out
+    assert "sync_port 7730 (serve.json's)" in printed and "public_url https://old-name.tail1234.ts.net (serve.json's)" in printed
+    assert [("could not ask the running Hub" in warning, "old-name" in warning) for warning in warnings_in(printed)] == [(False, True), (True, False)]
+
+
+def test_settings_that_cannot_be_read_are_one_line_and_the_exposure_is_still_checked(monkeypatch, capsys, root):
+    run, _ = fake_tailscale()
+    monkeypatch.setattr(tailscale_check, "tailscale", run)
+    root.mkdir()
+    (root / "serve.json").write_text("{broken")
+
+    assert cli.main(["tailscale-check"]) == 0
+
+    printed = capsys.readouterr().out
+    assert "sync_port 8730 (the default)" in printed
+    assert len(warnings_in(printed)) == 1 and "serve.json" in warnings_in(printed)[0]

@@ -32,7 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
-from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
+from . import approvals_admin, backup, capture_policy, cards_admin, conflict_records, conflicts_admin, costs_admin, device_admin, handwriting, handwriting_admin, ingest, item_admin, jobs, lecture_admin, lectures, media, overlays, page_views, pages_admin, phone_admin, planner_admin, provider_admin, purge, qa_admin, review_admin, search_admin, summary_admin
 from .admin_auth import HELLO_PATH, LISTENER_SCOPE_KEY, OPEN_AGAIN, SESSION_COOKIE, SESSION_LIFETIME, AdminAuth, AdminGuard, session_cookie
 from .admin_page import page
 from .backup import BackupRefused, BackupSettings
@@ -47,6 +47,7 @@ from .job_runner import JobRegistry, JobRunner
 from .jobs import Job, JobState, NoSuchJob, NotRetryable
 from .listing import CaptureSummary, latest_captures, lecture_session, lecture_sessions
 from .local_import import UnimportableFile, import_files
+from .phone_setup import Phone
 from .providers.gateway import ProviderGateway
 from .providers.sent import Sent, of_blobs, of_groups
 from .purge import PurgePlan, PurgeRefused, Share
@@ -72,12 +73,13 @@ router = APIRouter()
 
 STYLESHEET = """\
 body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #1d1d1f; background: #fafafa; }
-nav { display: flex; gap: 1rem; align-items: center; padding: .75rem 1rem; background: #fff; border-bottom: 1px solid #ddd; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; padding: .75rem 1rem; background: #fff; border-bottom: 1px solid #ddd; }
 nav form { margin-left: auto; }
 main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
 table { border-collapse: collapse; width: 100%; background: #fff; }
 th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #eee; vertical-align: top; overflow-wrap: anywhere; }
-code { font-size: .85em; }
+code { font-size: .85em; overflow-wrap: anywhere; }
+.address { font-size: 1.25rem; }
 .notice { padding: .5rem .75rem; background: #eef6ee; border: 1px solid #cde5cd; }
 .answer { white-space: pre-wrap; }
 .warning { padding: .5rem .75rem; background: #fff4e5; border: 1px solid #f0c890; }
@@ -96,9 +98,9 @@ li form { display: inline; }
 """
 
 
-@dataclass(frozen=True)
+@dataclass
 class Admin:
-    """What the admin listener works with; the host makes it."""
+    """What the admin listener works with; the host makes it. Only what says so changes afterwards."""
 
     core: Core
     runner: JobRunner
@@ -110,6 +112,11 @@ class Admin:
     """Ask the host to stop, as a signal would."""
     backup_settings: BackupSettings = BackupSettings()
     device_settings: DeviceSettings = DeviceSettings()
+    """Replaced when 휴대폰 연결 has kept another public_url (phone_admin)."""
+    admin_port: int = 0
+    sync_port: int = 0
+    """The ports the Hub listens on, once it does."""
+    phone: Phone = field(default_factory=Phone)
     trash_after: timedelta = DEFAULT_TRASH_AFTER
     """How long an Item stays in the trash at least before maintenance lets it go (serve --trash-days)."""
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
@@ -333,7 +340,8 @@ async def captures_page(request: Request) -> Response:
         if rows
         else "<p>No Captures yet.</p>"
     )
-    return page("Captures", await _backup_warning(admin) + _missing_tools(registry) + await handwriting_admin.notice(admin) + notice + table)
+    phone = "" if admin.device_settings.public_url is not None else f'<p class="notice" lang="ko">휴대폰이나 태블릿을 쓰려면 <a href="{phone_admin.PATH}">휴대폰 연결</a>에서 준비를 마쳐 주세요.</p>'
+    return page("Captures", phone + await _backup_warning(admin) + _missing_tools(registry) + await handwriting_admin.notice(admin) + notice + table)
 
 
 async def _reprocess(admin: Admin, capture_ids: Sequence[str] | None) -> ingest.Reprocessed:
@@ -937,6 +945,7 @@ async def api_status(request: Request) -> Response:
                 "warn_after_days": settings.warn_after.days,
                 "keep": settings.keep,
             },
+            "ports": {"admin": admin.admin_port, "sync": admin.sync_port},
             "devices": {"public_url": admin.device_settings.public_url, "dormant_after_days": admin.device_settings.dormant_after.days},
             "conflicts": {"open": open_conflicts},
             "tools": {name: asdict(tool) for name, tool in admin.runner.context.registry.tools.items()},
@@ -961,7 +970,7 @@ def create_app(admin: Admin, *, port: int, routers: Sequence[APIRouter] = ()) ->
     are added behind the same guard."""
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, telemetry=NO_TELEMETRY)
     for added in (
-        router, device_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
+        router, device_admin.router, phone_admin.router, item_admin.router, planner_admin.router, review_admin.router, conflicts_admin.router, search_admin.router, qa_admin.router,
         lecture_admin.router, cards_admin.router, summary_admin.router, approvals_admin.router, provider_admin.router, costs_admin.router, pages_admin.router, handwriting_admin.router, *routers,
     ):
         app.include_router(added)

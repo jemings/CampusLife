@@ -84,7 +84,7 @@ const
   DataFolders = 'database,blobs,generations';
   BackupMarker = 'campuslife-backup.json';
   { All that the Hub puts directly into a data root or a backup (data_root.Layout, backup.py; test_build.py compares them). }
-  PutThereByTheHub = 'admin.port,admin.token,blobs,cache,campuslife-backup.json,database,generations,hub.lock,logs,provider-keys,serve.json,staging,uploads,work';
+  PutThereByTheHub = 'admin.port,admin.token,blobs,cache,campuslife-backup.json,database,generations,hub.lock,logs,provider-keys,serve.json,staging,tailscale.json,uploads,work';
 
 type
   TRunning = record

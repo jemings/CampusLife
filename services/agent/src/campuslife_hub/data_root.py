@@ -149,6 +149,11 @@ class Layout:
         return self.root / "serve.json"
 
     @property
+    def tailscale_setup(self) -> Path:
+        """What a person settled about this PC's Tailscale on the page 휴대폰 연결 (phone_setup)."""
+        return self.root / "tailscale.json"
+
+    @property
     def admin_token(self) -> Path:
         return self.root / "admin.token"
 

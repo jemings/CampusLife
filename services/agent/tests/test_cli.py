@@ -616,7 +616,7 @@ def test_serve_takes_the_public_url_and_the_dormant_period_for_devices(tmp_path,
     assert hub(root, "serve", "--public-url", "https://campus-laptop.tail0a1b2c.ts.net", "--dormant-after-days", "30") == 0
 
     [config] = started
-    assert config.devices == DeviceSettings(public_url="https://campus-laptop.tail0a1b2c.ts.net", dormant_after=timedelta(days=30))
+    assert config.devices == DeviceSettings(public_url="https://campus-laptop.tail0a1b2c.ts.net", public_url_given=True, dormant_after=timedelta(days=30))
 
 
 def test_serve_with_no_web_snapshots_serves_a_registry_that_fetches_nothing(tmp_path, monkeypatch):
@@ -1286,10 +1286,12 @@ def test_status_and_tailscale_check_read_the_public_url_the_hub_serves_with(tmp_
     hub(root, "init")
     status = {"BackendState": "Running", "Self": {"DNSName": "campus-laptop.tail0a1b2c.ts.net."}}
     tailscale_serve = {"TCP": {"443": {"HTTPS": True}}, "Web": {"campus-laptop.tail0a1b2c.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8730"}}}}}
-    answers = {("serve", "status", "--json"): tailscale_serve, ("status", "--json"): status}
+    answers = {("serve", "status", "--json"): tailscale_serve, tailscale_check.STATUS: status}
     monkeypatch.setattr(tailscale_check, "tailscale", lambda arguments: json.dumps(answers[tuple(arguments)]))
     process = served(root, "--public-url", "https://old-laptop.tail0a1b2c.ts.net")
     try:
+        sync_port = admin_client.call(Layout(root), "GET", "/api/status")["ports"]["sync"]
+        tailscale_serve["Web"]["campus-laptop.tail0a1b2c.ts.net:443"]["Handlers"]["/"]["Proxy"] = f"http://127.0.0.1:{sync_port}"
         assert hub(root, "status") == 0
         reported = capsys.readouterr().out
         assert hub(root, "tailscale-check") == 0
@@ -1312,7 +1314,7 @@ def test_tailscale_check_changes_no_data_in_the_root_it_asks_about(tmp_path, mon
     assert hub(root, "init") == 0
     status = {"BackendState": "Running", "Self": {"DNSName": "campus-laptop.tail0a1b2c.ts.net."}}
     tailscale_serve = {"TCP": {"443": {"HTTPS": True}}, "Web": {"campus-laptop.tail0a1b2c.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8730"}}}}}
-    answers = {("serve", "status", "--json"): tailscale_serve, ("status", "--json"): status}
+    answers = {("serve", "status", "--json"): tailscale_serve, tailscale_check.STATUS: status}
     monkeypatch.setattr(tailscale_check, "tailscale", lambda arguments: json.dumps(answers[tuple(arguments)]))
 
     def held():

@@ -252,14 +252,20 @@ async def _feed(pipe: asyncio.StreamWriter | None, data: bytes | None) -> None:
         pipe.close()
 
 
-async def _read_up_to(stream: asyncio.StreamReader, into: bytearray, limit: int, exceeded: Callable[[], None]) -> bool:
-    """Read stream into `into` until its end; past limit bytes, call exceeded and stop. Whether it went past."""
+async def _read_up_to(
+    stream: asyncio.StreamReader, into: bytearray, limit: int, stop: Callable[[], None], enough: Callable[[bytes], bool] | None,
+) -> bool:
+    """Read stream into `into` until its end; past limit bytes, or once that is enough, call stop and read no more.
+    Whether it went past."""
     while chunk := await stream.read(READ_CHUNK_BYTES):
         room = limit - len(into)
         into += chunk[:room]
         if len(chunk) > room:
-            exceeded()
+            stop()
             return True
+        if enough is not None and enough(bytes(into)):
+            stop()
+            return False
     return False
 
 
@@ -283,11 +289,12 @@ async def _ended(process: asyncio.subprocess.Process, within_s: float) -> bool:
 
 async def _supervise(
     process: asyncio.subprocess.Process, confinement: _ProcessGroup, stdin: bytes | None, timeout_s: float, stdout_max_bytes: int,
+    enough: Callable[[bytes], bool] | None,
 ) -> RunResult:
     confinement.attach(process)
     stop = functools.partial(confinement.stop, process)
     stdout, stderr_tail = bytearray(), bytearray()
-    reading = asyncio.create_task(_read_up_to(process.stdout, stdout, stdout_max_bytes, stop))
+    reading = asyncio.create_task(_read_up_to(process.stdout, stdout, stdout_max_bytes, stop, enough))
     io = (asyncio.create_task(_feed(process.stdin, stdin)), reading, asyncio.create_task(_read_tail(process.stderr, stderr_tail)))
     try:
         timed_out = not await _ended(process, timeout_s)
@@ -315,13 +322,14 @@ async def run(
     stdout_max_bytes: int = STDOUT_MAX_BYTES,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    enough: Callable[[bytes], bool] | None = None,
 ) -> RunResult:
     """Run argv with stdin in cwd, keeping up to stdout_max_bytes of its stdout and the last STDERR_TAIL_BYTES of its
     stderr. With env the program sees only those variables (Windows programs need SYSTEMROOT among them); without it,
     the Hub's.
 
-    The program and what it started are killed at timeout_s, once it prints past stdout_max_bytes, when it ends,
-    and when this is cancelled. RuntimeError when the killed program does not end within SETTLE_SECONDS.
+    The program and what it started are killed at timeout_s, once it prints past stdout_max_bytes, once enough says that
+    what it printed is all that is wanted, when it ends, and when this is cancelled. RuntimeError when the killed program does not end within SETTLE_SECONDS.
     """
     program = shutil.which(argv[0])
     if program is None:
@@ -338,7 +346,7 @@ async def run(
             **confinement.options,
         )
         try:
-            return await _supervise(process, confinement, stdin, timeout_s, stdout_max_bytes)
+            return await _supervise(process, confinement, stdin, timeout_s, stdout_max_bytes, enough)
         finally:
             confinement.stop(process)
             # Process has no close of its own; its transport's closes the pipes a process that got away may hold.
