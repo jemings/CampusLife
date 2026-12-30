@@ -52,7 +52,7 @@ def answer(link: str) -> int | str:
             if error.code < 500 and error.code not in (408, 429):
                 return error.code
             trouble = f"HTTP {error.code}"
-        except (OSError, HTTPException) as error:
+        except (OSError, HTTPException, ValueError) as error:
             trouble = f"답이 없음({error or type(error).__name__})"
     return trouble
 
@@ -78,11 +78,18 @@ def ready(page: Path) -> tuple[bool, str]:
     listed = "\n".join(f"- {said}: {link}" for link, said in answers.items())
     if any(isinstance(said, str) for said in answers.values()):
         raise Stop(f"받기 링크가 살아 있는지 알아내지 못했습니다. 잠시 뒤 {ANEW}.\n\n{listed}")
-    if set(answers.values()) != {200}:
+    if missing := set(answers.values()) - {200}:
+        meant = []
+        if 404 in missing:
+            meant.append(
+                "404는 게시한 릴리스가 없거나, latest인 릴리스에 그 파일이 없다는 뜻입니다. 첫 릴리스(#290)를 게시하기 전이면 할 일이 없습니다. "
+                "게시하면 다시 확인하고 내보냅니다. 이미 게시했으면 docs/RELEASE.md의 '안내 페이지'를 보세요."
+            )
+        if others := ", ".join(map(str, sorted(missing - {404}))):
+            meant.append(f"404가 아닌 답({others})은 파일이 없다는 뜻이 아닙니다. 잠시 뒤 {ANEW}.")
         return False, (
             f"안내 페이지를 내보내지 않았습니다. 받기 링크가 둘 다 200으로 답할 때만 내보냅니다.\n\n{listed}\n\n"
-            "404는 게시한 릴리스가 없거나, latest인 릴리스에 그 파일이 없다는 뜻입니다. 첫 릴리스(#290)를 게시하기 전이면 할 일이 없습니다. "
-            "게시하면 다시 확인하고 내보냅니다. 이미 게시했으면 docs/RELEASE.md의 '안내 페이지'를 보세요. 이미 나가 있는 페이지는 그대로입니다."
+            f"{' '.join(meant)} 이미 나가 있는 페이지는 그대로입니다."
         )
     return True, f"받기 링크가 둘 다 200으로 답했습니다. deploy job이 안내 페이지를 내보냅니다: {pages_address()}\n\n{listed}"
 

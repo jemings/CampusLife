@@ -13,10 +13,8 @@ MAIN = "github.ref == 'refs/heads/main'"
 class GuideWorkflowTest(unittest.TestCase):
     def test_what_starts_it(self):
         on = fields("  " + fields(GUIDE, 0)["on"], 2)
-        self.assertEqual(on.keys(), {"push", "pull_request", "release", "workflow_dispatch"})
-        self.assertRegex(on["push"], r'^branches: \[main\]\n    paths: \["apps/guide/\*\*", ')
-        self.assertEqual(on["release"], "types: [published]")
-        self.assertEqual(on["workflow_dispatch"], "")
+        paths = 'paths: ["apps/guide/**", "tools/test_guide.py", "tools/guide_ready.py", ".github/workflows/guide.yml"]'
+        self.assertEqual(on, {"push": f"branches: [main]\n    {paths}", "pull_request": paths, "release": "types: [published]", "workflow_dispatch": ""})
 
     def test_it_publishes_only_from_main_and_only_after_the_page_passed(self):
         self.assertEqual({name: job.get("needs") for name, job in JOBS.items()}, {"release": None, "look": None, "ready": "look", "deploy": "ready"})
@@ -28,9 +26,14 @@ class GuideWorkflowTest(unittest.TestCase):
     def test_the_page_is_looked_at_and_a_fault_stops_it(self):
         self.assertNotIn("continue-on-error", GUIDE)
         look = steps(jobs(GUIDE)["look"])
-        self.assertIn("python3 -m unittest tools/test_guide.py", [step.get("run") for step in look])
+        self.assertEqual([does(step) for step in look[:3]], [
+            ("actions/checkout", {"persist-credentials": "false"}), ("actions/setup-python", {"python-version": '"3.12"'}),
+            ("python3 -m unittest tools/test_guide.py",),
+        ])
         (browser,) = [step for step in look if step.get("name") == "Look at the page in Chrome"]
         self.assertEqual(browser.keys(), {"name", "shell", "run"})
+        self.assertIn('\n          PAGE = Path("apps/guide/index.html").resolve().as_uri()\n', browser["run"])
+        self.assertIn("\n              if not right:\n                  wrong.append(what)\n", browser["run"])
         self.assertTrue(browser["run"].endswith('if wrong:\n              raise SystemExit("\\n".join(wrong))'))
 
     def test_the_jobs_that_publish_do_exactly_this(self):
@@ -46,9 +49,13 @@ class GuideWorkflowTest(unittest.TestCase):
             ],
             "deploy": [("actions/deploy-pages",)],
         })
-        self.assertEqual(JOBS["ready"]["outputs"], "ready: ${{ steps.ready.outputs.ready }}")
         self.assertEqual([step.get("id") for name in ("ready", "deploy") for step in steps(jobs(GUIDE)[name])], [None, "ready", None, "deploy"])
-        self.assertEqual(fields("      " + JOBS["deploy"]["environment"], 6), {"name": "github-pages", "url": "${{ steps.deploy.outputs.page_url }}"})
+        around = {name: {key: value for key, value in job.items() if key not in ("needs", "if", "permissions", "steps")} for name, job in JOBS.items() if name != "look"}
+        runner = {"runs-on": "ubuntu-latest"}
+        self.assertEqual(around, {
+            "release": runner, "ready": {**runner, "timeout-minutes": "15", "outputs": "ready: ${{ steps.ready.outputs.ready }}"},
+            "deploy": {**runner, "environment": "name: github-pages\n      url: ${{ steps.deploy.outputs.page_url }}"},
+        })
 
     def test_a_job_may_do_only_what_it_needs(self):
         self.assertEqual(fields(GUIDE, 0)["permissions"], "contents: read")

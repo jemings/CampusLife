@@ -22,7 +22,7 @@ LARGE = 400_000_000
 
 
 class Site(BaseHTTPRequestHandler):
-    """Gives each path its answers in turn, and the last of them from then on: a status, or a path to go to, or "nothing", or "large"."""
+    """Gives each path its answers in turn, and the last of them from then on: a status, or an address to go to, or "nothing", or "large"."""
 
     def do_GET(self):
         site = self.server
@@ -32,7 +32,7 @@ class Site(BaseHTTPRequestHandler):
         if answer == "nothing":
             site.over.wait(30)
             return
-        if isinstance(answer, str) and answer.startswith("/"):
+        if isinstance(answer, str) and answer != "large":
             self.send_response(302)
             self.send_header("Location", answer)
         else:
@@ -112,6 +112,30 @@ class GuideReadyTest(unittest.TestCase):
                 code, told, said = self.program()
                 self.assertEqual((code, told), (0, "ready=false\n"))
                 self.assertIn(f"- {status}: {self.address}/apk", said)
+
+    def test_an_answer_that_does_not_mean_a_missing_file_says_so(self):
+        for setup, apk, meant in ((404, 404, "404는 "), (200, 403, "답(403)은 "), (404, 403, "404는 |답(403)은 ")):
+            with self.subTest(setup=setup, apk=apk):
+                self.site.answers = {"/setup": [setup], "/apk": [apk]}
+                said = self.program()[2]
+                self.assertEqual([what for what in ("404는 ", "답(403)은 ") if what in said], meant.split("|"))
+                self.assertEqual("Run workflow" in said, "403" in meant)
+
+    def test_a_link_nobody_can_ask_for_stops_with_its_reason(self):
+        self.site.answers["/broken"] = ["http://[broken"]
+        for link in ("", "CampusLife.apk", f"{self.address}/broken"):
+            with self.subTest(link=link):
+                self.page(f"{self.address}/setup", link)
+                code, told, said = self.program()
+                self.assertEqual((code, told), (1, ""))
+                self.assertTrue(said.startswith("멈춤: "), said)
+                self.assertIn(f"- 200: {self.address}/setup\n", said)
+
+    def test_it_waits_longer_before_each_further_try_and_gives_up(self):
+        with mock.patch.object(guide_ready, "urlopen", side_effect=TimeoutError("timed out")) as asked, mock.patch.object(guide_ready.time, "sleep") as slept:
+            self.assertIsInstance(guide_ready.answer("http://127.0.0.1/apk"), str)
+        self.assertEqual([call.args[0] for call in slept.call_args_list], [0, 5, 20, 60])
+        self.assertTrue(all(0 < call.kwargs["timeout"] <= 60 for call in asked.call_args_list))
 
     def test_a_server_that_recovers_is_asked_again(self):
         for first in ([500, 503], [429, 408], ["nothing", 502]):

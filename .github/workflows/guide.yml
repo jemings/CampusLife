@@ -4,9 +4,9 @@ name: guide
 on:
   push:
     branches: [main]
-    paths: ["apps/guide/**", "tools/test_guide.py", ".github/workflows/guide.yml"]
+    paths: ["apps/guide/**", "tools/test_guide.py", "tools/guide_ready.py", ".github/workflows/guide.yml"]
   pull_request:
-    paths: ["apps/guide/**", "tools/test_guide.py", ".github/workflows/guide.yml"]
+    paths: ["apps/guide/**", "tools/test_guide.py", "tools/guide_ready.py", ".github/workflows/guide.yml"]
   release:
     types: [published]
   workflow_dispatch:
