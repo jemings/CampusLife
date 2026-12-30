@@ -2620,7 +2620,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 이 판단의 주인은 설치 파일의 스크립트입니다. Python이 실행되지 않거나 작업 스케줄러가 답하지 않아도 지켜야 하기 때문입니다. `look`은 `CAMPUSLIFE_ROOT`가 프로그램 폴더 안을 가리키면 자료가 아직 없어도 거부합니다.
   - 버린 안: 자료를 대신 옮기기(도중에 끊길 수 있고, 명령을 직접 넣어야 생기는 경우임), 설치한 파일의 목록과 견주기.
 - **`schtasks`는 60초까지 기다립니다.** 작업을 읽을 때와 같습니다. CI에서는 작업 등록을 포함한 설치 전체가 30초쯤이므로 답하는 PC에는 넉넉합니다. 설치하는 중에는 취소할 수 없으므로 끝없이 기다리면 안 됩니다.
-- **`hub.yml`의 `installer` job이 설치 파일의 시험입니다.** 한글과 띄어쓰기가 든 이름의 표준 사용자를 만들어 설치, 업데이트, 거부, 제거를 합니다. 아무것도 업로드하지 않습니다. 서명도 릴리스도 아닌 파일을 누가 받아 쓰지 않게 하기 위해서입니다.
+- **`hub.yml`의 `installer` job이 설치 파일의 시험입니다.** 한글과 띄어쓰기가 든 이름의 표준 사용자를 만들어 설치, 업데이트, 거부, 제거를 합니다. 아무것도 업로드하지 않습니다. 서명도 릴리스도 아닌 파일을 누가 받아 쓰지 않게 하기 위해서입니다. *(D47로 대체됨: 릴리스 실행이 부를 때만 시험한 설치 파일을 artifact로 남김)*
 
 **결과와 남는 한계:**
 - 설치 파일에 서명이 없습니다. 버린 안: OV 인증서(유료이고 처음에는 경고가 남), SignPath(OSI 라이선스와 기존 릴리스가 필요함). [Microsoft의 문서](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)는 서명이 없는 파일에 "Windows protected your PC"가 나오고 "Run anyway"를 골라야 하며, 새 버전마다 평판을 처음부터 쌓는다고 합니다. 스마트 앱 컨트롤이 켜진 Windows 11은 평판이 없는 서명 없는 파일을 막고, [개별 앱만 허용하는 방법은 없습니다](https://support.microsoft.com/ko-kr/topic/스마트-앱-컨트롤-faq-285ea03d-fa88-4d56-882e-6698afdb7003).
@@ -2664,6 +2664,37 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 첫 연결은 인증서를 받느라 늦거나 한 번 실패할 수 있습니다. 화면이 그렇게 말합니다.
 - 제거 프로그램은 `tailscale serve`를 끄지 않고 끄는 한 줄을 말합니다(D45).
 - "장치 추가"를 누른 다음의 화면(QR)과 나머지 로컬 UI는 아직 영어입니다.
+
+## D47. 릴리스 workflow와 Android 서명 키 (#286, 2026-12-30)
+
+**문제:** 설치 파일과 APK를 만드는 방법은 있지만(D45, `android.yml`) 서명한 APK가 없고, 시험한 파일이 사람이 받는 파일이라는 보장이 없었습니다. 서명 키는 한 번 새거나 사라지면 되돌릴 수 없습니다.
+
+**결정** (#286 계약서의 결정 10~14와 PR5 지시. *구현자 판단*이라고 적은 것은 구현하며 정했습니다)
+- **`release.yml`은 main에서 손으로만 실행하고 draft에서 끝납니다.** 순서는 start → `hub.yml`·`android.yml` 전체 → tested → sign → check → attest → draft입니다. 게시, tag, latest 표시는 하지 않습니다. 쓰는 방법은 [RELEASE.md](RELEASE.md)입니다.
+  - 판단은 `tools/release.py`, `tools/apk_sign.py`가 하고, 멈출 때 한국어로 할 일을 말합니다. workflow에는 순서와 권한만 있습니다.
+  - start는 main인지, 인증서가 적혀 있는지, environment가 키를 지키는지, `v<VERSION>`이 비었는지 봅니다. draft를 만들기 직전에 버전을 한 번 더 봅니다.
+  - start에도 `contents: write`를 줍니다. GitHub는 draft를 쓸 수 있는 토큰에만 draft를 보여 주고, 읽기 토큰에는 오류 없이 빈 목록을 줍니다. start는 아무것도 쓰지 않습니다.
+  - environment가 없는데 job이 그 이름을 쓰면 GitHub가 승인자 없이 새로 만듭니다. 그래서 start가 먼저 멈춥니다(*구현자 판단*).
+- **시험한 파일이 곧 릴리스하는 파일입니다.** `hub.yml`과 `android.yml`은 `workflow_call`로 불리면(`whole`) 모든 job을 돌리고, 시험한 설치 파일과 확인한 무서명 APK를 artifact로 남기고 sha256을 출력합니다. 받는 job은 모두 그 sha256과 견줍니다. PR과 push에서는 전과 같이 아무것도 남기지 않습니다.
+  - APK는 서명하면서 바이트가 달라집니다. 서명한 파일은 check가 다시 읽습니다. Gradle의 단위 시험은 release APK가 아니라 소스로 돌고, 휴대폰에 설치해 보는 시험은 CI에 없습니다(#53).
+  - 건너뛴 job이 있어도 불린 workflow는 success입니다. 그래서 job마다의 결과를 출력으로 내보내고 tested가 모두 `success`인지 봅니다. job을 더하면 출력과 `release.JOBS`에도 더해야 하고, 시험이 그것을 지킵니다.
+  - 불린 workflow의 `github.workflow`는 부른 쪽의 이름입니다. concurrency 그룹의 이름을 고정 글자로 적고, 불렸을 때는 실행 번호를 붙여 main·PR의 실행과 서로 취소하지 않게 합니다.
+- **키는 sign job만 봅니다.** environment `release`(main만, 승인자 있음)의 secret이고 서명하는 step의 환경 변수로만 갑니다. 키 파일은 작업 폴더 밖에 두고 끝나면 지웁니다. 이 job은 Gradle 없이 Android SDK의 `apksigner`만 실행합니다. 버전은 `aapt2`로 읽으므로 check job이 봅니다.
+  - `packaging/android/signing-certificate.sha256`에 적힌 인증서 하나만 서명했을 때만 통과합니다. `apksigner verify`가 APK의 minSdk부터 모든 버전에서 맞다고 해야 합니다.
+  - 틀린 키는 서명할 때에야 알 수 있습니다. 미리 보려면 키를 보는 job이 하나 더 필요합니다. **Re-run failed jobs**로 시험을 다시 하지 않고 이어 갈 수 있어 그대로 둡니다(*구현자 판단*).
+- **키는 소유자가 `tools/signing_key.py`로 한 번 만듭니다(#289).** RSA 4096비트, 10000일입니다. Android 문서는 [RSA 키와 10000일](https://developer.android.com/build/building-cmdline)의 예를 들고 [25년 이상](https://developer.android.com/studio/publish/app-signing)을 권합니다. 예의 2048비트보다 길게 한 것은 앱의 키를 나중에 바꾸기 어렵기 때문입니다(*구현자 판단*).
+  - 암호는 스크립트가 만들고 키와 같은 폴더의 파일에 둡니다(*구현자 판단*). 버린 안: 사람이 정한 암호(약하거나 잊기 쉽고, 잊으면 사본도 쓸모없음). 단점: 폴더 하나를 얻으면 서명할 수 있습니다. 여기서는 새는 것보다 잃는 것이 더 큰 위험이라고 보았습니다.
+  - environment의 보호를 먼저 맞추고 확인한 뒤에만 secret을 넣습니다. 설정은 바꿀 내용을 보여 주고 물은 뒤 바꿉니다.
+- **만들다 끊긴 draft는 끝난 것처럼 보이지 않습니다.** 파일을 올려 다시 받아 비교하기 전까지 이름이 "미완성: 게시하지 마세요"입니다. 실패하면 같은 실행이 지우고, 지우지 못했으면 다음 실행이 알아보고 멈춥니다.
+- **attestation은 `SHA256SUMS.txt`의 두 파일에 대해 draft보다 먼저 만듭니다.** 그래야 증명이 없는 draft가 생기지 않습니다. draft를 버려도 증명의 공개 기록(Sigstore)은 남습니다.
+
+**대체한 것:** D45의 "아무것도 업로드하지 않습니다".
+
+**결과와 남는 한계:**
+- 실제 키, environment, draft로는 #290에서 처음 실행합니다. 그 전의 증명은 버릴 키와 `gh`를 대신하는 프로그램(`tools/fixtures/gh.py`)으로 했습니다.
+- main에 쓸 수 있는 사람은 서명하는 코드도 바꿀 수 있습니다. 저장소에는 쓸 수 있는 사람이 소유자뿐이어야 합니다.
+- **APK 안에 없는 라이선스 글이 둘 있습니다.** APK에는 Apache License 2.0의 글과 Jakarta Inject의 고지가 있습니다. OkHttp에 든 Public Suffix List(MPL 2.0)와 CameraX에 든 libyuv(BSD 3-Clause)의 글은 두 라이브러리가 넣어 주지 않아 없습니다. 릴리스 노트의 틀(`packaging/release-notes.md`)에 넣어 함께 배포합니다. 앱 안에 넣는 것은 앱을 바꾸는 일이라 여기서 하지 않았습니다.
+- 키를 바꾸는 방법(키 회전)은 없습니다.
 
 ## 미결 결정
 

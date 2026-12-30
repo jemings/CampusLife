@@ -55,7 +55,7 @@ Windows에서 저장소 루트의 명령 하나입니다. 다른 준비는 uv뿐
 uv run --project packaging/windows --frozen python packaging/windows/build.py
 ```
 
-`packaging\windows\dist\CampusLife-Setup.exe`가 생깁니다. Python과 Inno Setup은 sha256을 확인하고 `packaging\windows\build`에 받습니다. 둘을 올릴 때는 `build.py`의 URL과 sha256을 함께 바꿉니다. `--only-program`은 설치할 폴더만 만들고, 어느 OS에서나 됩니다. 시험은 `uv run --project packaging/windows --frozen pytest packaging/windows/tests`이고, `CAMPUSLIFE_TRY_SETUP=1`을 주면 Windows 사용자를 만들어 실제로 설치합니다(관리자 권한이 필요하고, 버릴 수 있는 PC에서만).
+`packaging\windows\dist\CampusLife-Setup.exe`가 생깁니다. Python과 Inno Setup은 sha256을 확인하고 `packaging\windows\build`에 받습니다. 둘을 올릴 때는 `build.py`의 URL과 sha256을 함께 바꿉니다. `--only-program`은 설치할 폴더만 만들고, 어느 OS에서나 됩니다. 시험은 `uv run --project packaging/windows --frozen pytest packaging/windows/tests`이고, `CAMPUSLIFE_TRY_SETUP=1`을 주면 Windows 사용자를 만들어 실제로 설치합니다(관리자 권한이 필요하고, 버릴 수 있는 PC에서만). 사람에게 주는 파일은 이렇게 만들지 않고 릴리스 실행이 시험한 그 파일을 씁니다([릴리스 내기](../../docs/RELEASE.md)).
 
 ## 준비물 (git checkout)
 
