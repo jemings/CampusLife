@@ -28,6 +28,7 @@ GUARDED = {
     "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
 }
 
+RATE_LIMIT = "You have exceeded a secondary rate limit (HTTP 403)"
 START_ANEW = ("Run workflow", "새로 시작", "Re-run failed jobs로는 풀리지 않습니다", "병합하지 마세요")
 
 
@@ -148,6 +149,12 @@ class StartTest(ReleaseTest):
                 self.github(fails=[path])
                 self.assertStops(self.program("start"), "HTTP 502", "다시 실행")
 
+    def test_a_refusal_is_not_taken_for_an_environment_that_is_not_there(self):
+        self.github(fails=["environments/release$"], says=RATE_LIMIT)
+        ran = self.program("start")
+        self.assertStops(ran, "HTTP 403")
+        self.assertNotIn("environment `release`가 없습니다", ran.stderr)
+
     def test_a_version_the_builds_would_refuse_stops(self):
         (self.folder / "VERSION").write_text("1.2.3-rc1\n")
         self.assertStops(self.program("start"), "VERSION", "M.m.p")
@@ -191,6 +198,10 @@ class CurrentTest(ReleaseTest):
             with self.subTest(name=name):
                 self.github(workflows={name: sha})
                 self.assertStops(self.program("current"), f".github/workflows/{name}", *START_ANEW)
+
+    def test_a_github_that_does_not_answer_is_not_taken_for_the_same_files(self):
+        self.github(fails=["contents"])
+        self.assertStops(self.program("current"), "HTTP 502")
 
 
 class SumsTest(ReleaseTest):
@@ -319,12 +330,32 @@ class DraftTest(ReleaseTest):
                 with self.subTest(status=status, when=when):
                     self.github(meanwhile=[{"when": when, "workflows": {"hub.yml": "c" * 40}}], refuses=status)
                     ran = self.draft()
-                    self.assertStops(ran, f"HTTP {status}", *START_ANEW)
+                    self.assertStops(ran, f"HTTP {status}", ".github/workflows/hub.yml", *START_ANEW)
                     self.assertNotIn("잠시 뒤 다시 실행하세요", ran.stderr)
                     if when == "^PATCH ":
                         state = self.now()
                         self.state.write_text(json.dumps({**state, "workflows": None, "meanwhile": []}))
                         self.assertUnfinishedUntilCleaned()
+
+    def test_a_github_that_does_not_compare_the_workflow_files_stops_before_anything_is_made(self):
+        self.github(fails=["contents"])
+        self.assertStops(self.draft(), "HTTP 502")
+        self.assertEqual(self.now()["releases"], [])
+
+    def test_a_refusal_with_the_same_workflow_files_can_be_run_again(self):
+        """A rate limit is a 403 as well, and passes: the tests and the approval are not to be thrown away for it."""
+        for when in ("^POST .*/releases$", "^PATCH "):
+            with self.subTest(when=when):
+                self.github(fails=[when], says=RATE_LIMIT)
+                ran = self.draft()
+                self.assertStops(ran, "secondary rate limit", "잠시 뒤 Re-run failed jobs를 누르세요")
+                self.assertNotIn("풀리지 않습니다", ran.stderr)
+
+    def test_a_refusal_whose_reason_cannot_be_looked_up_gives_the_first_answer(self):
+        self.github(meanwhile=[{"when": "^POST .*/releases$", "workflows": {"hub.yml": "c" * 40}, "fails": ["contents"]}])
+        ran = self.draft()
+        self.assertStops(ran, "HTTP 404", "잠시 뒤 Re-run failed jobs를 누르세요")
+        self.assertNotIn("HTTP 502", ran.stderr)
 
     def test_another_refusal_is_not_laid_to_the_workflow_files(self):
         self.github(fails=["^POST .*/releases$"])

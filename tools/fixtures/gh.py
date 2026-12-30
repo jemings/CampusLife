@@ -64,11 +64,12 @@ def missing():
 
 for pattern in github["fails"]:
     if re.search(pattern, f"{method} {path}"):
-        end({"message": "oops"}, 1, "gh: Server Error (HTTP 502)")
+        end({"message": "oops"}, 1, f"gh: {github.get('says', 'Server Error (HTTP 502)')}")
 
 for each in github.get("meanwhile", []):
     if re.search(each["when"], f"{method} {path}"):
         github["workflows"] = each.get("workflows", github.get("workflows"))
+        github["fails"] = each.get("fails", github["fails"])
         if "release" in each:
             github["releases"][-1].update(each["release"])
 

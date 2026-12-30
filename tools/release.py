@@ -170,24 +170,33 @@ def tested() -> None:
     print("hub와 android의 모든 job이 통과했습니다")
 
 
-def stop_unless_workflows_are_mains() -> None:
+def changed_workflows() -> list[str]:
+    """The workflow files in which main differs from the commit of this run."""
     def files(of: str = "") -> set[tuple[str, str]]:
         return {(file["path"], file["sha"]) for file in ask(f"{repository()}/contents/.github/workflows{of}")}
 
     # Without a ref GitHub answers for the default branch as it is now.
-    if changed := sorted({path for path, _ in files(f"?ref={os.environ['GITHUB_SHA']}") ^ files()}):
-        raise Stop(f"이 실행을 시작한 뒤 main의 {', '.join(changed)}이 바뀌었습니다. {START_ANEW}")
+    return sorted({path for path, _ in files(f"?ref={os.environ['GITHUB_SHA']}") ^ files()})
+
+
+def stop_unless_workflows_are_mains(refusal: str = "") -> None:
+    if changed := changed_workflows():
+        raise Stop(f"이 실행을 시작한 뒤 main의 {', '.join(changed)}이 바뀌었습니다. {START_ANEW}{refusal}")
 
 
 def write_release(*arguments: str, body: dict) -> dict:
-    """Main can still move between the look at it and this."""
+    """Main can still move between the look at it and this. GitHub refuses with a 403 for a rate limit as well."""
     try:
         return ask(*arguments, body=body)
     except Refused as refused:
-        if refused.status in (403, 404):
-            said = str(refused).partition("\n")[2]
-            raise Stop(f"GitHub가 draft를 쓰지 못하게 했습니다. 실행 도중 main의 workflow 파일이 바뀌면 이렇게 답합니다. {START_ANEW}\n{said}") from None
-        raise
+        if refused.status not in (403, 404):
+            raise
+        said = str(refused).partition("\n")[2]
+    try:
+        stop_unless_workflows_are_mains(f"\n{said}")
+    except Refused:
+        pass  # the first answer is the one to give
+    raise Stop(f"GitHub가 draft를 쓰지 못하게 했습니다. 잠시 뒤 Re-run failed jobs를 누르세요. 그래도 같으면 main에서 새로 실행하세요.\n{said}")
 
 
 def sums(folder: Path) -> None:
