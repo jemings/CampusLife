@@ -24,6 +24,7 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 2. 저장소의 최신 main에서 브랜치를 만들고 스크립트를 실행합니다.
 
    ```bash
+   git fetch origin
    git switch -c signing-certificate origin/main
    python3 tools/signing_key.py make
    ```
@@ -92,7 +93,7 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 | sign | secret이 비었거나 틀림, 다른 키로 서명됨 | `python3 tools/signing_key.py upload 키_폴더` 뒤 **Re-run failed jobs**. 시험은 다시 하지 않음 |
 | sign, check | 받은 파일이 시험한 파일이 아님, 버전이나 라이선스 글이 다름 | 처음부터 다시 실행. 되풀이되면 코드 문제 |
 | attest | 증명을 만들지 못함 | **Re-run failed jobs** |
-| draft | 올리다 끊김, 올라간 파일이 다름 | 같은 실행이 미완성 draft를 지움. **Re-run failed jobs** |
+| draft | 올리다 끊김, 올라간 파일이 다름, GitHub가 잠시 거절함 | 같은 실행이 미완성 draft를 지움. 잠시 뒤 **Re-run failed jobs** |
 
 **Re-run failed jobs**는 같은 커밋의 이미 시험한 파일로 이어 갑니다. 실행을 처음 시작한 때부터 30일까지만 누를 수 있고, 승인을 기다린 시간도 거기에 듭니다. 그 뒤에는 새로 실행합니다.
 

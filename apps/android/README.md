@@ -13,7 +13,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 - CI(`.github/workflows/android.yml`)는 이 디렉터리에서 `gradle --continue --warning-mode all --no-build-cache test lint lintRelease assembleDebug assembleRelease :wire:contractHarness`를 돌립니다. 이어서 Room이 내보낸 schema가 커밋된 것과 같은지, release APK의 버전·아이콘·무서명·라이선스 글이 맞는지(`tools/apk_check.py`), 하네스 출력이 계약 fixture와 같은지 봅니다. 그다음 127.0.0.1에 띄운 Hub에 sync 엔진을 붙여 보고(`services/agent/e2e/hub_session.py`), Gradle과 Hub의 빌드가 `VERSION`을 똑같이 읽고 거부하는지 비교합니다(`services/agent/tests/test_version.py`).
 - 버전은 저장소 루트의 `VERSION`에 있고 Hub와 함께 씁니다. `versionName`과 `versionCode`는 `app/build.gradle.kts`가 거기서 만듭니다. 올리는 방법은 [루트 README의 "버전"](../../README.md#버전)에 있습니다.
 - `assembleRelease`는 **서명하지 않은** `app/build/outputs/apk/release/app-release-unsigned.apk`를 만듭니다. 이대로는 휴대폰에 설치되지 않습니다. 서명 키는 저장소에 두지 않고 Gradle도 키를 모릅니다(#286 결정 11). 서명은 릴리스 실행의 한 job이 `tools/apk_sign.py`로 합니다([릴리스 내기](../../docs/RELEASE.md)). 코드 축소(minify)는 하지 않습니다.
-- 라이브러리를 더하거나 올릴 때 그 안에 든 제3자의 코드와 고지를 봅니다. 라이브러리가 고지를 넣어 주지 않으면 원문을 `app/src/main/resources/META-INF/licenses`에 두고 `tools/apk_check.py`의 `LICENCES`에 적습니다(D47).
+- 라이브러리를 더하거나 올릴 때 그 안에 든 제3자의 코드나 자료와 그 저장소의 NOTICE를 봅니다. 라이브러리의 패키지가 고지를 넣어 주지 않으면 원문을 `app/src/main/resources/META-INF/licenses`에 두고 `tools/apk_check.py`의 `LICENCES`에 적습니다(D47).
 - 앱 아이콘은 `res/drawable/ic_launcher_foreground.xml` 하나를 앞면과 단색 층이 함께 씁니다. 배경색은 `res/values/colors.xml`에 있습니다.
 - Room 표는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`과 같아야 하고, 단위 시험이 둘을 비교합니다(D25 결정 17).
 
