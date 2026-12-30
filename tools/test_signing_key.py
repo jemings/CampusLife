@@ -36,6 +36,9 @@ class SigningKeyTest(unittest.TestCase):
         (self.home / "bin").mkdir()
         shutil.copy(TOOLS / "fixtures/gh.py", self.home / "bin/gh")
         (self.home / "bin/gh").chmod(0o755)
+        for tool in ("keytool", "jarsigner"):
+            (self.home / "bin" / tool).write_text(f'#!/bin/sh\necho "$@" >> "{self.home}/commands"\nexec "{shutil.which(tool)}" "$@"\n')
+            (self.home / "bin" / tool).chmod(0o755)
         self.state = self.home / "bin/github.json"
         self.github()
         self.folder = self.home / "campuslife-signing-key"
@@ -96,8 +99,10 @@ class SigningKeyTest(unittest.TestCase):
         self.assertEqual(github["secrets"], {
             "ANDROID_KEYSTORE_BASE64": {"value": keystore, "guarded": True}, "ANDROID_KEYSTORE_PASSWORD": {"value": self.password(), "guarded": True},
         })
+        commands = (self.home / "commands").read_text() + "\n".join(github["calls"])
+        self.assertIn("-genkeypair", commands)
         for secret in (keystore, self.password()):
-            self.assertNotIn(secret, self.said)
+            self.assertNotIn(secret, self.said + commands)
         self.assertIn("업데이트할 수 없습니다", self.said)
         self.assertIn("USB", self.said)
         self.assertEqual([path.name for path in self.home.iterdir() if "signing-key" in path.name], [self.folder.name])

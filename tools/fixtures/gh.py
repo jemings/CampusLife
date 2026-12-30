@@ -10,6 +10,7 @@ from pathlib import Path
 state = Path(__file__).with_name("github.json")
 github = json.loads(state.read_text())
 words = sys.argv[1:]
+github["calls"].append(" ".join(words))
 if words[:2] == ["repo", "view"]:
     print(json.dumps({"nameWithOwner": "someone/CampusLife", "viewerPermission": github["permission"]}))
     sys.exit()
@@ -38,7 +39,6 @@ while words[1:] or words[0].startswith("-"):
         break
 path = words[0]
 method = method or ("POST" if body is not None else "GET")
-github["calls"].append(f"{method} {path}")
 
 def end(answer=None, code=0, said=""):
     state.write_text(json.dumps(github))

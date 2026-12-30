@@ -77,21 +77,28 @@ class SignedApkTest(unittest.TestCase):
         shutil.copytree(TOOLS, self.folder / "tools", ignore=shutil.ignore_patterns("fixtures", "__pycache__"))
         (self.folder / "packaging/android").mkdir(parents=True)
         self.records(self.keys["right"][1])
+        real = apk_check.newest_aapt2().parent
+        self.sdk, self.commands = self.folder / "sdk", self.folder / "commands"
+        (self.sdk / "build-tools/1.0.0").mkdir(parents=True)
+        (self.sdk / "build-tools/1.0.0/aapt2").symlink_to(real / "aapt2")
+        (self.sdk / "build-tools/1.0.0/apksigner").write_text(f'#!/bin/sh\necho "$@" >> "{self.commands}"\nexec "{real}/apksigner" "$@"\n')
+        (self.sdk / "build-tools/1.0.0/apksigner").chmod(0o755)
         self.signed, self.key_folder, self.outputs = self.folder / "CampusLife.apk", self.folder / "signing-key", self.folder / "outputs"
 
     def records(self, certificate: str) -> None:
         (self.folder / "packaging/android/signing-certificate.sha256").write_text(f"# a comment\n{certificate}\n")
 
     def program(self, *arguments, **environment) -> subprocess.CompletedProcess:
-        return run(sys.executable, self.folder / "tools/apk_sign.py", *arguments, env={**os.environ, "GITHUB_OUTPUT": str(self.outputs), **environment})
+        return run(sys.executable, self.folder / "tools/apk_sign.py", *arguments, env={**os.environ, "GITHUB_OUTPUT": str(self.outputs), "ANDROID_HOME": str(self.sdk), **environment})
 
     def sign(self, key: str = "right", apk: Path | None = None, *, sha256: str | None = None, **environment) -> subprocess.CompletedProcess:
         secrets = {"KEYSTORE_BASE64": base64.b64encode(self.keys[key][0].read_bytes()).decode(), "KEYSTORE_PASSWORD": PASSWORD}
         apk = apk or self.apk
         ran = self.program("sign", apk, sha256 or apk_sign.sha256_of(apk), self.signed, self.key_folder, **{**secrets, **environment})
         self.assertFalse(self.key_folder.exists(), "the key is still on the disk")
+        commands = self.commands.read_text() if self.commands.exists() else ""
         for secret in secrets.values():
-            self.assertNotIn(secret, ran.stdout + ran.stderr)
+            self.assertNotIn(secret, ran.stdout + ran.stderr + commands)
         return ran
 
     def by_hand(self, *signers: str, apk: Path | None = None, options: tuple[str, ...] = ()) -> Path:
