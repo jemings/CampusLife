@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import socket
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -30,7 +31,9 @@ from .tailscale_tool import OddAnswer, TailscaleUnavailable
 type Run = Callable[[Sequence[str]], str]
 
 SERVE_STATUS = ("serve", "status", "--json")
-STATUS = ("status", "--json")
+STATUS = ("status", "--json", "--peers=false")
+"""Without the peers, which a tailnet may have thousands of; the flag is older than `serve --bg`."""
+DEFAULT_PORTS = {"http": 80, "https": 443, "https+insecure": 443}
 
 
 @dataclass(frozen=True)
@@ -83,13 +86,20 @@ def _configs(serve: Mapping) -> Iterator[tuple[Mapping, bool]]:
         yield session or {}, True
 
 
-def _is_loopback(host: str | None) -> bool:
-    if host == "localhost":
+def _is_loopback(host: str) -> bool:
+    """Whether the resolver takes host for this machine itself. No question goes out for it, so a name that only a hosts
+    file sends here is not seen."""
+    name = host.lower().removesuffix(".")
+    if name in ("", "localhost") or name.endswith(".localhost"):
         return True
     try:
-        address = ipaddress.ip_address(host or "")
-    except ValueError:
-        return False
+        # As getaddrinfo does, it takes 127.1, one number, hex and octal, which ipaddress refuses.
+        address = ipaddress.ip_address(socket.inet_aton(name))
+    except (OSError, ValueError):
+        try:
+            address = ipaddress.ip_address(name)
+        except ValueError:
+            return False
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
     return address.is_loopback or address.is_unspecified
@@ -98,10 +108,10 @@ def _is_loopback(host: str | None) -> bool:
 def _reaches(target: str, port: int) -> bool:
     """Whether a proxy or TCP forward target, a URL, host:port or a port alone, names a port on this machine."""
     if target.isdecimal():
-        return int(target) == port
+        target = f":{target}"
     try:
         parts = urlsplit(target if "://" in target else f"tcp://{target}")
-        return _is_loopback(parts.hostname) and parts.port == port
+        return (parts.port or DEFAULT_PORTS.get(parts.scheme)) == port and _is_loopback(parts.hostname or "")
     except ValueError:
         return False
 

@@ -1286,7 +1286,7 @@ def test_status_and_tailscale_check_read_the_public_url_the_hub_serves_with(tmp_
     hub(root, "init")
     status = {"BackendState": "Running", "Self": {"DNSName": "campus-laptop.tail0a1b2c.ts.net."}}
     tailscale_serve = {"TCP": {"443": {"HTTPS": True}}, "Web": {"campus-laptop.tail0a1b2c.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8730"}}}}}
-    answers = {("serve", "status", "--json"): tailscale_serve, ("status", "--json"): status}
+    answers = {("serve", "status", "--json"): tailscale_serve, tailscale_check.STATUS: status}
     monkeypatch.setattr(tailscale_check, "tailscale", lambda arguments: json.dumps(answers[tuple(arguments)]))
     process = served(root, "--public-url", "https://old-laptop.tail0a1b2c.ts.net")
     try:
@@ -1314,7 +1314,7 @@ def test_tailscale_check_changes_no_data_in_the_root_it_asks_about(tmp_path, mon
     assert hub(root, "init") == 0
     status = {"BackendState": "Running", "Self": {"DNSName": "campus-laptop.tail0a1b2c.ts.net."}}
     tailscale_serve = {"TCP": {"443": {"HTTPS": True}}, "Web": {"campus-laptop.tail0a1b2c.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8730"}}}}}
-    answers = {("serve", "status", "--json"): tailscale_serve, ("status", "--json"): status}
+    answers = {("serve", "status", "--json"): tailscale_serve, tailscale_check.STATUS: status}
     monkeypatch.setattr(tailscale_check, "tailscale", lambda arguments: json.dumps(answers[tuple(arguments)]))
 
     def held():
