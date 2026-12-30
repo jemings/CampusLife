@@ -56,6 +56,10 @@ jobs:
       - env:
           RESULTS: ${{ toJSON(needs) }}
         run: python3 tools/release.py tested
+      # Before the owner is asked to approve: a run that cannot end in a release is not worth a signature.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py current
 
   # The only job that sees the key. It waits for the owner's approval.
   sign:

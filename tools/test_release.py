@@ -28,6 +28,8 @@ GUARDED = {
     "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
 }
 
+START_ANEW = ("Run workflow", "새로 시작", "Re-run failed jobs로는 풀리지 않습니다", "병합하지 마세요")
+
 
 def published(tag: str, **more) -> dict:
     return {"id": 3, "tag_name": tag, "draft": False, "prerelease": False, "body": "", "assets": [], "html_url": f"https://github.com/r/{tag}", **more}
@@ -105,10 +107,28 @@ class StartTest(ReleaseTest):
         self.github(releases=[published("v1.2.3", draft=True, body=None)])
         self.assertStops(self.program("start"), "draft v1.2.3", "지우고", "https://github.com/r/v1.2.3")
 
+    def test_a_version_that_stands_on_a_later_page_of_the_list_stops(self):
+        self.github(releases=[published(f"v0.{n}.0") for n in range(3)] + [published("v1.2.3")], page=2)
+        self.assertStops(self.program("start"), "v1.2.3은 이미 게시했습니다")
+
+    def test_a_published_version_is_never_taken_for_an_unfinished_draft(self):
+        self.github(releases=[published("v1.2.3", body="<!-- unfinished: run 42 -->")])
+        self.assertStops(self.program("start"), "v1.2.3은 이미 게시했습니다")
+        self.assertGoesOn(self.program("clean", "1.2.3"))
+        self.assertEqual(len(self.now()["releases"]), 1)
+
+    def test_an_answer_of_another_shape_stops_and_says_what_was_missing(self):
+        self.github(environment={"name": "release"})
+        self.assertStops(self.program("start"), "'protection_rules'", "tools/release.py를 고쳐야")
+        self.github(releases={"message": "moved"})
+        self.assertStops(self.program("start"), "목록이 아닌 답")
+
     def test_an_environment_that_does_not_guard_the_key_stops(self):
         no_reviewer = {**GUARDED, "protection_rules": GUARDED["protection_rules"][1:]}
         nobody = {**GUARDED, "protection_rules": [{**GUARDED["protection_rules"][0], "reviewers": []}]}
+        another_rule = {**GUARDED, "protection_rules": [{**GUARDED["protection_rules"][0], "type": "another"}]}
         cases = {
+            "승인자(Required reviewers)가 없습니다": {"environment": another_rule},
             "없습니다": {"environment": None},
             "승인자": {"environment": no_reviewer},
             "Required reviewers": {"environment": nobody},
@@ -160,6 +180,17 @@ class TestedTest(ReleaseTest):
             self.assertEqual(sorted(jobs), sorted(known), name)
             said = dict(re.findall(r"^      (\w+):\n        value: \$\{\{ jobs\.([\w-]+)\.result \}\}$", text, re.MULTILINE))
             self.assertEqual(said, {job: job for job in jobs}, name)
+
+
+class CurrentTest(ReleaseTest):
+    def test_a_main_with_the_same_workflow_files_goes_on(self):
+        self.assertGoesOn(self.program("current"))
+
+    def test_a_workflow_file_that_changed_came_or_went_on_main_stops(self):
+        for name, sha in {"hub.yml": "c" * 40, "new.yml": "d" * 40, "release.yml": None}.items():
+            with self.subTest(name=name):
+                self.github(workflows={name: sha})
+                self.assertStops(self.program("current"), f".github/workflows/{name}", *START_ANEW)
 
 
 class SumsTest(ReleaseTest):
@@ -243,6 +274,9 @@ class DraftTest(ReleaseTest):
         self.assertStops(self.draft(), "SHA256SUMS.txt")
         (self.files / "CampusLife.apk").unlink()
         self.assertStops(self.draft(), "올릴 파일")
+        (self.files / "CampusLife.apk").write_bytes(APK)
+        (self.files / "mapping.txt").write_bytes(b"one more")
+        self.assertStops(self.draft(), "올릴 파일", "mapping.txt")
         self.assertEqual(self.now()["calls"], [])
 
     def test_a_draft_that_ended_as_something_else_stops(self):
@@ -250,6 +284,53 @@ class DraftTest(ReleaseTest):
             with self.subTest(changes=changes):
                 self.github(changes=changes)
                 self.assertStops(self.draft(), "지우고 다시 실행")
+
+    def test_a_draft_that_became_something_else_during_the_upload_is_left_as_it_is(self):
+        """A person may have published it: the last step must not make it a draft again."""
+        for release in ({"draft": False}, {"prerelease": True}):
+            with self.subTest(release=release):
+                self.github(meanwhile=[{"when": "name=SHA256SUMS.txt", "release": release}])
+                self.assertStops(self.draft(), "화면에서 확인하세요")
+                self.assertFalse([call for call in self.now()["calls"] if "PATCH" in call])
+
+    def test_a_draft_of_another_commit_never_looks_finished(self):
+        self.github(meanwhile=[{"when": "name=SHA256SUMS.txt", "release": {"target_commitish": "main"}}])
+        self.assertStops(self.draft(), COMMIT)
+        self.assertUnfinishedUntilCleaned()
+
+    def test_a_draft_with_other_files_than_the_three_stops(self):
+        three = [{"name": name, "url": f"https://api.github.com/repos/someone/CampusLife/releases/assets/{n}"}
+                 for n, name in enumerate(("CampusLife-Setup.exe", "CampusLife.apk", "SHA256SUMS.txt"), start=1)]
+        for assets in (three[:2], [*three, three[0]], []):
+            with self.subTest(assets=len(assets)):
+                self.github(meanwhile=[{"when": "^GET .*/releases/7$", "release": {"assets": assets}}])
+                self.assertStops(self.draft(), "draft에 든 파일이")
+                self.assertUnfinishedUntilCleaned()
+
+    def test_a_workflow_file_that_changed_on_main_stops_before_anything_is_made(self):
+        self.github(workflows={"hub.yml": "c" * 40})
+        self.assertStops(self.draft(), "hub.yml", *START_ANEW)
+        self.assertEqual(self.now()["releases"], [])
+        self.assertFalse([call for call in self.now()["calls"] if "--input" in call])
+
+    def test_a_release_that_github_refuses_for_the_workflow_files_says_to_start_anew(self):
+        for status in (404, 403):
+            for when in ("^POST .*/releases$", "^PATCH "):
+                with self.subTest(status=status, when=when):
+                    self.github(meanwhile=[{"when": when, "workflows": {"hub.yml": "c" * 40}}], refuses=status)
+                    ran = self.draft()
+                    self.assertStops(ran, f"HTTP {status}", *START_ANEW)
+                    self.assertNotIn("잠시 뒤 다시 실행하세요", ran.stderr)
+                    if when == "^PATCH ":
+                        state = self.now()
+                        self.state.write_text(json.dumps({**state, "workflows": None, "meanwhile": []}))
+                        self.assertUnfinishedUntilCleaned()
+
+    def test_another_refusal_is_not_laid_to_the_workflow_files(self):
+        self.github(fails=["^POST .*/releases$"])
+        ran = self.draft()
+        self.assertStops(ran, "HTTP 502", "잠시 뒤 다시 실행하세요")
+        self.assertNotIn("workflow", ran.stderr)
 
 
 if __name__ == "__main__":

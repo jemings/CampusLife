@@ -7,6 +7,9 @@ Usage:
       Writes the output `version`.
   python3 tools/release.py tested
       Did every job of the called workflows pass? RESULTS is toJSON(needs).
+  python3 tools/release.py current
+      Does main still have the workflow files of this run's commit? GitHub
+      makes no release on a commit whose workflow files differ.
   python3 tools/release.py sums FOLDER
       Write SHA256SUMS.txt in FOLDER, which holds the two files with the
       sha256 in SETUP_SHA256 and APK_SHA256.
@@ -16,7 +19,7 @@ Usage:
       not finished.
   python3 tools/release.py clean VERSION
       Remove the draft that this run left unfinished.
-start, draft and clean ask GitHub with gh. start and draft need a GH_TOKEN
+start, current, draft and clean ask GitHub with gh. start and draft need a GH_TOKEN
 that may write contents: only to such a token does GitHub show drafts.
 """
 
@@ -40,6 +43,10 @@ ENVIRONMENT = "release"
 JOBS = {"hub": ("changes", "ubuntu", "windows", "installer"), "android": ("android",)}
 """Every job of each called workflow, which hands on how it ended as an output of its name."""
 SETTINGS = "docs/RELEASE.md의 '저장소 설정'"
+START_ANEW = (
+    "GitHub는 workflow 파일이 main과 다른 커밋에 릴리스를 만들게 해 주지 않습니다. 이 실행은 버리고 Actions → release → Run workflow에서 "
+    "main으로 새로 시작하세요. Re-run failed jobs로는 풀리지 않습니다. 릴리스가 도는 동안에는 workflow를 바꾸는 PR을 병합하지 마세요."
+)
 
 
 def ask(*arguments: str | Path, body: Any = None, into: Path | None = None) -> Any:
@@ -50,7 +57,8 @@ def ask(*arguments: str | Path, body: Any = None, into: Path | None = None) -> A
     asked = subprocess.run(command, input=None if body is None else json.dumps(body).encode(), capture_output=True)
     if asked.returncode != 0:
         said = asked.stderr.decode(errors="replace").strip()
-        raise Refused(f"GitHub가 `{' '.join(command)}`에 답하지 않았습니다. 잠시 뒤 다시 실행하세요.\n{said}", missing="(HTTP 404)" in said)
+        status = re.search(r"\(HTTP (\d+)\)", said)
+        raise Refused(f"GitHub가 `{' '.join(command)}`에 답하지 않았습니다. 잠시 뒤 다시 실행하세요.\n{said}", status=int(status[1]) if status else None)
     if into:
         into.write_bytes(asked.stdout)
         return None
@@ -61,9 +69,10 @@ def ask(*arguments: str | Path, body: Any = None, into: Path | None = None) -> A
 
 
 class Refused(Stop):
-    def __init__(self, said: str, *, missing: bool):
+    def __init__(self, said: str, *, status: int | None):
         super().__init__(said)
-        self.missing = missing
+        self.status = status
+        self.missing = status == 404
 
 
 def pages(path: str) -> list[dict]:
@@ -161,6 +170,26 @@ def tested() -> None:
     print("hub와 android의 모든 job이 통과했습니다")
 
 
+def stop_unless_workflows_are_mains() -> None:
+    def files(of: str = "") -> set[tuple[str, str]]:
+        return {(file["path"], file["sha"]) for file in ask(f"{repository()}/contents/.github/workflows{of}")}
+
+    # Without a ref GitHub answers for the default branch as it is now.
+    if changed := sorted({path for path, _ in files(f"?ref={os.environ['GITHUB_SHA']}") ^ files()}):
+        raise Stop(f"이 실행을 시작한 뒤 main의 {', '.join(changed)}이 바뀌었습니다. {START_ANEW}")
+
+
+def write_release(*arguments: str, body: dict) -> dict:
+    """Main can still move between the look at it and this."""
+    try:
+        return ask(*arguments, body=body)
+    except Refused as refused:
+        if refused.status in (403, 404):
+            said = str(refused).partition("\n")[2]
+            raise Stop(f"GitHub가 draft를 쓰지 못하게 했습니다. 실행 도중 main의 workflow 파일이 바뀌면 이렇게 답합니다. {START_ANEW}\n{said}") from None
+        raise
+
+
 def sums(folder: Path) -> None:
     lines = []
     for name, variable in ((SETUP, "SETUP_SHA256"), (APK, "APK_SHA256")):
@@ -183,11 +212,13 @@ def files_to_release(folder: Path) -> dict[str, str]:
     return found
 
 
-def compare(release: str, files: dict[str, str]) -> None:
+def compare(release: str, commit: str, files: dict[str, str]) -> None:
     """What GitHub gives back for the draft, against the files that were sent."""
     held = ask(release)
     if not held["draft"] or held["prerelease"]:
         raise Stop(f"올리는 동안 {held['html_url']}이 draft가 아니게 되었거나 pre-release가 되었습니다. 화면에서 확인하세요.")
+    if held["target_commitish"] != commit:
+        raise Stop(f"draft가 {commit}이 아니라 {held['target_commitish']}에 만들어졌습니다. 처음부터 다시 실행하세요.")
     if (names := sorted(asset["name"] for asset in held["assets"])) != sorted(files):
         raise Stop(f"draft에 든 파일이 {', '.join(names) or '없음'}입니다. 다시 실행하세요.")
     with tempfile.TemporaryDirectory() as folder:
@@ -202,8 +233,9 @@ def draft(folder: Path, version: str) -> None:
     tag, commit = f"v{version}", os.environ["GITHUB_SHA"]
     files = files_to_release(folder)
     notes = NOTES.read_text(encoding="utf-8").replace("{version}", version)
+    stop_unless_workflows_are_mains()
     stop_unless_free(tag)
-    made = ask(f"{repository()}/releases", body={
+    made = write_release(f"{repository()}/releases", body={
         "tag_name": tag, "target_commitish": commit, "draft": True, "prerelease": False,
         "name": f"{tag} 미완성: 게시하지 마세요", "body": unfinished_notes(),
     })
@@ -211,8 +243,8 @@ def draft(folder: Path, version: str) -> None:
     for name in files:
         ask("--method", "POST", "-H", "Content-Type: application/octet-stream", "--input", folder / name,
             f"https://uploads.github.com/{release}/assets?name={name}")
-    compare(release, files)
-    done = ask("--method", "PATCH", release, body={"name": tag, "body": notes, "draft": True, "prerelease": False})
+    compare(release, commit, files)
+    done = write_release("--method", "PATCH", release, body={"name": tag, "body": notes, "draft": True, "prerelease": False})
     if not done["draft"] or done["prerelease"] or done["target_commitish"] != commit:
         raise Stop(f"draft {done['html_url']}이 {commit}의 draft가 아닙니다. 지우고 다시 실행하세요.")
     print(f"draft를 만들었습니다: {done['html_url']}\n노트를 채우고 게시하는 것은 사람이 합니다(#290, docs/RELEASE.md).")
@@ -235,6 +267,9 @@ def main(argv: list[str]) -> int:
                 start()
             case ["tested"]:
                 tested()
+            case ["current"]:
+                stop_unless_workflows_are_mains()
+                print("main의 workflow 파일이 이 커밋의 것과 같습니다")
             case ["sums", folder]:
                 sums(Path(folder))
             case ["draft", folder, version]:
