@@ -9,7 +9,6 @@ isolate runs it, so it has no console window, and neither it nor what a shim in 
 from __future__ import annotations
 
 import os
-import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -19,13 +18,17 @@ from . import isolate
 
 PROGRAM = "tailscale.exe" if sys.platform == "win32" else "tailscale"
 ANSWER_S = 15.0
+ANSWER_BYTES = 256 << 10
+"""The longest answer taken. `status --json` without the peers is a few KB, and a serve config about 100 bytes for each
+thing served. What is longer is no answer of tailscale's, and reading it would hold the event loop."""
+SAID_CHARS = 8 << 10
+"""How much of what it printed is searched for a link while it runs, or kept as its reason for failing."""
 MEM_BYTES = 4 << 30
 """The program is written in Go, which reserves far more addresses than memory, and where the bound is on addresses it
 needs them."""
 LINK_HOSTS = frozenset({"login.tailscale.com", "console.tailscale.com"})
 """Where Tailscale has a person sign in or switch a feature on: the first is what its programs print, the second where
 its admin console is."""
-_LINK = re.compile(r"https://\S+(?=\s)")
 
 
 class TailscaleUnavailable(Exception):
@@ -58,32 +61,36 @@ def _installed() -> list[Path]:
 def find() -> Path | None:
     folders = [Path(entry.strip('"')) for entry in os.environ.get("PATH", "").split(os.pathsep)]
     for program in [*(folder / PROGRAM for folder in folders), *_installed()]:
-        if program.is_absolute() and program.is_file() and os.access(program, os.X_OK):
+        # Path.is_file raises for a folder this user may not look into; that is one without the program.
+        if program.is_absolute() and os.path.isfile(program) and os.access(program, os.X_OK):
             return program
     return None
 
 
 async def ask(arguments: Sequence[str], *, timeout_s: float = ANSWER_S, enough: Callable[[str], bool] | None = None) -> str:
-    """What tailscale prints for the arguments, TailscaleUnavailable when it does not. Once enough says that what it
-    printed is all that is wanted, it is ended and that comes back."""
+    """What tailscale prints for the arguments, up to ANSWER_BYTES, TailscaleUnavailable when it does not. Once enough says
+    that what it printed is all that is wanted, it is ended and that comes back; enough sees the first SAID_CHARS."""
     asked = f"tailscale {' '.join(arguments)}"
     program = find()
     if program is None:
         raise NotInstalled("no tailscale command on PATH or where its installer puts it; install Tailscale and sign in to the tailnet")
-    stop = None if enough is None else lambda printed: enough(_text(printed))
+    stop = None if enough is None else lambda printed: enough(_text(printed[:SAID_CHARS]))
     try:
         ran = await isolate.run(
-            [str(program), *arguments], stdin=None, timeout_s=timeout_s, mem_bytes=MEM_BYTES, cwd=program.parent, enough=stop,
+            [str(program), *arguments], stdin=None, timeout_s=timeout_s, mem_bytes=MEM_BYTES, stdout_max_bytes=ANSWER_BYTES,
+            cwd=program.parent, enough=stop,
         )
     except (OSError, RuntimeError) as error:
         raise Failed(asked, str(error)) from None
     printed = _text(ran.stdout)
-    if enough is not None and enough(printed):
+    if stop is not None and stop(ran.stdout):
         return printed
     if ran.timed_out:
         raise DidNotAnswer(f"{asked} did not answer within {timeout_s:.0f} seconds")
+    if ran.stdout_exceeded:
+        raise OddAnswer(f"{asked} printed more than {ANSWER_BYTES >> 10} KB")
     if ran.exit_code != 0:
-        raise Failed(asked, _text(ran.stderr_tail).strip() or printed.strip() or f"exit status {ran.exit_code}")
+        raise Failed(asked, _text(ran.stderr_tail).strip()[-SAID_CHARS:] or printed[-SAID_CHARS:].strip() or f"exit status {ran.exit_code}")
     return printed
 
 
@@ -93,7 +100,11 @@ def _text(printed: bytes) -> str:
 
 def tailscale_link(said: str) -> str | None:
     """The first https link to a Tailscale host in what tailscale said, whole: something follows it. None for no such link."""
-    return next((link for link in _LINK.findall(said) if is_tailscale_link(link)), None)
+    words = said.split()
+    if words and not said[-1].isspace():
+        words.pop()
+    links = (word[word.index("https://"):] for word in words if "https://" in word)
+    return next((link for link in links if is_tailscale_link(link)), None)
 
 
 def is_tailscale_link(link: str) -> bool:

@@ -20,7 +20,22 @@ NAME = "hub-laptop.tail1234.ts.net"
 CONSENT = "https://login.tailscale.com/f/serve?node=n0SyNtHeTiC"
 PROGRAM = "tailscale.exe" if sys.platform == "win32" else "tailscale"
 NOT_RUNNING = "failed to connect to local tailscaled process; is the Tailscale service running?"
-RUNNING = {"backend": "Running", "name": NAME, "magicdns": True, "https": True, "version": "1.106.7-td2641f8fb-g0123456789", "auth_url": "", "serve": {}, "behave": {}}
+"""diag.go fixTailscaledConnectErrorImpl, with no tailscaled.exe among the processes."""
+REFUSED = "failed to connect to local tailscaled (which appears to be running as tailscaled.exe, pid 4321). Got error: "
+"""The same, with one: what `tailscale status` puts before what the service said."""
+IN_USE = REFUSED + "401 Unauthorized: Tailscale already in use by PC\\other, pid 77"
+"""ipn/ipnserver/server.go checkConnIdentityLocked: another Windows user's programs are connected to it."""
+KEPT_IN_USE = REFUSED + '401 Unauthorized: Tailscale already in use ("PC\\\\other"); connection from "PC\\\\me" not allowed'
+SERVER_MODE = REFUSED + '401 Unauthorized: Tailscale running in server mode ("PC\\\\other"); connection from "PC\\\\me" not allowed'
+"""ipn/ipnlocal/local.go CheckIPNConnectionAllowed, the second when that user has "Run unattended" on."""
+PIPE_DENIED = REFUSED + 'Get "http://local-tailscaled.sock/localapi/v0/status": open \\\\.\\pipe\\ProtectedPrefix\\Administrators\\Tailscale\\tailscaled: '
+"""client/local/local.go dialer: Windows' own words on ERROR_ACCESS_DENIED follow, in English or in its language."""
+NEEDS_ADMIN = "sending serve config: 401 Unauthorized: must be a Windows local admin to serve a path or Unix socket"
+NEEDS_ROOT = "sending serve config: 401 Unauthorized: must be root to serve a path or Unix socket"
+"""ipn/localapi/serve.go authorizeServeConfigForGOOSAndUserContext: the whole config is judged, not what changes in it."""
+DENIED = "sending serve config: Access denied: serve config denied\n\nUse 'sudo tailscale serve --bg'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once."
+"""ipn/localapi/serve.go without PermitWrite, which every Windows user who may connect has; so never on Windows."""
+RUNNING = {"backend": "Running", "name": NAME, "magicdns": True, "https": True, "version": "1.106.7-td2641f8fb-g0123456789", "auth_url": "", "serve": {}, "admin": False, "behave": {}}
 
 
 def web(*handlers, name=NAME, port=443):
@@ -55,7 +70,7 @@ class Tailscale:
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
     def asked(self):
-        return [" ".join(call["arguments"]) for call in self.calls()]
+        return [" ".join(argument for argument in call["arguments"] if argument != "--peers=false") for call in self.calls()]
 
     def changes(self):
         """The calls that were not questions."""
@@ -94,13 +109,26 @@ def _status(state: dict) -> dict:
         "TailscaleIPs": ["100.64.0.1"], "Self": {"HostName": name.partition(".")[0], "DNSName": f"{name}." if known else "", "OS": "windows", "Online": True},
         "Health": [], "MagicDNSSuffix": name.partition(".")[2],
         "CurrentTailnet": {"Name": "synthetic", "MagicDNSSuffix": name.partition(".")[2], "MagicDNSEnabled": state["magicdns"]} if known else None,
-        "CertDomains": [name] if known and state["https"] else None, "Peer": None, "User": None, "ClientVersion": None,
+        "CertDomains": state.get("cert_domains", [name]) if known and state["https"] else None, "Peer": None, "User": None, "ClientVersion": None,
     }
 
 
 def _fail(said: str, code: int = 1) -> None:
-    sys.stderr.buffer.write(said.encode("utf-8") + b"\n")
+    if said:
+        sys.stderr.buffer.write(said.encode("utf-8") + b"\n")
     sys.exit(code)
+
+
+def _needs_admin(serve: dict) -> bool:
+    """ipn/serve.go HasPathHandler and IsServingUnixAny."""
+    configs = [serve, *(serve.get("Services") or {}).values()]
+    handlers = [handler for config in configs for site in (config.get("Web") or {}).values() for handler in site["Handlers"].values()]
+    forwards = [listener.get("TCPForward", "") for config in configs for listener in (config.get("TCP") or {}).values()]
+    return (
+        any(handler.get("Path") or handler.get("Proxy", "").startswith("unix:") for handler in handlers)
+        or any(forward.startswith("unix:") for forward in forwards)
+        or any(_needs_admin(session) for session in (serve.get("Foreground") or {}).values())
+    )
 
 
 def _serve_in_background(folder: Path, state: dict, target: str) -> None:
@@ -118,6 +146,9 @@ def _serve_in_background(folder: Path, state: dict, target: str) -> None:
     serve.setdefault("TCP", {})["443"] = {"HTTPS": True}
     serve.setdefault("Web", {}).setdefault(f"{name}:443", {"Handlers": {}})["Handlers"]["/"] = {"Proxy": target}
     serve.get("AllowFunnel", {}).pop(f"{name}:443", None)
+    if _needs_admin(serve) and not state["admin"]:
+        _fail(NEEDS_ADMIN)
+    state |= state["behave"].get("serve", {}).get("then", {})
     (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
     print(f"Available within your tailnet:\n\nhttps://{name}/\n|-- proxy {target}\n\nServe started and running in the background.\nTo disable the proxy, run: tailscale serve --https=443 off")
 
@@ -127,11 +158,11 @@ def main() -> None:
     with open(folder / "calls.log", "a", encoding="utf-8") as log:
         log.write(json.dumps({"arguments": arguments, "pid": os.getpid(), "cwd": os.getcwd(), "console": _console_window()}) + "\n")
     state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
-    asked = " ".join(arguments)
+    asked = " ".join(argument for argument in arguments if argument != "--peers=false")
     behaves = state["behave"].get("serve" if asked.startswith("serve --bg") else asked, {})
     time.sleep(behaves.get("after_s", 0))
     if "prints" in behaves:
-        sys.stdout.buffer.write(behaves["prints"].encode("latin-1"))
+        sys.stdout.buffer.write(behaves["prints"].encode("latin-1") * behaves.get("times", 1))
         sys.stdout.flush()
     if behaves.get("never_ends"):
         time.sleep(600)

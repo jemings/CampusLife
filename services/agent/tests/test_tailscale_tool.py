@@ -9,13 +9,13 @@ import time
 from pathlib import Path
 
 import pytest
-from fake_tailscale import Tailscale
+from fake_tailscale import PROGRAM, Tailscale
 
 from campuslife_hub import tailscale_tool
-from campuslife_hub.tailscale_tool import DidNotAnswer, Failed, NotInstalled, ask, tailscale_link
+from campuslife_hub.tailscale_tool import ANSWER_BYTES, SAID_CHARS, DidNotAnswer, Failed, NotInstalled, OddAnswer, ask, tailscale_link
 
 WINDOWS = sys.platform == "win32"
-STATUS = ["status", "--json"]
+STATUS = ["status", "--json", "--peers=false"]
 
 
 def alive(pid):
@@ -191,3 +191,106 @@ def test_only_an_https_link_to_a_tailscale_host_is_a_link(said, link):
 def test_half_a_link_is_not_taken_for_one():
     """A pipe may be read in the middle of a line."""
     assert tailscale_link("   https://login.tailscale.com/f/ser") is None
+
+
+@pytest.fixture
+def locked(tmp_path):
+    """A folder with a program of tailscale's name in it, which this user may not look into."""
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    (folder / PROGRAM).write_bytes(b"")
+    if WINDOWS:
+        user = os.environ["USERNAME"]
+        subprocess.run(["icacls", folder, "/deny", f"{user}:(OI)(CI)F"], check=True, capture_output=True)
+    else:
+        folder.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            os.stat(folder / PROGRAM)
+        yield folder
+    finally:
+        if WINDOWS:
+            subprocess.run(["icacls", folder, "/remove:d", user], check=True, capture_output=True)
+        else:
+            folder.chmod(0o700)
+
+
+async def test_a_folder_on_path_that_cannot_be_looked_into_is_passed_over(on_path, locked, monkeypatch):
+    monkeypatch.setenv("PATH", os.pathsep.join([str(locked), os.environ["PATH"]]))
+
+    assert json.loads(await ask(STATUS))["BackendState"] == "Running"
+
+
+async def test_with_only_such_a_folder_there_is_no_tailscale(nowhere, locked, monkeypatch):
+    monkeypatch.setenv("PATH", str(locked))
+
+    with pytest.raises(NotInstalled):
+        await ask(STATUS)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the official installer's place on Windows")
+async def test_an_installers_place_that_cannot_be_looked_into_is_no_tailscale(nowhere, locked, monkeypatch, tmp_path):
+    (tmp_path / "Program Files").mkdir(exist_ok=True)
+    place = tmp_path / "Program Files" / "Tailscale"
+    locked.rename(place)
+    try:
+        with pytest.raises(NotInstalled):
+            await ask(STATUS)
+    finally:
+        place.rename(locked)
+
+
+async def longest_wait(asked):
+    """How long the event loop was held at most while asked ran, and what came of it."""
+    asking, longest = asyncio.ensure_future(asked), 0.0
+    while not asking.done():
+        started = time.monotonic()
+        await asyncio.sleep(0.005)
+        longest = max(longest, time.monotonic() - started)
+    return longest, (await asyncio.gather(asking, return_exceptions=True))[0]
+
+
+async def test_an_answer_past_the_bound_is_odd_and_does_not_hold_the_loop(on_path):
+    on_path.set(behave={"status --json": {"prints": "x" * 1000, "times": 5000}})
+
+    held, came = await longest_wait(ask(STATUS))
+
+    assert isinstance(came, OddAnswer) and len(str(came)) < 500 and held < 1
+
+
+async def test_an_answer_within_the_bound_comes_back_whole(on_path):
+    on_path.set(behave={"status --json": {"prints": "x" * (ANSWER_BYTES // 2)}})
+
+    assert len(await ask(STATUS)) == ANSWER_BYTES // 2
+
+
+async def test_the_words_of_a_failure_are_short_and_do_not_hold_the_loop(on_path):
+    on_path.set(behave={"status --json": {"prints": "x" * 1000, "times": ANSWER_BYTES // 1000, "fails": ""}})
+
+    held, came = await longest_wait(ask(STATUS))
+
+    assert isinstance(came, Failed) and 0 < len(came.said) <= SAID_CHARS and held < 1
+
+
+async def test_looking_for_a_link_does_not_hold_the_loop(on_path):
+    on_path.set(behave={"serve": {"prints": "https://" * 1000, "times": 1000}})
+
+    held, came = await longest_wait(ask(["serve", "--bg", "x"], enough=lambda said: tailscale_link(said) is not None))
+
+    assert isinstance(came, OddAnswer) and held < 1
+
+
+@pytest.mark.parametrize("said", ["https://" * 32_000, "https://login.tailscale.com/" * 9_000, " https://" * 28_000])
+def test_a_link_is_looked_for_in_a_time_that_grows_with_the_words_only(said):
+    started = time.monotonic()
+
+    assert tailscale_link(said) is None
+    assert time.monotonic() - started < 1
+
+
+async def test_what_a_program_printed_is_the_reason_when_it_gives_no_other(on_path):
+    on_path.set(behave={"status --json": {"prints": "no such thing here", "fails": ""}})
+
+    with pytest.raises(Failed) as failed:
+        await ask(STATUS)
+    assert failed.value.said == "no such thing here"
