@@ -30,8 +30,8 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 
    - `~/campuslife-signing-key`에 키(RSA 4096비트, 10000일)와 암호 파일을 만들고, 그 키로 서명해 보고 다시 읽습니다. 이미 있는 키는 덮어쓰지 않습니다.
    - `packaging/android/signing-certificate.sha256`에 인증서의 지문을 적습니다. 지문은 비밀이 아닙니다.
-   - environment `release`를 어떻게 바꿀지 보여 주고 묻습니다. `y`를 누르면 바꾸고 secret 둘을 넣습니다. 암호와 키는 화면에 나오지 않습니다.
-   - 중간에 멈추면 `make`를 다시 하지 않고, 화면에 나온 `upload` 명령으로 잇습니다.
+   - environment `release`를 어떻게 바꿀지, 지금 있는 설정 가운데 무엇이 없어지는지 보여 주고 묻습니다. `y`를 누르면 바꾸고 secret 둘을 넣습니다. 암호와 키는 화면에 나오지 않습니다.
+   - 중간에 멈추면(Ctrl-C도) 화면에 나온 명령으로 잇습니다. 키 폴더가 생긴 뒤에는 `make`를 다시 하지 않고 `upload`로 잇습니다.
 
 3. `~/campuslife-signing-key` 폴더를 통째로 USB 메모리 둘에 복사하고, 사본마다 확인한 뒤 서로 다른 곳에 둡니다.
 
@@ -67,11 +67,13 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 
 1. 루트의 `VERSION`을 올려 main에 넣습니다([규칙](../README.md#버전)). 첫 릴리스는 `0.1.0` 그대로입니다. main의 CI가 초록인지 봅니다.
 2. GitHub의 **Actions → release → Run workflow**에서 Branch를 `main`으로 두고 실행합니다. 명령으로는 `gh workflow run release.yml --ref main`입니다.
-3. 시험이 1시간 남짓 걸립니다. 끝나면 GitHub가 승인을 요청합니다. 실행 화면의 **Review deployments**에서 `release`를 고르고 **Approve and deploy**를 누릅니다. 30일 안에 누르지 않으면 실패로 끝납니다.
+3. 시험이 1시간 반쯤 걸립니다. 끝나면 GitHub가 승인을 요청합니다. 실행 화면의 **Review deployments**에서 `release`를 고르고 **Approve and deploy**를 누릅니다. 30일 안에 누르지 않으면 실패로 끝납니다.
 4. 몇 분 뒤 **Releases**에 draft `v<VERSION>`이 생깁니다. 노트에서 "(게시하기 전에 채웁니다: …)"를 모두 채우거나 지웁니다.
 5. **Set as a pre-release는 끄고 Set as the latest release는 켠 채** 게시합니다. `/releases/latest/download/…` 링크는 pre-release와 draft를 보지 않습니다. 이때 그 커밋에 tag `v<VERSION>`이 생깁니다.
 
-실행 도중 main이 바뀌어도 시작한 커밋으로 끝까지 갑니다. 두 번 실행하면 둘째는 첫째가 끝날 때까지 기다리고, 그 뒤 첫째의 draft를 보고 멈춥니다. 승인을 기다리는 실행도 자리를 차지하므로, 쓰지 않을 실행은 **Cancel workflow**로 끝냅니다.
+실행은 시작한 커밋으로 끝까지 갑니다. 도중에 main이 바뀌어도 되지만, **`.github/workflows/`의 파일이 바뀌면 멈춥니다.** GitHub는 workflow 파일이 main과 다른 커밋에 릴리스를 만들게 해 주지 않습니다. 그래서 릴리스가 도는 동안(승인을 기다리는 동안도)에는 workflow를 바꾸는 PR을 병합하지 않습니다.
+
+두 번 실행하면 둘째는 첫째가 끝날 때까지 기다리고, 그 뒤 첫째의 draft를 보고 멈춥니다. 승인을 기다리는 실행도 자리를 차지하므로, 쓰지 않을 실행은 **Cancel workflow**로 끝냅니다.
 
 ## 멈췄을 때
 
@@ -85,13 +87,14 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 | start, draft | draft `v<VERSION>`이 있음 | 쓸 것이면 게시하고, 버릴 것이면 지우고 다시 실행. 이름에 "미완성"이 있으면 끊긴 실행이 남긴 것이므로 지움 |
 | hub, android | 시험이 실패함 | 코드 문제면 고쳐 main에 넣고 새로 실행. runner의 문제면 **Re-run failed jobs** |
 | tested | 건너뛴 job이 있음 | 그 job이 왜 돌지 않았는지 고침 |
+| tested, draft | 실행 도중 main의 workflow 파일이 바뀜 | main에서 새로 실행. **Re-run failed jobs**로는 풀리지 않음 |
 | sign | 승인하지 않음 | 새로 실행 |
 | sign | secret이 비었거나 틀림, 다른 키로 서명됨 | `python3 tools/signing_key.py upload 키_폴더` 뒤 **Re-run failed jobs**. 시험은 다시 하지 않음 |
 | sign, check | 받은 파일이 시험한 파일이 아님, 버전이나 라이선스 글이 다름 | 처음부터 다시 실행. 되풀이되면 코드 문제 |
 | attest | 증명을 만들지 못함 | **Re-run failed jobs** |
 | draft | 올리다 끊김, 올라간 파일이 다름 | 같은 실행이 미완성 draft를 지움. **Re-run failed jobs** |
 
-**Re-run failed jobs**는 같은 커밋의 이미 시험한 파일로 이어 갑니다. 그 파일은 실행에 90일 동안 남습니다.
+**Re-run failed jobs**는 같은 커밋의 이미 시험한 파일로 이어 갑니다. 실행을 처음 시작한 때부터 30일까지만 누를 수 있고, 승인을 기다린 시간도 거기에 듭니다. 그 뒤에는 새로 실행합니다.
 
 ## 되돌리기
 

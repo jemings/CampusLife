@@ -19,41 +19,6 @@
 
 받은 폴더에서 `sha256sum --check SHA256SUMS.txt`, 이 저장소의 릴리스 실행이 만든 파일인지는 `gh attestation verify CampusLife.apk --repo jemings/CampusLife`로 확인합니다.
 
-Windows 설치 파일이 쓰는 소프트웨어의 라이선스는 설치 폴더의 `licenses`에 있습니다. Android 앱이 쓰는 라이브러리는 대부분 Apache License 2.0이고 그 글은 APK 안에 있습니다. 나머지 둘은 다음과 같습니다.
-
-- OkHttp에 든 [Public Suffix List](https://publicsuffix.org/list/public_suffix_list.dat): [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). 원본은 앞의 주소에서 받을 수 있습니다.
-- CameraX에 든 [libyuv](https://chromium.googlesource.com/libyuv/libyuv/): BSD 3-Clause.
-
-```
-Copyright 2011 The LibYuv Project Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-  * Redistributions of source code must retain the above copyright
-    notice, this list of conditions and the following disclaimer.
-
-  * Redistributions in binary form must reproduce the above copyright
-    notice, this list of conditions and the following disclaimer in
-    the documentation and/or other materials provided with the
-    distribution.
-
-  * Neither the name of Google nor the names of its contributors may
-    be used to endorse or promote products derived from this software
-    without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
+Windows 설치 파일이 쓰는 소프트웨어의 라이선스는 설치 폴더의 `licenses`에 있습니다. Android 앱이 쓰는 것은 APK 안의 `META-INF`에 있습니다(APK는 zip 파일입니다).
 
 </details>
