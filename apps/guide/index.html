@@ -39,6 +39,8 @@ a:hover { text-decoration-thickness: 3px; }
 
 .ui, .sample, code { padding: .08em .32em; border-radius: .3em; background: var(--tint); font: inherit; font-weight: 600; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 b.press, code.press, span.press { white-space: nowrap; color: var(--press); background: none; font-weight: 750; padding: .08em .32em; border-radius: .3em; box-shadow: inset 0 0 0 .1em var(--press); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+code.press { font-size: .88em; }
+@media (max-width: 22rem) { b.press, code.press { white-space: normal; } }
 a code { color: inherit; overflow-wrap: anywhere; }
 [data-unconfirmed]:is(.ui), .doubted { text-decoration: underline dotted .12em; text-underline-offset: .28em; }
 .get { display: inline-block; margin: 1rem 0 .4rem; padding: .85rem 1.6rem; border-radius: .6rem; background: var(--press); color: var(--on-press); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
@@ -532,7 +534,7 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <rect class="gray" x="26" y="54" width="250" height="28" rx="4"/>
 <text class="quiet" x="36" y="73" data-example>study-hub.tail1234.ts.net</text>
 <rect x="26" y="94" width="142" height="32" rx="5"/>
-<text x="97" y="115" class="mid" data-from="hub:phone_admin.py">이 이름으로 계속</text>
+<text x="97" y="115" class="mid" data-from="hub:phone_admin.py" data-at="2">이 이름으로 계속</text>
 <rect class="press" x="26" y="94" width="142" height="32" rx="5" data-at="1" data-until="1"/>
 <text x="97" y="115" class="mid press" data-from="hub:phone_admin.py" data-at="1" data-until="1">이 이름으로 계속</text>
 <g data-at="2">
@@ -543,7 +545,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <text x="26" y="198" class="big" data-from="hub:phone_admin.py">HTTPS 인증서를 켜세요</text>
 <path class="thin" d="M26 216h220"/>
 <rect x="26" y="234" width="142" height="32" rx="5"/>
-<text x="97" y="255" class="mid" data-from="hub:phone_admin.py">Enable HTTPS</text>
+<text x="97" y="255" class="mid" data-from="hub:phone_admin.py" data-at="1" data-until="1">Enable HTTPS</text>
+<text x="97" y="255" class="mid" data-from="hub:phone_admin.py" data-at="3">Enable HTTPS</text>
 <rect class="press" x="26" y="234" width="142" height="32" rx="5" data-at="2" data-until="2"/>
 <text x="97" y="255" class="mid press" data-from="hub:phone_admin.py" data-at="2" data-until="2">Enable HTTPS</text>
 <g data-at="3">
@@ -684,6 +687,8 @@ svg .gap { stroke: var(--paper); stroke-width: 3; }
 <g data-at="1" data-until="2">
 <text x="26" y="66" class="big" data-from="hub:phone_admin.py">이 PC는 준비가 끝났습니다</text>
 <path class="thin" d="M26 92h240M26 112h180"/>
+</g>
+<g data-at="1" data-until="1">
 <rect x="26" y="136" width="96" height="34" rx="5"/>
 <text x="74" y="158" class="mid" data-from="hub:phone_admin.py">장치 추가</text>
 </g>
