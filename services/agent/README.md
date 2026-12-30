@@ -194,7 +194,7 @@ uv run campuslife-hub autostart unregister
 | `provider-key set\|remove <provider>` | AI provider 키를 stdin으로 받아 이 Windows 사용자의 DPAPI로 봉인해 data root에 둠(백업하지 않음), 또는 지움. 잠그지 않으며 도는 Hub는 전송마다 이 파일을 읽음 |
 | `tailscale-check` | `tailscale serve`가 sync 리스너만 노출하는지 확인하고 기대 `hub_url`을 출력. 포트와 `public_url`은 플래그(`--sync-port`, `--admin-port`, `--public-url`), 도는 Hub, `serve.json`, 기본값의 순서 |
 
-Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `status`·`stop`은 도는 Hub가 있어야 합니다. `settings`는 잠그지 않습니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--public-url`을 주지 않으면 그 root에서 도는 Hub에게 `public_url`을 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 비교 없이 노출 검사를 계속합니다.
+Hub가 도는 동안 `init`·`import`·`reprocess`·`backup`·`devices`·`revoke`·`approve`는 그 Hub의 admin API를 거치고, Hub가 없으면 직접 data root를 잠그고 씁니다(E11). `restore`는 빈 data root를 잠그고 채우므로 그 root에서 도는 Hub가 없어야 합니다. `status`·`stop`은 도는 Hub가 있어야 합니다. `settings`는 잠그지 않습니다. `ls`·`fsck`는 잠그지 않고 읽기만 합니다(SQLite가 `-wal`·`-shm` 파일을 만들 수는 있음). `tailscale-check`는 data root의 데이터를 바꾸지 않습니다. `--sync-port`, `--admin-port`, `--public-url` 가운데 주지 않은 것은 그 root에서 도는 Hub에게 묻는데, 도는 Hub를 찾을 때 다른 명령처럼 `hub.lock`을 만들거나 멈춘 Hub가 남긴 `admin.port`를 지울 수 있습니다. Hub에게 묻지 못하면(admin 토큰을 읽을 수 없음 등) 그 이유를 `warning:` 한 줄로 알리고 `serve.json`의 값, 없으면 기본값으로 검사를 계속합니다. `serve.json`도 읽지 못하면 그것도 `warning:`으로 알립니다. `public_url`은 기본값이 없으므로 어디에도 없으면 비교하지 않습니다.
 
 CLI 요청은 600초를 기다립니다. 그보다 오래 걸리는 큰 첫 백업이나 큰 import는 CLI가 시간 초과로 끝나도 Hub가 계속 처리합니다. 백업은 `status`의 `backup last`로, import는 `ls`로 끝났는지 확인합니다. 시간 초과 뒤 import를 다시 하면 같은 파일의 Capture가 둘 생깁니다.
 
@@ -424,6 +424,7 @@ uv run campuslife-hub settings unset ffmpeg
 5. 휴대폰과 태블릿에 Tailscale을 설치해 같은 계정으로 로그인하고, **장치 추가**의 QR을 찍습니다.
 
 - 이미 443에 다른 것을 내놓고 있거나, Funnel이 켜져 있거나, admin 포트가 나가 있으면 무엇인지 보여 주고 멈춥니다. 남의 설정을 바꾸거나 지우지 않습니다.
+- 이 PC가 이미 Tailscale로 폴더를 내놓고 있으면 Tailscale이 어떤 변경에도 Windows 관리자 권한을 요구합니다. 그때는 관리자 터미널에 넣을 한 줄을 보여 줍니다.
 - `serve`를 이름과 다른 `--public-url` 플래그로 시작했으면 플래그가 먼저이므로 저장하지 않고 그렇게 말합니다.
 - PC의 Tailscale 이름을 바꾼 뒤 이 화면을 열면 전에 연결한 기기에 어떻게 되는지 말합니다. 이름을 되돌리거나, 새 이름으로 마친 뒤 기기마다 다시 추가하고 옛 항목을 Revoke합니다.
 - 확인한 이름과 이 화면이 serve에 넣은 것은 data root의 `tailscale.json`에 있습니다. 지우면 이름을 다시 묻고, 이미 있는 serve 설정은 스스로 바꾸지 않습니다.

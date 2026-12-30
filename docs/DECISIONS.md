@@ -2634,7 +2634,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 **문제:** 휴대폰을 연결하려면 Tailscale 관리 콘솔에서 두 가지를 켜고, `tailscale serve`와 `tailscale-check`를 실행하고, 그 출력을 `settings set --public-url`로 저장하고, Hub를 다시 시작해야 했습니다. 명령을 모르는 사람은 할 수 없고, 순서가 틀리면 PC 이름이 공개 기록에 영구히 남습니다.
 
 **결정** (#286 계약서의 결정 8과 PR4 지시. *구현자 판단*이라고 적은 것은 구현하며 정했습니다)
-- **admin 리스너의 `/phone`이 지금 할 일 하나와 "다시 확인"만 보여 줍니다.** 단계는 저장하지 않고, 화면을 열 때마다 `tailscale status --json`과 `tailscale serve status --json`의 답으로 정합니다(`phone_setup.look`). 순서는 설치, 실행·로그인, 이름 확인, MagicDNS, HTTPS 인증서, 연결 켜기, 끝입니다.
+- **admin 리스너의 `/phone`이 지금 할 일 하나와 "다시 확인"만 보여 줍니다.** 단계는 저장하지 않고, 화면을 열 때마다 `tailscale status --json --peers=false`와 `tailscale serve status --json`의 답으로 정합니다(`phone_setup.look`). 순서는 설치, 실행·로그인, 이름 확인, MagicDNS, HTTPS 인증서, 연결 켜기, 끝입니다.
   - `tailscale`은 이 화면을 열거나 그 단추를 누를 때만 부릅니다. Hub가 시작할 때나 Devices를 열 때는 부르지 않습니다(D23).
   - Hub는 인터넷에 요청하지 않습니다. 설치 파일과 관리 콘솔은 링크로만 엽니다.
 - **이름은 HTTPS를 켜기 전에 전체를 보여 주고 사용자가 확인합니다.** 확인은 그 이름에만 듣습니다. 이름이 바뀌면 다시 묻습니다. 인증서를 켜 둔 tailnet이거나 이미 HTTPS로 내놓은 이름이면 벌써 공개되었을 수 있다고 말합니다. 인증서를 실제로 받았는지는 `tailscale`의 어떤 출력에도 없습니다.
@@ -2642,16 +2642,19 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - Funnel은 켜지도 끄지도 않습니다. Funnel이 켜져 있거나 admin 포트가 나가 있으면 멈추고 끄는 방법을 말합니다.
   - 443에 다른 것이 있으면 보여 주고 멈춥니다. `serve --bg`는 같은 경로의 것을 말없이 바꾸기 때문입니다. 이 화면이 넣은 설정이라고 확실할 때만 새 sync 포트로 바꿉니다. 이름과 대상이 우리가 적어 둔 것과 같고 다른 경로가 없어야 합니다.
   - 명령 창에서 도는 foreground serve는 `tailscale-check`가 받아들여도 이 화면은 받지 않습니다(*구현자 판단*). 창을 닫으면 사라지고, `--bg`가 그 자리를 넘겨받지 못합니다.
+  - 이미 폴더나 Unix 소켓을 내놓고 있는 PC에서는 Tailscale이 어떤 변경에도 Windows 관리자 권한을 요구합니다(`ipn/localapi/serve.go`). 화면은 관리자 터미널에 넣을 한 줄과, 관리자 권한 없이 내놓은 것을 모두 지우는 다른 방법을 말합니다. 다른 관리자 계정으로 연 터미널은 듣지 않습니다. Tailscale이 지금 쓰는 사용자의 연결만 받기 때문입니다.
+  - 명령 뒤의 상태를 볼 수 없으면 켜졌을 수도 있다고 말하고 주소를 저장하지 않습니다.
   - 동시에 두 번 눌러도 한 번만 하고 같은 답을 줍니다. 명령은 30초, 질문은 15초까지 기다리고, 그 사이에도 장치에 답합니다. Hub가 끝나면 부른 프로그램도 끝납니다.
   - Tailscale이 동의를 물으면(`serve`가 링크를 출력하고 기다림) 링크가 나온 순간 명령을 끝내고 링크를 보여 줍니다.
-- **`tailscale`의 말은 믿지 않습니다.** 모양이 다른 JSON은 읽는 곳에서 거부하고, 글은 이스케이프하고 그 안의 주소는 뺍니다. 링크는 `https`이고 호스트가 `login.tailscale.com`이나 `console.tailscale.com`일 때만 보여 줍니다. 프로그램은 PATH의 절대 경로나 설치 프로그램의 자리(`%ProgramFiles%\Tailscale`)에서만 찾습니다. Tailscale을 설치할 때 돌고 있던 Hub는 옛 PATH를 갖고 있기 때문입니다.
-- **`tailscale.json`이 `tailscale`에 물을 수 없는 둘을 가집니다**(*구현자 판단*). 확인한 이름과, 이 화면이 serve에 넣은 이름·대상입니다. data root에 있고 백업하지 않습니다. 지워지거나 읽을 수 없으면 다시 묻고, 이미 있는 설정은 우리 것이 아닌 것으로 봅니다. 버린 안: `serve.json`에 넣기(serve 옵션이 아니고 `settings`가 모르는 키가 됨), 대상이 `127.0.0.1`이면 우리 것으로 보기(다른 프로그램도 같은 모양을 씀).
+- **`tailscale`의 말은 믿지 않습니다.** 답은 256 KiB까지만 받고(다른 장치를 뺀 `status`는 몇 KB, serve 설정은 하나에 100바이트쯤), 실패한 까닭은 8 KiB까지만 남깁니다. 더 긴 답은 이해하지 못한 답으로 다룹니다. 장치에 답하는 일이 멈추지 않게 하기 위해서입니다. 모양이 다른 JSON은 읽는 곳에서 거부하고, 글은 이스케이프하고 그 안의 주소는 뺍니다. 링크는 `https`이고 호스트가 `login.tailscale.com`이나 `console.tailscale.com`일 때만 보여 줍니다. 프로그램은 PATH의 절대 경로나 설치 프로그램의 자리(`%ProgramFiles%\Tailscale`)에서만 찾습니다. Tailscale을 설치할 때 돌고 있던 Hub는 옛 PATH를 갖고 있기 때문입니다.
+- **`tailscale.json`이 `tailscale`에 물을 수 없는 둘을 가집니다**(*구현자 판단*). 확인한 이름과, 이 화면이 serve에 넣은 이름·대상입니다. 넣을 것은 명령을 부르기 전에 적습니다. 답을 듣지 못해도 넣었을 수 있기 때문입니다. 전에 넣어 아직 남아 있는 것도 함께 두고, 적지 못하면 명령을 부르지 않습니다. data root에 있고 백업하지 않습니다. 지워지거나 읽을 수 없으면 다시 묻고, 이미 있는 설정은 우리 것이 아닌 것으로 봅니다. 버린 안: `serve.json`에 넣기(serve 옵션이 아니고 `settings`가 모르는 키가 됨), 대상이 `127.0.0.1`이면 우리 것으로 보기(다른 프로그램도 같은 모양을 씀).
 - **`--public-url` 플래그가 이름과 다르면** 저장해도 듣지 않으므로(D44) 저장하지 않고 그렇게 말합니다.
 - **PC의 이름이 바뀌면** 이 화면이 알아채고, 이미 연결한 기기에 무슨 뜻인지와 두 가지 방법(이름을 되돌리기, 새 이름으로 다시 연결하기)을 말합니다. Devices는 이 화면이 마지막에 본 이름으로 같은 경고를 하고 장치 추가를 막습니다. 본 이름은 메모리에만 있으므로 Hub를 다시 시작하면 이 화면을 열 때까지 경고하지 않습니다(*구현자 판단*). 버린 안: Devices가 `tailscale`에 묻기(D23, 화면이 15초까지 늦어질 수 있음).
 - **`tailscale-check`의 포트와 `public_url`은 플래그, 도는 Hub, `serve.json`, 기본값의 순서입니다.** 어느 것을 썼는지 함께 출력합니다. admin `/api/status`가 `ports`를 내보냅니다. 종료 코드는 그대로입니다.
   - 443의 사이트는 지금 이름의 것만 셉니다(*구현자 판단*). serve는 요청한 이름으로 사이트를 찾으므로, 이름을 바꾸기 전의 사이트는 아무에게도 답하지 않습니다. 전에는 그것만 있어도 ok였습니다.
+  - admin 포트로 가는지는 주소를 resolver처럼 읽어 판정합니다. `127.1`, `2130706433`, 16진수와 8진수, `localhost.`, 포트가 없는 URL도 봅니다. hosts 파일에만 있는 이름은 알지 못합니다.
 
-**근거:** Tailscale v1.106.7(커밋 `d2641f8f`)의 소스와 공식 문서입니다. [serve](https://tailscale.com/docs/features/tailscale-serve), [HTTPS 인증서](https://tailscale.com/docs/how-to/set-up-https-certificates), [장치 이름](https://tailscale.com/docs/concepts/machine-names), [MagicDNS](https://tailscale.com/docs/features/magicdns), [Windows MSI](https://tailscale.com/docs/install/windows/msi). 소스는 `cmd/tailscale/cli/serve_v2.go`(`runServeCombined`), `serve_legacy.go`(`enableFeatureInteractive`), `ipn/serve.go`, `ipn/ipnlocal/serve.go`(`webServerConfig`, `validateServeConfigUpdate`), `ipn/ipnstate/ipnstate.go`입니다.
+**근거:** Tailscale v1.106.7(커밋 `d2641f8f`)의 소스와 공식 문서입니다. [serve](https://tailscale.com/docs/features/tailscale-serve), [HTTPS 인증서](https://tailscale.com/docs/how-to/set-up-https-certificates), [장치 이름](https://tailscale.com/docs/concepts/machine-names), [MagicDNS](https://tailscale.com/docs/features/magicdns), [Windows MSI](https://tailscale.com/docs/install/windows/msi). 소스는 `cmd/tailscale/cli/serve_v2.go`(`runServeCombined`), `serve_legacy.go`(`enableFeatureInteractive`), `ipn/serve.go`, `ipn/localapi/serve.go`(`authorizeServeConfigForGOOSAndUserContext`), `ipn/ipnserver/server.go`(`checkConnIdentityLocked`), `ipn/ipnlocal/local.go`(`CheckIPNConnectionAllowed`), `ipn/ipnlocal/serve.go`(`webServerConfig`, `validateServeConfigUpdate`), `ipn/ipnstate/ipnstate.go`입니다. 무인 모드는 [Run unattended](https://tailscale.com/docs/how-to/run-unattended)를 따랐습니다.
 
 **대체한 것:** D23의 `hub_url` 설정 방법과 `tailscale-check`가 비교할 값, D22의 443 판정.
 
