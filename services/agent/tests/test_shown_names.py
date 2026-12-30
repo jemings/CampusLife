@@ -30,6 +30,7 @@ from campuslife_hub.redaction import Redactor
 
 PHOTO = "사진 2026-12-30 14.12.33.png"
 HEIC = box(b"ftyp", b"heic", bytes(4))
+AVIF = box(b"ftyp", b"avif", bytes(4), b"avif", b"mif1")
 
 
 class Received:
@@ -95,13 +96,15 @@ WINDOWS_FORBIDS = re.compile(r'[<>:"/\\|?*\x00-\x1f]|[ .]$')
 UNNAMED = (
     (camera_photo(), {"declared_mime": "image/png"}, "사진 {}.jpg"),
     (HEIC, {}, "사진 {}.heic"),
+    (AVIF, {"declared_mime": "image/avif"}, "사진 {}"),
     (b"\x00\x01 no picture", {}, "사진 {}"),
     (ftyp() + movie(), {"role": "audio_segment", "seq": 0, "declared_mime": "audio/mp4"}, "녹음 {}.m4a"),
     (b"synthetic shared text", {"role": "text", "declared_mime": "text/plain"}, "글 {}.txt"),
     (b"WScript.Echo('synthetic')", {"role": "file", "declared_mime": "text/javascript"}, "파일 {}.txt"),
     (b"%PDF-1.7 synthetic", {"role": "file", "declared_mime": "application/x-msdownload"}, "파일 {}.pdf"),
-    (picture(5, 5), {"role": "file", "declared_mime": None}, "그림 {}.png"),
-    (wav(), {"role": "file"}, "소리 {}.wav"),
+    (picture(5, 5), {"role": "file", "declared_mime": None}, "파일 {}.png"),
+    (wav(), {"role": "file"}, "파일 {}.wav"),
+    (ftyp(b"mp42") + movie(), {"role": "file", "declared_mime": "video/mp4"}, "파일 {}.mp4"),
     (b"\x00\x02 no known type", {"role": "file", "declared_mime": "application/x-msdownload"}, "파일 {}"),
 )
 
@@ -131,6 +134,17 @@ async def test_a_photo_whose_original_is_missing_is_still_listed_without_an_exte
         original = hub.admin.core.blobs.path_of(hashlib.sha256(picture()).hexdigest())
         original.chmod(0o600)
         original.unlink()
+
+        assert await hub.called() == {photo: "사진 2026-12-30 14.12.33"}
+
+
+async def test_an_original_that_cannot_be_opened_leaves_the_page_up(tmp_path):
+    async with receiving(tmp_path) as hub:
+        [photo] = await hub.sent((picture(), {}))
+        original = hub.admin.core.blobs.path_of(hashlib.sha256(picture()).hexdigest())
+        original.chmod(0o600)
+        original.unlink()
+        original.mkdir()
 
         assert await hub.called() == {photo: "사진 2026-12-30 14.12.33"}
 
@@ -167,6 +181,23 @@ async def test_files_of_one_kind_and_second_are_numbered_in_the_order_they_were_
         assert await hub.downloaded_as(second) == "사진 2026-12-30 14.12.33 (2).png"
 
 
+async def test_files_called_by_one_word_share_their_numbers_whatever_type_they_are_of(tmp_path):
+    async with receiving(tmp_path) as hub:
+        sent = await hub.sent((picture(), {"role": "file", "seq": 0}), (b"%PDF-1.7 synthetic", {"role": "file", "seq": 1}), (picture(2), {}))
+        called = await hub.called()
+
+        assert [called[each] for each in sent] == ["파일 2026-12-30 14.12.33.png", "파일 2026-12-30 14.12.33 (2).pdf", PHOTO]
+
+
+async def test_files_without_a_time_of_their_own_are_numbered_by_their_captures_second(tmp_path):
+    async with receiving(tmp_path) as hub:
+        untimed = {"captured_at": None, "captured_at_precision": None}
+        [first] = await hub.sent((picture(1), untimed), created_at="2026-12-30T05:12:40.000Z")
+        [second] = await hub.sent((picture(2), untimed), created_at="2026-12-30T06:00:00.000Z")
+
+        assert await hub.called() == {first: "사진 2026-12-30 14.12.40.png", second: "사진 2026-12-30 15.00.00.png"}
+
+
 async def test_a_name_the_file_came_with_is_left_as_it_is(tmp_path):
     async with receiving(tmp_path) as hub:
         [file] = await hub.sent((picture(), {"original_filename": "3주차: 정렬?.jpeg"}))
@@ -186,6 +217,14 @@ async def test_captures_shows_a_picture_in_the_browser_and_only_offers_the_downl
         assert (shown.status_code, shown.headers["content-type"], shown.content) == (200, "image/png", picture())
         assert (shown.headers["content-security-policy"], shown.headers["x-content-type-options"]) == ("sandbox", "nosniff")
         assert [(await hub.browser.get(f"/attachments/{each}/media")).status_code for each in (heic, page)] == [415, 415]
+
+
+async def test_captures_offers_no_look_at_a_recording(tmp_path):
+    async with receiving(tmp_path) as hub:
+        [heard] = await hub.sent((wav(), {"role": "audio_segment", "seq": 0, "declared_mime": "audio/wav"}))
+
+        assert (await hub.browser.get(f"/attachments/{heard}/media")).status_code == 200
+        assert "보기</a>" not in await hub.page("/")
 
 
 async def test_captures_says_when_each_capture_was_taken_in_seoul(tmp_path):
@@ -236,7 +275,7 @@ async def test_a_conflict_over_a_photo_names_it_as_captures_does(tmp_path):
         assert f"attachment “{PHOTO}”" in await hub.page("/conflicts")
 
 
-MADE = re.compile(r"(사진|녹음|글|그림|동영상|소리|파일) (\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d|시각 모름)")
+MADE = re.compile(r"(사진|녹음|글|파일) (\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d|시각 모름)")
 
 
 async def test_a_made_name_is_on_the_pages_only_and_goes_to_no_provider_device_index_or_row(tmp_path):

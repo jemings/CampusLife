@@ -1,8 +1,8 @@
 """The name the local UI shows an Attachment under, and the browser saves its original as (#288).
 
 A file that came with a name keeps it. One without, as a phone sends its photos and recordings, gets a name made of
-what it is, when it was taken in DISPLAY_ZONE, and the type its bytes are of: 사진 2026-12-30 14.12.33.jpg. Of those of
-one kind taken in one second the later ones are numbered, 사진 2026-12-30 14.12.33 (2).jpg, so a purge of the first, or
+its role, when it was taken in DISPLAY_ZONE, and the type its bytes are of: 사진 2026-12-30 14.12.33.jpg. Of those of
+one word taken in one second the later ones are numbered, 사진 2026-12-30 14.12.33 (2).jpg, so a purge of the first, or
 an earlier one that arrives late, moves the numbers: a name is not an id.
 
 A made name is for a person to read, here and now: only the local UI's pages may call shown_name. It is not stored or
@@ -26,9 +26,8 @@ from .item_form import local
 from .store import Entity, EntityRef, get
 
 BY_ROLE = {"photo": "사진", "audio_segment": "녹음", "text": "글"}
-BY_TYPE = {"image": "그림", "video": "동영상", "audio": "소리"}
-"""What a file of any other role is, by the type of its bytes."""
 A_FILE = "파일"
+"""A file of any other role."""
 NO_TIME = "시각 모름"
 
 
@@ -39,7 +38,7 @@ def shown_name(snap: Snapshot, attachment: Mapping) -> str:
 
 def _made(snap: Snapshot, attachment: Mapping) -> str:
     role, media_type = attachment["role"], _media_type(snap, attachment)
-    word = BY_ROLE.get(role) or BY_TYPE.get(media_type.partition("/")[0], A_FILE)
+    word = BY_ROLE.get(role, A_FILE)
     capture = get(snap, EntityRef(Entity.CAPTURE, attachment["capture_id"])) or {}
     taken = local(attachment.get("captured_at") or capture.get("created_at"))
     when = NO_TIME if taken is None else taken.replace(tzinfo=None).isoformat(" ", "seconds").replace(":", ".")
@@ -51,7 +50,7 @@ _NUMBERED: WeakKeyDictionary[Snapshot, dict[str, int]] = WeakKeyDictionary()
 
 
 def _numbered(snap: Snapshot) -> dict[str, int]:
-    """The number of each Attachment without a name but the first of its kind (its role in BY_ROLE, or any other) and
+    """The number of each Attachment without a name but the first of its word (its role in BY_ROLE, or any other) and
     second, by id. Worked out once for a Snapshot, which does not change: no index holds the times, and a page names
     many files."""
     if snap not in _NUMBERED:
@@ -86,6 +85,8 @@ def _media_type(snap: Snapshot, attachment: Mapping) -> str:
 
 def _extension(media_type: str, role: str) -> str:
     if media_type == ISO_MEDIA:
+        if role == "photo":
+            return ""  # ISO_MEDIA is AVIF too, and a wrong extension opens the wrong program
         return ".m4a" if role == "audio_segment" else ".mp4"
     known = BY_MEDIA_TYPE.get(media_type)
     return known.extensions[0] if known is not None and known.extensions else ""
