@@ -22,6 +22,8 @@ jobs:
           python-version: "3.12"
       - run: python3 tools/repo_guard.py
       - run: python3 -m unittest discover -s tools -v
+        env:
+          CAMPUSLIFE_REQUIRE_ANDROID_SDK: "1" # the runner has the SDK and a JDK; without them the tests with real keys are skipped
 
   secrets:
     runs-on: ubuntu-latest
