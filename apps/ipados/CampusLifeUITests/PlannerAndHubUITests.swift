@@ -143,51 +143,6 @@ final class PlannerAndHubUITests: UITestCase {
         XCTAssertTrue(eventually { title.label.contains("트리 정리") }, "the way was lost: \(title.label)")
     }
 
-    /// #178 decision 4: with room for one pane, a screen chosen in the sidebar while the document is before the one left takes
-    /// the touches.
-    func testAScreenChosenOverTheDocumentTakesTouches() {
-        let app = launchCards(textSize: "UICTContentSizeCategoryAccessibilityXXXL")
-        open(app, section: "notes")
-        let note = showing(app, "가져온 트리 노트")
-        expect(app, note, "the note is not on the list")
-        note.tap()
-        let evidence = reveal(app, element(app, "note.evidence.1.0"))
-        expect(app, evidence, "the note shows no evidence")
-        evidence.tap()
-        expect(app, element(app, "pdf-page"), "the document did not come to the front")
-
-        openTask(app)
-
-        button(app, "panes.document").tap()
-        open(app, section: "lectures")
-        let session = showing(app, "3주차 트리 순회")
-        expect(app, session, "no lecture")
-        session.tap()
-        XCTAssertTrue(gone(app.navigationBars["강의"]), "the lectures take no touch")
-    }
-
-    /// #178: in a compact window the bar leads back to the sidebar, and a row there, the one just left too, to its screen.
-    func testARowOfACompactWindowLeadsToItsScreenAlsoOnceLeft() {
-        let app = launch(later: "compact")
-        open(app, section: "notes")
-        let note = showing(app, "가져온 트리 노트"), back = button(app, "BackButton")
-        expect(app, note, "the note is not on the list")
-
-        comes()
-
-        for step in ["as the window becomes narrow", "from the row left"] {
-            expect(app, back, "\(step): nothing leads back")
-            back.tap()
-            open(app, section: "notes")
-            expect(app, app.navigationBars["노트"], "\(step): the notes do not come back")
-            expect(app, note, "\(step): the notes are empty")
-        }
-        back.tap()
-        open(app, section: "inbox")
-        expect(app, element(app, "inbox.accept"), "another row leads nowhere")
-        XCTAssertTrue(app.navigationBars["Inbox"].exists)
-    }
-
     /// #176 PR3: a task due today and a weekly event, each made from the list and shown there.
     func testATaskAndAWeeklyEventAreMadeFromTheList() {
         let app = launch()

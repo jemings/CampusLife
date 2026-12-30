@@ -120,19 +120,19 @@ jobs:
     if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
     timeout-minutes: 55
-    # Two halves of one run, so that neither takes as long as both (#178). One half is one UI test class and the other
-    # skips that class, so a class added later runs without being named here.
+    # Two halves of one run, so that neither takes as long as both (#178). One half is the UI test classes it names and
+    # the other skips the same names, so a class added later runs without being named here.
     strategy:
       # A half that gets no runner leaves the other to finish; "Re-run failed jobs" then takes the one.
       fail-fast: false
       matrix:
         include:
           - half: study UI tests
-            tests: -only-testing:CampusLifeUITests/StudyUITests
+            tests: -only-testing:CampusLifeUITests/StudyUITests -only-testing:CampusLifeUITests/PanesUITests
             bundles: --require-bundle CampusLifeUITests
             harness: false
           - half: app tests and the other UI tests
-            tests: -skip-testing:CampusLifeUITests/StudyUITests
+            tests: -skip-testing:CampusLifeUITests/StudyUITests -skip-testing:CampusLifeUITests/PanesUITests
             bundles: --require-bundle CampusLifeUITests --require-bundle CampusLifeTests
             harness: true
     env:
