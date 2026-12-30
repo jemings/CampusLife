@@ -361,7 +361,8 @@ def _done(found: Found, target: str) -> tuple[str, str]:
         + _p("이제 휴대폰이나 태블릿에서 다음과 같이 합니다.")
         + _steps(
             "<strong>Tailscale</strong> 앱을 설치하고, 이 PC와 <strong>같은 계정</strong>으로 로그인해 연결을 켭니다.",
-            "<strong>CampusLife</strong> 앱을 열고 <strong>QR 스캔</strong>(태블릿은 <strong>QR 코드 스캔</strong>)을 누릅니다.", "아래의 '장치 추가'를 누르면 나오는 QR 코드를 찍습니다. 코드는 5분 동안 한 번만 쓸 수 있습니다.",
+            "<strong>CampusLife</strong> 앱을 열고 <strong>Hub에 연결</strong>을 누른 다음 <strong>QR 스캔</strong>을 누릅니다. 태블릿은 열면 나오는 화면에서 바로 <strong>QR 코드 스캔</strong>을 누릅니다.",
+            "아래의 '장치 추가'를 누르면 나오는 QR 코드를 찍습니다. 코드는 5분 동안 한 번만 쓸 수 있습니다.",
         )
         + '<form method="post" action="/devices/pairing-offer"><p><button>장치 추가</button></p></form>'
         + _p("맨 처음에는 인증서를 받느라 1분쯤 늦거나 한 번 실패할 수 있습니다. 그러면 잠시 뒤 '장치 추가'를 다시 눌러 새 코드로 해 보세요. 이 PC가 꺼져 있거나 잠자는 동안에는 닿지 않습니다.")

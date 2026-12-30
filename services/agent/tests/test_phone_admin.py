@@ -246,6 +246,8 @@ async def test_the_button_passes_the_sync_port_only_and_a_device_can_be_added_at
 
         assert (done.status_code, step(done)) == (200, Step.DONE)
         assert URL in done.text and 'action="/devices/pairing-offer"' in done.text and "같은 계정" in done.text
+        assert "<strong>Hub에 연결</strong>을 누른 다음 <strong>QR 스캔</strong>을" in done.text
+        assert "태블릿은 열면 나오는 화면에서 바로 <strong>QR 코드 스캔</strong>을" in done.text
         assert tailscale.changes() == [f"serve --bg {browser.sync}"]
         assert tailscale.serve == web(("/", browser.sync))
         assert str(browser.admin_port) not in json.dumps(tailscale.serve)
