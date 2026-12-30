@@ -172,10 +172,12 @@ class SigningKeyTest(unittest.TestCase):
         self.recorded.chmod(0o644)
         self.assertGoesOnWith(ran, self.folder)
 
-    def test_a_place_that_cannot_be_written_says_that_there_is_no_key_yet(self):
-        closed = self.home / "closed"
-        closed.mkdir(mode=0o500)
-        self.assertStops(self.script("make", closed / "key", answers="y\n"), str(closed), "make를 다시 실행하세요")
+    def test_a_place_that_cannot_be_written_or_entered_says_so_and_claims_nothing_of_a_key(self):
+        for mode in (0o500, 0o000):
+            with self.subTest(mode=oct(mode)):
+                closed = self.home / f"closed-{mode}"
+                closed.mkdir(mode=mode)
+                self.assertStops(self.script("make", closed / "key", answers="y\n"), str(closed), "같은 명령을 다시 실행하세요")
 
     def test_a_place_where_other_users_can_read_everything_gets_no_key(self):
         """As /mnt/c in WSL, where the mode of a new folder is not heard."""
@@ -185,13 +187,41 @@ class SigningKeyTest(unittest.TestCase):
         self.assertStops(self.script("make", answers="y\n", PYTHONPATH=str(self.home / "deaf")), "/mnt/c")
         self.assertFalse(self.folder.exists() or (self.home / "commands").exists())
 
-    def test_what_a_closed_terminal_left_is_named_and_not_deleted(self):
-        left = self.home / f".{self.folder.name}-abc123"
-        left.mkdir()
+    def test_a_folder_beside_it_that_may_hold_the_only_key_is_not_spoken_of(self):
+        """The name is that of a folder a cut off make leaves, and a copy the owner made can have it too."""
         self.made()
-        self.assertIn(str(left), self.said)
-        self.assertIn("지워도 됩니다", self.said)
-        self.assertTrue(left.exists())
+        copy = self.folder.rename(self.home / f".{self.folder.name}-backup")
+        before = {path.name: path.read_bytes() for path in copy.iterdir()}
+        self.assertEqual(self.script("check", copy).returncode, 0)
+        self.recorded.write_text("none\n")
+        self.github()
+        self.said = ""
+        self.made()
+        self.assertNotIn(copy.name, self.said)
+        self.assertEqual({path.name: path.read_bytes() for path in copy.iterdir()}, before)
+
+    def test_the_folder_on_the_pc_goes_only_after_both_copies_were_checked(self):
+        self.made()
+        steps = re.findall(r"^\d\. .+$", self.said.partition("이제 할 일")[2], re.MULTILINE)
+        self.assertEqual([number for number, step in enumerate(steps, 1) if "지웁니다" in step], [4])
+        self.assertIn("두 사본이 온전하면", steps[3])
+        self.assertIn("signing_key.py check", steps[1])
+        self.assertIn("이미 두 사본이 있으면 2로", steps[0])
+
+    def test_ctrl_c_while_a_folder_is_looked_at_says_nothing_of_its_key(self):
+        """It may hold another key than that of this app: nobody has seen it yet."""
+        self.made()
+        (self.home / "bin/jarsigner").write_text("#!/bin/sh\nkill -INT $PPID\nsleep 5\n")
+        for command in ("check", "upload"):
+            with self.subTest(command=command):
+                ran = self.script(command, self.folder)
+                self.assertStops(ran, "Ctrl-C", "같은 명령을 다시 실행하세요")
+                self.assertNotIn("잘 있습니다", ran.stderr)
+
+    def test_a_refusal_is_not_taken_for_an_environment_without_a_key(self):
+        self.github(fails=["environments/release/secrets"], says="Resource not accessible (HTTP 403)")
+        self.assertStops(self.script("make", answers="y\n"), "HTTP 403")
+        self.assertFalse(self.folder.exists())
 
     def test_a_secret_that_did_not_arrive_is_said(self):
         self.github(drops=["ANDROID_KEYSTORE_PASSWORD"])

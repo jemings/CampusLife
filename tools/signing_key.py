@@ -87,11 +87,12 @@ def upload_again(folder: Path) -> str:
 
 
 def how_to_go_on(command: str, folder: Path) -> str:
-    """After Ctrl-C or a file that could not be read or written."""
-    if command == "check":
-        return "같은 명령을 다시 실행하세요."
-    folder = folder.expanduser().resolve()
-    return upload_again(folder) if command == "upload" or folder.exists() else "아직 키를 만들지 않았습니다. make를 다시 실행하세요."
+    """After Ctrl-C or a file that could not be read or written. Only make puts a key there that has been tried."""
+    try:
+        made = command == "make" and folder.expanduser().resolve().exists()
+    except OSError:
+        made = False
+    return upload_again(folder.expanduser().resolve()) if made else "같은 명령을 다시 실행하세요."
 
 
 def look_for(*tools: str) -> None:
@@ -148,10 +149,6 @@ def in_a_repository(folder: Path) -> bool:
 def make(folder: Path) -> None:
     folder = folder.expanduser().resolve()
     step("1/5 필요한 것과 이미 있는 키를 봅니다")
-    unfinished = f".{folder.name}-"
-    for left in sorted(folder.parent.iterdir()) if folder.parent.is_dir() else []:
-        if left.name.startswith(unfinished):
-            print(f"{left}는 앞서 make가 끝나기 전에 끊기면서 남긴 폴더입니다. 그 안의 키는 쓰인 적이 없으니 지워도 됩니다. 이 스크립트는 지우지 않습니다.")
     if folder.exists():
         raise Stop(f"{folder}가 이미 있습니다. 있는 키를 덮어쓰지 않습니다. 그 키를 GitHub에 넣으려면 {upload_command(folder)}를 실행하세요.")
     if recorded_certificate():
@@ -165,7 +162,7 @@ def make(folder: Path) -> None:
 
     step("2/5 키와 암호를 만듭니다. 암호는 보이지 않고 파일에만 남습니다")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=unfinished) as temporary:
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=f".{folder.name}-") as temporary:
         made = Path(temporary, folder.name)
         made.mkdir(mode=0o700)
         if made.stat().st_mode & 0o077:
@@ -202,7 +199,7 @@ def record(certificate: str) -> None:
 
 def say_what_to_keep(folder: Path) -> None:
     step("이제 할 일")
-    print(f"""1. {folder} 폴더를 통째로 USB 메모리 두 개에 복사합니다. 이미 두 사본이 있으면 3으로 갑니다. (WSL에서는 explorer.exe로 폴더를 열 수 있습니다)
+    print(f"""1. {folder} 폴더를 통째로 USB 메모리 두 개에 복사합니다. 이미 두 사본이 있으면 2로 갑니다. (WSL에서는 explorer.exe로 폴더를 열 수 있습니다)
 2. 사본마다 `python3 tools/signing_key.py check 사본_폴더`를 실행해 온전한지 봅니다.
 3. USB 둘을 서로 다른 곳에 둡니다. 하나를 잃어도 남도록 하는 것입니다.
 4. 두 사본이 온전하면 이 PC에 남은 키 폴더를 지웁니다. USB의 사본은 지우지 않습니다.
