@@ -7,7 +7,11 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from apk_check import is_signed, main, problems, version_code
+from apk_check import LICENCES, is_signed, licence_problems, main, problems, version_code
+
+RESOURCES = Path(__file__).resolve().parents[1] / "apps/android/app/src/main/resources"
+APACHE = "Apache License\nVersion 2.0\n...\nEND OF TERMS AND CONDITIONS\n"
+TEXTS = {"META-INF/androidx/a/LICENSE.txt": APACHE, **{name: (RESOURCES / name).read_text(encoding="utf-8") for name in LICENCES}}
 
 RELEASE = """\
 package: name='campuslife.android' versionCode='1002003' versionName='1.2.3' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
@@ -79,14 +83,39 @@ class SignatureTest(unittest.TestCase):
         self.assertTrue(is_signed(self.apk(block=b"\x18" + b"\0" * 15 + b"APK Sig Block 42")))
 
 
+class LicenceTest(unittest.TestCase):
+    def found(self, texts: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            apk = Path(folder, "app.apk")
+            with zipfile.ZipFile(apk, "w") as out:
+                for name, text in texts.items():
+                    out.writestr(name, text)
+            return licence_problems(apk)
+
+    def test_the_texts_of_this_repository_are_all_there(self):
+        self.assertEqual(self.found(TEXTS), [])
+        self.assertEqual({f"META-INF/licenses/{file.name}" for file in (RESOURCES / "META-INF/licenses").iterdir()}, set(LICENCES))
+
+    def test_each_text_that_is_missing_or_cut_off_is_named(self):
+        for name, text in TEXTS.items():
+            said = "Apache License 2.0" if text == APACHE else name
+            half = len(text) // 2
+            for how, texts in {"missing": {}, "without its end": {name: text[:half]}, "without its start": {name: text[half:]}}.items():
+                with self.subTest(name=name, how=how):
+                    (problem,) = self.found({**{other: held for other, held in TEXTS.items() if other != name}, **texts})
+                    self.assertIn(said, problem)
+
+
 class MainTest(unittest.TestCase):
     """The whole script, with an aapt2 that prints a file: its exit code is what CI's step goes by."""
 
-    def exit_code(self, badging: str = RELEASE, version: str = "1.2.3", signed: bool = False) -> int:
+    def exit_code(self, badging: str = RELEASE, version: str = "1.2.3", signed: bool = False, texts: dict[str, str] = TEXTS) -> int:
         with tempfile.TemporaryDirectory() as folder:
             apk = Path(folder, "app.apk")
             with zipfile.ZipFile(apk, "w") as out:
                 out.writestr("META-INF/CERT.RSA" if signed else "classes.dex", b"x")
+                for name, text in texts.items():
+                    out.writestr(name, text)
             Path(folder, "badging").write_text(badging, encoding="utf-8")
             for name, does in {"9.0.0": "exit 3", "36.0.0": f"cat '{folder}/badging'"}.items():
                 aapt2 = Path(folder, "build-tools", name, "aapt2")
@@ -103,6 +132,7 @@ class MainTest(unittest.TestCase):
     def test_what_is_wrong_fails(self):
         self.assertEqual(self.exit_code(version="1.2.4"), 1)
         self.assertEqual(self.exit_code(RELEASE + "application-debuggable\n"), 1)
+        self.assertEqual(self.exit_code(texts={}), 1)
 
     def test_a_signed_apk_fails(self):
         self.assertEqual(self.exit_code(signed=True), 1)

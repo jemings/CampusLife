@@ -19,7 +19,10 @@ MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 <application android:label="CampusLife" android:icon="@drawable/icon" android:hasCode="false"/></manifest>"""
 ICON = """<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
 android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#6750A4" android:pathData="M0,0h24v24z"/></vector>"""
-LICENCE = "Apache License, Version 2.0 ... END OF TERMS AND CONDITIONS"
+LICENCES = {
+    "META-INF/androidx/a/LICENSE.txt": "Apache License, Version 2.0 ... END OF TERMS AND CONDITIONS",
+    **{name: (TOOLS.parent / "apps/android/app/src/main/resources" / name).read_text(encoding="utf-8") for name in apk_check.LICENCES},
+}
 PASSWORD = "only-for-this-test"
 
 SDK = os.environ.get("ANDROID_HOME")
@@ -58,7 +61,7 @@ class SignedApkTest(unittest.TestCase):
         return store, re.search(r"SHA256: ([0-9A-F:]+)", said).group(1).replace(":", "").lower()
 
     @classmethod
-    def small_apk(cls, version: str, *, licence: str = LICENCE) -> Path:
+    def small_apk(cls, version: str, *, licences: dict[str, str] = LICENCES) -> Path:
         folder = Path(tempfile.mkdtemp(dir=cls.made))
         (folder / "res/drawable").mkdir(parents=True)
         (folder / "res/drawable/icon.xml").write_text(ICON)
@@ -69,7 +72,8 @@ class SignedApkTest(unittest.TestCase):
            "--min-sdk-version", "31", "--target-sdk-version", "36", "--version-name", version,
            "--version-code", str(apk_check.version_code(version)), folder / "res.zip")
         with zipfile.ZipFile(apk, "a") as opened:
-            opened.writestr("META-INF/androidx/a/LICENSE.txt", licence)
+            for name, text in licences.items():
+                opened.writestr(name, text)
         return apk
 
     def setUp(self):
@@ -169,9 +173,9 @@ class SignedApkTest(unittest.TestCase):
     def test_the_check_refuses_another_version(self):
         self.assertStops(self.program("check", self.by_hand("right"), "1.2.4"), "versionName", "versionCode")
 
-    def test_the_check_refuses_an_apk_without_the_licence_of_its_libraries(self):
-        without = self.small_apk("1.2.3", licence="see the website")
-        self.assertStops(self.program("check", self.by_hand("right", apk=without), "1.2.3"), "Apache License")
+    def test_the_check_refuses_an_apk_without_the_licences_of_its_libraries(self):
+        without = self.small_apk("1.2.3", licences={})
+        self.assertStops(self.program("check", self.by_hand("right", apk=without), "1.2.3"), "Apache License", *apk_check.LICENCES)
 
 
 class RecordedCertificateTest(unittest.TestCase):

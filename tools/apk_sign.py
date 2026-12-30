@@ -7,7 +7,7 @@ Usage:
       not exist and is removed at the end. Runs nothing but apksigner.
   python3 tools/apk_sign.py check SIGNED VERSION
       Exit 1 unless the recorded certificate, and only that one, signed the
-      APK, and it is the release build of VERSION with its icon and licence.
+      APK, and it is the release build of VERSION with its icon and licences.
 Both need ANDROID_HOME, and a certificate in packaging/android/signing-certificate.sha256.
 """
 
@@ -131,20 +131,13 @@ def sign(unsigned: Path, sha256: str, signed: Path, key_folder: Path) -> None:
     output("sha256", sha256_of(signed))
 
 
-def holds_the_apache_licence(apk: Path) -> bool:
-    """The licence of the libraries in the app; whoever gets the APK must get its text."""
-    with zipfile.ZipFile(apk) as opened:
-        texts = (opened.read(name) for name in opened.namelist() if re.fullmatch(r"META-INF/(.+/)?LICENSE(\.txt)?", name))
-        return any(b"Apache License" in text and b"END OF TERMS AND CONDITIONS" in text for text in texts)
-
-
 def check(apk: Path, version: str) -> None:
     wrong = signature_problems(apk, certificate_to_expect())
     badging = subprocess.run([apk_check.newest_aapt2(), "dump", "badging", apk], capture_output=True, text=True, encoding="utf-8", errors="replace")
     # The signature is judged above: apk_check wants none.
     wrong += apk_check.problems(badging.stdout, signed=False, version=version)
-    if not zipfile.is_zipfile(apk) or not holds_the_apache_licence(apk):
-        wrong.append("Apache License 2.0의 글이 없습니다")
+    if zipfile.is_zipfile(apk):
+        wrong += apk_check.licence_problems(apk)
     if wrong:
         raise Stop(f"{apk.name}은 {version}으로 낼 수 있는 파일이 아닙니다. 올리지 않았습니다.\n" + "\n".join(f"- {each}" for each in wrong))
     print(f"{apk.name}: {version}, 적어 둔 인증서 하나로 서명됨")
