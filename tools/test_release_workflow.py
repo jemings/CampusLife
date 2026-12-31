@@ -138,7 +138,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
 class CalledWorkflowsTest(unittest.TestCase):
     def test_a_call_shares_no_concurrency_group(self):
         groups = [re.search(r"^  group: (.+)$", text, re.MULTILINE)[1] for text in (HUB, ANDROID)]
-        self.assertEqual(groups, [f"{name}-${{{{ inputs.whole && github.run_id || github.event.pull_request.number || github.ref }}}}" for name in ("hub", "android")])
+        self.assertEqual(groups, [f"{name}-${{{{ {alone} && github.run_id || github.event.pull_request.number || github.ref }}}}" for name, alone in (
+            ("hub", "inputs.whole"), ("android", "(inputs.whole || github.event_name == 'workflow_dispatch')"),
+        )])
 
     def test_only_a_release_leaves_the_tested_files_behind(self):
         kept = {
