@@ -210,7 +210,7 @@ final class StudyUITests: UITestCase {
             XCTFail("the evidence opened no PDF")
         }
         XCTAssertEqual(page.label, "2 / 3쪽")
-        XCTAssertTrue(note.isHittable, "the notes are not beside the document")
+        XCTAssertTrue(element(app, "note.title").isHittable, "the note is not beside the document")
     }
 
     /// #16 PR8d, #239 decision 9: 강의 → the session → its AI note, the model's text as written → a citation of the

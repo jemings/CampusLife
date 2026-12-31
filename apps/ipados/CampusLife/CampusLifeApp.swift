@@ -259,6 +259,15 @@ struct RootView: View {
                 screen: services.lectures, focus: $lectureFocus, jump: open(evidence:), toNote: open(note:),
                 toMaterial: { viewer.view($0) }, play: { services.play($0, in: viewer) }
             )
+        case .notes:
+            NotesView(
+                screen: services.notes, window: notesWindow, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
+                toConflict: open(conflict:), jump: open(evidence:),
+                toLecture: { session in
+                    lectureFocus = session
+                    go(.lectures)
+                }
+            )
         case let section:
             root(of: section).pageOfTheScreen()
         }
@@ -286,15 +295,6 @@ struct RootView: View {
                 },
                 restore: restoreDocument
             )
-        case .notes:
-            NotesView(
-                screen: services.notes, window: notesWindow, conflicts: services.conflicts, focus: $noteFocus, forks: lectures.forks,
-                toConflict: open(conflict:), jump: open(evidence:),
-                toLecture: { session in
-                    lectureFocus = session
-                    go(.lectures)
-                }
-            )
         case .conflicts:
             ConflictsView(screen: services.conflicts, focus: $conflictFocus)
         case .rejected:
@@ -310,7 +310,7 @@ struct RootView: View {
             SyncView(status: services.status)
         case .storage:
             StorageView(screen: services.storage)
-        case .agenda, .lectures:
+        case .agenda, .lectures, .notes:
             EmptyView()
         }
     }

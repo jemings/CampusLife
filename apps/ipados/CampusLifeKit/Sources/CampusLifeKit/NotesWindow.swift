@@ -1,5 +1,4 @@
 import Foundation
-import Wire
 
 /// The editor of one window of "노트" (#178 decision 9): the note open in it, or a new one, and what is typed there. It is
 /// the window's and no view's, so the text is there whatever the window shows, until it is saved or the user says that it
@@ -13,8 +12,6 @@ public struct NotesWindow: Sendable, Hashable {
         case new
         /// To the open conflict of the note.
         case conflict(String)
-        /// To what the note cites.
-        case evidence(Locator)
         /// To "강의 상세" of the session whose note this one was forked from.
         case lecture(String)
     }
@@ -32,8 +29,6 @@ public struct NotesWindow: Sendable, Hashable {
         /// The note as it was when the editor opened; nil for a new one.
         public let note: Notes.Note?
         private var draft: Draft
-        /// Something was typed since it opened, though it may be as it was again.
-        public private(set) var wasChanged = false
         /// The text is on its way to the store: until that ends it takes no typing and no second save.
         public fileprivate(set) var isSaving = false
 
@@ -82,7 +77,6 @@ public struct NotesWindow: Sendable, Hashable {
                 edit(&draft)
                 self.draft = .edit(draft)
             }
-            if isChanged { wasChanged = true }
         }
 
         /// Makes the note, or sends what was changed of it. The same new note stored again makes nothing more.
@@ -128,7 +122,7 @@ public struct NotesWindow: Sendable, Hashable {
         editor = switch exit {
         case .open(let note): Editor(note)
         case .new: Editor(nil)
-        case .close, .conflict, .evidence, .lecture: nil
+        case .close, .conflict, .lecture: nil
         }
         return exit
     }

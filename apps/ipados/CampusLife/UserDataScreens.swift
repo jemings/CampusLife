@@ -68,8 +68,8 @@ final class NotesScreen: ObservableObject {
 final class NotesWindowScreen: ObservableObject {
     @Published private(set) var state = NotesWindow()
     private let notes: NotesScreen
-    /// The editor left last, drawn on as it goes from the screen.
-    private var left: NotesWindow.Editor?
+    /// The note whose editor was open last, where the list goes on from.
+    private(set) var last: String?
     /// The moves to another Hub there had been as the editor opened on its note.
     private var moves = 0
 
@@ -77,9 +77,6 @@ final class NotesWindowScreen: ObservableObject {
 
     /// Whether the editor still offers the evidence of its note.
     var offersEvidence: Bool { state.editor?.note.map { notes.offersEvidence(of: $0, since: moves) } == true }
-
-    /// The editor of that opening: the one open, or as it was left.
-    func editor(_ id: UUID) -> NotesWindow.Editor? { [state.editor, left].lazy.compactMap { $0 }.first { $0.id == id } }
 
     func open(_ note: Notes.Note) { update { $0.open(note) } }
 
@@ -108,7 +105,7 @@ final class NotesWindowScreen: ObservableObject {
         var next = state
         let answer = change(&next)
         if next.editor?.id != state.editor?.id || next.editor?.note != state.editor?.note { moves = notes.moves }
-        if next.editor?.id != state.editor?.id { left = state.editor }
+        if let note = next.editor?.note { last = note.id }
         if next != state { state = next }
         return answer
     }

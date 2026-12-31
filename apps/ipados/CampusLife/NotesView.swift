@@ -17,41 +17,19 @@ struct NotesView: View {
     let toLecture: (String) -> Void
 
     var body: some View {
-        List {
-            if screen.notes.isEmpty {
-                Text("노트가 아직 없습니다.")
-                    .foregroundStyle(.secondary)
+        // The editor takes the place of the list and is not pushed over it. The screens share the one stack of the column, and
+        // SwiftUI empties its path as another screen comes: a page that stays over what was typed would be over that one.
+        Group {
+            if let editor = window.state.editor {
+                NoteEditorView(
+                    window: window, editor: editor, conflicted: editor.note.flatMap { conflicts.open(for: $0.id).first?.id },
+                    forkOf: editor.note.flatMap { forks[$0.id] }, jump: jump, went: went
+                )
+                .pageOfTheScreen(title: .inline)
+                .id(editor.id)
+            } else {
+                list.pageOfTheScreen()
             }
-            ForEach(screen.notes) { note in
-                Button {
-                    window.open(note)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(note.title)
-                        if let body = note.body, !body.isEmpty {
-                            Text(body).lineLimit(2).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if note.pending {
-                            Text("보내는 중").font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("노트")
-        .toolbar {
-            Button("새 노트") { window.startNew() }
-        }
-        .sheet(item: open) { open in
-            NavigationStack {
-                if let editor = window.editor(open.id) {
-                    NoteEditorView(
-                        window: window, editor: editor, conflicted: editor.note.flatMap { conflicts.open(for: $0.id).first?.id },
-                        forkOf: editor.note.flatMap { forks[$0.id] }, went: went
-                    )
-                }
-            }
-            .interactiveDismissDisabled(window.editor(open.id)?.isChanged == true)
         }
         .onAppear {
             screen.reload()
@@ -62,15 +40,43 @@ struct NotesView: View {
         .onChange(of: screen.notes) { take() }
     }
 
-    private var open: Binding<NotesWindow.Editor?> {
-        Binding(get: { window.state.editor }, set: { if $0 == nil { window.leave(by: .close) } })
+    private var list: some View {
+        ScrollViewReader { place in
+            List {
+                if screen.notes.isEmpty {
+                    Text("노트가 아직 없습니다.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(screen.notes) { note in
+                    Button {
+                        window.open(note)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(note.title)
+                            if let body = note.body, !body.isEmpty {
+                                Text(body).lineLimit(2).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if note.pending {
+                                Text("보내는 중").font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                if let last = window.last { place.scrollTo(last, anchor: .center) }
+            }
+        }
+        .navigationTitle("노트")
+        .toolbar {
+            Button("새 노트") { window.startNew() }
+        }
     }
 
     private func went(_ exit: NotesWindow.Exit) {
         switch exit {
         case .close, .open, .new: break
         case .conflict(let id): toConflict(id)
-        case .evidence(let locator): jump(locator)
         case .lecture(let session): toLecture(session)
         }
     }
@@ -90,6 +96,8 @@ struct NoteEditorView: View {
     let conflicted: String?
     /// The lecture note this one was forked from, when it was (#16 PR8d decision 11).
     let forkOf: Lectures.ForkOf?
+    /// Opens what the note cites beside the editor, which stays.
+    let jump: (Locator) -> Void
     /// The editor was left by that way.
     let went: (NotesWindow.Exit) -> Void
 
@@ -97,14 +105,15 @@ struct NoteEditorView: View {
         form
             .keepsText(editor.isChanged)
             .navigationTitle(editor.note?.title ?? "새 노트")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { leave(by: .close) }
+                        .accessibilityIdentifier("note.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장") { window.save() }
                         .disabled(!editor.canSave)
+                        .accessibilityIdentifier("note.save")
                 }
             }
             .confirmationDialog(
@@ -116,6 +125,16 @@ struct NoteEditorView: View {
                 }
                 Button("취소", role: .cancel) { window.keepEditing() }
             }
+    }
+
+    /// Read as it is and not as it was drawn: a field that is typed in asks again before the next drawing, and would take what
+    /// was typed meanwhile back.
+    private var title: Binding<String> {
+        Binding(get: { window.state.editor?.title ?? "" }, set: { window.type(title: $0) })
+    }
+
+    private var text: Binding<String> {
+        Binding(get: { window.state.editor?.body ?? "" }, set: { window.type(body: $0) })
     }
 
     private var form: some View {
@@ -136,15 +155,16 @@ struct NoteEditorView: View {
                 }
             }
             Section("제목") {
-                TextField("제목", text: Binding(get: { editor.title }, set: { window.type(title: $0) }))
+                TextField("제목", text: title)
                     .accessibilityIdentifier("note.title")
                     .disabled(editor.isSaving)
             }
             Section("본문") {
-                TextEditor(text: Binding(get: { editor.body }, set: { window.type(body: $0) }))
+                TextEditor(text: text)
                     .frame(minHeight: 280)
                     .accessibilityIdentifier("note.body")
                     .disabled(editor.isSaving)
+                    .background { CaretInView() }
             }
             if let note = editor.note, window.offersEvidence { evidence(of: note) }
         }
@@ -154,7 +174,7 @@ struct NoteEditorView: View {
         Section("근거") {
             ForEach(Array(note.refs.enumerated()), id: \.offset) { _, ref in
                 ForEach(Array(ref.locators.enumerated()), id: \.offset) { index, locator in
-                    Button("[^\(ref.key)] \(locator.text(.korean))") { leave(by: .evidence(locator)) }
+                    Button("[^\(ref.key)] \(locator.text(.korean))") { jump(locator) }
                         .disabled(locator.blob == nil && !Self.isRecording(locator))
                         .accessibilityIdentifier("note.evidence.\(ref.key).\(index)")
                 }
@@ -174,4 +194,51 @@ struct NoteEditorView: View {
         if case .mediaTime(.capture, _, _) = locator { return true }
         return false
     }
+}
+
+/// Behind a TextEditor that grows with its text in a Form: keeps the line typed in view. SwiftUI brings it over the keyboard
+/// as the typing begins, and not as it goes on.
+private struct CaretInView: UIViewRepresentable {
+    final class Follower: UIView {
+        private weak var text: UITextView?
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(typed(_:)), name: UITextView.textDidChangeNotification, object: nil)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        /// The editor grew by what was typed.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            follow()
+        }
+
+        @objc private func typed(_ note: Notification) {
+            guard let typed = note.object as? UITextView, let form = typed.form, form === self.form else { return }
+            text = typed
+            follow()
+        }
+
+        /// Not at once: the form has yet to take the new height of the editor.
+        private func follow() {
+            DispatchQueue.main.async { [weak self] in
+                guard let text = self?.text, text.isFirstResponder, let form = text.form, let caret = text.selectedTextRange?.end else { return }
+                form.layoutIfNeeded()
+                form.scrollRectToVisible(form.convert(text.caretRect(for: caret).insetBy(dx: 0, dy: -8), from: text), animated: false)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Follower { Follower() }
+
+    func updateUIView(_ view: Follower, context: Context) {}
+}
+
+private extension UIView {
+    /// What scrolls the row this view is in.
+    var form: UIScrollView? { sequence(first: self, next: \.superview).dropFirst().lazy.compactMap { $0 as? UIScrollView }.first }
 }

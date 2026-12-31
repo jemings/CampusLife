@@ -7,7 +7,6 @@ import Wire
 /// The editor of one window of "노트" (#178 decision 9): what is typed in it stays until the user saves it or says that it
 /// goes, whatever way they leave by.
 final class NotesWindowTests {
-    private static let place = Locator.pdfPage(blob: String(repeating: "ab", count: 32), page: 2, box: nil)
     let rig: NotesTests
 
     init() throws { rig = try NotesTests() }
@@ -27,7 +26,7 @@ final class NotesWindowTests {
 
     @Test func anEditorWithNothingChangedIsLeftByEveryWayAtOnce() throws {
         let (tree, graph) = (try note("트리"), try note("그래프"))
-        for exit in [NotesWindow.Exit.close, .conflict("record"), .evidence(Self.place), .lecture("session")] {
+        for exit in [NotesWindow.Exit.close, .conflict("record"), .lecture("session")] {
             var window = window(on: tree)
             let way = window.leave(by: exit)
             #expect(way == exit)
@@ -42,7 +41,7 @@ final class NotesWindowTests {
 
     @Test func whatWasTypedIsAskedForBeforeAnyWayOutTakesIt() throws {
         let (tree, graph) = (try note("트리"), try note("그래프"))
-        for exit in [NotesWindow.Exit.close, .conflict("record"), .evidence(Self.place), .lecture("session"), .open(graph), .new] {
+        for exit in [NotesWindow.Exit.close, .conflict("record"), .lecture("session"), .open(graph), .new] {
             var window = window(on: tree, typing: "고친 본문")
             let way = window.leave(by: exit)
             #expect(way == nil)
@@ -72,7 +71,7 @@ final class NotesWindowTests {
         var window = window(on: try note("트리"), typing: "고친 본문")
         window.type(body: "본문")
 
-        #expect(window.editor?.isChanged == false && window.editor?.wasChanged == true)
+        #expect(window.editor?.isChanged == false)
         let way = window.leave(by: .close)
         #expect(way == .close && window.editor == nil)
     }

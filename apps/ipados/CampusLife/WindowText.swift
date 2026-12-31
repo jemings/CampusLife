@@ -64,7 +64,8 @@ final class WindowText: ObservableObject {
 
 extension View {
     /// Joins an editor to its window: typed while its text differs from what it opened with. From the first change until
-    /// the editor closes the window stays with it, a text cleared to be typed again too, and shows what waits for it.
+    /// the editor closes the window stays with it, a text cleared to be typed again too, and shows what waits for it. So it does
+    /// until another screen takes the place of a note's editor, which keeps its text.
     func keepsText(_ typed: Bool) -> some View { modifier(KeptText(typed: typed, closes: true)) }
 
     /// Joins an input that no editor closes over, as a title in the Inbox: the window stays with it for as long as typed
