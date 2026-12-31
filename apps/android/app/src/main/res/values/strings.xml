@@ -323,6 +323,8 @@
     <string name="agenda_this_week">이번 주</string>
     <string name="agenda_later">그 뒤</string>
     <string name="agenda_undated">날짜 없음</string>
+    <string name="agenda_done_show">완료 %1$d개 펼치기</string>
+    <string name="agenda_done_hide">완료 %1$d개 접기</string>
     <string name="agenda_happens">일정</string>
     <string name="agenda_opens">접수 시작</string>
     <string name="agenda_check_named">%1$s 끝냄</string>

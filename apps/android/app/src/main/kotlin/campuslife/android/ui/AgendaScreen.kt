@@ -27,6 +27,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -70,6 +73,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     // Kept here, as one pane has the list go while something is open.
     val scrolled = rememberLazyListState()
+    var doneShown by rememberSaveable { mutableStateOf(false) }
     val detailOpen = creating != null || open != null
     BackHandler(enabled = detailOpen, onBack = model::close)
     Panes(
@@ -97,6 +101,8 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 // The one open says so itself.
                 editsFailed = items.orEmpty().filter { it.id in editsFailed && it.id != open },
                 onDismissEdit = model.editor::dismissFailed,
+                doneShown = doneShown,
+                onShowDone = { doneShown = it },
             )
         },
         detail = {
@@ -135,7 +141,7 @@ sealed interface ItemShown {
  * however far it is scrolled, "되돌리기" while the last check can be taken back ([undoable]), and what the store failed
  * (#205): a create form's save [lost] after the form closed until [onDismissLost], and the last edit or check of each of
  * [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing, and shows the
- * rows of the Item [open] as selected.
+ * rows of the Item [open] as selected. At its end stand the done Items, in sight while [doneShown].
  */
 @Composable
 fun AgendaRows(
@@ -153,6 +159,8 @@ fun AgendaRows(
     open: String? = null,
     editsFailed: List<UserData.ItemView> = emptyList(),
     onDismissEdit: (itemId: String) -> Unit = {},
+    doneShown: Boolean = false,
+    onShowDone: (Boolean) -> Unit = {},
 ) = Column(modifier.fillMaxSize()) {
     val line = Modifier.padding(horizontal = 16.dp)
     StatusArea(
@@ -193,7 +201,7 @@ fun AgendaRows(
                 TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
             }
         }
-        if (list.rows.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
+        if (list.rows.isEmpty() && list.done.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
         for (bucket in AgendaList.Bucket.entries) {
             val rows = list.buckets[bucket].orEmpty()
             if (rows.isEmpty()) continue
@@ -201,6 +209,14 @@ fun AgendaRows(
                 Text(stringResource(bucketName(bucket)), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             }
             items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
+        }
+        if (list.done.isNotEmpty()) {
+            item(key = "done") {
+                TextButton(onClick = { onShowDone(!doneShown) }, modifier = Modifier.testTag(AGENDA_DONE).semantics { heading() }) {
+                    Text(stringResource(if (doneShown) R.string.agenda_done_hide else R.string.agenda_done_show, list.done.size))
+                }
+            }
+            if (doneShown) items(list.done, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
         }
     }
 }
@@ -466,6 +482,7 @@ private val SHOWN_AT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-d
 fun agendaRowKey(row: AgendaList.Row): String = "agenda:${row.key}"
 
 const val AGENDA_LIST = "agenda-list"
+const val AGENDA_DONE = "agenda-done"
 const val ITEM_SCREEN = "item-screen"
 const val ITEM_DUE_DATE = "item-due-date"
 const val ITEM_DUE_TIME = "item-due-time"

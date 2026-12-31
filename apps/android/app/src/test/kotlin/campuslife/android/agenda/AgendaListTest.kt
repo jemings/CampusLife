@@ -132,6 +132,27 @@ class AgendaListTest {
         assertFalse(cancelled.checkable)
     }
 
+    /** With no other list of them, and no search, a check would else hide for good what an Item says. */
+    @Test
+    fun `every done item stands in a bucket or among the done, the last changed first`() {
+        val list = of(
+            task("처음 끝낸 일", progress = "completed"),
+            task("지난 완료", progress = "completed", due = date("2026-03-03")),
+            task("오래전 완료", progress = "completed", due = date("2025-03-03")),
+            task("오늘 완료", progress = "completed", due = date("2026-03-04")),
+            task("먼 완료", progress = "completed", due = date("2026-09-01")),
+            item("그만둔 기회", "opportunity", starts = date("2026-02-01"), due = date("2026-02-02"), fields = """{"progress":"cancelled"}"""),
+            item("접수가 지난 기회", "opportunity", starts = date("2026-02-01"), due = date("2026-03-10"), fields = """{"progress":"completed"}"""),
+            task("하지 않은 일"),
+            item("메모", "note"),
+        )
+
+        assertEquals(listOf("그만둔 기회", "먼 완료", "오래전 완료", "지난 완료", "처음 끝낸 일"), list.done.map { it.title })
+        assertEquals(listOf("오늘 완료", "접수가 지난 기회", "하지 않은 일"), list.rows.map { it.title })
+        assertEquals(listOf(Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, null), list.done.map { it.role })
+        assertEquals(listOf(false, true, true, true, true), list.done.map { it.checkable && it.checked })
+    }
+
     @Test
     fun `classes and lecture sessions are no rows, and a kind without progress takes no check`() {
         val list = of(

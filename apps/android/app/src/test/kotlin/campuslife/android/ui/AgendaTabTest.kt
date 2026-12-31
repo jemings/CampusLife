@@ -11,10 +11,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.Captures
+import campuslife.android.data.Review
 import campuslife.android.data.UserData
 import campuslife.android.data.applied
 import campuslife.android.data.hold
+import campuslife.android.data.ownerOf
+import campuslife.wire.ItemKind
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import campuslife.wire.Patch
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
@@ -106,6 +113,33 @@ class AgendaTabTest {
 
         compose.waitUntil(TIMEOUT) { model.openItem.value == TASK }
         compose.onNodeWithTag(ITEM_SCREEN).assertExists()
+    }
+
+    /** The Capture has left the Inbox as the Item was made, and no other screen shows what it says (#311). */
+    @Test
+    fun `what was made of a Capture is read after it is checked, and unchecked where it is found`() {
+        val owner = ownerOf(store.db)
+        val capture = Captures(owner, BlobFiles(File(folder.root, "blobs")), clock)
+            .capture(Origin(OriginType.SHARE), emptyList(), url = "https://example.invalid/club", userNote = "동아리 모집은 3월 9일까지")
+        Review(owner, BlobFiles(File(folder.root, "blobs"))).makeItem(capture, "동아리", ItemKind.OPPORTUNITY)
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
+        fun waitFor(text: String) = compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        waitFor("동아리")
+
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, "동아리")).performClick()
+        waitFor("완료 1개 펼치기")
+        compose.onNodeWithText("동아리").assertDoesNotExist()
+        compose.onNodeWithText("완료 1개 펼치기").performClick()
+        compose.onNodeWithText("동아리").performClick()
+        compose.onNodeWithText("3월 9일까지", substring = true).assertExists()
+        compose.onNodeWithText("https://example.invalid/club", substring = true).assertExists()
+
+        // Back at the list, what was unfolded still is.
+        compose.runOnUiThread { model.close() }
+        waitFor("완료 1개 접기")
+        compose.onNodeWithContentDescription(context.getString(R.string.agenda_check_named, "동아리")).performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("완료 1개 접기").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("동아리").assertExists()
     }
 
     private fun sentPatches(): List<Patch> = store.db.applied().map { it as Patch }

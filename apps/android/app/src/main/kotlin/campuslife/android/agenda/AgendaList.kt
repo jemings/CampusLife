@@ -19,9 +19,13 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * The "할 일" list (#117 decision 3): the entries [Agenda.entries] places within [window] of today, a course's classes
  * and lecture sessions left out, each in the first bucket it fits, and below them the Items of a kind with progress that
- * have no date. A done Item shows, checked, only from today on. A value: any thread may read it.
+ * have no date. A done Item shows in them, checked, only from today on. A value: any thread may read it.
  */
-data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
+data class AgendaList(
+    val buckets: Map<Bucket, List<Row>>,
+    /** The done Items that no bucket shows, the last changed first. No other list has them, and they can be opened and taken back. */
+    val done: List<Row> = emptyList(),
+) {
     /** In the order they show. */
     enum class Bucket {
         /** Its last day is before today, and it is not done. */
@@ -36,7 +40,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         /** After this week, within the window. */
         LATER,
 
-        /** No date at all: a task, an assignment or an opportunity, not done (search is the Hub's, #11). */
+        /** No date at all: a task, an assignment or an opportunity, not done. */
         UNDATED,
     }
 
@@ -68,7 +72,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         val cancelled: Boolean get() = progress == Progress.CANCELLED
     }
 
-    /** The rows in the order they show, bucket by bucket. */
+    /** The rows of the buckets in the order they show. */
     val rows: List<Row> get() = Bucket.entries.flatMap { buckets[it].orEmpty() }
 
     companion object {
@@ -102,7 +106,17 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
                 .filter { it.kind in CHECKABLE && it.startsAt == null && it.dueAt == null && !Agenda.isDone(it.fields) }
                 .sortedWith(compareBy<Item>({ it.title }, { it.id }))
                 .map { Bucket.UNDATED to row(shown.getValue(it.id), it, null, null, null, it.allDay == true, conflicted) }
-            return AgendaList((dated + undated).groupBy({ it.first }, { it.second }))
+            val buckets = (dated + undated).groupBy({ it.first }, { it.second })
+            val inBuckets = buckets.values.flatten().mapTo(HashSet()) { it.itemId }
+            // The rev of an Item is the owner's change_seq of its last write.
+            val done = wire
+                .filter { it.kind in CHECKABLE && Agenda.isDone(it.fields) && it.id !in inBuckets }
+                .sortedByDescending { it.rev }
+                .map { item ->
+                    val last = Agenda.entries(listOf(item), ALWAYS).lastOrNull()
+                    row(shown.getValue(item.id), item, last?.role, last?.start, last?.end, last?.allDay ?: (item.allDay == true), conflicted)
+                }
+            return AgendaList(buckets, done)
         }
 
         private fun bucketOf(days: DateRange, today: LocalDate, sunday: LocalDate, done: Boolean): Bucket? = when {
@@ -143,6 +157,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
 
         private val UNSENT: Map<String, JsonElement> =
             mapOf("rev" to JsonPrimitive(0), "schema_version" to JsonPrimitive(1), "fields" to JsonObject(emptyMap()))
+        private val ALWAYS = DateRange(LocalDate.MIN, LocalDate.MAX)
         private const val PROGRESS = "progress"
         private const val UNDATED_KEY = "undated"
     }
