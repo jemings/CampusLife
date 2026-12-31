@@ -230,7 +230,8 @@ private fun Cards(
                     for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
                     // What it says is on the card already.
                     val held = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words || it is Thing.File && it.entry.isSharedText }
-                    if (on != null) for (thing in held) ThingRow(thing, on, session)
+                    val titles = titlesOf(held)
+                    if (on != null) for (thing in held) ThingRow(thing, on, session, name = titles.getValue(thing.id))
                 }
             }
             more(shown.captures.size, "more:captures")

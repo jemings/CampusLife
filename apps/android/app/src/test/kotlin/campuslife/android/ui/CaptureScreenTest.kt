@@ -156,6 +156,37 @@ class CaptureScreenTest {
         compose.onNodeWithText("내일 휴강").assertIsDisplayed()
     }
 
+    /** As several files shared at once are; two photos of one minute are called the same but for their number. */
+    @Test
+    fun `of one capture with several files each button says which it opens`() {
+        val at = Instant.parse("2026-03-02T01:00:00Z")
+        fun file(id: String, name: String, type: String) = Thing.File(
+            MaterialShelf.Entry(
+                Attachment(
+                    id = id, captureId = "several", blobSha256 = id.repeat(32), role = AttachmentRole.FILE, cloudPolicy = CloudPolicy.LOCAL_ONLY,
+                    originalFilename = name, detectedMime = type,
+                ),
+                at,
+                if (type == Material.PDF) Material.Original("several") else Material.Unsupported,
+            ),
+        )
+        val things = listOf(
+            file("a1", "1주차.pdf", Material.PDF),
+            file("a2", "발표.pptx", "application/zip"),
+            Thing.Photo(LecturePhoto("p1", at, "b1".repeat(32), "several")),
+            Thing.Photo(LecturePhoto("p2", at, "b2".repeat(32), "several")),
+        )
+        val opened = mutableListOf<Thing>()
+        compose.setContent { CaptureList(listOf(Captures.Listed("several", Origin(OriginType.SHARE), at, open = false)), { things }, opened::add) }
+
+        for (name in listOf("1주차.pdf", "발표.pptx", "2026-03-02 10:00 사진 (1)", "2026-03-02 10:00 사진 (2)")) compose.onNodeWithText(name).assertIsDisplayed()
+        compose.onNodeWithContentDescription("발표.pptx 다른 앱으로 열기").assertIsDisplayed()
+        for (button in listOf("1주차.pdf 열기", "2026-03-02 10:00 사진 (2) 열기", "2026-03-02 10:00 사진 (1) 열기")) {
+            compose.onNodeWithContentDescription(button).performClick()
+        }
+        assertEquals(listOf(things[0], things[3], things[2]), opened)
+    }
+
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
         ModelStore(memoryDatabase()).use { store ->

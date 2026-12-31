@@ -289,7 +289,7 @@ internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier
 /**
  * The Captures of [entries] with where each came from, when, and that it is on this phone alone. Each opens its [things] as the
  * list of materials does (#76 decision 2), and not while an original is being saved, when [opens] is false; of a recording
- * that is the sound, as the photos taken in it are many. [openLine] says of one still open what goes on with it, as the status line does of a recording.
+ * that is the sound, as the photos taken in it are many. Each of several is named beside its button. [openLine] says of one still open what goes on with it, as the status line does of a recording.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -318,9 +318,16 @@ fun CaptureList(
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
-                for (thing in things(entry.id)) {
-                    if (entry.origin.type == OriginType.RECORD && thing !is Thing.Sound) continue
-                    if (thing.opens != null) OpensThing(thing, opens, onOpen) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), opens)
+                val held = things(entry.id).filter { entry.origin.type != OriginType.RECORD || it is Thing.Sound }
+                val titles = titlesOf(held)
+                for (thing in held) {
+                    val name = titles.getValue(thing.id)
+                    if (held.size == 1) OpensHere(thing, name, opens, onOpen) else {
+                        Column {
+                            Text(name)
+                            OpensHere(thing, name, opens, onOpen)
+                        }
+                    }
                 }
             }
         }

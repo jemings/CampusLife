@@ -61,15 +61,33 @@ internal fun titleOf(thing: Thing): String = when (thing) {
     is Thing.Words -> stringResource(R.string.things_text, takenAt(thing.at))
 }
 
+/** What each of [things], those of one Capture, is called there, by its id: two of the same name each have their number after it. */
+@Composable
+internal fun titlesOf(things: List<Thing>): Map<String, String> {
+    val titles = things.map { it.id to titleOf(it) }
+    val same = titles.groupBy({ it.second }, { it.first })
+    return titles.associate { (id, title) ->
+        val alike = same.getValue(title)
+        id to if (alike.size > 1) stringResource(R.string.things_same, title, alike.indexOf(id) + 1) else title
+    }
+}
+
 /**
  * [thing] in a list, with what can be done with it there. The one [open] shows as selected, and while an original is being saved
- * nothing takes its place. [of] are the lectures it is of, which it says when it [tells].
+ * nothing takes its place. [of] are the lectures it is of, which it says when it [tells], and [name] what it is called there.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modifier = Modifier, of: List<Lecture> = emptyList(), tells: Boolean = false) {
+internal fun ThingRow(
+    thing: Thing,
+    on: OnThing,
+    open: Session?,
+    modifier: Modifier = Modifier,
+    of: List<Lecture> = emptyList(),
+    tells: Boolean = false,
+    name: String = titleOf(thing),
+) {
     val free = open?.exporting != true
-    val name = titleOf(thing)
     val shown = if (open != null && thing.isOpen(open.subject.key)) {
         Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
     } else {
@@ -83,7 +101,7 @@ internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modif
         }
         if (tells && of.isNotEmpty()) Text(stringResource(R.string.bind_of, of.joinToString { it.title }), style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (thing.opens != null) OpensThing(thing, free, on.open) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), free)
+            OpensHere(thing, name, free, on.open)
             if (thing is Thing.File) {
                 val save = stringResource(R.string.materials_save_named, name)
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }
@@ -93,14 +111,20 @@ internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modif
     }
 }
 
+/** The button that opens [thing], which the list calls [name], here or else in another app. */
+@Composable
+internal fun OpensHere(thing: Thing, name: String, enabled: Boolean, onOpen: (Thing) -> Unit) {
+    if (thing.opens != null) OpensThing(thing, name, enabled, onOpen) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), enabled, name)
+}
+
 /** The button that opens [thing]; words, which are in no file, show over the screen. */
 @Composable
-internal fun OpensThing(thing: Thing, enabled: Boolean, onOpen: (Thing) -> Unit) {
+private fun OpensThing(thing: Thing, name: String, enabled: Boolean, onOpen: (Thing) -> Unit) {
     val (label, named) = when (thing.opens) {
         OpensAs.SOUND -> R.string.lectures_listen to R.string.lectures_listen_named
         else -> R.string.materials_open to R.string.materials_open_named
     }
-    val description = stringResource(named, titleOf(thing))
+    val description = stringResource(named, name)
     var reading by rememberSaveable(thing.id) { mutableStateOf(false) }
     Button({ if (thing is Thing.Words) reading = true else onOpen(thing) }, Modifier.semantics { contentDescription = description }, enabled) {
         Text(stringResource(label))

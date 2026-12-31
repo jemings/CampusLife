@@ -64,12 +64,12 @@ private fun handOver(context: Context, original: Original, name: String): Boolea
     }
 }
 
-/** The one way an original leaves for another app: by this press, to be read. That no app takes it is said under it. */
+/** The one way an original leaves for another app: by this press, to be read. That no app takes it is said under it. [title] is what the list calls it. */
 @Composable
-internal fun OpensElsewhere(original: Original, enabled: Boolean = true) {
+internal fun OpensElsewhere(original: Original, enabled: Boolean = true, title: String? = null) {
     val context = LocalContext.current
     val name = original.name ?: stringResource(R.string.materials_unnamed)
-    val named = stringResource(R.string.other_app_named, name)
+    val named = stringResource(R.string.other_app_named, title ?: name)
     var none by rememberSaveable(original) { mutableStateOf(false) }
     Column {
         OutlinedButton({ none = !handOver(context, original, name) }, Modifier.semantics { contentDescription = named }, enabled) {
