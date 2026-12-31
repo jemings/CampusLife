@@ -292,6 +292,28 @@ class MainActivityRestoreTest {
         assertNull(app.graph.lectures.open.value)
     }
 
+    @Test
+    fun `what is open on the capture tab and in the settings comes back after the process is gone, and not over a live one`() {
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        val taken = OpenMaterial(HubRows.id(31), LectureRows.FILE, Place.Page(6))
+        val unnamed = OpenMaterial("d1".repeat(32), "2027-01-01 04.27 d1d1d1d1.pdf", Place.Page(2))
+        app.graph.stock.restore(taken.toBundle())
+        app.graph.unnamed.restore(unnamed.toBundle())
+        val saved = first.stopped()
+
+        startProcessAgain()
+        assertEquals(listOf(null, null), listOf(app.graph.stock.open.value, app.graph.unnamed.open.value))
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        assertEquals(listOf(taken, unnamed), listOf(app.graph.stock.open.value, app.graph.unnamed.open.value))
+
+        val other = taken.copy(place = Place.Page(9))
+        app.graph.stock.restore(other.toBundle())
+        app.graph.unnamed.restore(other.toBundle())
+        Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved).pause().stop().destroy()
+        assertEquals(listOf(other, other), listOf(app.graph.stock.open.value, app.graph.unnamed.open.value))
+        again.pause().stop().destroy()
+    }
+
     /** A database begun anew has other rows: the lecture before is not brought back to be called deleted. */
     @Test
     fun `a lecture comes back only over the database it is of, not after a damaged one was moved aside`() {
