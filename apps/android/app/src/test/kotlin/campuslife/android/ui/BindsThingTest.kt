@@ -23,7 +23,10 @@ import campuslife.android.data.PhoneTime
 import campuslife.android.data.UserData
 import campuslife.android.data.memoryDatabase
 import campuslife.android.data.ownerOf
+import campuslife.android.lectures.Stock
 import java.time.Duration
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -52,8 +55,10 @@ class BindsThingTest {
             HubRows.captured(10, "2026-03-02T01:00:00.000Z", "import"),
             HubRows.attachment(11, 10, "11".repeat(32), "file", "과제.pdf", "application/pdf"),
         )) db.cache().put(row)
+        // In a scope the store ends before it closes; the screen goes only after.
+        val stocks = lectures.observeStock().stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
         compose.setContent {
-            val stock by lectures.observeStock().collectAsState(null)
+            val stock by stocks.collectAsState()
             Column {
                 boundLine(model)?.content?.invoke()
                 ThingList(stock, OnThing({}, {}, model))

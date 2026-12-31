@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -219,7 +220,11 @@ class AloneTest {
     private fun share(text: String) {
         val sent = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         val screen = Robolectric.buildActivity(ShareActivity::class.java, sent).setup()
-        compose.waitUntil(TIMEOUT) { screen.get().isFinishing }
+        // Nothing asked here reads the screen, which would run what waits on the main thread.
+        compose.waitUntil(TIMEOUT) {
+            shadowOf(Looper.getMainLooper()).idle()
+            screen.get().isFinishing
+        }
         assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
         screen.pause().stop().destroy()
     }

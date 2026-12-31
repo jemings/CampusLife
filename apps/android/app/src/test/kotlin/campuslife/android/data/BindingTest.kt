@@ -95,6 +95,21 @@ class BindingTest {
     }
 
     @Test
+    fun `a recording that is loosened leaves the photo of another lecture there`() {
+        put(
+            HubRows.captured(10, AT, timeline = HubRows.timeline(0, end = 60_000)),
+            HubRows.part(11, 10, "11".repeat(32), 0),
+            file(12, 10, "photo"),
+            about("attachment:${id(11)}", 1),
+            about("attachment:${id(12)}", 2),
+        )
+
+        bind(10, null)
+
+        assertEquals(emptySet<Int>() to setOf(12), of(1).ids() to of(2).ids())
+    }
+
+    @Test
     fun `of files bound as one Capture only the one meant is moved`() {
         put(HubRows.captured(10, AT, "import"), file(11, 10), file(12, 10), about("capture:${id(10)}", 1))
 

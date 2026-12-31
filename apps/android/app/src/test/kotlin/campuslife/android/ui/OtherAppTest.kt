@@ -76,6 +76,13 @@ class OtherAppTest {
     }
 
     @Test
+    fun `a file whose bytes tell nothing is said to be unknown, not of a kind the app does not show`() {
+        show(file("모름.dat", "application/octet-stream", declared = "application/pdf"))
+
+        compose.onNodeWithText(text(R.string.materials_unknown)).assertIsDisplayed()
+    }
+
+    @Test
     fun `an app is asked by the bytes, by what the sender said only of bytes that tell nothing, and by each name of a type`() {
         fun types(detected: String?, declared: String?) = Original.of(file("f", detected, declared).entry).types
 
