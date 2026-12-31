@@ -1,5 +1,6 @@
 package campuslife.android.agenda
 
+import campuslife.android.data.isTooLong
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.EventFields
@@ -31,6 +32,7 @@ object ItemCreate {
 
     enum class Refusal {
         NO_TITLE,
+        TITLE_TOO_LONG,
         NOT_A_KIND,
 
         /** A date or a time that does not read as yyyy-MM-dd or HH:mm. */
@@ -83,6 +85,7 @@ object ItemCreate {
         if (draft.kind !in KINDS) return Checked.Refused(Refusal.NOT_A_KIND)
         val title = draft.title.trim()
         if (title.isEmpty()) return Checked.Refused(Refusal.NO_TITLE)
+        if (isTooLong(title)) return Checked.Refused(Refusal.TITLE_TOO_LONG)
         val shown = shown(draft)
         return if (shown.repeat) repeat(shown, title) else single(shown, title)
     }

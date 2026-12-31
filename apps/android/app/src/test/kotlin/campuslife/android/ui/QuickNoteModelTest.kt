@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -53,6 +54,23 @@ class QuickNoteModelTest {
             assertEquals(blank, model.state.value.text)
         }
         assertEquals(emptyList<String>(), kept)
+    }
+
+    /** A row that long is written and not read again, and every list with it fails. */
+    @Test
+    fun `a note longer than a row may hold is not stored, and stays as it was typed`() {
+        val long = "가".repeat(100_001)
+        type(long)
+        assertTrue(model.state.value.tooLong)
+        assertFalse(model.state.value.savable)
+
+        model.save()
+        store.runAll()
+
+        assertEquals(emptyList<String>(), kept)
+        assertEquals(long, model.state.value.text)
+        type(long.dropLast(1))
+        assertTrue(model.state.value.savable)
     }
 
     @Test

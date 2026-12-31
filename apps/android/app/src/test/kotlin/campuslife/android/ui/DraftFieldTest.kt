@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -101,6 +102,22 @@ class DraftFieldTest {
         compose.waitForIdle()
 
         assertEquals(emptyList<String>(), told)
+    }
+
+    /** Its owner has the text, and two of a long one are more than the system keeps. */
+    @Test
+    fun `the cursor stays where it was as the screen is made again, and the text is not saved`() {
+        val again = StateRestorationTester(compose)
+        text = "보고서 초안"
+        again.setContent { Form() }
+        field.performTextInputSelection(TextRange(3))
+        compose.waitForIdle()
+
+        compose.runOnIdle { text = "보고서" }
+        again.emulateSavedInstanceStateRestore()
+
+        val field = field.fetchSemanticsNode().config
+        assertEquals("보고서" to TextRange(3), field[SemanticsProperties.EditableText].text to field[SemanticsProperties.TextSelectionRange])
     }
 
     @Test

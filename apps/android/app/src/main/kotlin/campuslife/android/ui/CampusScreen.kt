@@ -388,6 +388,7 @@ private val Semester.text: Int
 private val Notice.text: Int
     get() = when (this) {
         Notice.NO_TITLE -> R.string.campus_notice_no_title
+        Notice.TOO_LONG -> R.string.words_too_long
         Notice.BAD_YEAR -> R.string.campus_notice_bad_year
         Notice.BAD_DATE -> R.string.campus_notice_bad_date
         Notice.BAD_TIME -> R.string.campus_notice_bad_time

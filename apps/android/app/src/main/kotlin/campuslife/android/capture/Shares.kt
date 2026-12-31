@@ -1,6 +1,7 @@
 package campuslife.android.capture
 
 import campuslife.android.data.Captures
+import campuslife.android.data.isTooLong
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
 import campuslife.wire.Origin
@@ -19,7 +20,7 @@ class Shares(private val captures: Captures) {
     /** Returns the Capture made, or null when nothing came. */
     fun keep(origin: Origin, text: String?, files: List<Shared>): String? {
         val words = text?.takeIf { it.isNotBlank() }
-        val url = words?.trim()?.takeIf(::isUrl)
+        val url = words?.trim()?.takeIf { isUrl(it) && !isTooLong(it) }
         val incoming = files.map { Captures.Incoming(it.open, file(AttachmentRole.FILE, it.filename, mime(it.mime))) }
         val note = if (words != null && url == null) {
             val bytes = words.toByteArray(Charsets.UTF_8)

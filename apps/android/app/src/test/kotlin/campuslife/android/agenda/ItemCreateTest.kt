@@ -35,6 +35,7 @@ class ItemCreateTest {
         val made = single(Draft(kind = ItemKind.TASK, title = "  보고서 "))
         assertEquals(ItemData(kind = ItemKind.TASK, title = "보고서", fields = json("""{"progress":"planned"}""")), made)
         assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(Draft(title = "   ")))
+        assertEquals(refused(Refusal.TITLE_TOO_LONG), ItemCreate.check(Draft(title = "가".repeat(100_001))))
     }
 
     @Test

@@ -4,6 +4,7 @@ import campuslife.android.alarm.AlarmSettings
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
 import campuslife.android.data.FeedRead
+import campuslife.android.data.isTooLong
 import campuslife.android.data.over
 import campuslife.wire.CourseFields
 import campuslife.wire.LocalDay
@@ -159,7 +160,7 @@ class CampusModel(
         AWAITED,
     }
 
-    enum class Notice { NO_TITLE, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
+    enum class Notice { NO_TITLE, TOO_LONG, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
 
     /** An editor: what it [began] with, and what is typed since. */
     data class Form(
@@ -281,9 +282,9 @@ class CampusModel(
         val slots = draft.slots.map(::slotOf)
         val fields = was.copy(
             termId = draft.termId,
-            instructor = draft.instructor.trim().ifEmpty { null },
-            room = draft.room.trim().ifEmpty { null },
-            credits = draft.credits.trim().ifEmpty { null }?.let { it.toBigDecimalOrNull() ?: throw Unread(Notice.BAD_CREDITS) },
+            instructor = textOf(draft.instructor),
+            room = textOf(draft.room),
+            credits = textOf(draft.credits)?.let { it.toBigDecimalOrNull() ?: throw Unread(Notice.BAD_CREDITS) },
             scheduleSlots = if (slots.isEmpty() && was.scheduleSlots.isNullOrEmpty()) was.scheduleSlots else slots,
         )
         if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields)
@@ -341,7 +342,11 @@ class CampusModel(
 
     private fun Forms.without(key: String) = copy(open = open.takeIf { it != key }, all = all - key)
 
-    private fun titleOf(text: String): String = text.trim().ifEmpty { throw Unread(Notice.NO_TITLE) }
+    private fun titleOf(text: String): String = textOf(text) ?: throw Unread(Notice.NO_TITLE)
+
+    /** [text] as a row takes it; null for none. */
+    private fun textOf(text: String): String? =
+        text.trim().ifEmpty { null }?.also { if (isTooLong(it)) throw Unread(Notice.TOO_LONG) }
 
     /**
      * The rule [draft] holds; its weekdays in the order the slot was shown with when they are still its days, so

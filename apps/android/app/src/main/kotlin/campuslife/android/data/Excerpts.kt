@@ -12,7 +12,6 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.text.BreakIterator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -205,13 +204,8 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
             return if (head.isEmpty()) Excerpt.None else shown(head.toString(), missed = at != null)
         }
 
-        /** [text] up to [CHARS], cut where a grapheme ends (java.text.BreakIterator, API 1). */
-        private fun shown(text: String, missed: Boolean): Excerpt.Shown {
-            if (text.length <= CHARS) return Excerpt.Shown(text, cut = false, missed = missed)
-            val graphemes = BreakIterator.getCharacterInstance().apply { setText(text) }
-            val end = if (graphemes.isBoundary(CHARS)) CHARS else graphemes.preceding(CHARS)
-            return Excerpt.Shown(text.substring(0, end), cut = true, missed = missed)
-        }
+        private fun shown(text: String, missed: Boolean): Excerpt.Shown =
+            Excerpt.Shown(beginningOf(text, CHARS), cut = text.length > CHARS, missed = missed)
 
         private class Block(val text: String?, val cited: Boolean)
 

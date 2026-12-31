@@ -70,13 +70,14 @@ class SharesTest {
     }
 
     @Test
-    fun `two URLs, a URL of another scheme, or a URL with a space in it, is text`() {
-        for (text in listOf("https://a.example.invalid https://b.example.invalid", "ftp://example.invalid/a", "https://example.invalid/a b")) {
+    fun `two URLs, a URL of another scheme, one with a space in it, or one longer than a row may hold, is text`() {
+        val long = "https://example.invalid/" + "a".repeat(300_000)
+        for (text in listOf("https://a.example.invalid https://b.example.invalid", "ftp://example.invalid/a", "https://example.invalid/a b", long)) {
             shares.keep(origin, text, emptyList())
         }
 
         val captures = db.commits()
-        assertEquals(3, captures.size)
+        assertEquals(4, captures.size)
         for (capture in captures) {
             assertNull(capture.url)
             assertEquals(listOf(AttachmentRole.TEXT), capture.attachments.map { it.role })

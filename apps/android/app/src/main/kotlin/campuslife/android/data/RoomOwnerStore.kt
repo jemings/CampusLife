@@ -26,6 +26,7 @@ class RoomOwnerStore(private val db: CampusLifeDatabase, private val now: () -> 
             db.cache().holding(entity.wire, text).map { Row(Ref(entity, it.id), it.rev, it.data) }
 
         override fun put(row: Row) {
+            requireReadable(row.data)
             db.owner().removeTombstone(row.ref.entity.wire, row.ref.id)
             db.cache().put(CachedRow(row.ref.entity.wire, row.ref.id, row.rev, row.data))
         }
@@ -46,6 +47,7 @@ class RoomOwnerStore(private val db: CampusLifeDatabase, private val now: () -> 
 
         override fun remember(answered: AnsweredMutation) {
             val (id, op, entity, entityId, body, result) = answered
+            requireReadable(body, result)
             val there = db.outbox().byMutationId(id)
             when {
                 there == null -> db.outbox().add(
