@@ -9,6 +9,7 @@ import campuslife.wire.CloudPolicy
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.Locale
 
@@ -52,16 +53,19 @@ class Photos(
     /** The camera said it wrote no photo for [shot]. Whether it left one in the folder all the same, which [recover] then takes in. */
     fun missed(shot: Shot): Boolean = try {
         val left = shot.file.parentFile!!
-        (pictureIn(left) != null).also { left.delete() }
+        picturesIn(left).isNotEmpty().also { left.delete() }
     } finally {
         ended(shot)
     }
 
-    /** Keeps the photo written for [shot] as [store] does, and then deletes its file; returns the Capture it went in. */
+    /** Keeps what the camera wrote for [shot] as [store] does, and then deletes it there; returns the Capture it went in. */
     fun keep(shot: Shot): String = try {
-        store(shot).also {
-            shot.file.delete()
-            shot.file.parentFile!!.delete()
+        val left = shot.file.parentFile!!
+        val pictures = picturesIn(left)
+        check(pictures.isNotEmpty()) { "nothing of the photo of ${shot.at} was written" }
+        store(shot, different(pictures)).also {
+            pictures.forEach(File::delete)
+            left.delete()
         }
     } finally {
         ended(shot)
@@ -70,7 +74,7 @@ class Photos(
     private fun ended(shot: Shot) = synchronized(taking) { taking -= shot.file.parentFile!!.name }
 
     /**
-     * Makes each photo that was written and never stored a Capture of its own. One taken in a recording has the policy of it and
+     * Makes what each shot left that was never stored a Capture of its own. One taken in a recording has the policy of it and
      * is linked to what that is of, as [store] has it; any other is local only (D8). One whose recording took it as the process
      * died comes a second time. A folder whose name is not a shot's stays as it is, and so does a photo that cannot be stored
      * now: it holds up no other, and why is thrown once all were tried.
@@ -80,10 +84,9 @@ class Photos(
             val (at, id, during, policy) = SHOT.matchEntire(left.name)?.destructured ?: return@mapNotNull null
             if (synchronized(taking) { left.name in taking }) return@mapNotNull null
             runCatching {
-                pictureIn(left)?.let { photo ->
-                    recover(photo, Instant.ofEpochMilli(at.toLong()), id, during.ifEmpty { null }, policy)
-                    photo.delete()
-                }
+                val pictures = picturesIn(left)
+                if (pictures.isNotEmpty()) recover(different(pictures), Instant.ofEpochMilli(at.toLong()), id, during.ifEmpty { null }, policy)
+                pictures.forEach(File::delete)
                 left.delete()
             }.exceptionOrNull()
         }
@@ -91,17 +94,21 @@ class Photos(
     }
 
     /**
-     * The photo in the folder [shot]. CameraX writes one under a name of its own and then renames it, so it may stand there under
-     * that name if the process died or the disk filled; it is one if it is whole. What was surely cut short is deleted.
+     * What the camera left in the folder [shot], the photo it named first. CameraX writes one under a name of its own and then
+     * renames it, and in between writes it anew with its EXIF data, so the process may die with a part of it there: that is taken for
+     * a picture, and only what surely holds none is deleted.
      */
-    private fun pictureIn(shot: File): File? {
-        val named = File(shot, PHOTO)
-        val unnamed = shot.listFiles { file -> file.name.startsWith(CAMERAX) }.orEmpty().associateWith(::jpegOf)
-        for ((file, holds) in unnamed) if (holds == Jpeg.CUT) file.delete()
-        return named.takeIf { it.exists() } ?: unnamed.entries.firstOrNull { it.value == Jpeg.WHOLE }?.key
+    private fun picturesIn(shot: File): List<File> {
+        val left = shot.listFiles { file -> file.name == PHOTO || file.name.startsWith(CAMERAX) }.orEmpty().sortedBy { it.name != PHOTO }
+        val (none, pictures) = left.partition(::endsBeforePicture)
+        none.forEach(File::delete)
+        return pictures
     }
 
-    private fun recover(file: File, taken: Instant, id: String, during: String?, policy: String) {
+    /** Of [pictures] of a shot with the same bytes only the first. */
+    private fun different(pictures: List<File>): List<File> = if (pictures.size < 2) pictures else pictures.distinctBy { ByteBuffer.wrap(it.readBytes()) }
+
+    private fun recover(pictures: List<File>, taken: Instant, id: String, during: String?, policy: String) {
         val photo = Captures.NewFile(
             AttachmentRole.PHOTO,
             if (during == null) CloudPolicy.LOCAL_ONLY else CloudPolicy.entries.find { it.name.lowercase(Locale.ROOT) == policy } ?: CloudPolicy.BLOCKED,
@@ -110,17 +117,18 @@ class Photos(
             capturedAtPrecision = CapturedAtPrecision.EXACT,
         )
         val links = during?.let(captures::links).orEmpty()
-        captures.capture(Origin(OriginType.CAMERA), listOf(Captures.Incoming(file::inputStream, photo)), links = links, id = id, createdAt = taken)
+        captures.capture(Origin(OriginType.CAMERA), pictures.map { Captures.Incoming(it::inputStream, photo) }, links = links, id = id, createdAt = taken)
     }
 
     /**
-     * Stores the photo written for [shot]; returns the Capture it went in. A photo whose recording ended as
+     * Stores [pictures], which the camera wrote for [shot]; returns the Capture it went in. A photo whose recording ended as
      * it was taken is a Capture of its own, linked to the recording's session and of the recording's policy, whatever
      * became of its course meanwhile (D7, D8); any other photo with no recording is local only (D8: no course).
      */
-    private fun store(shot: Shot): String {
+    private fun store(shot: Shot, pictures: List<File>): String {
         val during = shot.during
-        if (during != null && recordings.photo(during.captureId, shot.file::inputStream, shot.monoNs, shot.at)) return during.captureId
+        val left = if (during == null) pictures else pictures.dropWhile { recordings.photo(during.captureId, it::inputStream, shot.monoNs, shot.at) }
+        if (during != null && left.isEmpty()) return during.captureId
         val links = during?.let { captures.links(it.captureId) }.orEmpty()
         val policy = during?.cloudPolicy ?: CloudPolicy.LOCAL_ONLY
         val photo = Captures.NewFile(
@@ -131,7 +139,7 @@ class Photos(
             capturedAtPrecision = CapturedAtPrecision.EXACT,
             capturedMonoNs = shot.monoNs,
         )
-        return captures.capture(Origin(OriginType.CAMERA), listOf(Captures.Incoming(shot.file::inputStream, photo)), links = links, id = shot.id)
+        return captures.capture(Origin(OriginType.CAMERA), left.map { Captures.Incoming(it::inputStream, photo) }, links = links, id = shot.id)
     }
 
     private companion object {

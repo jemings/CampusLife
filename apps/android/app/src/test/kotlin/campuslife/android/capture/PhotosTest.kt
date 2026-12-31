@@ -9,9 +9,11 @@ import campuslife.android.data.commits
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
+import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
+import campuslife.wire.CommitAttachment
 import campuslife.wire.CourseFields
 import campuslife.wire.OriginType
 import java.io.File
@@ -74,6 +76,8 @@ class PhotosTest {
     /** What CameraX writes beside the file it was given, and renames to it once it is done. */
     private fun halfway(shot: Photos.Shot, bytes: ByteArray): File =
         File(shot.file.parentFile, "CameraX${UUID.randomUUID()}.jpg").apply { writeBytes(bytes) }
+
+    private fun stored(photo: CommitAttachment): List<Byte> = File(phone.blobs, photo.blobSha256).readBytes().toList()
 
     private fun left(): List<File> = camera.walk().filter { it.isFile }.toList()
 
@@ -215,19 +219,59 @@ class PhotosTest {
         assertEquals("it is there twice", emptyList<String>(), camera.list().orEmpty().toList())
     }
 
+    /** CameraX writes the file anew to put its EXIF data in, so the process may die with a part of the picture there. */
     @Test
-    fun `a picture cut short goes, and what cannot be told for one stays`() {
-        val (cut, empty, other) = List(3) { time.pass(Duration.ofSeconds(1)); photos.shutter() }
-        halfway(cut, JPEG.copyOf(JPEG.size - 1))
-        halfway(empty, byteArrayOf())
-        val unknown = halfway(other, ByteArray(100))
+    fun `what may hold a picture is taken in, and only what surely holds none goes`() {
+        val pictures = listOf(JPEG.copyOf(JPEG.size - 1), ByteArray(100))
+        for (bytes in pictures + listOf(JPEG.copyOf(20), byteArrayOf())) {
+            time.pass(Duration.ofSeconds(1))
+            halfway(photos.shutter(), bytes)
+        }
         startAgain()
 
         photos.recover()
 
+        assertEquals(pictures.map(ByteArray::toList), phone.db.commits().map { stored(it.attachments.single()) })
+        assertEquals(emptyList<String>(), camera.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `two files of a shot are both kept only if their bytes differ`() {
+        val part = JPEG.copyOf(JPEG.size - 1)
+        fun shotOfTwo(other: ByteArray): Photos.Shot {
+            time.pass(Duration.ofSeconds(1))
+            return photos.shutter().also {
+                it.file.writeBytes(JPEG)
+                halfway(it, other)
+            }
+        }
+        for (other in listOf(JPEG, part)) shotOfTwo(other)
+        startAgain()
+        photos.recover()
+        photos.keep(shotOfTwo(part))
+        recordings.start(course(CloudPolicy.BLOCKED))
+        photos.keep(shotOfTwo(part))
+        recordings.stop()
+
+        val both = listOf(JPEG.toList(), part.toList())
+        val shots = phone.db.commits().map { commit -> commit.attachments.filter { it.role == AttachmentRole.PHOTO }.map(::stored) }
+        assertEquals(listOf(listOf(JPEG.toList()), both, both, both), shots)
+        assertEquals(emptyList<String>(), camera.list().orEmpty().toList())
+    }
+
+    /** The camera said that it wrote the photo, and its bytes did not reach the disk. */
+    @Test
+    fun `a photo of which nothing was written is not said to be kept`() {
+        for (course in listOf(null, course(CloudPolicy.BLOCKED))) {
+            course?.let(recordings::start)
+            val shot = photos.shutter().also { it.file.writeBytes(byteArrayOf()) }
+
+            assertThrows(IllegalStateException::class.java) { photos.keep(shot) }
+            assertFalse(photos.missed(shot))
+        }
+
         assertEquals(emptyList<String>(), kept())
-        assertEquals(listOf(unknown), left())
-        assertEquals("the folders of the others", 1, camera.list().orEmpty().size)
+        assertEquals(emptyList<String>(), camera.list().orEmpty().toList())
     }
 
     @Test
@@ -274,14 +318,6 @@ class PhotosTest {
     }
 
     private companion object {
-        /** A JPEG as a camera writes one, with a small one of its own in the EXIF data, which ends before it does. */
-        val JPEG = jpeg(segment(0xE1, "Exif".toByteArray() + jpeg()), segment(0xDB, ByteArray(65)))
-
-        fun jpeg(vararg heads: ByteArray): ByteArray = bytes(0xFF, 0xD8) + heads.fold(byteArrayOf()) { all, head -> all + head } +
-            segment(0xDA, ByteArray(10)) + bytes(0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56) + bytes(0xFF, 0xD9)
-
-        fun segment(marker: Int, body: ByteArray): ByteArray = bytes(0xFF, marker, 0, body.size + 2) + body
-
-        fun bytes(vararg each: Int): ByteArray = ByteArray(each.size) { each[it].toByte() }
+        val JPEG = JpegTest.JPEG
     }
 }
