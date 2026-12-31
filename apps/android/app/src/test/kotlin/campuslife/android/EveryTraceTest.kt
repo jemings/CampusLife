@@ -8,14 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
-import campuslife.android.data.Deleting
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
-import campuslife.android.data.Place
+import campuslife.android.data.Trace
 import campuslife.android.data.createItem
 import campuslife.android.data.everything
 import campuslife.android.lectures.Thing
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
@@ -26,9 +26,12 @@ import campuslife.wire.Progress
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.TaskFields
+import campuslife.wire.wireJson
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -42,11 +45,11 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
- * After a deletion for good no place the app has holds a byte or a word of it. The places are those of [Place], which the deletion
+ * After a deletion for good no place the app has holds a byte or a word of it. The places are those of [Trace], which the deletion
  * goes through too; and beside that list every file of the app is read, whatever wrote it.
  */
 @RunWith(AndroidJUnit4::class)
-class EveryPlaceTest {
+class EveryTraceTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private val notifications = app.getSystemService(NotificationManager::class.java)
     private lateinit var graph: AppGraph
@@ -61,15 +64,15 @@ class EveryPlaceTest {
     }
 
     /** Whether [place] holds the [SECRET], which is in the bytes and the words of each original here. */
-    private fun holds(place: Place): Boolean = when (place) {
-        Place.RECORDING_FOLDER -> filesWithSecret(AppGraph.RECORDINGS).isNotEmpty()
-        Place.PHOTO_FOLDER -> filesWithSecret(AppGraph.PHOTOS).isNotEmpty()
-        Place.ROWS -> SECRET in graph.db.everything().getValue("entity_cache").toString()
-        Place.OUTBOX -> SECRET in graph.db.everything().getValue("mutation_outbox").toString()
-        Place.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
-        Place.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
-        Place.EXCERPTS -> graph.excerpts.kept(ask()) != null
-        Place.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+    private fun holds(place: Trace): Boolean = when (place) {
+        Trace.RECORDING_FOLDER -> filesWithSecret(AppGraph.RECORDINGS).isNotEmpty()
+        Trace.PHOTO_FOLDER -> filesWithSecret(AppGraph.PHOTOS).isNotEmpty()
+        Trace.ROWS -> SECRET in graph.db.everything().getValue("entity_cache").toString()
+        Trace.OUTBOX -> SECRET in graph.db.everything().getValue("mutation_outbox").toString()
+        Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
+        Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
+        Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
+        Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
     }
 
     /** The files under [folder] of the app that hold the [SECRET]. */
@@ -112,15 +115,21 @@ class EveryPlaceTest {
     @Test
     fun `what is deleted for good is in no place any more, and in no file of the app`() = offMain {
         val captures = fill()
-        assertEquals("the places that never held it, so that this shows nothing of them", emptyList<Place>(), Place.entries.filterNot(::holds))
+        assertEquals("the places that never held it, so that this shows nothing of them", emptyList<Trace>(), Trace.entries.filterNot(::holds))
 
         for (capture in captures) {
             val thing: Thing = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single()
-            val plan = (graph.deleting.plan(thing) as Deleting.Answer.Ask).plan
-            assertEquals(Deleting.Outcome.Deleted(filesLeft = false), graph.deleting.delete(thing, plan, plan.made.map { it.id }.toSet()))
+            graph.deleting.ask(thing, "원본")
+            val asked = runBlocking { withTimeout(10_000) { graph.deleting.state.mapNotNull { it.asked }.first() } }
+            assertEquals("all that was made of it goes along", asked.plan.made.map { it.id }.toSet(), asked.together)
+            graph.deleting.confirm()
         }
+        // What is asked waits for the deletion before it.
+        val gone = Thing.Words(wireJson.decodeFromString(Capture.serializer(), graph.db.cache().rowsOf("capture").first().data))
+        graph.deleting.ask(gone, "원본")
+        runBlocking { withTimeout(10_000) { graph.deleting.state.first { it.told != null } } }
 
-        assertEquals(emptyList<Place>(), Place.entries.filter(::holds))
+        assertEquals(emptyList<Trace>(), Trace.entries.filter(::holds))
         assertEquals(emptyList<String>(), filesWithSecret())
         assertEquals("the Captures stay", captures.toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
     }

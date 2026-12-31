@@ -43,7 +43,7 @@ class DeletingTest {
     private lateinit var phone: Phone
     private lateinit var review: Review
     private lateinit var deleting: Deleting
-    private val cleared = mutableListOf<Pair<Place, Deleting.Gone>>()
+    private val cleared = mutableListOf<Pair<Trace, Deleting.Gone>>()
 
     @Before
     fun open() {
@@ -121,7 +121,7 @@ class DeletingTest {
         assertEquals(setOf(original("다른 사진")), phone.files.all())
         assertEquals(1, things(other).size)
         val gone = Deleting.Gone(plan.originals, emptySet())
-        assertEquals(listOf(Place.RECORDING_FOLDER, Place.PHOTO_FOLDER, Place.EXCERPTS, Place.NOTIFICATIONS).map { it to gone }, cleared)
+        assertEquals(listOf(Trace.RECORDING_FOLDER, Trace.PHOTO_FOLDER, Trace.EXCERPTS, Trace.NOTIFICATIONS).map { it to gone }, cleared)
     }
 
     @Test
