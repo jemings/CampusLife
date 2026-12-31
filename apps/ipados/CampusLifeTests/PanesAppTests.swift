@@ -758,6 +758,31 @@ final class PanesAppTests {
         #expect(body.isFirstResponder, "the next document took the input: \(next.hasInput())")
     }
 
+    /// The note is the page it was before the user went to the sidebar of a compact window (#176 decision 3).
+    @Test func aNoteTypedInHoldsACompactWindowAgainOnceTheUserIsBack() async throws {
+        let text = WindowText(routes: app.services.routes, announcer: app.services.announcer)
+        let window = try await viewers.window(at: .notes, size: Self.wide, text: text)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let split = try #require(splitView(in: window.rootViewController))
+        window.traitOverrides.horizontalSizeClass = .compact
+        try await resize(window, to: CGSize(width: 420, height: 900))
+        try await openNote(in: window).insertText("고친 글")
+        #expect(try await app.eventually { !text.unsaved.isEmpty })
+
+        split.children.lazy.compactMap { $0 as? UINavigationController }.first?.popViewController(animated: true)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return lists(in: window).contains { Self.isSidebar($0) && isBeforeTheUser($0, in: window) } })
+        #expect(try await app.eventually { text.unsaved.isEmpty })
+        let sidebar = try #require(lists(in: window).first(where: Self.isSidebar))
+        let row = IndexPath(item: try #require(SidebarSection.allCases.firstIndex(of: .notes)), section: 0)
+        sidebar.selectItem(at: row, animated: false, scrollPosition: [])
+        sidebar.delegate?.collectionView?(sidebar, performPrimaryActionForItemAt: row)
+        sidebar.delegate?.collectionView?(sidebar, didSelectItemAt: row)
+
+        #expect(try await app.eventually { window.layoutIfNeeded(); return first(UITextView.self, in: window).map { isBeforeTheUser($0, in: window) } == true })
+        #expect(try await app.eventually { !text.unsaved.isEmpty }, "the typed note no longer holds the window")
+    }
+
     @Test func whatIsTypedInANoteOfOneWindowIsNotInTheOther() async throws {
         let one = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
         defer { [one, other].forEach { $0.isHidden = true } }

@@ -99,6 +99,16 @@ final class NotesWindowTests {
         #expect(way == nil && window.asking == .close)
     }
 
+    @Test func aBodyTypedInANewNoteIsAskedFor() {
+        var window = NotesWindow()
+        window.startNew()
+        window.type(body: "본문")
+
+        let way = window.leave(by: .close)
+
+        #expect(way == nil && window.asking == .close)
+    }
+
     // MARK: the save
 
     @Test func aSaveTakesTheTextAsItIsAndClosesTheEditorOnceItIsStored() throws {
@@ -107,8 +117,9 @@ final class NotesWindowTests {
         #expect(asked.body == "고친 본문")
 
         window.type(body: "늦은 글")
+        window.type(title: "늦은 제목")
         let again = window.save()
-        #expect(window.editor?.body == "고친 본문", "what is typed while it is stored would go with the editor")
+        #expect(window.editor?.body == "고친 본문" && window.editor?.title == "트리", "what is typed while it is stored would go with the editor")
         #expect(again == nil)
         window.ended(asked, stored: true)
 
