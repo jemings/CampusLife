@@ -1,6 +1,7 @@
 package campuslife.android
 
 import android.content.ComponentName
+import android.net.Uri
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -25,13 +26,16 @@ import campuslife.android.record.mpeg4
 import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.android.ui.Original
 import campuslife.android.ui.PdfBinder
 import campuslife.android.ui.PdfService
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.onThing
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -64,7 +68,7 @@ class StockTabsTest {
     fun put() {
         awaitUpkeep()
         begin()
-        for ((sha256, bytes) in mapOf(PDF to "%PDF-1.7".toByteArray(), PHOTO to "그림".toByteArray(), SOUND to "소리".toByteArray())) original(sha256, bytes)
+        for ((sha256, bytes) in mapOf(PDF to "%PDF-1.7".toByteArray(), PHOTO to "그림".toByteArray(), SECOND to "뒤".toByteArray(), SOUND to "소리".toByteArray())) original(sha256, bytes)
         runBlocking(Dispatchers.IO) {
             for (row in listOf(
                 HubRows.lecture(1, "월요일 강의"),
@@ -72,6 +76,7 @@ class StockTabsTest {
                 HubRows.attachment(11, 10, PDF, "file", "과제.pdf", "application/pdf"),
                 HubRows.attachment(12, 10, PHOTO, "photo", mime = "image/jpeg"),
                 HubRows.attachment(13, 10, SOUND, "file", "특강.m4a", "audio/mp4"),
+                HubRows.attachment(14, 10, SECOND, "photo", mime = "image/jpeg"),
             )) app.graph.db.cache().put(row)
         }
     }
@@ -100,11 +105,11 @@ class StockTabsTest {
     private fun text(id: Int) = hasText(app.getString(id))
 
     @Test
-    fun `a PDF and a photo open from their card in the Inbox`() {
+    fun `a PDF and each of two photos of one minute open from their card in the Inbox`() {
         shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PdfService::class.java), PdfBinder({ throw IOException("none is drawn here") }, end = {}))
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.goTo(Destination.INBOX)
-            for ((name, sha256) in listOf("과제.pdf" to PDF, "2026-03-02 10:00 사진" to PHOTO)) {
+            for ((name, sha256) in listOf("과제.pdf" to PDF, "2026-03-02 10:00 사진 (1)" to PHOTO, "2026-03-02 10:00 사진 (2)" to SECOND)) {
                 press(named(R.string.materials_open_named, name))
 
                 compose.waitUntil(TIMEOUT) { (app.graph.citations.evidence.material.value?.step as? Step.Showing)?.file?.name == sha256 }
@@ -149,8 +154,10 @@ class StockTabsTest {
             press(hasText("월요일 강의", substring = true))
             waitFor(text(R.string.agenda_undo))
             compose.goTo(Destination.HOME)
+            compose.waitForIdle()
 
-            compose.waitUntil(TIMEOUT) { app.graph.binding.state.value.undo == null }
+            // At once: it goes by itself after ten seconds too.
+            assertNull(app.graph.binding.state.value.undo)
         }
     }
 
@@ -177,6 +184,20 @@ class StockTabsTest {
         }
     }
 
+    /** Where to save it was asked by the process before, of an original that one had open again. */
+    @Test
+    fun `an original with no record is saved under its name by the next process`() {
+        val stored = original(TEXT, "동아리 회칙".toByteArray())
+        stored.setLastModified(Instant.parse("2026-03-02T01:00:00Z").toEpochMilli())
+        val to = Uri.parse("content://campuslife.test/documents/saved")
+        shadowOf(app.contentResolver).registerOutputStream(to, ByteArrayOutputStream())
+
+        app.graph.unnamed.evidence.chosen(Subject.Cited.keyOf(TEXT), to)
+
+        val saved = runBlocking { withTimeout(TIMEOUT) { app.graph.unnamed.evidence.material.first { it?.step == Step.Saved } } }!!
+        assertEquals("2026-03-02 10.00 ${TEXT.take(8)}.txt" to listOf("text/plain"), Original.of(saved.subject)?.let { it.name to it.types })
+    }
+
     /** How what [open] has open would leave the app, and what is kept of it for the next process. */
     private fun showing(model: StockModel, open: CoroutineScope.(StockModel) -> Unit) = CoroutineScope(Dispatchers.IO).run {
         open(model)
@@ -189,6 +210,7 @@ class StockTabsTest {
         val PDF = "a1".repeat(32)
         val PHOTO = "a2".repeat(32)
         val SOUND = "a3".repeat(32)
+        val SECOND = "a4".repeat(32)
         val UNNAMED = "c1".repeat(32)
         val TEXT = "c2".repeat(32)
     }

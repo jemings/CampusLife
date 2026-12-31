@@ -173,18 +173,19 @@ class CaptureScreenTest {
         val things = listOf(
             file("a1", "1주차.pdf", Material.PDF),
             file("a2", "발표.pptx", "application/zip"),
+            file("a3", "발표.pptx", "application/zip"),
             Thing.Photo(LecturePhoto("p1", at, "b1".repeat(32), "several")),
             Thing.Photo(LecturePhoto("p2", at, "b2".repeat(32), "several")),
         )
         val opened = mutableListOf<Thing>()
         compose.setContent { CaptureList(listOf(Captures.Listed("several", Origin(OriginType.SHARE), at, open = false)), { things }, opened::add) }
 
-        for (name in listOf("1주차.pdf", "발표.pptx", "2026-03-02 10:00 사진 (1)", "2026-03-02 10:00 사진 (2)")) compose.onNodeWithText(name).assertIsDisplayed()
-        compose.onNodeWithContentDescription("발표.pptx 다른 앱으로 열기").assertIsDisplayed()
+        for (name in listOf("1주차.pdf", "발표.pptx (1)", "발표.pptx (2)", "2026-03-02 10:00 사진 (1)", "2026-03-02 10:00 사진 (2)")) compose.onNodeWithText(name).assertIsDisplayed()
+        for (at in 1..2) compose.onNodeWithContentDescription("발표.pptx ($at) 다른 앱으로 열기").assertIsDisplayed()
         for (button in listOf("1주차.pdf 열기", "2026-03-02 10:00 사진 (2) 열기", "2026-03-02 10:00 사진 (1) 열기")) {
             compose.onNodeWithContentDescription(button).performClick()
         }
-        assertEquals(listOf(things[0], things[3], things[2]), opened)
+        assertEquals(listOf(things[0], things[4], things[3]), opened)
     }
 
     @Test

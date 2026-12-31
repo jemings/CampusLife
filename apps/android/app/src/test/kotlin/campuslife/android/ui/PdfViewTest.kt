@@ -2,9 +2,11 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
@@ -236,6 +239,32 @@ class PdfViewTest {
         compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
 
         eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The pages on the screen with it wait their turn, and find nothing that draws them. */
+    @Test
+    fun `the page that ended what draws the PDF is the one named, not those asked for after it`() {
+        val file = pdf()
+        val ended = CountDownLatch(1)
+        val asked = AtomicInteger()
+        val dying = object : PdfDocument by slides(4) {
+            override fun render(index: Int, bitmap: Bitmap) {
+                asked.incrementAndGet()
+                if (ended.count > 0) Thread.sleep(500)
+                ended.countDown()
+                throw RendererDied()
+            }
+        }
+        val answers = ArrayDeque(listOf(dying, slides(4)))
+        // So narrow that several pages are on the screen before any has its size.
+        compose.setContent { PdfView(file, Modifier.width(100.dp), onLost = {}, open = { answers.removeFirst() }) }
+        eventually { ended.count == 0L && compose.onAllNodesWithText(text(R.string.materials_reopen)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("one page alone was asked for", asked.get() > 1)
+
+        compose.onNodeWithText(text(R.string.pdf_died_at, 1)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** Pages 1 and 3 each end what draws them: opened again as the screen offers, the document is without them and not lost. */

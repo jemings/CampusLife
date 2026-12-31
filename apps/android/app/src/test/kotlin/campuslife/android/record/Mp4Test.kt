@@ -3,7 +3,6 @@ package campuslife.android.record
 import java.io.File
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -65,9 +64,10 @@ class Mp4Test {
             "left before its tracks were written" to unfinished(),
             "cut within its tracks" to mpeg4("soun").run { copyOf(size - 40) },
             "a box that says it is shorter than its head" to FTYP + ByteBuffer.allocate(8).putInt(4).put("moov".toByteArray()).array(),
-            "a track that goes on past the box it is in" to FTYP + box("moov", ByteBuffer.allocate(8).putInt(900).put("trak".toByteArray()).array(), track("soun")),
+            "a box shorter than its head, and tracks where it says it ends" to FTYP + ByteArray(3) + 4 + tracks,
+            "a track that goes on past the box it is in" to FTYP + ByteBuffer.allocate(4).putInt(16).array() + "moov".toByteArray() + track("soun"),
             "a box so long that no place is after it" to FTYP + large("free", Long.MAX_VALUE) + tracks,
-            "a kind of track cut short" to FTYP + box("moov", box("trak", box("mdia", box("hdlr", ByteArray(8))))),
+            "a kind of track cut short, and its letters after it" to FTYP + box("moov", box("trak", box("mdia", box("hdlr", ByteArray(8)), "soun".toByteArray()))),
             "no MPEG-4 at all" to "OggS and more".toByteArray(),
         )
 
@@ -76,17 +76,13 @@ class Mp4Test {
         assertEquals(false, isSoundAlone(File(folder.root, "not there")))
     }
 
-    /** Read box by box, 80 MB of the smallest would keep the list of the originals waiting for minutes. */
+    /** As many boxes as fit in the largest original would keep the list of them waiting; what stands after so many is not found. */
     @Test
     fun `a file of nothing but boxes is not read to its end`() {
         val empty = box("free")
-        val many = ByteArray(80_000_000) { empty[it % empty.size] }
-        for (bytes in listOf(FTYP + many + mpeg4("soun"), FTYP + box("moov", many, track("soun")))) {
-            val file = folder.newFile().apply { writeBytes(bytes) }
-            val from = System.nanoTime()
-            assertEquals(false, isSoundAlone(file))
-            assertTrue("it took ${(System.nanoTime() - from) / 1_000_000} ms", System.nanoTime() - from < 2_000_000_000)
-        }
+        val many = ByteArray(empty.size * 10_000) { empty[it % empty.size] }
+
+        for (bytes in listOf(FTYP + many + mpeg4("soun"), FTYP + box("moov", many, track("soun")))) assertEquals(false, sound(bytes))
     }
 
     private fun sound(bytes: ByteArray): Boolean = isSoundAlone(folder.newFile().apply { writeBytes(bytes) })
