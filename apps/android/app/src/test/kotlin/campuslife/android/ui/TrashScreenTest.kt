@@ -1,0 +1,188 @@
+package campuslife.android.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.R
+import campuslife.android.data.EntityRef
+import campuslife.android.data.PhoneTime
+import campuslife.android.data.Trash
+import campuslife.android.data.UserData
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
+import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
+import campuslife.wire.MutableEntity
+import campuslife.wire.Progress
+import campuslife.wire.TaskFields
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.Duration
+
+/** "휴지통" over the store: what was thrown away comes back, or goes for good after one question. */
+@RunWith(AndroidJUnit4::class)
+class TrashScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val store = ModelStore(memoryDatabase())
+    private val time = PhoneTime()
+    private val owner by lazy { ownerOf(store.db, clock = time) }
+    private val items by lazy { UserData(owner) }
+    private val model by lazy { TrashModel(items, Trash(owner), time, store.scope()) }
+
+    @After
+    fun close() = store.close()
+
+    private fun task(title: String, thrown: Boolean = true): String {
+        val id = items.create(ItemData(ItemKind.TASK, title, fields = TaskFields(Progress.PLANNED).toJson()))
+        if (thrown) items.delete(EntityRef(MutableEntity.ITEM, id))
+        return id
+    }
+
+    private fun show(damagedKept: Boolean = false) = compose.setContent {
+        Column {
+            trashLine(model)?.content?.invoke()
+            TrashScreen(model, time.instant(), damagedKept)
+        }
+    }
+
+    private fun text(id: Int, vararg args: Any): String = ApplicationProvider.getApplicationContext<Context>().getString(id, *args)
+
+    private fun waitForText(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun pressNamed(description: Int, of: String) {
+        val named = text(description, of)
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(named).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(named).performClick()
+    }
+
+    private fun shown() = items.items().map { it.title }
+
+    /** The titles in the trash, once the last press is stored. */
+    private fun waitForTrash(vararg titles: String) = compose.waitUntil(10_000) { model.entries.value?.map { it.title }?.toSet() == titles.toSet() }
+
+    @Test
+    fun `one thrown away is said, and taken back right after`() {
+        val id = task("읽기 과제", thrown = false)
+        show()
+
+        model.throwAway(id, "읽기 과제")
+
+        waitForText(text(R.string.trash_thrown, "읽기 과제"))
+        waitForTrash("읽기 과제")
+        compose.onNodeWithText(text(R.string.agenda_undo)).performClick()
+        waitForText(text(R.string.trash_empty))
+        assertEquals(listOf("읽기 과제"), shown())
+        compose.onNodeWithText(text(R.string.agenda_undo)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a row says the kind and until when it stays at the least, and brings the Item back`() {
+        task("읽기 과제")
+        show()
+
+        waitForText("할 일 · 빨라야 4월 1일에 영구 삭제")
+        pressNamed(R.string.trash_restore_named, "읽기 과제")
+
+        waitForText(text(R.string.trash_empty))
+        assertEquals(listOf("읽기 과제"), shown())
+    }
+
+    /** The clock says that the thirty days are over, and the phone was off for some of them. */
+    @Test
+    fun `one that is still there after its day is promised no day`() {
+        task("읽기 과제")
+        time.off(Duration.ofDays(40))
+        show()
+
+        waitForText("할 일 · 휴대폰이 켜져 있던 시간이 30일이 되면 영구 삭제")
+    }
+
+    @Test
+    fun `one is deleted for good after one question, and none that was not named`() {
+        listOf("지울 일", "남을 일").forEach { task(it) }
+        show()
+
+        pressNamed(R.string.for_good_named, "지울 일")
+        compose.onNodeWithText(text(R.string.trash_delete_ask, "지울 일")).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.trash_delete_stays)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.for_good_damaged)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.materials_cancel)).performClick()
+        compose.onNodeWithText(text(R.string.trash_delete_ask, "지울 일")).assertDoesNotExist()
+        waitForTrash("지울 일", "남을 일")
+
+        pressNamed(R.string.for_good_named, "지울 일")
+        compose.onAllNodesWithText(text(R.string.for_good))[2].performClick()
+
+        waitForTrash("남을 일")
+        assertEquals(false, "지울 일" in store.db.query("SELECT group_concat(body) FROM mutation_outbox", null).use { it.moveToFirst(); it.getString(0) })
+    }
+
+    @Test
+    fun `all are deleted after one question that says how many, and what a damaged copy keeps`() {
+        listOf("하나", "둘").forEach { task(it) }
+        show(damagedKept = true)
+        waitForTrash("하나", "둘")
+
+        waitForText(text(R.string.trash_empty_out))
+        compose.onNodeWithText(text(R.string.trash_empty_out)).performClick()
+        compose.onNodeWithText(text(R.string.trash_empty_ask, 2)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.for_good_damaged)).assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.for_good))[2].performClick()
+
+        waitForText(text(R.string.trash_empty))
+        // The question is not asked again of what comes to the trash next.
+        task("셋")
+        waitForTrash("셋")
+        compose.waitForIdle()
+        compose.onAllNodesWithText(text(R.string.trash_empty_ask, 1)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a full disk is said, and everything is where it was`() {
+        val kept = task("쓰던 일", thrown = false)
+        task("버린 일")
+        show()
+        waitForTrash("버린 일")
+        store.fillDisk()
+
+        model.throwAway(kept, "쓰던 일")
+        waitForText(text(R.string.trash_not_thrown))
+        pressNamed(R.string.trash_restore_named, "버린 일")
+        waitForText(text(R.string.trash_not_restored))
+        pressNamed(R.string.for_good_named, "버린 일")
+        compose.onAllNodesWithText(text(R.string.for_good))[1].performClick()
+        waitForText(text(R.string.trash_not_deleted))
+
+        waitForTrash("버린 일")
+        assertEquals(listOf("쓰던 일"), shown())
+    }
+
+    @Test
+    fun `an undo pressed too late, as after a sleep, does nothing`() {
+        val id = task("읽기 과제", thrown = false)
+        show()
+        model.throwAway(id, "읽기 과제")
+        waitForText(text(R.string.agenda_undo))
+        waitForTrash("읽기 과제")
+        time.now += Duration.ofMinutes(1)
+
+        compose.onNodeWithText(text(R.string.agenda_undo)).performClick()
+
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shown())
+    }
+}

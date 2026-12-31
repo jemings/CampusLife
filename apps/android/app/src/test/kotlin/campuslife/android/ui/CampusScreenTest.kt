@@ -138,12 +138,12 @@ class CampusScreenTest {
     }
 
     @Test
-    fun `삭제 closes the editor of a course whose first slot was removed`() {
+    fun `휴지통으로 이동 closes the editor of a course whose first slot was removed`() {
         removeFirstSlot(stored())
 
-        press(R.string.campus_delete, CampusModel.Notice.REMOVED)
+        press(R.string.trash_throw)
 
-        assertNull(model.forms.value.shown)
+        compose.waitUntil(5_000) { model.forms.value.shown == null }
         assertEquals(0, saved().size)
     }
 

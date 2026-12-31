@@ -138,6 +138,16 @@ class DyingTest {
         time.pass(Duration.ofDays(31))
     }) { owner.look() }.areWhole()
 
+    @Test
+    fun `what the user deletes from the trash is gone whole or stays there`() {
+        lateinit var gone: Set<String>
+        dyingIn({
+            gone = setOf(course("지운 과목"), course("또 지운 과목"))
+            photos("사진", links = gone.map(::about))
+            for (id in gone) items.delete(EntityRef(MutableEntity.ITEM, id))
+        }) { assertEquals(gone, Trash(owner).deleteForGood(gone)) }.areWhole()
+    }
+
     private fun Phone.course(title: String): String = items.create(ItemData(ItemKind.COURSE, title, fields = CourseFields().toJson()))
 
     private fun Phone.photos(vararg contents: String, links: List<CaptureLink> = emptyList()) =
