@@ -2,6 +2,8 @@
 
 구조 결정의 근거는 [DECISIONS.md](DECISIONS.md)에 있습니다.
 
+> **지금은 기기가 하나입니다(D50, D51).** 데이터의 주인은 Fold8이고, Android 앱은 아무것도 연결하거나 보내지 않습니다. 이 문서의 네트워크, 업로드, pairing, 재동기화는 **주인이 아닌 기기**가 지킬 것이고, PC와 iPad를 더하는 #316이 주인 쪽을 다시 정합니다. 그때까지 아래의 "Hub"는 Windows Hub 프로그램이며, 규칙의 정답지로 얼려 두었습니다. 지금의 Android는 §5를 봅니다.
+
 ## 1. 목표
 
 | Device | Primary role | Native client |
@@ -177,21 +179,21 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 ## 5. 클라이언트 동작
 
 ### Android
-- 로컬 저장은 Room 하나입니다. 표는 계약 패키지의 참조 DDL `ddl/client.sql`(`meta`, `entity_cache`, `mutation_outbox`, `blob_transfer`, `local_capture`, `local_attachment`)과 같고, 단위 시험이 둘을 비교합니다(D25).
-- 원본 사본은 app-private 저장소에 sha256마다 하나이고, D14 조건으로 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- **데이터의 주인입니다(D50, D51).** Mutation 적용기, `change_seq`, epoch이 앱 안에 있고, 자기 쓰기는 같은 transaction에서 적용합니다. 연결, 로그인, 네트워크가 필요 없고 `INTERNET` 권한이 없습니다.
+- 로컬 저장은 Room 하나입니다. 표는 `owner/owner.sql`과, 그 파일이 주인에게 있다고 적은 `ddl/client.sql`의 표(`entity_cache`, `mutation_outbox`, `local_capture`, `local_attachment`)이고, 단위 시험이 비교합니다. `meta`와 `blob_transfer`는 없습니다.
+- 원본은 app-private 저장소에 sha256마다 하나이고, 하나뿐인 사본입니다. 어느 행도 말하지 않는 파일만 하루 한 번의 정리가 지웁니다. 백업이나 다른 기기에 있다는 이유로는 지우지 않습니다.
 - 녹음은 마이크 foreground service(`START_NOT_STICKY`)에서 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15). 프로세스가 죽은 녹음은 다음에 프로세스가 시작될 때 남은 것으로 봉인합니다.
 - Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
-- 업로드는 WorkManager로 하며, 즉시 실행을 보장한다고 가정하지 않습니다. 15분 주기 pass와 변경 뒤에 요청하는 pass가 있습니다. 50 MB가 넘는 Blob은 사용자가 허락하지 않으면 요금제 없는 네트워크를 기다립니다(D7).
 - 알림은 각 기기의 AlarmManager에 예약합니다. 수업 전 알림의 리드 시간은 장치 설정이고, 정확 알람 권한이 없으면 근사 알람 두 개를 겁니다(D19, D25). 완료한 Item의 리마인더는 걸지 않습니다(D39).
-- "할 일" 목적지는 날짜가 있는 Item의 목록, 체크와 되돌리기, Item 화면의 진행·리마인더·마감 편집, task·event 생성(한 번 또는 매주 반복)입니다. 모든 쓰기는 Outbox의 Mutation이고 `seen`은 화면이 그린 값입니다. 반복의 N개는 로컬 트랜잭션 하나로 넣고, Hub가 거절할 값은 큐에 넣기 전에 거절합니다(D18, D39).
+- "할 일" 목적지는 날짜가 있는 Item의 목록, 체크와 되돌리기, Item 화면의 진행·리마인더·마감 편집, task·event 생성(한 번 또는 매주 반복)입니다. `seen`은 화면이 그린 값입니다. 반복의 N개는 transaction 하나로 넣고, 계약이 받지 않는 값은 화면이 먼저 거절합니다(D18, D39).
 - 화면 배치는 기기가 아니라 창의 크기와 자세로 정합니다. 좁거나 낮은 창은 아래 바와 한 칸, 넓은 창은 Rail과 두 칸이고, 두 칸은 책처럼 반쯤 접은 힌지에서 갈라집니다(D40).
-- "강의" 목적지는 강의 하나의 AI 노트를 그것이 인용한 자료, 녹음과 전사, 사진과 함께 보입니다. Hub의 피드와 Blob을 읽고, 노트의 문제로 만드는 카드와 그 되돌리기만 씁니다. 둘은 Outbox의 Item create와 delete입니다(#236, D41). 녹음은 앱이 화면에 있을 때만 재생하고, 이 휴대폰이 녹음하는 동안에는 재생하지 않습니다(D43).
-- 장치 토큰은 백업에서 빠지는 vault 파일에 Keystore 키로 봉인하고, 앱 데이터는 클라우드 백업과 기기 이전에서 모두 뺍니다. 앱 잠금은 없습니다(D25).
-- 사용자에게 보이는 설정, 이 기기에 남는 데이터, 보존 동작은 `apps/android/README.md`에 있습니다.
+- "강의" 목적지는 강의 하나의 녹음과 사진, 자료, AI 노트를 함께 보입니다. 노트와 전사는 #315까지 없습니다. 녹음은 앱이 화면에 있을 때만 재생하고, 이 휴대폰이 녹음하는 동안에는 재생하지 않습니다(D43).
+- 앱 데이터는 플랫폼의 클라우드 백업과 기기 이전에서 모두 뺍니다. 앱 잠금은 없습니다(D25).
+- 사용자에게 보이는 동작과 이 기기에 남는 데이터, 없어지는 때는 `apps/android/README.md`에 있습니다.
 
 ### iPadOS
 - 로컬 저장은 SQLite 하나입니다. 얇은 자체 래퍼가 계약 패키지의 참조 DDL `ddl/client.sql` 내장 사본을 실행하고, 시험이 내장 사본과 계약 파일이 바이트로 같은지 봅니다(D37).
-- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, Android와 같은 D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
+- 원본 사본은 데이터 폴더의 `blobs/`에 sha256마다 하나이고, D14 조건으로 매 pass 뒤에 정리합니다. 보존 N일은 `backed_up_at`부터 세고 장치 설정입니다(기본 7, 1–365). Hub가 purge한 원본은 바로 지웁니다(D25). 같은 때 아무 행도 가리키지 않는 사본도 지웁니다(D37). 다른 Hub로 다시 pairing하기 전에 이전 Hub가 받은 commit은 `previous_hub`로 남고, 수동 "공간 확보"로만 지웁니다(D25).
 - 수집은 파일 가져오기(`fileImporter`), 다른 앱의 "다음으로 열기", 붙여넣기입니다. 복사와 해시는 store 잠금 밖에서 하고, Capture 기록은 잠금 안의 트랜잭션 하나로 합니다. Share Extension은 #167이고, App Group의 공유 인계 폴더에 사본과 `capture.commit` 초안만 쓰며 DB와 토큰에는 닿지 않습니다(D37).
 - 백그라운드 URLSession은 파일 기반 업로드만 지원하므로, chunk를 임시 파일로 잘라 chunk마다 task를 만듭니다. chunk 파일은 디스크를 생각해 한 번에 4개까지 두고, chunk 하나로 끝나는 Blob은 원본 파일에서 바로 올립니다. 50 MB를 넘는 Blob의 chunk는 비싼 망과 저데이터 모드를 쓰지 않는 session으로 갑니다(D7, 이 기기 설정으로 풀 수 있음).
 - 날고 있는 chunk의 주인은 시스템의 task 목록이고, 완료는 Hub 업로드 세션의 `received`로 판정합니다. 로컬에는 `blob_transfer` 행만 둡니다. pass마다 `getAllTasks()`와 업로드 상태를 대조해, 지금 만들 요청과 다른 task(Hub URL, 토큰, session 종류, chunk 크기)는 취소하고 빠진 chunk만 다시 만듭니다. 사용자가 앱 전환기에서 강제 종료해 시스템이 취소한 task도 이 대조가 다시 넣습니다.

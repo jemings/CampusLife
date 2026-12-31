@@ -2,6 +2,8 @@
 
 구조 결정의 근거는 [DECISIONS.md](DECISIONS.md), 장치 간 동기화·인증 세부는 [MULTI-DEVICE-ARCHITECTURE.md](MULTI-DEVICE-ARCHITECTURE.md), 파일 형식별 처리는 [FILE-INGESTION.md](FILE-INGESTION.md)가 기준입니다. 이 문서는 전체 구성과 각 실행 단위의 책임을 정리합니다.
 
+> **지금의 배치(D50, D51):** 데이터의 주인은 Fold8의 Android 앱이고 혼자 일합니다. 아래 그림에서 휴대폰과 Hub를 잇는 선은 지금 없습니다. Windows Hub 프로그램은 얼려 두었고, PC와 iPad를 더하는 #316이 이 그림을 다시 그립니다.
+
 ## 1. 목표 배치
 
     Galaxy Z Fold8 (Android)              iPad Pro 13 (iPadOS)
@@ -26,20 +28,20 @@ Tailscale은 장치 간 사설 연결과 TLS 인증서를 제공합니다. 파�
 
 ## 2. 실행 단위
 
-### Android Capture App
+### Android 앱 (데이터의 주인)
 
 권장 기반 기술: Kotlin, Jetpack Compose, Room, WorkManager, CameraX, MediaRecorder.
 
 책임:
-- 시간표와 과목 메타데이터의 모바일 캐시
+- 모든 행과 원본의 하나뿐인 저장, Mutation 적용기와 `change_seq`(D50)
+- 시간표와 과목의 생성·편집
 - 녹음 시작/정지 및 상태 표시, 세그먼트 파일 + 단조 시계 타임라인 기록(D15)
 - 강의 중 사진 촬영과 촬영 시각·녹음 세션 기준 오프셋 저장
 - Android 공유 메뉴·Storage Access Framework에서 URL, 텍스트, 다중 파일 수집
-- 원본 파일을 앱 전용 Outbox에 복사하면서 크기·SHA-256 계산
-- 연결 가능 시 Blob을 올리고 `capture.commit`의 ACK 기록
-- 과목·시간표 Item을 오프라인에서 만들고 Mutation으로 전송
-- ACK 전 원본 자동 삭제 금지, ACK 후 정리는 D14 정책
-- 동기화/AI 처리 상태 표시
+- 원본 파일을 앱 전용 저장소에 복사하면서 크기·SHA-256 계산
+- 사진·공유·녹음을 끝나는 transaction에서 Capture와 Attachment의 행으로 기록
+- 원본을 저절로 지우지 않음. 어느 행도 말하지 않는 파일만 정리(D51)
+- 하루 한 번의 정리와 휴지통 30일, 네트워크 없이
 
 Android 제약:
 - 시간표 알람은 녹음을 자동 시작하는 권한이 아닙니다.

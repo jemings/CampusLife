@@ -4,46 +4,47 @@
 
 CampusLife는 강의 녹음·정리만을 위한 앱이 아닙니다. 수업, 과제, 시험, 시간표뿐 아니라 공지, 행사, 동아리, 장학금, 인턴십, 행정 문서, 개인 일정, 메모, 사진, PDF, 웹 링크 등 대학 생활에서 접하는 정보를 한곳에 모아 관리하는 **local-first 개인 캠퍼스 라이프 허브**입니다.
 
-> 휴대폰으로 기록하거나 자료를 공유하면, 노트북이 온라인일 때 자동으로 수집·분류·분석되고, 과목·날짜·주제·출처를 기준으로 다시 찾고 활용할 수 있습니다.
+> 휴대폰 하나로 기록하고 자료를 모읍니다. PC도, 계정도, 네트워크도 필요 없습니다. 모은 것은 과목·날짜·주제·출처를 기준으로 다시 찾고 활용합니다.
 
 ## 제품 원칙
 
 1. **대학 생활 전체가 대상:** 강의는 첫 번째 대표 사용 사례이며 데이터 모델은 수업에 종속되지 않습니다.
-2. **Local-first, store-and-forward:** 원본과 사용자 데이터의 기본 저장 위치는 Windows 노트북입니다. 노트북이 꺼져 있으면 Fold8·iPad가 각자 업로드 대기 자료를 보존하고 연결 복구 후 전송합니다.
+2. **Local-first:** 원본과 사용자 데이터의 주인은 Galaxy Z Fold8입니다([D50](docs/DECISIONS.md)). 모든 쓰기는 휴대폰에서 바로 끝나고 다른 기기를 기다리지 않습니다. PC와 iPad는 나중에 더하는 기기입니다(#316).
 3. **사용자 통제:** 녹음·촬영은 사용자가 시작합니다. AI 전송, 일정 등록, 공유는 명시적 설정 또는 확인을 거칩니다.
 4. **원본과 파생 결과 분리:** 원본은 보존하고 transcript, 요약, 분류, 퀴즈는 불변 파생 결과로 둡니다. 기록된 입력으로 다시 만들 수 있지만 결과가 같다고 보장하지 않으므로 백업합니다(D9).
 5. **AI provider 교체 가능:** STT, Vision, LLM, embedding은 provider interface 뒤에 둡니다.
 6. **출처 보존:** AI가 만든 노트와 일정에는 원본 파일, 페이지, 이미지, 녹음 구간 등 근거를 연결합니다.
-7. **실패해도 데이터 보호:** ACK, 체크섬, 재시도, 멱등 처리, 백업을 기본 설계에 포함합니다.
+7. **실패해도 데이터 보호:** 하나뿐일 수 있는 원본을 앱이 저절로 지우지 않습니다. 체크섬, 재시도, 멱등 처리, 백업을 기본 설계에 포함합니다.
 
-> **설계가 바뀌는 중입니다(2026-12-31, [D50](docs/DECISIONS.md)).** 앞으로는 Galaxy Z Fold8이 데이터의 주인이고 PC 없이 혼자 쓸 수 있습니다. 지금 앱은 아직 그렇지 않습니다: 휴대폰이 주인이 되기 전(#311)까지는 아래에 적힌 대로 Windows 노트북의 Hub가 원본을 가집니다. 백업(#312), 휴대폰의 AI(#315), PC와 iPad를 더하는 일(#316)은 그 뒤입니다.
+> **지금 되는 것과 안 되는 것(2026-12-31, [D50·D51](docs/DECISIONS.md)):** Android 앱은 PC 없이 혼자 일합니다. 자료는 그 휴대폰에만 있고 **아직 백업이 없습니다**(#312). 휴대폰의 AI(#315), PC와 iPad를 더하는 일(#316)은 그 뒤입니다. 아래에서 Hub가 휴대폰의 자료를 받아 처리한다고 적은 것은 그때까지 이어지지 않습니다. Windows Hub 프로그램은 얼려 두었고, 주인 기기가 지킬 규칙의 정답지로 씁니다.
 
 ## 초기 사용자 환경
 
 | 장치 | 역할 | 앱 |
 |---|---|---|
-| Galaxy Z Fold8 | 강의 녹음·사진·자료 수집, 빠른 캡처 | Android / Kotlin / Compose |
-| iPad Pro 13 | PDF 학습, Apple Pencil 필기(#17), 자료 비교, AI 노트 검토 | iPadOS / SwiftUI / PDFKit, PencilKit(#17) |
-| Windows 11 노트북 | 기본 데이터 허브(Hub), 파일 저장, AI 처리, 검색 API | Python Agent / FastAPI / SQLite |
+| Galaxy Z Fold8 | **데이터의 주인.** 강의 녹음·사진·자료 수집, 할 일, 카드 복습 | Android / Kotlin / Compose |
+| iPad Pro 13 | PDF 학습, Apple Pencil 필기(#17), 자료 비교, AI 노트 검토. #316까지 연결할 곳이 없습니다 | iPadOS / SwiftUI / PDFKit, PencilKit(#17) |
+| Windows 11 노트북 | Hub 프로그램(파일 저장, AI 처리, 검색 API). #316까지 휴대폰과 이어지지 않습니다 | Python Agent / FastAPI / SQLite |
 
-- 네트워크: Tailscale 사설 연결, `tailscale serve`로 Hub API HTTPS 노출
-- 동기화: 세 클라이언트 공통 HTTPS Sync API (Blob 업로드 + Mutation + 변경 피드, SFTP·FolderSync는 쓰지 않음)
-- 저장: Windows 로컬 파일시스템(내용 주소 Blob) + SQLite
-- AI: OpenAI API를 첫 provider로 지원하되 교체 가능하게 설계
-- NAS 또는 상시 서버: 필수 아님
+- 저장: 휴대폰의 앱 전용 저장소에 내용 주소 Blob과 SQLite
+- 네트워크: 앱은 쓰지 않습니다. PC와 iPad를 더할 때(#316)는 Tailscale 사설 연결과 공통 HTTPS Sync API(Blob 업로드 + Mutation + 변경 피드)를 씁니다. SFTP·FolderSync는 쓰지 않습니다
+- AI: OpenAI API를 첫 provider로 지원하되 교체 가능하게 설계. 지금은 Windows Hub 프로그램에만 있습니다
+- NAS 또는 상시 서버: 필요 없음
 
-**운영 한계:** 노트북이 꺼져 있거나 절전 상태이면 파일 전송과 노트북 AI 처리는 불가능합니다. 이때 각 모바일 장치는 원본과 미전송 변경을 로컬 Outbox에 보존하고 노트북이 다시 연결 가능해지면 업로드를 재시도합니다. Tailscale은 네트워크 연결이지 파일 저장소나 오프라인 큐가 아닙니다. 알림은 각 기기가 로컬로 예약하므로 노트북이 꺼져 있어도 울립니다.
+**운영 한계:** 백업(#312) 전까지 휴대폰을 잃거나 앱을 지우면 자료도 없어집니다. 알림은 휴대폰이 스스로 예약하므로 네트워크가 없어도 울립니다. 무엇이 어디에 남고 언제 없어지는지는 [Android](apps/android/README.md#자료가-없어지는-때-d50-d51)에 있습니다.
 
 ## Hub 설치
 
-Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 설치한 뒤 휴대폰은 로컬 UI의 **휴대폰 연결** 화면이 한 단계씩 안내합니다. 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
+Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 **설치**를 누릅니다. git, Python, 관리자 권한은 필요 없습니다. 업데이트는 새 설치 파일을 실행하는 것이고, 제거해도 자료는 남습니다. 아직 게시한 릴리스가 없어(#290) 지금은 저장소에서 만들어 씁니다. 로컬 UI의 **휴대폰 연결** 화면은 남아 있지만, 지금의 앱에는 연결하는 화면이 없습니다(#316). 만드는 명령, 서명이 없어 Windows가 보이는 경고, 개발자를 위한 git checkout 설치는 [Windows Hub](services/agent/README.md#설치-파일로-설치)에 있습니다.
 
 ## 첫 사용 안내
 
 컴퓨터가 익숙하지 않은 사람을 위해 두 앱의 설치부터 첫 사진까지 한 단계씩 보여 주는 페이지가 [`apps/guide/index.html`](apps/guide/index.html)에 있습니다. 첫 릴리스를 게시하면(#290) `https://jemings.github.io/CampusLife/`로 나갑니다. **지금은 이 주소도, 페이지의 두 받기 단추도 열리지 않습니다.** 언제 나가는지는 [릴리스 내기](docs/RELEASE.md#안내-페이지)에, 왜 이렇게 했는지는 [D49](docs/DECISIONS.md)에 있습니다.
 
+**페이지는 아직 전의 앱을 설명합니다.** PC에 연결하고 QR을 찍는 단계가 남아 있고, 휴대폰만으로 쓰는 안내로 바꾸는 일은 #313입니다. 첫 릴리스 전에 끝나야 합니다.
+
 - 보기: 저장소를 받아 `apps/guide/index.html`을 브라우저로 엽니다. 서버도 인터넷도 필요 없습니다.
-- 시험: `python3 -m unittest tools/test_guide.py`. 안내에 적힌 화면의 말이 앱의 말과 같은지도 봅니다. 앱의 말을 바꾸면 안내도 함께 고칩니다. CI의 `guide`는 Chrome으로 열어 보고 그림을 artifact `guide-pictures`로 남깁니다.
+- 시험: `python3 -m unittest tools/test_guide.py`. 안내에 적힌 화면의 말이 앱의 말과 같은지도 봅니다. 앱의 말을 바꾸면 안내도 함께 고칩니다. 앱에서 없어졌는데 페이지에 아직 남은 말은 시험의 `DROPPED`에 적혀 있고, #313이 비웁니다. CI의 `guide`는 Chrome으로 열어 보고 그림을 artifact `guide-pictures`로 남깁니다.
 
 ## 기능 영역
 
@@ -100,7 +101,7 @@ Windows 11 노트북에서 설치 파일 `CampusLife-Setup.exe`를 실행하고 
 
 ## 첫 MVP 완료 기준
 
-[ROADMAP.md의 MVP 정의](docs/ROADMAP.md#mvp-정의-단일-기준)를 따릅니다. 요약하면 Fold8에서 강의 녹음·사진을 손실 없이 수집해 노트북이 온라인일 때 HTTPS로 업로드하고, 출처가 연결된 강의 노트를 만들며, 비강의 자료도 같은 Capture 경로로 저장하는 것까지입니다. 다중 형식 추출, Inbox 분류, Planner, iPad는 MVP 이후입니다. 그중 Hub 로컬 UI의 Inbox와 Suggestion 검토(#9, [D28](docs/DECISIONS.md))는 이미 있고, 녹음·사진으로 강의 노트와 과제·시험 제안을 만드는 것은 #8([D36](docs/DECISIONS.md))입니다. 실제 강의와 실제 키로 보는 품질·비용 확인은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)입니다.
+[ROADMAP.md의 MVP 정의](docs/ROADMAP.md#mvp-정의-단일-기준)를 따릅니다. *(D50으로 바뀜: 휴대폰은 PC 없이 혼자 일합니다. 아래는 처음에 정한 기준입니다)* 요약하면 Fold8에서 강의 녹음·사진을 손실 없이 수집해 노트북이 온라인일 때 HTTPS로 업로드하고, 출처가 연결된 강의 노트를 만들며, 비강의 자료도 같은 Capture 경로로 저장하는 것까지입니다. 다중 형식 추출, Inbox 분류, Planner, iPad는 MVP 이후입니다. 그중 Hub 로컬 UI의 Inbox와 Suggestion 검토(#9, [D28](docs/DECISIONS.md))는 이미 있고, 녹음·사진으로 강의 노트와 과제·시험 제안을 만드는 것은 #8([D36](docs/DECISIONS.md))입니다. 실제 강의와 실제 키로 보는 품질·비용 확인은 [[사내] #138](https://github.com/jemings/CampusLife/issues/138)입니다.
 
 ## 개인정보 주의
 

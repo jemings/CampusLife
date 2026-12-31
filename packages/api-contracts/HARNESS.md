@@ -544,7 +544,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 보고, 거기에 없던 몇 가지만 여기에 있습니다(`create_courses_the_contract_refuses` 등). 저장된 행을 봐야 아는 `schema`는 여기에 보기가 있습니다: 종류에 없는 field와 꼭 있어야 하는 field, 날짜와 `all_day`, 시작과 끝.
 - purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처. 글이 인용한 strokes는 있습니다.
 - 이름 없는 파일의 정리와, 기기의 시계가 틀렸을 때 휴지통이 기다리는 것(D50). 앞의 것은 앱이, 뒤의 것은 Kotlin 모듈의 `OwnerTest`와 앱이 시험합니다.
-- Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. 앞의 것은 Kotlin 모듈의 `OwnerTest`가 시험하고, 뒤의 것은 #311의 PR3이 시험합니다.
+- Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. 앞의 것은 Kotlin 모듈의 `OwnerTest`가 시험합니다. 뒤의 것은 앱이 시험합니다: 주인에게는 `blob_transfer`가 없고 `local_attachment`의 행은 `CapturesTest`가 봅니다(D51).
 - Hub의 답이 Python 버전에 따라 다른 파일. ZIP64의 끝 기록이 스스로 말하는 자리와 다른 곳에 있는 ZIP을 3.12.13의 `zipfile`은 거절하고 3.12.10(`hub` CI의 Windows)은 받습니다. Kotlin 모듈은 거절합니다(`MediaTypeTest`). 무작위 비교는 `android` CI(Ubuntu)의 Python으로만 답을 만듭니다.
 - 멤버가 10,000개를 넘는 ZIP과, 휴대폰의 메모리와 시간을 지키려고 Kotlin 모듈이 Hub보다 먼저 거절하는 파일(`apps/android/README.md`의 "주인 기기의 규칙"). Kotlin 모듈의 `MediaTypeTest`가 시험합니다.
 

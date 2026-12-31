@@ -14,11 +14,11 @@ CampusLife is a local-first personal campus-life information hub, not only a lec
 
 ## Architecture boundaries
 
-- The phone is the only source of truth: the one owner device, with the Mutation applier, `change_seq` and the epoch (D50). It also captures. The app becomes the owner in PR3 of #311 and is a client of the hub until then.
+- The phone is the only source of truth: the one owner device, with the Mutation applier, `change_seq` and the epoch (D50). It also captures. The app is the owner (D51): it has no pairing, no sync and no `INTERNET` permission.
 - The owner's tables are `packages/api-contracts/owner/owner.sql` beside `ddl/client.sql`, and only the owner writes them. Its rules are `packages/api-contracts/owner/vectors`, which the Python and the Kotlin applier both have to answer; never edit a vector by hand.
-- The owner may hold the only copy of the data. Nothing deletes an original or a row on the belief that another device or a backup has it; only the user's own delete or purge does.
+- The owner may hold the only copy of the data. Nothing deletes an original or a row on the belief that another device or a backup has it; only the user's own delete or purge does. In the app every write of a row goes through `data/OwnerDevice.kt`, and `BlobFiles.sweep` is the one place that deletes an original; it asks the living rows. Add no second place, and no reason such as "it was sent" or "it was backed up" (D51).
 - The Windows hub program is frozen: it is the reference the owner vectors are recorded from. It remains the only AI orchestration host until #315 brings AI to the phone.
-- iPadOS is the study/annotation client with its own Outbox. From the PR that makes the phone the owner (PR3 of #311) until #316 it has nothing to connect to and only has to build.
+- iPadOS is the study/annotation client with its own Outbox. Until #316 it has nothing to connect to and only has to build.
 - The agent binds to 127.0.0.1 only; `tailscale serve` terminates HTTPS. Admin operations (pairing approval, revoke) live on a separate localhost-only port that is never exposed through serve. Never authorize by source address.
 - Each state has one owner (D1): seal and transfer state live on the client; processing state lives only in hub `ProcessingJob`; user data (Items, Relations, Tags, annotation layers, policies) changes only through Mutations. Do not add a status field to Capture or Attachment.
 - Every write to user data, including the Windows local UI and local import, goes through the owner's Mutation applier. Conflicts are decided there by per-field compare-and-set (D18); a device that is not the owner carries no merge logic.
