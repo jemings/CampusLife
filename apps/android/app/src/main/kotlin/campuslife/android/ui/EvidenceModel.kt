@@ -6,6 +6,7 @@ import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Citable
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.LectureEvent
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
@@ -19,6 +20,7 @@ import campuslife.android.lectures.Stop
 import campuslife.android.lectures.Taken
 import campuslife.android.lectures.first
 import campuslife.android.lectures.holds
+import campuslife.android.lectures.isSharedText
 import campuslife.android.lectures.next
 import campuslife.android.lectures.place
 import campuslife.android.play.Player
@@ -78,6 +80,12 @@ interface EvidenceActions : MaterialActions {
 
     /** The document that [place], cited, is in has [pages] pages, one at least. */
     fun placed(place: Place.InPages, pages: Int)
+
+    /** What draws the document shown as [attempt] ended, with its page [page], from 0, or null when no page is known to have ended it. */
+    fun drawingEnded(attempt: Int, page: Int?)
+
+    /** Draws the document open again, but for the pages that ended what drew it. */
+    fun drawAgain()
 
     /** Ends what is told of a citation that did not open. */
     fun dismissRefused()
@@ -244,7 +252,7 @@ class EvidenceModel(
     }
 
     override fun see(photo: LecturePhoto) {
-        view(Subject.Cited(photo.blob, null), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, taken = Taken(photo.at)))
+        view(Subject.Cited(photo.blob, null, photo.type), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, taken = Taken(photo.at)))
     }
 
     /** Plays the part [blob] of [of] from [ms]: at once when it is the one open, and else once its file is here. */
@@ -409,10 +417,17 @@ class EvidenceModel(
         when (OpensAs.of(entry)) {
             OpensAs.PAGES -> view(Subject.Shelved(entry), OpenMaterial(attachment.id, attachment.originalFilename, place))
             OpensAs.SOUND -> hear(entry, 0)
-            OpensAs.PICTURE -> Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
-                .let { view(it, OpenMaterial(it.key, it.name, Place.Whole)) }
+            OpensAs.PICTURE -> itself(entry, Place.Whole)
+            OpensAs.TEXT -> itself(entry, Place.Piece(0))
             null -> refuse(Refused.NOT_OPENING, null)
         }
+    }
+
+    /** Opens the original of [entry]. */
+    private fun itself(entry: MaterialShelf.Entry, place: Place) {
+        val attachment = entry.attachment
+        val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+        view(subject, OpenMaterial(subject.key, subject.name, place, taken = if (entry.isSharedText) Taken(entry.createdAt) else null))
     }
 
     override fun export(subject: Subject) {
@@ -476,6 +491,16 @@ class EvidenceModel(
             opener.turned(attempt, page)
         }
     }
+
+    /** As in [turned], a viewer on its way out tells of a document that is open no more. */
+    override fun drawingEnded(attempt: Int, page: Int?) {
+        synchronized(lock) {
+            val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
+            kept.on(LectureEvent.DrawingEnded(shown.subject.key, Drawing.End(page)))
+        }
+    }
+
+    override fun drawAgain() = kept.on(LectureEvent.DrawnAgain)
 
     /** An original is on its way to where the user saves it, and stays until that is told. */
     fun saving(): Boolean = opener.session.value?.exporting == true
@@ -547,7 +572,9 @@ class EvidenceModel(
                 giveUp()
                 refusal.value = null
             }
-            kept.on(LectureEvent.MaterialOpened(material))
+            // Another page of the document open is cited: what ended its drawing would end it again.
+            val drawing = kept.material?.drawing?.again()?.takeIf { opener.views(subject) } ?: material.drawing
+            kept.on(LectureEvent.MaterialOpened(material.copy(drawing = drawing)))
             val place = material.place
             if (place is Place.Time) seat.begin(place.ms, playing) else seat.drop()
             opener.view(subject, (place as? Place.InPages)?.likely ?: 0)

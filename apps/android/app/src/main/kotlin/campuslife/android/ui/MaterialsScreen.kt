@@ -7,8 +7,6 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,10 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -40,14 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialFiles.Reason
-import campuslife.android.data.MaterialShelf
+import campuslife.android.lectures.Drawing
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
@@ -58,16 +50,21 @@ import java.io.File
 /**
  * What the viewer is given: the copy [file], the [page] to show first, or by [first] the one of the pages the document
  * turns out to have, and where it reports the page it moves to
- * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the original ([onSave]). [ink] is
- * the handwriting on its pages.
+ * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the [original] ([onSave]), which
+ * another app is offered too. [ink] is the handwriting on its pages. What is known of its [drawing] is kept for the viewer, which tells
+ * when it ended and with which page ([onEnded]), and that the user asks for it again ([onAgain]).
  */
-class Viewing(
+data class Viewing(
     val file: File,
     val page: Int,
     val onPage: (Int) -> Unit,
     val onLost: () -> Unit,
     val first: (pages: Int) -> Int = { page },
     val ink: InkView = InkView(),
+    val original: Original? = null,
+    val drawing: Drawing = Drawing(),
+    val onEnded: (page: Int?) -> Unit = {},
+    val onAgain: () -> Unit = {},
     val onSave: () -> Unit,
 )
 
@@ -76,7 +73,19 @@ typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
 
 /** The platform viewer (#76 decision 6 fallback): [PdfView] over android.graphics.pdf.PdfRenderer. */
 val PlatformViewer: MaterialViewer = { viewing, modifier ->
-    PdfView(viewing.file, modifier, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave, first = viewing.first, ink = viewing.ink)
+    PdfView(
+        viewing.file,
+        modifier,
+        onLost = viewing.onLost,
+        onPage = viewing.onPage,
+        onSave = viewing.onSave,
+        first = viewing.first,
+        ink = viewing.ink,
+        original = viewing.original,
+        drawing = viewing.drawing,
+        onEnded = viewing.onEnded,
+        onAgain = viewing.onAgain,
+    )
 }
 
 /**
@@ -102,7 +111,7 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
 internal fun saveRequestOf(subject: Subject, unnamed: String): SaveAs.Request = when (subject) {
     is Subject.Shelved -> SaveAs.Request(
         subject.entry.attachment.originalFilename ?: unnamed,
-        subject.entry.attachment.detectedMime ?: subject.entry.attachment.declaredMime ?: OCTETS,
+        Original.of(subject.entry).types.first(),
     )
     is Subject.Cited -> when (val type = subject.mediaType) {
         Material.PDF -> SaveAs.Request(asPdf(subject.name ?: unnamed), Material.PDF)
@@ -192,70 +201,6 @@ fun MaterialOpen(
 @Composable
 private fun titleOf(session: Session): String = session.subject.name ?: stringResource(R.string.materials_unnamed)
 
-/**
- * Each file there is, newest first, with what can be done with it: any original can be saved. The one [open] shows as
- * selected, and while its original is being saved no other takes its place.
- */
-@Composable
-fun MaterialList(
-    entries: List<MaterialShelf.Entry>,
-    onView: (MaterialShelf.Entry) -> Unit,
-    onSave: (MaterialShelf.Entry) -> Unit,
-    modifier: Modifier = Modifier,
-    state: LazyListState = rememberLazyListState(),
-    open: Session? = null,
-) {
-    if (entries.isEmpty()) {
-        Text(stringResource(R.string.materials_none), modifier)
-        return
-    }
-    LazyColumn(modifier, state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(entries, key = { it.attachment.id }) { entry -> MaterialRow(entry, entry.material is Material.Opens, onView, onSave, open) }
-    }
-}
-
-/** A row of [MaterialList]; the app opens it where it is listed when it [opens], with the words [view] and [viewNamed]. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun MaterialRow(
-    entry: MaterialShelf.Entry,
-    opens: Boolean,
-    onView: (MaterialShelf.Entry) -> Unit,
-    onSave: (MaterialShelf.Entry) -> Unit,
-    open: Session?,
-    @StringRes view: Int = R.string.materials_open,
-    @StringRes viewNamed: Int = R.string.materials_open_named,
-) {
-    val free = open?.exporting != true
-    val name = entry.attachment.originalFilename ?: stringResource(R.string.materials_unnamed)
-    val shown = if (entry.attachment.id == open?.subject?.key) {
-        Modifier.background(MaterialTheme.colorScheme.secondaryContainer).semantics { selected = true }
-    } else {
-        Modifier
-    }
-    Column(Modifier.fillMaxWidth().then(shown), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, style = MaterialTheme.typography.bodyLarge)
-        val said = if (opens) null else when (entry.material) {
-            is Material.Opens -> null
-            Material.NoRendition, Material.Unsupported -> R.string.materials_unsupported
-            Material.Identifying -> R.string.materials_identifying
-        }
-        if (said != null) Text(stringResource(said))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (opens) {
-                val named = stringResource(viewNamed, name)
-                Button(onClick = { onView(entry) }, modifier = Modifier.semantics { contentDescription = named }, enabled = free) {
-                    Text(stringResource(view))
-                }
-            }
-            val save = stringResource(R.string.materials_save_named, name)
-            OutlinedButton(onClick = { onSave(entry) }, modifier = Modifier.semantics { contentDescription = save }, enabled = free) {
-                Text(stringResource(R.string.materials_save))
-            }
-        }
-    }
-}
-
 /** One open: how far the Blob came, the viewer, an export's write, or why nothing opened and what to do about it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -299,6 +244,7 @@ fun MaterialSessionView(
                         { page -> actions.turned(step.attempt, page) },
                         actions::lost,
                         ink = InkView(session.ink, actions::showInk, actions::inkLost, actions::fetchInk, session.page),
+                        original = Original.of(session.subject),
                     ) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )

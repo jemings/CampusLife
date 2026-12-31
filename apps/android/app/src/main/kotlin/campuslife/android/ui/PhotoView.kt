@@ -6,18 +6,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +44,8 @@ internal const val PHOTO_TAG = "photo"
 
 /** What reading a photo came to. */
 internal sealed interface Photo {
-    class Shown(val bitmap: Bitmap) : Photo
+    /** [cut] when the file ends before the picture does, and what follows is blank. */
+    class Shown(val bitmap: Bitmap, val cut: Boolean = false) : Photo
 
     /** Its file is not there to read. */
     data object Gone : Photo
@@ -54,13 +59,17 @@ internal sealed interface Photo {
  */
 internal fun photoOf(file: File): Photo = try {
     FileInputStream(file).close()
-    Photo.Shown(
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-            // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)?.let { (width, height) -> decoder.setTargetSize(width, height) }
-        },
-    )
+    var cut = false
+    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+        // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setOnPartialImageListener { why ->
+            cut = why.error != ImageDecoder.DecodeException.SOURCE_EXCEPTION
+            cut
+        }
+        bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)?.let { (width, height) -> decoder.setTargetSize(width, height) }
+    }
+    Photo.Shown(bitmap, cut)
 } catch (gone: FileNotFoundException) {
     Photo.Gone
 } catch (unreadable: IOException) {
@@ -73,11 +82,11 @@ internal fun photoOf(file: File): Photo = try {
 
 /**
  * All of a photo in the room there is, named [named], with the zoom of [PdfView] (#179 decisions 6 and 11). A file that is
- * gone calls [onLost]; one that is no picture the phone reads says so and offers [onSave]. The bitmap is the collector's
+ * gone calls [onLost]; one that is no picture the phone reads says so and offers another app its [original], and [onSave]. The bitmap is the collector's
  * once nothing shows it, as a frame may still draw it when this leaves.
  */
 @Composable
-fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier) = key(file) {
+fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier, original: Original? = null) = key(file) {
     val lost by rememberUpdatedState(onLost)
     val photo by produceState<Photo?>(null, file) { value = withContext(Dispatchers.IO) { photoOf(file) } }
     when (val now = photo) {
@@ -86,14 +95,17 @@ fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit
             LaunchedEffect(file) { lost() }
             Waiting(modifier, R.string.photo_opening)
         }
-        Photo.Unreadable -> Unopened(stringResource(R.string.photo_unreadable), onSave, modifier)
-        is Photo.Shown -> Whole(now.bitmap, named, modifier)
+        Photo.Unreadable -> Unopened(stringResource(R.string.photo_unreadable), onSave, modifier, original)
+        is Photo.Shown -> Column(modifier) {
+            if (now.cut) Text(stringResource(R.string.photo_cut), color = MaterialTheme.colorScheme.error)
+            Whole(now.bitmap, named, Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }
 
 @Composable
 private fun Whole(bitmap: Bitmap, named: String, modifier: Modifier) {
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     BoxWithConstraints(modifier.testTag(PHOTO_TAG).semantics { stateDescription = zoomSaid }.zooms { change -> zoom = change(zoom) }) {
         val room = Modifier.size(maxWidth * zoom, maxHeight * zoom)

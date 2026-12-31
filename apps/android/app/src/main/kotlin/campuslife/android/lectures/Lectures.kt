@@ -3,6 +3,7 @@ package campuslife.android.lectures
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialShelf
 import campuslife.wire.Locator
+import campuslife.wire.AttachmentRole
 import campuslife.wire.Material
 import campuslife.wire.Recording
 import java.time.Instant
@@ -28,8 +29,8 @@ data class LectureList(val courses: List<CourseLectures>, val read: FeedRead) {
     }
 }
 
-/** A photo about a session, taken at [at]; [blob] is its bytes. */
-data class LecturePhoto(val id: String, val at: Instant?, val blob: String)
+/** A photo, taken at [at] and kept in the Capture [capture]; [blob] is its bytes. */
+data class LecturePhoto(val id: String, val at: Instant?, val blob: String, val capture: String, val type: String? = null)
 
 /** A recording about a session: the Capture's audio, however many files it is kept in, begun at [at]. */
 data class LectureRecording(val capture: String, val at: Instant?, val recording: Recording)
@@ -39,23 +40,32 @@ enum class OpensAs {
     PAGES,
     SOUND,
     PICTURE,
+    TEXT,
     ;
 
     companion object {
-        /**
-         * As pages what Material opens, and beside it, by the type found in the bytes, an audio file (#179 decision
-         * 7) and a picture. Null for the rest: a video among them, of which nothing is recorded or cited (D33).
-         */
-        fun of(file: MaterialShelf.Entry): OpensAs? {
-            val type = file.attachment.detectedMime
-            return when {
-                file.material is Material.Opens -> PAGES
-                type == null -> null
-                type.startsWith("audio/") -> SOUND
-                type.startsWith("image/") -> PICTURE
-                else -> null
-            }
+        /** As pages what Material opens, and the rest by the type found in the bytes ([ofType]). What was shared as a text is one. */
+        fun of(file: MaterialShelf.Entry): OpensAs? = when {
+            file.material is Material.Opens -> PAGES
+            file.attachment.role == AttachmentRole.TEXT -> TEXT
+            else -> ofType(file.attachment.detectedMime)
         }
+
+        /** Null for a type the app does not show: a video among them, of which nothing is recorded or cited (D33). */
+        fun ofType(detected: String?): OpensAs? = when {
+            detected == null -> null
+            detected == Material.PDF -> PAGES
+            detected.startsWith("audio/") -> SOUND
+            detected.startsWith("image/") -> PICTURE
+            detected.startsWith("text/") || detected in WRITTEN -> TEXT
+            else -> null
+        }
+
+        /** The types that are text to read, though their names do not say so (the family text/plain of mediaType). */
+        private val WRITTEN = setOf(
+            "application/json", "application/xml", "application/xhtml+xml", "application/yaml",
+            "application/x-subrip", "application/x-sami", "application/x-ipynb+json",
+        )
     }
 }
 
@@ -93,6 +103,8 @@ data class LectureDetail(
     override val files: List<MaterialShelf.Entry> = emptyList(),
     override val photos: List<LecturePhoto> = emptyList(),
     override val recordings: List<LectureRecording> = emptyList(),
+    /** The quick notes and the addresses about it. */
+    val words: List<Thing.Words> = emptyList(),
     /** Whether a recording of the session is not finished yet: it goes on, or could not be stored. */
     val unfinished: Boolean = false,
     override val read: FeedRead,

@@ -48,6 +48,9 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
 import campuslife.android.data.isTooLong
 import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
+import campuslife.android.lectures.isSharedText
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.Capture
 import campuslife.wire.Cell
@@ -62,6 +65,8 @@ import campuslife.wire.text
 import java.io.FileNotFoundException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** The tag of the Inbox list, whose rows are keyed by [cardKey] and [captureKey]. */
 const val INBOX_LIST = "inbox_list"
@@ -72,9 +77,15 @@ fun captureKey(captureId: String): String = "capture:$captureId"
 
 /**
  * What a card's evidence reaches, in the Inbox and in "카드 복습": the excerpt of a web snapshot's text (#76 PR3), from
- * [excerpts], and what opens of the rest (#236), in [cited], the destination's own; [viewer] shows pages.
+ * [excerpts], and what opens of the rest (#236), in [cited], the destination's own; [viewer] shows pages. [stock] is what was
+ * taken in, of which a Capture's card opens its own.
  */
-class EvidenceSources(val cited: CitedEvidence, val excerpts: ExcerptSource, val viewer: MaterialViewer = PlatformViewer)
+class EvidenceSources(
+    val cited: CitedEvidence,
+    val excerpts: ExcerptSource,
+    val viewer: MaterialViewer = PlatformViewer,
+    val stock: StateFlow<Stock?> = MutableStateFlow(null),
+)
 
 /**
  * The Inbox (#64): the open Suggestions, which take no decision here, and the unclassified Captures, each of which an Item can
@@ -195,6 +206,8 @@ private fun Cards(
 ) {
     val words = locatorWords()
     val opens = session?.exporting != true
+    val stock = sources?.stock?.collectAsStateWithLifecycle()?.value
+    val on = remember(sources) { sources?.cited?.run { OnThing({ it.whole?.let(::cite) }, { evidence.export(it) }) } }
     LazyColumn(
         modifier.fillMaxWidth().testTag(INBOX_LIST),
         state = list,
@@ -215,6 +228,10 @@ private fun Cards(
             items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
                 CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed) {
                     for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
+                    // What it says is on the card already.
+                    val held = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words || it is Thing.File && it.entry.isSharedText }
+                    val titles = titlesOf(held)
+                    if (on != null) for (thing in held) ThingRow(thing, on, session, name = titles.getValue(thing.id))
                 }
             }
             more(shown.captures.size, "more:captures")
@@ -355,12 +372,12 @@ internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
 }
 
 /**
- * An unclassified Capture with all it says, the [texts] another app shared too, and [making] an Item of it: a title and one of
+ * An unclassified Capture with all it says and [holds], the texts another app shared too, and [making] an Item of it: a title and one of
  * [Review.MADE_KINDS] (decision 5).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean, texts: @Composable () -> Unit) {
+private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean, holds: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -369,7 +386,7 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
             )
             capture.url?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             capture.userNote?.let { Words(it) }
-            texts()
+            holds()
             DraftField(
                 value = making.title,
                 onValueChange = { title -> actions.type(capture.id) { it.copy(title = title) } },

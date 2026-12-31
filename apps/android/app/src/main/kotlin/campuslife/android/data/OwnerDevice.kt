@@ -30,7 +30,7 @@ class OwnerDevice(
     private val clock: Clock,
     private val elapsed: () -> Long,
 ) {
-    private val owner = Owner(RoomOwnerStore(db, clock::millis), clock::instant, files::has)
+    private val owner = Owner(RoomOwnerStore(db, clock::millis), clock::instant, files::has, files::typeOf)
 
     /** What a [write] can do; it reads the rows itself. */
     inner class Writing internal constructor() {
@@ -127,13 +127,13 @@ class OwnerDevice(
     }
 
     /**
-     * How many originals no row names, as when a damaged database took their rows along or the app died before it wrote them.
+     * The originals no row names, as when a damaged database took their rows along or the app died before it wrote them.
      * They stay.
      */
-    fun unnamed(): Int = files.hold {
+    fun unnamed(): List<String> = files.hold {
         val named = HashSet(db.captures().blobs())
         for (row in db.cache().rowsOfAny(NAMING)) SHA256.findAll(row.data).mapTo(named) { it.value }
-        (files.all() - named - db.owner().purgedBlobs().map { it.sha256 }.toSet()).size
+        (files.all() - named - db.owner().purgedBlobs().map { it.sha256 }.toSet()).toList()
     }
 
     /** Notes how far the owner has written by now, and returns these notes, the last first. */

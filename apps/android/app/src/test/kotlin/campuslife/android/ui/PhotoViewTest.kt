@@ -3,11 +3,13 @@ package campuslife.android.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,12 +19,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
-import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,9 +67,40 @@ class PhotoViewTest {
     }
 
     @Test
+    fun `the zoom stays as the screen is made again`() {
+        val again = StateRestorationTester(compose)
+        val file = picture(400, 300)
+        again.setContent { PhotoView(file, NAME, onLost = {}, onSave = null) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PHOTO_TAG).performTouchInput { doubleClick() }
+
+        again.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PHOTO_TAG).assert(zoom(200))
+    }
+
+    @Test
     fun `a photo is as large as it is, and one larger than a page may be is read smaller`() {
         assertEquals(400 to 300, sizeOf(picture(400, 300)))
         assertEquals(MAX_PAGE_SIDE to 819, sizeOf(picture(10_000, 1_000)))
+    }
+
+    /** As one a full disk cut short. */
+    @Test
+    fun `a photo cut short shows as far as it goes, and says so`() {
+        val bitmap = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
+        // Every pixel its own, so that the picture data is long enough to be cut in.
+        for (x in 0 until 400) for (y in 0 until 300) bitmap.setPixel(x, y, Color.rgb(x * 31 % 256, y * 17 % 256, x * y % 256))
+        val whole = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val cut = folder.newFile().apply { writeBytes(whole.copyOf(whole.size / 2)) }
+        assertFalse((photoOf(folder.newFile().apply { writeBytes(whole) }) as Photo.Shown).cut)
+
+        compose.setContent { PhotoView(cut, NAME, onLost = {}, onSave = null) }
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(NAME).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.photo_cut)).assertIsDisplayed()
     }
 
     private fun sizeOf(file: File) = (photoOf(file) as Photo.Shown).bitmap.let { it.width to it.height }

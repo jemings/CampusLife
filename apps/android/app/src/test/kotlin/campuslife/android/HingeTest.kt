@@ -182,7 +182,7 @@ class HingeTest {
             for (destination in listOf(Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS)) {
                 compose.goTo(destination)
                 waitForPanes()
-                val name = if (destination == Destination.CAPTURE) "1주차.pdf" else TITLE
+                val name = if (destination == Destination.CAPTURE) "칠판 사진" else TITLE
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(name)).fetchSemanticsNodes().isNotEmpty() }
                 compose.waitForIdle()
                 assertEquals("$destination", 96f to 300f, side(LIST_PANE).let { it.left to it.right })

@@ -2,18 +2,24 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,11 +27,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.lectures.Drawing
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -175,10 +183,11 @@ class PdfViewTest {
     fun `a PDF locked by a password says so, and its original can be saved`() {
         var saved = 0
         val file = pdf()
-        compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, open = { throw SecurityException("password") }) }
+        compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, original = Original("31".repeat(32), "시험.pdf", listOf("application/pdf")), open = { throw SecurityException("password") }) }
 
         eventually { compose.onAllNodesWithText(text(R.string.pdf_locked)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.pdf_locked)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.other_app_named, "시험.pdf")).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_save)).performClick()
 
         assertEquals(1, saved)
@@ -195,6 +204,131 @@ class PdfViewTest {
         compose.onNodeWithText(text(R.string.materials_save)).performClick()
 
         assertEquals(1, saved)
+    }
+
+    private var drawing by mutableStateOf(Drawing())
+
+    /** The viewer with its [drawing] kept outside it, as the open material keeps it. */
+    @Composable
+    private fun Kept(file: File, modifier: Modifier = Modifier, open: (File) -> PdfDocument) = PdfView(
+        file,
+        modifier,
+        onLost = {},
+        drawing = drawing,
+        onEnded = { drawing = drawing.after(Drawing.End(it)) },
+        onAgain = { drawing = drawing.again() },
+        open = open,
+    )
+
+    /** Tried again by itself, a file that ends what draws it would do so over and over. */
+    @Test
+    fun `a PDF that ends what draws it says so, and is opened again only when asked`() {
+        val file = pdf()
+        val dying = object : PdfDocument by slides(3) {
+            override fun render(index: Int, bitmap: Bitmap) = throw RendererDied()
+        }
+        val answers = ArrayDeque(listOf({ throw RendererDied() }, { dying }, { slides(3) }))
+        val told = listOf(text(R.string.pdf_died), text(R.string.pdf_died_at, 1))
+        compose.setContent { Kept(file, open = { opens.incrementAndGet(); answers.removeFirst()() }) }
+
+        for (opened in 1..2) {
+            eventually { opens.get() == opened && compose.onAllNodesWithText(told[opened - 1]).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            assertEquals(opened, opens.get())
+            compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+        }
+
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** What the system ended, and did not open again, was ended by no page. */
+    @Test
+    fun `a page asked for as nothing draws any more is not left out of the PDF opened again`() {
+        val file = pdf()
+        val gone = object : PdfDocument by slides(3) {
+            override fun render(index: Int, bitmap: Bitmap) = throw RendererDied(ofPage = false)
+        }
+        val answers = ArrayDeque(listOf(gone, slides(3)))
+        compose.setContent { Kept(file, open = { answers.removeFirst() }) }
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_died)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The pages on the screen with it wait their turn, and find nothing that draws them. */
+    @Test
+    fun `the page that ended what draws the PDF is the one named, not those asked for after it`() {
+        val file = pdf()
+        val ended = CountDownLatch(1)
+        val asked = AtomicInteger()
+        val dying = object : PdfDocument by slides(4) {
+            override fun render(index: Int, bitmap: Bitmap) {
+                asked.incrementAndGet()
+                if (ended.count > 0) Thread.sleep(500)
+                ended.countDown()
+                throw RendererDied()
+            }
+        }
+        val answers = ArrayDeque(listOf(dying, slides(4)))
+        // So narrow that several pages are on the screen before any has its size.
+        compose.setContent { Kept(file, Modifier.width(100.dp), open = { answers.removeFirst() }) }
+        eventually { ended.count == 0L && compose.onAllNodesWithText(text(R.string.materials_reopen)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("one page alone was asked for", asked.get() > 1)
+
+        compose.onNodeWithText(text(R.string.pdf_died_at, 1)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Pages 1 and 3 each end what draws them: opened again as the screen offers, the document is without them and not lost. */
+    @Test
+    fun `a page that ends what draws it is left out as the PDF is opened again, and the others are read`() {
+        val file = pdf()
+        val again = StateRestorationTester(compose)
+        again.setContent {
+            Kept(file, open = {
+                opens.incrementAndGet()
+                object : PdfDocument by slides(4) {
+                    override fun render(index: Int, bitmap: Bitmap) {
+                        if (index == 0 || index == 2) throw RendererDied()
+                    }
+                }
+            })
+        }
+
+        for (page in listOf(1, 3)) {
+            eventually { compose.onAllNodesWithText(text(R.string.pdf_died_at, page)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+        }
+
+        fun left() {
+            eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 2)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(PDF_PAGES_TAG).assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.pdf_page_unreadable, 1)).assertExists()
+        }
+        left()
+        assertEquals(3, opens.get())
+        again.emulateSavedInstanceStateRestore()
+        left()
+    }
+
+    /** Whoever comes back to it did not ask for it again. */
+    @Test
+    fun `a PDF whose drawing ended opens nothing until the user asks, and then without the page that ended it`() {
+        val file = pdf()
+        drawing = Drawing().after(Drawing.End(0))
+        compose.setContent { Kept(file, open = opening(slides(3))) }
+
+        compose.onNodeWithText(text(R.string.pdf_died_at, 1)).assertIsDisplayed()
+        compose.waitForIdle()
+        assertEquals(0, opens.get())
+        compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_page_unreadable, 1)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, opens.get())
     }
 
     @Test
@@ -219,6 +353,22 @@ class PdfViewTest {
 
         compose.waitForIdle()
         assertNotEquals(before, zoom())
+    }
+
+    /** As by a fold, which makes the activity anew. */
+    @Test
+    fun `the zoom stays as the screen is made again`() {
+        val file = pdf()
+        val again = StateRestorationTester(compose)
+        again.setContent { PdfView(file, onLost = {}, open = opening(slides(3))) }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput { doubleClick() }
+        compose.waitForIdle()
+
+        again.emulateSavedInstanceStateRestore()
+
+        eventually { compose.onAllNodesWithTag(PDF_PAGES_TAG).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(text(R.string.pdf_zoom, 200), zoom())
     }
 
     @Test

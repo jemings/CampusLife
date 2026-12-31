@@ -57,20 +57,27 @@ import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CachedRow
 import campuslife.android.data.Captures
+import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
 import campuslife.android.data.memoryDatabase
 import campuslife.android.data.ownerOf
+import campuslife.android.lectures.LecturePhoto
+import campuslife.android.lectures.LectureRecording
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.Material
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.Recording
 import java.io.File
 import java.io.IOException
 import java.time.Clock
@@ -82,6 +89,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -127,26 +135,88 @@ class CaptureScreenTest {
         compose.onAllNodesWithText(context.getString(R.string.capture_kind_record)).assertCountEquals(2)
     }
 
-    /** It is seen or heard in its lecture; one of no lecture is on no screen until #311 PR4. */
+    /** Whatever was taken in opens from where it is listed; the photos of a recording are many, and are not on its row. */
     @Test
-    fun `a photo or a recording of no lecture says that the app cannot open it yet`() {
+    fun `each recent capture opens what it holds`() {
         val at = Instant.parse("2026-03-02T01:00:00Z")
-        fun listed(type: OriginType, open: Boolean = false, ofItem: Boolean = false) = Captures.Listed("$type $open $ofItem", Origin(type), at, open, ofItem)
-        var entries by mutableStateOf(emptyList<Captures.Listed>())
-        compose.setContent { CaptureList(entries) }
-        fun told(entry: Captures.Listed): Boolean {
-            compose.runOnIdle { entries = listOf(entry) }
-            compose.waitForIdle()
-            return compose.onAllNodesWithText("아직 앱에서 열 수 없음").fetchSemanticsNodes().isNotEmpty()
+        val sound = Thing.Sound(LectureRecording("record", at, Recording(null, mapOf(0L to "21".repeat(32)))))
+        val photo = Thing.Photo(LecturePhoto("in the recording", at, "22".repeat(32), "record"))
+        val alone = Thing.Photo(LecturePhoto("alone", at, "23".repeat(32), "photo"))
+        val note = Thing.Words(Capture(id = "note", deviceId = "d", createdAt = at, origin = Origin(OriginType.MANUAL), userNote = "내일 휴강"))
+        val stock = Stock(listOf(sound, photo, alone, note))
+        val opened = mutableListOf<Thing>()
+        val types = mapOf("record" to OriginType.RECORD, "photo" to OriginType.CAMERA, "note" to OriginType.MANUAL)
+        compose.setContent { CaptureList(types.map { (id, type) -> Captures.Listed(id, Origin(type), at, open = false) }, stock::of, opened::add) }
+
+        for (button in listOf("2026-03-02 10:00 녹음 듣기", "2026-03-02 10:00 사진 열기", "2026-03-02 10:00 글 열기")) {
+            compose.onNodeWithContentDescription(button).performClick()
         }
 
-        assertTrue(told(listed(OriginType.CAMERA)))
-        assertTrue(told(listed(OriginType.RECORD)))
-        assertFalse(told(listed(OriginType.CAMERA, ofItem = true)))
-        assertFalse(told(listed(OriginType.RECORD, ofItem = true)))
-        assertFalse("it is still recorded", told(listed(OriginType.RECORD, open = true)))
-        for (type in listOf(OriginType.SHARE, OriginType.IMPORT, OriginType.MANUAL)) assertFalse("$type", told(listed(type)))
+        assertEquals(listOf(sound, alone), opened)
+        compose.onNodeWithText("내일 휴강").assertIsDisplayed()
     }
+
+    /** As several files shared at once are; two photos of one minute are called the same but for their number. */
+    @Test
+    fun `of one capture with several files each button says which it opens`() {
+        val at = Instant.parse("2026-03-02T01:00:00Z")
+        val things = listOf(
+            shared("a1", "1주차.pdf", Material.PDF),
+            shared("a2", "발표.pptx", "application/zip"),
+            shared("a3", "발표.pptx", "application/zip"),
+            Thing.Photo(LecturePhoto("p1", at, "b1".repeat(32), "several")),
+            Thing.Photo(LecturePhoto("p2", at, "b2".repeat(32), "several")),
+        )
+        val opened = mutableListOf<Thing>()
+        compose.setContent { CaptureList(listOf(Captures.Listed("several", Origin(OriginType.SHARE), at, open = false)), { things }, opened::add) }
+
+        for (name in listOf("1주차.pdf", "발표.pptx (1)", "발표.pptx (2)", "2026-03-02 10:00 사진 (1)", "2026-03-02 10:00 사진 (2)")) compose.onNodeWithText(name).assertIsDisplayed()
+        for (at in 1..2) compose.onNodeWithContentDescription("발표.pptx ($at) 다른 앱으로 열기").assertIsDisplayed()
+        for (button in listOf("1주차.pdf 열기", "2026-03-02 10:00 사진 (2) 열기", "2026-03-02 10:00 사진 (1) 열기")) {
+            compose.onNodeWithContentDescription(button).performClick()
+        }
+        assertEquals(listOf(things[0], things[4], things[3]), opened)
+
+        // The number is this list's: the app that takes the file tells by the ending what it is.
+        for (at in 1..2) {
+            compose.onNodeWithContentDescription("발표.pptx ($at) 다른 앱으로 열기").performClick()
+            val sent = shadowOf(context as Application).nextStartedActivity!!.let { it.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: it }
+            assertEquals(listOf("a${at + 1}".repeat(32), "발표.pptx"), sent.data!!.pathSegments.let { listOf(it.first(), it.last()) })
+        }
+    }
+
+    @Test
+    fun `no two things of one capture are called the same, whatever their files are`() {
+        fun titles(vararg names: String): List<String> {
+            var titles = emptyMap<String, String>()
+            val things = names.mapIndexed { at, name -> shared("f$at", name, "application/zip") }
+            compose.runOnIdle { shown.value = { titles = titlesOf(things) } }
+            compose.waitForIdle()
+            return things.map { titles.getValue(it.id) }
+        }
+        compose.setContent { shown.value() }
+
+        assertEquals(listOf("안.pdf (2)", "안.pdf (3)", "안.pdf (1)"), titles("안.pdf", "안.pdf", "안.pdf (1)"))
+        assertEquals(listOf("안.pdf (1)", "안.pdf (3)", "안.pdf (2)"), titles("안.pdf", "안.pdf", "안.pdf (2)"))
+        for (names in listOf(
+            arrayOf("안", "안", "안 (1)", "안 (1)"),
+            arrayOf("안 (1)", "안 (1)", "안", "안", "안 (1) (1)"),
+            arrayOf("안 (2)", "안", "안 (2)", "안", "안"),
+        )) assertEquals(names.size, titles(*names).toSet().size)
+    }
+
+    private val shown = mutableStateOf<@Composable () -> Unit>({})
+
+    private fun shared(id: String, name: String, type: String) = Thing.File(
+        MaterialShelf.Entry(
+            Attachment(
+                id = id, captureId = "several", blobSha256 = id.repeat(32), role = AttachmentRole.FILE, cloudPolicy = CloudPolicy.LOCAL_ONLY,
+                originalFilename = name, detectedMime = type,
+            ),
+            Instant.parse("2026-03-02T01:00:00Z"),
+            if (type == Material.PDF) Material.Original("several") else Material.Unsupported,
+        ),
+    )
 
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
@@ -164,7 +234,7 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, {}, store.scope(), MaterialShelf(db)::named, MaterialShelf(db)::observeNamed)
+            val materials = stockModel(store, Lectures(db, UserData(db)).observeStock(), emptyFlow())
             captures.capture(Origin(OriginType.IMPORT), emptyList(), url = "https://example.invalid/x")
             db.cache().put(
                 CachedRow(
@@ -191,7 +261,7 @@ class CaptureScreenTest {
     @Test
     fun `a photo asked for while a material is open shows the camera, and closing it shows the material at its page`() {
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf")))) { capture, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
             compose.onNodeWithText("viewer at 0").assertIsDisplayed()
             compose.onNodeWithText("next page").performClick()
             compose.onNodeWithText("viewer at 1").assertIsDisplayed()
@@ -215,12 +285,12 @@ class CaptureScreenTest {
             awaitCancellation()
         }.onCompletion { stopped.complete(Unit) }
         withScreen(coming) { capture, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
 
             compose.runOnIdle { capture.openCamera() }
             compose.onNodeWithText("fake camera").performClick()
 
-            assertEquals(MaterialsModel.Step.Fetching(Opened.Progress(1, 10)), materials.session.value?.step)
+            assertEquals(MaterialsModel.Step.Fetching(Opened.Progress(1, 10)), materials.evidence.material.value?.step)
             assertFalse(stopped.isCompleted)
         }
     }
@@ -229,7 +299,7 @@ class CaptureScreenTest {
     @Test
     fun `a camera refused while a material is open says the camera is needed`() {
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), granted = false, registry = Answering(granted = false)) { capture, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
             compose.onNodeWithText("viewer at 0").assertIsDisplayed()
 
             compose.runOnIdle { capture.openCamera() }
@@ -262,7 +332,7 @@ class CaptureScreenTest {
     @Test
     fun `Back on the camera closes it and shows the material at its page`() {
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf")))) { capture, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
             compose.onNodeWithText("next page").performClick()
             compose.runOnIdle { capture.openCamera() }
             compose.onNodeWithText("fake camera").assertIsDisplayed()
@@ -316,7 +386,7 @@ class CaptureScreenTest {
     fun `the page a material is at stays as the window becomes two panes and one again`() {
         var layout by mutableStateOf(ONE_PANE)
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), layout = { layout }) { _, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
             compose.onNodeWithText("next page").performClick()
 
             for (next in listOf(TWO_PANES, ONE_PANE)) {
@@ -367,13 +437,13 @@ class CaptureScreenTest {
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), registry = asked, layout = { TWO_PANES }, shelf = flowOf(SHELF)) { _, materials ->
             compose.onNodeWithContentDescription(context.getString(R.string.materials_save_named, name(0))).performClick()
             compose.waitForIdle()
-            assertEquals(MaterialsModel.Step.Choosing, materials.session.value?.step)
+            assertEquals(MaterialsModel.Step.Choosing, materials.evidence.material.value?.step)
 
             compose.onNodeWithContentDescription(context.getString(R.string.materials_open_named, name(1))).assertIsNotEnabled()
             compose.onNodeWithContentDescription(context.getString(R.string.materials_save_named, name(1))).assertIsNotEnabled()
-            compose.runOnIdle { materials.view(SHELF[1]) }
+            compose.runOnIdle { materials.evidence.view(SHELF[1]) }
 
-            assertEquals(MaterialsModel.Step.Choosing, materials.session.value?.step)
+            assertEquals(MaterialsModel.Step.Choosing, materials.evidence.material.value?.step)
         }
     }
 
@@ -401,7 +471,7 @@ class CaptureScreenTest {
             registry = Answering(granted = false),
             layout = { TWO_PANES },
         ) { capture, materials ->
-            materials.view(MATERIAL)
+            materials.evidence.view(MATERIAL)
             compose.runOnIdle { capture.openCamera() }
 
             compose.onNode(hasText(context.getString(R.string.capture_camera_needed)) and hasAnyAncestor(hasTestTag(LIST_PANE))).assertIsDisplayed()
@@ -452,6 +522,15 @@ class CaptureScreenTest {
         }
     }
 
+    /** "자료" over [things], each of which opens as [opened]. */
+    private fun stockModel(store: ModelStore, things: Flow<Stock>, opened: Flow<Opened>): StockModel {
+        val named = MaterialShelf.Named(null, null)
+        val scope = store.scope()
+        val opener = MaterialsModel(things.map { it.files }, { _, _ -> opened }, { _, _ -> }, {}, scope, { named }, { flowOf(true) })
+        val player = LecturesRig(store.db, folder.root).onePlayer(scope)
+        return StockModel(things, Lectures(store.db, UserData(store.db)), { _, _ -> opened }, { named }, opener, player, scope)
+    }
+
     private fun withScreen(
         opened: Flow<Opened>,
         granted: Boolean = true,
@@ -459,7 +538,7 @@ class CaptureScreenTest {
         restoration: StateRestorationTester? = null,
         layout: () -> AppLayout = { ONE_PANE },
         shelf: Flow<List<MaterialShelf.Entry>> = flowOf(listOf(MATERIAL)),
-        test: (CaptureModel, MaterialsModel) -> Unit,
+        test: (CaptureModel, StockModel) -> Unit,
     ) {
         if (granted) {
             shadowOf(context as Application).grantPermissions(Manifest.permission.CAMERA)
@@ -479,7 +558,7 @@ class CaptureScreenTest {
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(shelf, { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) })
+            val materials = stockModel(store, shelf.map { files -> Stock(files.map(Thing::File)) }, opened)
             val content: @Composable () -> Unit = {
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val screen: @Composable () -> Unit = {

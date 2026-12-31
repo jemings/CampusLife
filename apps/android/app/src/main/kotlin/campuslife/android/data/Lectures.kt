@@ -8,6 +8,8 @@ import campuslife.android.lectures.LectureList
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
 import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
@@ -76,6 +78,30 @@ class Lectures(
         return feed.over(cited) { rows, read -> citedOf(locators, rows, read) }.conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
+    /** All that was taken in and is on this phone. */
+    fun observeStock(): Flow<Stock> = db.cache().observeMaterialRows().map(::stockOf).conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    private fun stockOf(rows: List<CachedRow>): Stock {
+        val attachments = rows.filter { it.entity == EntityName.ATTACHMENT.value }.mapNotNull { read(it, Attachment.serializer()) }
+        val captures = capturesIn(rows.filter { it.entity == EntityName.CAPTURE.value })
+        val sessions = items.items().filter { it.kind == ItemKind.LECTURE_SESSION }.associate { "$ITEM${it.id}" to lectureOf(it) }
+        val tied = db.cache().abouts().map { it.split('|') }.filter { it.last() in sessions }.groupBy({ it.first() }) { sessions.getValue(it.last()) }
+        val filled = attachments.mapTo(HashSet()) { it.captureId }
+        val things = shelf.shelfOf(rows).map(Thing::File) +
+            photosOf(attachments, captures).map(Thing::Photo) +
+            recordingsOf(attachments, attachments, captures).map(Thing::Sound) +
+            captures.values.filter { it.id !in filled }.mapNotNull(::wordsOf)
+        val parts = attachments.groupBy { if (it.role == AttachmentRole.AUDIO_SEGMENT) it.captureId else it.id }
+        val shownIn = things.associate { thing ->
+            val refs = parts[thing.id].orEmpty().map { "$ATTACHMENT${it.id}" } + "$CAPTURE${thing.capture}"
+            thing.id to refs.flatMap { tied[it].orEmpty() }.distinct()
+        }.filterValues { it.isNotEmpty() }
+        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), shownIn)
+    }
+
+    /** What [capture], which has no file, says; null when it says nothing. */
+    private fun wordsOf(capture: Capture): Thing.Words? = Thing.Words(capture).takeIf { it.text.isNotEmpty() }
+
     private fun citedOf(locators: Set<Locator>, rows: List<CachedRow>, read: FeedRead): CitedRows {
         val cited = rows.mapNotNull { read(it, Attachment.serializer()) }
         val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, cited.map { it.captureId }.distinct())
@@ -118,6 +144,7 @@ class Lectures(
         val files: List<MaterialShelf.Entry>,
         val photos: List<LecturePhoto>,
         val recordings: List<LectureRecording>,
+        val words: List<Thing.Words>,
     )
 
     /**
@@ -134,7 +161,7 @@ class Lectures(
         val held = db.cache().attachmentsOf(ends(ATTACHMENT), ends(CAPTURE), ends(BLOB))
         val attachments = held.mapNotNull { read(it, Attachment.serializer()) }
             .filter { listOf("$ATTACHMENT${it.id}", "$CAPTURE${it.captureId}", "$BLOB${it.blobSha256}").any(tied::contains) }
-        val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, attachments.map { it.captureId }.distinct())
+        val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, (attachments.map { it.captureId } + ends(CAPTURE)).distinct())
         val captures = capturesIn(captureRows)
         val artifactRows = artifactsOnFiles(attachments, ref)
         val artifacts = artifacts(artifactRows)
@@ -149,6 +176,8 @@ class Lectures(
             files = filesOf(held.filter { it.id in kept }, captureRows, artifactRows),
             photos = photosOf(inputs, captures),
             recordings = recordingsOf(inputs, attachments, captures),
+            words = (captures.values - attachments.mapNotNullTo(HashSet()) { captures[it.captureId] }).filter { "$CAPTURE${it.id}" in about }
+                .mapNotNull(::wordsOf).sortedWith(compareBy({ it.at }, { it.id })),
         )
     }
 
@@ -166,7 +195,7 @@ class Lectures(
 
     private fun photosOf(attachments: List<Attachment>, captures: Map<String, Capture>): List<LecturePhoto> =
         attachments.filter { it.role == AttachmentRole.PHOTO }
-            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
+            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256, it.captureId, it.detectedMime) }
             .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id })
 
     /** The recordings that the audio among [attachments] is of, each with those of its parts that [held] has. */
@@ -192,6 +221,7 @@ class Lectures(
             files = rows.files,
             photos = rows.photos,
             recordings = rows.recordings,
+            words = rows.words,
             unfinished = unfinished,
             read = read,
         )

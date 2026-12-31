@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.lectures.Citable
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.holds
@@ -63,7 +64,14 @@ internal fun whyOf(refused: Refused, onLecture: Boolean): Int = when (refused) {
 @Composable
 internal fun titleOf(open: OpenMaterial): String = when (val taken = open.taken) {
     null -> open.name ?: stringResource(R.string.materials_unnamed)
-    else -> stringResource(if (open.place is Place.Time) R.string.lectures_recording else R.string.lectures_photo, takenAt(taken.at))
+    else -> {
+        val what = when (open.place) {
+            is Place.Time -> R.string.lectures_recording
+            is Place.Piece -> R.string.things_text
+            else -> R.string.lectures_photo
+        }
+        stringResource(what, takenAt(taken.at))
+    }
 }
 
 /** What [session] is called, with [open] what it shows, or without for an original alone: its file's name. */
@@ -124,12 +132,19 @@ internal fun EvidencePane(
         MaterialOpen(session, evidence, Modifier.weight(1f), title = title, viewer = { viewing, room ->
             when (val place = open?.place) {
                 null -> Unit
-                is Place.InPages -> Placed(place, viewing, evidence, room, viewer)
+                is Place.InPages -> Placed(place, viewing.drawn(open.drawing, evidence, session), evidence, room, viewer)
                 is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, found, evidence, viewing.onSave, room) }
-                Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room)
+                is Place.Piece -> TextView(viewing.file, place.at, viewing.onPage, viewing.onLost, viewing.onSave, room, viewing.original)
+                Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room, viewing.original)
             }
         })
     }
+}
+
+/** The viewer of the document [session] shows is told how it went to draw it, as [drawing] has it, and tells [actions] how it goes. */
+private fun Viewing.drawn(drawing: Drawing, actions: EvidenceActions, session: Session): Viewing {
+    val attempt = (session.step as? Step.Showing)?.attempt ?: return this
+    return copy(drawing = drawing, onEnded = { actions.drawingEnded(attempt, it) }, onAgain = actions::drawAgain)
 }
 
 /** The recording [open] as it plays, with its transcript. */
@@ -170,5 +185,5 @@ private fun Placed(place: Place.InPages, viewing: Viewing, actions: EvidenceActi
         pages[0] = count
         place.first(count)
     }
-    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.ink, viewing.onSave), modifier)
+    viewer(viewing.copy(page = (place as? Place.Page)?.page ?: 0, onPage = onPage, first = first), modifier)
 }

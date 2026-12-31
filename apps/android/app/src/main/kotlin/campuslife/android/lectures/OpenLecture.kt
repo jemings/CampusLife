@@ -42,6 +42,9 @@ sealed interface Place {
     /** [ms] into an audio file, a part of a recording being one: where it rests, or began to sound ([Playing]). */
     data class Time(val ms: Long) : Place
 
+    /** The piece of a text the reader is at, from 0. */
+    data class Piece(val at: Int) : Place
+
     /** All of a photo at once. */
     data object Whole : Place
 }
@@ -49,8 +52,21 @@ sealed interface Place {
 /** How many slides a deck has; null when nothing here tells. */
 data class Slides(val count: Long?)
 
-/** That a material was taken on a phone, a recording or a photo, and is called by when; [at] is null when its row does not tell. */
+/** That a material has no name, being a recording, a photo or a text another app shared, and is called by when it was taken in; [at] is null when its row does not tell. */
 data class Taken(val at: Instant?)
+
+/**
+ * How it went to draw a document, whose pages may end the process they are drawn in: the pages [without], from 0, did and are not
+ * drawn again. Once it [ended] nothing of the document is drawn until the user has it opened again.
+ */
+data class Drawing(val without: Set<Int> = emptySet(), val ended: End? = null) {
+    /** What ended the process: its [page], from 0, or null when that is not known. */
+    data class End(val page: Int?)
+
+    fun after(end: End) = Drawing(without + listOfNotNull(end.page), end)
+
+    fun again() = copy(ended = null)
+}
 
 /**
  * The material open: [key] is its MaterialsModel.Subject's, [name] its file's. Of a recording it is the part that plays,
@@ -64,8 +80,9 @@ data class OpenMaterial(
     val unfound: Long? = null,
     /** The page, from 1, it was opened for, when the document ends before it and its last page shows. */
     val pastEnd: Long? = null,
-    /** Set for a recording's part and a photo; null for a file, whether or not that has a name. */
+    /** Set for a recording's part, a photo and a shared text; null for a file, whether or not that has a name. */
     val taken: Taken? = null,
+    val drawing: Drawing = Drawing(),
 )
 
 /**
@@ -105,8 +122,14 @@ sealed interface LectureEvent {
     /** The document cited at [page] turned out to have [pages] pages. */
     data class PagePlaced(val page: Place.Page, val pages: Int) : OfMaterial
 
-    /** The viewer of the material [key] shows [page]. */
+    /** The viewer of the material [key] shows [page], which of a text is a piece. */
     data class Turned(val key: String, val page: Int) : OfMaterial
+
+    /** What draws the document [key] came to [end]. */
+    data class DrawingEnded(val key: String, val end: Drawing.End) : OfMaterial
+
+    /** The user has the document open drawn again. */
+    data object DrawnAgain : OfMaterial
 
     /** The audio file [key] rests at [ms]. */
     data class Rested(val key: String, val ms: Long) : OfMaterial
@@ -138,7 +161,9 @@ fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (e
     is LectureEvent.PagePlaced -> this?.takeIf { it.place == event.page && event.page.page >= event.pages }
         ?.copy(place = Place.Page(event.pages - 1), pastEnd = event.page.page + 1L) ?: this
     is LectureEvent.Rested -> if (this?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
-    is LectureEvent.Turned -> if (this?.key == event.key) placed { Place.Page(event.page) } else this
+    is LectureEvent.Turned -> if (this?.key == event.key) placed { if (it is Place.Piece) Place.Piece(event.page) else Place.Page(event.page) } else this
+    is LectureEvent.DrawingEnded -> if (this?.key == event.key) copy(drawing = drawing.after(event.end)) else this
+    LectureEvent.DrawnAgain -> this?.copy(drawing = drawing.again())
 }
 
 private fun OpenMaterial?.placed(change: (Place) -> Place): OpenMaterial? = this?.copy(place = change(place))

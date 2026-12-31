@@ -42,6 +42,27 @@ class MediaTypeTest {
         assertNull(mediaType(Counted(zip(10_001)), "과제.zip", "application/zip"))
     }
 
+    /** Whatever [mediaType] calls a text is read as the text it is. */
+    @Test
+    fun `a text is read in the encoding it was found to be one in`() {
+        val words = "트리의 순회 abc"
+        // 트리의 순회, as CP949 writes it.
+        val cp949 = "c6aeb8aec0c720bcf8c8b820616263".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val written = listOf(
+            words.toByteArray(),
+            byteArrayOf(-17, -69, -65) + words.toByteArray(),
+            byteArrayOf(-1, -2) + words.toByteArray(Charsets.UTF_16LE),
+            byteArrayOf(-2, -1) + words.toByteArray(Charsets.UTF_16BE),
+            cp949,
+        )
+        for (bytes in written) {
+            assertEquals("text/plain", mediaType(Counted(bytes), null, null))
+            assertEquals(words, textOf(bytes))
+        }
+        assertEquals("a letter cut off is left out", "트", textOf("트리".toByteArray().copyOf(5)))
+        assertEquals("", textOf(ByteArray(0)))
+    }
+
     /** A recording or an archive of gigabytes has its type told without being read into memory. */
     @Test
     fun `a large file is read at its ends alone`() {

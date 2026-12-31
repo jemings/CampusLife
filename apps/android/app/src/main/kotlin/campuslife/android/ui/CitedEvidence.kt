@@ -85,7 +85,8 @@ class CitedEvidence(
     val evidence: EvidenceModel = EvidenceModel(
         found,
         object : EvidenceModel.Kept {
-            override val takes: Boolean get() = now.value.run { asked ?: open }.let { it != null && it.under == cites() }
+            // An original is saved with no evidence open, where some may always be.
+            override val takes: Boolean get() = (now.value.run { asked ?: open }?.under ?: ALWAYS) == cites()
             override val material: OpenMaterial? get() = now.value.material
             override val materials: Flow<OpenMaterial?> = now.map { it.material }
 

@@ -7,6 +7,8 @@ import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
 import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.OpensAs
+import campuslife.android.lectures.Thing
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
 import campuslife.wire.Material
@@ -94,8 +96,48 @@ class LecturesTest {
             ),
             detail.recordings,
         )
-        assertEquals(listOf(LecturePhoto(id(22), Instant.parse("2026-03-02T00:40:00Z"), blob(22))), detail.photos)
+        assertEquals(listOf(LecturePhoto(id(22), Instant.parse("2026-03-02T00:40:00Z"), blob(22), id(20))), detail.photos)
         assertTrue(detail.files.isEmpty())
+    }
+
+    /** Whatever it is, nothing taken in is out of reach: a photo and a recording that no lecture shows are listed with the files. */
+    @Test
+    fun `the stock is all that was taken in with what each opens as, and lists what no lecture shows`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.lecture(2, "버린 강의", deleted = true),
+            HubRows.captured(10, "2026-03-02T01:00:00.000Z"),
+            HubRows.part(11, 10, blob(11), 0),
+            HubRows.attachment(12, 10, blob(12), "photo"),
+            about("attachment:${id(11)}"),
+            about("attachment:${id(12)}"),
+            HubRows.captured(20, "2026-03-02T02:00:00.000Z"),
+            HubRows.part(21, 20, blob(21), 0),
+            about("attachment:${id(21)}", session = 2),
+            HubRows.captured(30, "2026-03-02T03:00:00.000Z", origin = "camera"),
+            HubRows.attachment(31, 30, blob(31), "photo"),
+            HubRows.captured(40, "2026-03-02T04:00:00.000Z", origin = "import"),
+            HubRows.attachment(41, 40, blob(41), "file", "1.pdf", "application/pdf"),
+            HubRows.attachment(42, 40, blob(42), "file", "2.pptx", PPTX),
+            HubRows.attachment(43, 40, blob(43), "file", "3.json", "application/json"),
+            HubRows.attachment(44, 40, blob(44), "file", "4.wav", "audio/wav"),
+            HubRows.attachment(45, 40, blob(45), "file", "5.png", "image/png"),
+            HubRows.attachment(46, 40, blob(46), "file", "6.mp4", "video/mp4"),
+            HubRows.attachment(47, 40, blob(47), "file", "7.doc"),
+            HubRows.captured(50, "2026-03-02T05:00:00.000Z", origin = "share"),
+            HubRows.attachment(51, 50, blob(51), "text"),
+            HubRows.capture(60, "내일 휴강"),
+        )
+
+        val stock = runBlocking { withTimeout(10_000) { lectures.observeStock().first() } }
+
+        val opens = stock.things.associate { it.id to it.opens }
+        val files = listOf(OpensAs.PAGES, null, OpensAs.TEXT, OpensAs.SOUND, OpensAs.PICTURE, null, null)
+        assertEquals(files, (41..47).map { opens.getValue(id(it)) })
+        assertEquals(OpensAs.TEXT to OpensAs.TEXT, opens[id(51)] to opens[id(60)])
+        assertEquals(listOf(51, 41, 42, 43, 44, 45, 46, 47, 31, 20, 60).map(::id), stock.listed.map { it.id })
+        assertEquals(setOf(id(10), id(12)), (stock.things - stock.listed.toSet()).map { it.id }.toSet())
+        assertEquals("내일 휴강", (stock.of(id(60)).single() as Thing.Words).text)
     }
 
     /** As the shelf of the iPad ties them: whichever way the Relation is drawn, and from the file, its Capture or its Blob. */

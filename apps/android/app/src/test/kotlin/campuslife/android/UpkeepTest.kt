@@ -1,5 +1,6 @@
 package campuslife.android
 
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -10,12 +11,15 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowProcess
+import org.robolectric.util.ReflectionHelpers
 
 /** What is done for the store once a day and after a start, with no network. */
 @RunWith(AndroidJUnit4::class)
@@ -33,6 +37,23 @@ class UpkeepTest {
 
         assertEquals(listOf("하나", "셋"), done)
         assertTrue(Upkeep(listOf(step("넷"))).run())
+    }
+
+    /** It is of the same application class, and may read none of its files. */
+    @Test
+    fun `the process a PDF is drawn in looks after nothing of the app's`() {
+        awaitUpkeep()
+        fun looksAfterIt(uid: Int): Boolean {
+            val asked = AtomicBoolean()
+            ReflectionHelpers.setField(app, "graph\$delegate", lazy { asked.set(true); AppGraph(app) })
+            ShadowProcess.setUid(uid)
+            app.onCreate()
+            awaitUpkeep()
+            return asked.get()
+        }
+
+        assertTrue(looksAfterIt(Process.FIRST_APPLICATION_UID))
+        assertFalse(looksAfterIt(FIRST_ISOLATED_UID))
     }
 
     @Test
@@ -76,5 +97,10 @@ class UpkeepTest {
         val worker = TestListenableWorkerBuilder<UpkeepWorker>(app).setWorkerFactory(app.workManagerConfiguration.workerFactory).build()
 
         assertEquals(Result.success(), runBlocking { worker.doWork() })
+    }
+
+    private companion object {
+        /** Process.FIRST_ISOLATED_UID, which is hidden. */
+        const val FIRST_ISOLATED_UID = 99_000
     }
 }

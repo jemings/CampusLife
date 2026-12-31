@@ -1,7 +1,6 @@
 package campuslife.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,8 +45,8 @@ import campuslife.android.lectures.NoCards
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
-import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Thing
 import campuslife.android.lectures.noteOf
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Refused
@@ -85,6 +83,7 @@ fun LecturesScreen(
     list: LazyListState = rememberLazyListState(),
     page: LazyListState = rememberLazyListState(),
     viewer: MaterialViewer = PlatformViewer,
+    binding: BindingModel? = null,
 ) {
     val open by model.open.collectAsStateWithLifecycle()
     val lectures by model.list.collectAsStateWithLifecycle()
@@ -117,14 +116,14 @@ fun LecturesScreen(
             when {
                 lecture == null -> Listed(lectures, model, list)
                 shown != null -> MaterialPane(shown, material, detail, model, viewer)
-                else -> Beside(detail, material, model, beside)
+                else -> Beside(detail, material, model, beside, binding)
             }
         },
         detail = {
             if (lecture == null) {
                 Text(stringResource(R.string.lectures_choose), Modifier.padding(16.dp))
             } else {
-                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes)
+                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding)
             }
         },
     )
@@ -146,7 +145,7 @@ private fun Listed(lectures: LectureList?, actions: LectureActions, state: LazyL
             }
         }
         for (course in lectures.courses) {
-            item(key = "course:${course.id}") { Heading(course.title ?: stringResource(R.string.lectures_no_course)) }
+            item(key = "course:${course.id}") { LectureHeading(course.title ?: stringResource(R.string.lectures_no_course)) }
             items(course.lectures, key = { it.id }) { lecture ->
                 Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { actions.open(lecture) }.padding(vertical = 4.dp)) {
                     Text(lecture.title)
@@ -159,7 +158,7 @@ private fun Listed(lectures: LectureList?, actions: LectureActions, state: LazyL
 
 /** What the lecture open has, in the pane beside its note. */
 @Composable
-private fun Beside(detail: LectureDetail?, material: Session?, actions: LectureActions, state: LazyListState) {
+private fun Beside(detail: LectureDetail?, material: Session?, actions: LectureActions, state: LazyListState, binding: BindingModel?) {
     LazyColumn(
         Modifier.fillMaxSize().testTag(LECTURE_MATERIALS),
         state,
@@ -167,13 +166,13 @@ private fun Beside(detail: LectureDetail?, material: Session?, actions: LectureA
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "back") { TextButton(onClick = actions::leave) { Text(stringResource(R.string.lectures_back)) } }
-        if (detail != null) has(detail, material, actions)
+        if (detail != null) has(detail, material, actions, binding)
     }
 }
 
-/** The files, recordings and photos of [detail], each with what opens it. */
-private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions: LectureActions) {
-    item(key = "files") { Heading(stringResource(R.string.lectures_files)) }
+/** The files, recordings, photos and texts of [detail], each with what opens it. */
+private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions: LectureActions, binding: BindingModel?) {
+    item(key = "files") { LectureHeading(stringResource(R.string.lectures_files)) }
     if (detail.files.isEmpty()) {
         item(key = "no-files") {
             Text(
@@ -187,38 +186,20 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
             )
         }
     }
-    items(detail.files, key = { "file:${it.attachment.id}" }) { file ->
-        val opens = OpensAs.of(file)
-        val (view, named) = when (opens) {
-            OpensAs.SOUND -> R.string.lectures_listen to R.string.lectures_listen_named
-            else -> R.string.materials_open to R.string.materials_open_named
-        }
-        MaterialRow(file, opens != null, actions::view, { entry -> actions.export(Subject.Shelved(entry)) }, material, view, named)
-    }
-    val free = material?.exporting != true
+    val on = actions.onThing(binding)
+    val of = listOfNotNull(detail.lecture)
+    items(detail.files, key = { "file:${it.attachment.id}" }) { ThingRow(Thing.File(it), on, material, of = of) }
     if (detail.recordings.isNotEmpty()) {
-        item(key = "recordings") { Heading(stringResource(R.string.lectures_recordings)) }
-        items(detail.recordings, key = { "recording:${it.capture}" }) { recording ->
-            val name = stringResource(R.string.lectures_recording, takenAt(recording.at))
-            Taken(name, R.string.lectures_listen, R.string.lectures_listen_named, free) { actions.listen(recording) }
-        }
+        item(key = "recordings") { LectureHeading(stringResource(R.string.lectures_recordings)) }
+        items(detail.recordings, key = { "recording:${it.capture}" }) { ThingRow(Thing.Sound(it), on, material, of = of) }
     }
     if (detail.photos.isNotEmpty()) {
-        item(key = "photos") { Heading(stringResource(R.string.lectures_photos)) }
-        items(detail.photos, key = { "photo:${it.id}" }) { photo ->
-            val name = stringResource(R.string.lectures_photo, takenAt(photo.at))
-            Taken(name, R.string.materials_open, R.string.materials_open_named, free) { actions.see(photo) }
-        }
+        item(key = "photos") { LectureHeading(stringResource(R.string.lectures_photos)) }
+        items(detail.photos, key = { "photo:${it.id}" }) { ThingRow(Thing.Photo(it), on, material, of = of) }
     }
-}
-
-/** The row of what is called [name] after when it was taken, and the button that opens it. */
-@Composable
-private fun Taken(name: String, @StringRes open: Int, @StringRes openNamed: Int, enabled: Boolean, onOpen: () -> Unit) {
-    val named = stringResource(openNamed, name)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, style = MaterialTheme.typography.bodyLarge)
-        Button(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(open)) }
+    if (detail.words.isNotEmpty()) {
+        item(key = "words") { LectureHeading(stringResource(R.string.lectures_words)) }
+        items(detail.words, key = { "words:${it.id}" }) { ThingRow(it, on, material, of = of) }
     }
 }
 
@@ -269,6 +250,7 @@ private fun Page(
     actions: LectureActions,
     state: LazyListState,
     alone: Boolean,
+    binding: BindingModel?,
 ) {
     val version = noteOf(open, detail)
     val note = reading?.takeIf { it.version == version }
@@ -282,7 +264,8 @@ private fun Page(
         state.requestScrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        StatusArea(toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }) + toldOf(writes, open.session, making), each = true)
+        val told = toldOf(open, detail, reading, refused, actions, onLatest = { read(null) }) + toldOf(writes, open.session, making)
+        StatusArea(told + listOfNotNull(binding?.let { boundLine(it, Modifier.padding(horizontal = 16.dp)) }), each = true)
         val words = locatorWords()
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag(LECTURE_PAGE),
@@ -317,12 +300,12 @@ private fun Page(
                 }
             }
             if (detail != null && detail.earlier.isNotEmpty()) {
-                item(key = "earlier") { Heading(stringResource(R.string.lectures_notes_earlier)) }
+                item(key = "earlier") { LectureHeading(stringResource(R.string.lectures_notes_earlier)) }
                 items(detail.earlier, key = { "earlier:${it.id}" }) { earlier ->
                     TextButton(onClick = { read(earlier) }, enabled = earlier != version) { Text(madeAt(earlier)) }
                 }
             }
-            if (alone && detail != null) has(detail, material, actions)
+            if (alone && detail != null) has(detail, material, actions, binding)
         }
     }
 }
@@ -427,7 +410,7 @@ private fun NoteHead(
     cards: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Heading(stringResource(R.string.lectures_note))
+        LectureHeading(stringResource(R.string.lectures_note))
         if (version != null) {
             Text(madeAt(version), style = MaterialTheme.typography.bodySmall)
         }
@@ -544,10 +527,10 @@ private fun Quiz(text: String, quiz: ArtifactBody.Quiz) {
 }
 
 @Composable
-private fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+internal fun LectureHeading(text: String) = Text(text, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
 
 @Composable
-private fun dateOf(lecture: Lecture): String = lecture.date?.toString() ?: stringResource(R.string.lectures_undated)
+internal fun dateOf(lecture: Lecture): String = lecture.date?.toString() ?: stringResource(R.string.lectures_undated)
 
 @Composable
 private fun madeAt(version: NoteVersion): String = stringResource(R.string.lectures_note_made, MADE_AT.format(version.createdAt))

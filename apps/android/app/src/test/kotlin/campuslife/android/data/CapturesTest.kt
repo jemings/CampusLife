@@ -16,9 +16,8 @@ import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import campuslife.wire.Progress
-import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
+import java.io.File
 import java.io.IOException
 import java.text.Normalizer
 import java.time.Duration
@@ -108,18 +107,6 @@ class CapturesTest {
         assertEquals(listOf(link to false, photo to false, open to true), listed().map { it.id to it.open })
         assertEquals(Captures.Listed(link, Origin(OriginType.SHARE, app = "com.example.notes"), time.instant(), open = false), listed().first())
         assertEquals("one that still takes files is not cut off", listOf(link, open), listed(limit = 1).map { it.id })
-    }
-
-    @Test
-    fun `a capture about an Item is listed as such, and one that an Item was made of is not`() {
-        val session = phone.items.create(ItemData(ItemKind.TASK, "강의", fields = TaskFields(Progress.PLANNED).toJson()))
-        val file = Captures.Incoming({ "사진".byteInputStream() }, Captures.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
-        val inLecture = captures.capture(Origin(OriginType.CAMERA), listOf(file), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$session")))
-        val alone = captures.capture(Origin(OriginType.CAMERA), listOf(file))
-        val made = captures.capture(Origin(OriginType.CAMERA), listOf(file))
-        Review(phone.owner, phone.files).makeItem(made, "할 일", ItemKind.TASK)
-
-        assertEquals(mapOf(inLecture to true, alone to false, made to false), captures.listed().associate { it.id to it.ofItem })
     }
 
     @Test
@@ -277,6 +264,41 @@ class CapturesTest {
 
         assertEquals(setOf(NIST_448_SHA, EMPTY_SHA), attachments().map { it.blobSha256 }.toSet())
         assertEquals(setOf(NIST_448_SHA, EMPTY_SHA), phone.stored())
+    }
+
+    /** Its bytes say what a file is (D26); what the sender called it does not. */
+    @Test
+    fun `what is taken in has the kind its bytes show, whatever its name and its declared type say`() {
+        fun kindOf(content: String, name: String?, declared: String?, role: AttachmentRole = AttachmentRole.FILE): String? {
+            val file = Incoming({ content.byteInputStream(Charsets.ISO_8859_1) }, NewFile(role, CloudPolicy.LOCAL_ONLY, name, declared))
+            val id = captures.capture(Origin(OriginType.IMPORT), listOf(file))
+            return attachments().single { it.captureId == id }.detectedMime
+        }
+
+        assertEquals("application/pdf", kindOf("%PDF-1.7\n%%EOF\n", "사진.jpg", "image/jpeg"))
+        assertEquals("image/png", kindOf("\u0089PNG\r\n\u001a\n", "강의.pdf", "application/pdf"))
+        assertEquals("image/png", kindOf("\u0089PNG\r\n\u001a\n", null, "image/jpeg", AttachmentRole.PHOTO))
+        assertEquals("text/plain", kindOf("not a document", "강의.pdf", "application/pdf"))
+        assertEquals("application/octet-stream", kindOf("\u0000\u0001\u0002", "강의.pdf", "application/pdf"))
+    }
+
+    @Test
+    fun `a damaged file is taken as any other, with no kind`() {
+        val damaged = "PK\u0003\u0004 and nothing more"
+        val file = Incoming({ damaged.byteInputStream() }, NewFile(AttachmentRole.FILE, CloudPolicy.LOCAL_ONLY, "과제.docx", "application/zip"))
+
+        captures.capture(Origin(OriginType.IMPORT), listOf(file))
+
+        assertEquals("과제.docx" to null, attachments().single().let { it.originalFilename to it.detectedMime })
+        assertEquals(damaged, phone.files.file(attachments().single().blobSha256).readText())
+    }
+
+    /** Its bytes are kept, and that is what counts: the type is not worth the capture. */
+    @Test
+    fun `an original that cannot be read is of no kind, and no failure`() {
+        File(phone.blobs, "5a".repeat(32)).mkdirs()
+
+        assertNull(phone.files.typeOf("5a".repeat(32), "과제.pdf", "application/pdf"))
     }
 
     private fun course(title: String): String = phone.items.create(ItemData(ItemKind.COURSE, title, fields = CourseFields().toJson()))

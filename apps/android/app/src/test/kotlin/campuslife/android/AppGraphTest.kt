@@ -308,7 +308,7 @@ class AppGraphTest {
         val written = ByteArrayOutputStream()
         shadowOf(app.contentResolver).registerOutputStream(target, written)
 
-        graph.materialsModel.chosen(EXPORTED, target)
+        graph.stock.evidence.chosen(EXPORTED, target)
 
         waitFor { written.toByteArray().contentEquals(bytes) }
     }
@@ -319,7 +319,7 @@ class AppGraphTest {
         Robolectric.setupContentProvider(DeletingProvider::class.java, "campuslife.test.graph")
         offMain { graph.db.cache().put(fileRow(EXPORTED, "cd".repeat(32))) }
 
-        graph.materialsModel.chosen(EXPORTED, Uri.parse("content://campuslife.test.graph/documents/empty"))
+        graph.stock.evidence.chosen(EXPORTED, Uri.parse("content://campuslife.test.graph/documents/empty"))
 
         waitFor { "android:deleteDocument" in DeletingProvider.asked }
     }

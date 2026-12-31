@@ -90,12 +90,12 @@ class CaptureModelTest {
 
         model.import(listOf(uri))
         assertEquals(CaptureModel.End.NOT_IMPORTED, model.lastEnd.value)
-        assertEquals(0 to 1, db.commits().size to owner.unnamed())
+        assertEquals(0 to 1, db.commits().size to owner.unnamed().size)
 
         disk.execSQL("DROP TRIGGER disk_full")
         model.import(listOf(uri))
         assertEquals(CaptureModel.End.KEPT, model.lastEnd.value)
-        assertEquals(1 to 0, db.commits().size to owner.unnamed())
+        assertEquals(1 to 0, db.commits().size to owner.unnamed().size)
     }
 
     private object NoRecorder : SegmentRecorder {

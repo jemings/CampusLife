@@ -71,7 +71,7 @@ class OriginalsTest {
     fun `an original no row names stays, however often the owner looks, and is counted`() {
         unnamed(ABC)
         photo(OTHER)
-        assertEquals(1, phone.owner.unnamed())
+        assertEquals(1, phone.owner.unnamed().size)
 
         repeat(100) {
             time.pass(Duration.ofDays(1))
@@ -79,22 +79,22 @@ class OriginalsTest {
         }
 
         assertEquals(setOf(ABC_SHA, OTHER_SHA), phone.stored())
-        assertEquals(1, phone.owner.unnamed())
+        assertEquals(1, phone.owner.unnamed().size)
         photo(ABC)
-        assertEquals("a row names it again", 0, phone.owner.unnamed())
+        assertEquals("a row names it again", 0, phone.owner.unnamed().size)
     }
 
     @Test
     fun `what any row names is not counted as unnamed`() {
         val (content, input, pdf, strokes, drawing) = listOf("노트", "입력", "문서", "획", "그림").map(::unnamed)
-        assertEquals(5, phone.owner.unnamed())
+        assertEquals(5, phone.owner.unnamed().size)
 
         phone.db.cache().put(CachedRow("artifact", "a", 1, """{"content_blob":"$content","input_hashes":["$input"]}"""))
         phone.db.cache().put(CachedRow("annotation_layer", "l", 2, """{"drawing_blob":"$drawing","strokes_blob":"$strokes","target_blob_sha256":"$pdf"}"""))
         photo(ABC)
         phone.captures.addFile(phone.captures.open(Origin(OriginType.RECORD)), OTHER.byteInputStream(), PHOTO)
 
-        assertEquals(0, phone.owner.unnamed())
+        assertEquals(0, phone.owner.unnamed().size)
     }
 
     /** What the rows no longer say is written down apart: a purge whose file could not be deleted, or that the process died in. */
@@ -106,7 +106,7 @@ class OriginalsTest {
         assertEquals(Purge.Purged(listOf(ABC_SHA)), phone.owner.purge(ABC_SHA))
         assertEquals(Purge.Purged(listOf(OTHER_SHA)), phone.owner.purge(OTHER_SHA))
         assertEquals(setOf(ABC_SHA), phone.stored())
-        assertEquals("it is on its way out, and not one that stays", 0, phone.owner.unnamed())
+        assertEquals("it is on its way out, and not one that stays", 0, phone.owner.unnamed().size)
 
         phone.owner.look()
         assertEquals(setOf(ABC_SHA), phone.stored())
@@ -179,7 +179,7 @@ class OriginalsTest {
         phone.owner.look()
 
         assertEquals(setOf(ABC_SHA), phone.stored())
-        assertEquals(1, phone.owner.unnamed())
+        assertEquals(1, phone.owner.unnamed().size)
     }
 
     @Test

@@ -94,7 +94,7 @@ class OwnerTest {
     fun `work that fails halfway leaves nothing`() {
         applied(note(1, NOTE))
         val before = store.state()
-        val failing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }) { error("the disk is gone") }
+        val failing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }, { error("the disk is gone") })
 
         assertThrows(IllegalStateException::class.java) { failing.purge(blob) }
         assertThrows(IllegalStateException::class.java) { failing.apply(listOf(commit(2, PHOTO to blob)), PHONE) }
@@ -105,7 +105,7 @@ class OwnerTest {
     @Test
     fun `what was applied before the batch was broken off stays, and says duplicate when it is sent again`() {
         val batch = listOf(note(1, NOTE), note(2, OTHER_NOTE), commit(3, PHOTO to blob))
-        val failing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }) { error("the disk is gone") }
+        val failing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }, { error("the disk is gone") })
 
         assertThrows(IllegalStateException::class.java) { failing.apply(batch, PHONE) }
 
@@ -146,6 +146,23 @@ class OwnerTest {
         assertEquals(results, store.state().answered.map { it.result })
         assertEquals(listOf("duplicate", "duplicate"), apply(mutations[0], mutations[3]).map { it.said("result") })
         assertNothingLeftOf(SECRET)
+    }
+
+    /** What a client sends has no detected_mime, and the row has what the owner found of each file (HARNESS.md). */
+    @Test
+    fun `the row of an Attachment says the type its owner found, and none where it found none`() {
+        val asked = mutableListOf<Triple<String, String?, String?>>()
+        val typing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }, held::contains) { sha256, name, declared ->
+            asked += Triple(sha256, name, declared)
+            "application/pdf".takeIf { sha256 == blob }
+        }
+
+        typing.apply(listOf(commit(1, PHOTO to blob, OTHER_PHOTO to otherBlob)), PHONE)
+
+        val rows = store.state().rows.filter { it.ref.entity == Entity.ATTACHMENT }.associate { it.ref.id to Json.parseToJsonElement(it.data).jsonObject }
+        assertEquals("application/pdf", rows.getValue(PHOTO).said("detected_mime"))
+        assertFalse("detected_mime" in rows.getValue(OTHER_PHOTO))
+        assertEquals(listOf(blob, otherBlob).map { Triple(it, "$SECRET.jpg", null) }, asked)
     }
 
     @Test

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
@@ -21,6 +22,7 @@ import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.capture.ShareCopies
 import campuslife.android.capture.Shares
+import campuslife.android.data.Binding
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Captures
@@ -35,6 +37,7 @@ import campuslife.android.data.OwnerDevice
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
+import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
@@ -46,6 +49,7 @@ import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.ui.AgendaModel
+import campuslife.android.ui.BindingModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
@@ -57,6 +61,7 @@ import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
+import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
@@ -70,6 +75,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -79,6 +85,8 @@ class CampusLifeApplication : Application(), Configuration.Provider {
     /** Whatever starts the process has the [Upkeep] done, and WorkManager keeps to do it daily, so no screen has to open for it. */
     override fun onCreate() {
         super.onCreate()
+        // The process a PDF is drawn in (PdfService) may read none of what is looked after here.
+        if (Process.isIsolated()) return
         thread(name = "upkeep") {
             graph.upkeep.run()
             try {
@@ -201,14 +209,31 @@ class AppGraph(
     /** The files screens open for a Blob: the original here. */
     val materials: MaterialFiles by lazy { MaterialFiles(files) }
 
-    /** "자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
-    val materialsModel: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
+    /** "자료" in the capture tab. */
+    val stock: StockModel by lazy {
+        val lectures = Lectures(db, items)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        StockModel(lectures.observeStock(), lectures, materials::open, MaterialShelf(db)::named, materialsModel(MaterialShelf(db).observe()), player, scope)
+    }
 
     /** The evidence open in the Inbox (#76 PR3, #236). */
     val citations: CitedEvidence by lazy { citedEvidence() }
 
     /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) }
+
+    /** The originals no row names, on "설정". Nothing closes one but that a row names it again. */
+    val unnamed: StockModel by lazy {
+        val originals = UnnamedOriginals(owner, files)
+        val stock = originals.observe()
+        val opener = materialsModel(stock.map { it.files }, originals::named) { flowOf(true) }
+        StockModel(stock, Lectures(db, items), materials::open, originals::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
+    val binding: BindingModel by lazy {
+        BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */
     val lectures: LecturesModel by lazy {
@@ -245,17 +270,21 @@ class AppGraph(
         )
     }
 
-    private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
+    /** What opens the originals of [files], as long as each is [held]; an export writes one where the user chose, through the system's picker. */
+    private fun materialsModel(
+        files: Flow<List<MaterialShelf.Entry>>,
+        named: (sha256: String) -> MaterialShelf.Named = MaterialShelf(db)::named,
+        held: (sha256: String) -> Flow<Boolean> = MaterialShelf(db)::observeNamed,
+    ): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
-        val shelf = MaterialShelf(db)
         return MaterialsModel(
             files,
             materials::open,
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            shelf::named,
-            shelf::observeNamed,
+            named,
+            held,
         )
     }
 
@@ -290,7 +319,7 @@ class AppGraph(
                 store.damaged()
             },
             store::markRead,
-            owner::unnamed,
+            { owner.unnamed().size },
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }

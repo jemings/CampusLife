@@ -14,7 +14,13 @@ private val INSTANT = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'"
 internal fun instantText(moment: Instant): String = INSTANT.format(moment)
 
 /** Applies one Mutation within one transaction, at [now], sent by [device]. */
-internal class Applier(private val rows: Rows, private val now: Instant, private val device: String, private val holdsFile: (String) -> Boolean) {
+internal class Applier(
+    private val rows: Rows,
+    private val now: Instant,
+    private val device: String,
+    private val holdsFile: (String) -> Boolean,
+    private val typeOf: (String, String?, String?) -> String?,
+) {
     fun apply(mutation: SentMutation): JsonObject {
         rows.tables.answer(mutation.id)?.let { return resultOf(mutation.id, "duplicate", "original" to rowJson(it)) }
         val outcome = decide(mutation.id, checked(mutation.json))
@@ -59,7 +65,7 @@ internal class Applier(private val rows: Rows, private val now: Instant, private
         if (!capture.links.all { exists(it.getValue("to").text) }) return Outcome.Rejected(Reason.LINK_TARGET_MISSING)
 
         rows.write(capture.ref, capture.row(device))
-        for ((ref, attachment) in attachments) rows.write(ref, JsonObject(attachment + ("capture_id" to JsonPrimitive(capture.ref.id))))
+        for ((ref, attachment) in attachments) rows.write(ref, attachmentRow(attachment, capture.ref.id))
         val sources = attachments.map { it.first }.ifEmpty { listOf(capture.ref) }
         val relations = capture.links.flatMap { link ->
             sources.map { relation(it.toString(), link.getValue("type").text, link.getValue("to").text) }
@@ -67,6 +73,12 @@ internal class Applier(private val rows: Rows, private val now: Instant, private
         for ((ref, relation) in relations.distinctBy { it.first }) rows.write(ref, relation)
         rows.tables.rememberCreated(capture.ref, contentSha256(capture.json))
         return Outcome.Applied()
+    }
+
+    /** The members of an Attachment that are the owner's to fill in (common/attachment, x-owner). */
+    private fun attachmentRow(sent: JsonObject, capture: String): JsonObject {
+        val type = typeOf(sent.getValue("blob_sha256").text, sent["original_filename"].textOrNull(), sent["declared_mime"].textOrNull())
+        return JsonObject(sent + listOfNotNull("capture_id" to JsonPrimitive(capture), type?.let { "detected_mime" to JsonPrimitive(it) }))
     }
 
     private fun relation(from: String, type: String, to: String): Pair<Ref, JsonObject> {

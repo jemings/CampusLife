@@ -193,9 +193,6 @@ class MaterialsModel(
         fun shownAs(attempt: Int): Boolean = (step as? Step.Showing)?.attempt == attempt
     }
 
-    /** The shelf, followed only while a screen shows it. */
-    val entries: StateFlow<List<MaterialShelf.Entry>> = shelf.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
-
     private val current = MutableStateFlow<Session?>(null)
 
     /** The open the user started, null while the list shows. */
@@ -343,6 +340,9 @@ class MaterialsModel(
     /** Opens [subject], a shelf file that opens or a cited Blob, at [page]; nothing while another original is being saved. */
     fun view(subject: Subject, page: Int = 0) = beginUnlessExporting(Session(subject, Purpose.View, Step.Fetching(null), page))
 
+    /** Whether the document of [subject] is the one in the viewer already, as a file of the shelf or as cited. */
+    fun views(subject: Subject): Boolean = current.value?.let { it.purpose == Purpose.View && blobOf(it) == blobOf(Session(subject, Purpose.View, it.step)) } == true
+
     override fun export(subject: Subject) = beginUnlessExporting(Session(subject, Purpose.Export, Step.Fetching(null)))
 
     /** Looks and begins in one hold of [lock]: a write that begins between the two would be ended unsaid. */
@@ -360,7 +360,7 @@ class MaterialsModel(
      */
     private fun inkOf(session: Session): Ink {
         val anew = Ink(clears = ink?.clears?.invoke() ?: 0L)
-        val same = current.value?.takeIf { it.purpose == Purpose.View && session.purpose == Purpose.View && blobOf(it) == blobOf(session) }
+        val same = current.value?.takeIf { session.purpose == Purpose.View && views(session.subject) }
             ?: return anew
         return when (same.step) {
             Step.Purged -> anew

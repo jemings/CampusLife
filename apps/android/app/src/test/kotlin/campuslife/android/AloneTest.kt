@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -29,6 +31,8 @@ import campuslife.android.data.listed
 import campuslife.android.play.Sounds
 import campuslife.android.record.RecordingService
 import campuslife.android.record.Recordings
+import campuslife.android.record.mpeg4
+import campuslife.android.record.unfinished
 import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_TITLE
@@ -39,6 +43,7 @@ import campuslife.android.ui.PHOTO_TAG
 import campuslife.android.ui.Photo
 import campuslife.android.ui.QUICK_NOTE_TEXT
 import campuslife.android.ui.ShareActivity
+import campuslife.android.ui.THINGS_LIST
 import campuslife.android.ui.photoOf
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
@@ -73,8 +78,7 @@ import org.robolectric.util.ReflectionHelpers
  * of the lecture shows, the text is read, and the file is saved out as it came.
  *
  * All of this is pressed on the screens, except for what this runtime lacks or no screen offers yet. The test writes the sounds
- * of the microphone and the pictures of the camera, and puts the course and the card in the store. No screen opens a photo taken
- * outside a recording, so its original is looked for.
+ * of the microphone and the pictures of the camera, and puts the course and the card in the store.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = AppShellTest.FOLDED)
@@ -98,7 +102,7 @@ class AloneTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { screen ->
             store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
-            record("앞 강의", photo = board)
+            record("앞 강의".toByteArray(), photo = board)
             photograph(notice)
             press(hasText(app.getString(R.string.home_note)))
             compose.onNode(hasTestTag(QUICK_NOTE_TEXT)).performTextInput("내일 휴강")
@@ -110,7 +114,7 @@ class AloneTest {
             review()
             share("동아리 모집, 3월 9일까지")
             import("강의계획서.pdf", SYLLABUS, screen)
-            record("뒤 강의", stopped = false)
+            record("뒤 강의".toByteArray(), stopped = false)
         }
         startProcessAgain()
 
@@ -119,7 +123,6 @@ class AloneTest {
         assertEquals("$captures", 6, captures.size)
         assertTrue("a Capture is still open: $captures", captures.none { it.open })
         assertEquals(1, store { app.graph.db.cache().rowsOf("recall") }.size)
-        assertTrue("the notice is gone", File(app.filesDir, AppGraph.BLOBS).listFiles().orEmpty().any { it.readBytes().contentEquals(notice) })
         ActivityScenario.launch(MainActivity::class.java).use { screen ->
             compose.goTo(Destination.AGENDA)
             waitFor(hasText("보고서"))
@@ -128,13 +131,102 @@ class AloneTest {
             compose.goTo(Destination.INBOX)
             waitFor(hasText("내일 휴강"))
             compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText("동아리 모집, 3월 9일까지"))
+            compose.goTo(Destination.CAPTURE)
+            bindNotice()
             compose.goTo(Destination.LECTURES)
             press(hasText("자료구조", substring = true))
             press(hasText(app.getString(R.string.lectures_to_materials)))
             assertEquals(setOf("앞 강의", "뒤 강의"), heard())
-            assertEquals(listOf(40 to 30), seen())
+            assertEquals(setOf(40 to 30, 20 to 20), seen().toSet())
             assertArrayEquals(SYLLABUS, saved("강의계획서.pdf", screen))
         }
+    }
+
+    /** Its rows went with a damaged database, or the process died before it wrote them. */
+    @Test
+    fun `an original with no record is found in the settings, read there and saved, and stays`() {
+        awaitUpkeep()
+        val bytes = "동아리 회칙 초안".toByteArray()
+        val original = File(app.filesDir, "${AppGraph.BLOBS}/${"5c".repeat(32)}").apply { parentFile!!.mkdirs() }.also { it.writeBytes(bytes) }
+
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            compose.goTo(Destination.SETTINGS)
+            press(hasText(app.getString(R.string.settings_unnamed_open)))
+            press(hasContentDescription("5c5c5c5c", substring = true) and hasText(app.getString(R.string.materials_open)))
+            waitFor(hasText("동아리 회칙 초안"))
+            press(hasText(app.getString(R.string.materials_close)))
+            assertArrayEquals(bytes, written(hasContentDescription("5c5c5c5c", substring = true) and hasText(app.getString(R.string.materials_save)), screen))
+            press(hasText(app.getString(R.string.materials_close)))
+            press(hasText(app.getString(R.string.settings_back)))
+            waitFor(hasText("원본 1개", substring = true))
+        }
+
+        assertArrayEquals(bytes, original.readBytes())
+    }
+
+    /**
+     * One of each original the app itself makes: a recording, one the process died in, the photo in it, one alone, and a text
+     * shared. A note is no file: it goes with the database, which is kept aside.
+     */
+    @Test
+    fun `what was recorded, photographed and shared is played, seen and read in the settings once its records are lost`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        awaitUpkeep()
+        val sound = mpeg4("soun", recorded = "앞 강의".toByteArray())
+        val cut = unfinished("뒤 강의".toByteArray())
+        ActivityScenario.launch(MainActivity::class.java).use {
+            store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
+            record(sound, photo = board)
+            photograph(notice)
+            share("동아리 모집, 3월 9일까지")
+            record(cut, stopped = false)
+        }
+        startProcessAgain()
+        app.graph.db.close()
+        assertTrue(File(app.filesDir, AppGraph.STORE).deleteRecursively())
+        startProcessAgain()
+
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            waitFor(hasText(app.getString(R.string.settings_unnamed), substring = true))
+            compose.goTo(Destination.SETTINGS)
+            waitFor(hasText("원본 5개", substring = true))
+            press(hasText(app.getString(R.string.settings_unnamed_open)))
+
+            val listen = hasText(app.getString(R.string.lectures_listen)) and hasContentDescription(".m4a", substring = true)
+            assertEquals(listOf(sound.toList()), each(listen) { press ->
+                press()
+                compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+                sounds.made.last().file.readBytes().toList()
+            })
+            val open = hasText(app.getString(R.string.materials_open))
+            val photos = each(open and hasContentDescription(".jpg", substring = true)) { press ->
+                press()
+                waitFor(hasTestTag(PHOTO_TAG))
+                (app.graph.unnamed.evidence.material.value?.step as MaterialsModel.Step.Showing).file.readBytes().toList()
+            }
+            assertEquals(setOf(board.toList(), notice.toList()), photos.toSet())
+            press(open and hasContentDescription(".txt", substring = true))
+            waitFor(hasText("동아리 모집, 3월 9일까지"))
+            press(hasText(app.getString(R.string.materials_close)))
+            // No player plays it, with its records or without: what tells where its sounds are was never written.
+            assertArrayEquals(cut, written(hasContentDescription(".mp4", substring = true) and hasText(app.getString(R.string.materials_save)), screen))
+        }
+    }
+
+    /** The photo taken outside a recording opens among the materials, and is bound to the lecture there is on the tab. */
+    private fun bindNotice() {
+        val inList = hasAnyAncestor(hasTestTag(THINGS_LIST))
+        val photo = named(R.string.materials_open_named, R.string.lectures_photo)
+        waitFor(hasTestTag(THINGS_LIST))
+        compose.onNodeWithTag(THINGS_LIST).performScrollToNode(photo)
+        press(photo and inList)
+        waitFor(hasTestTag(PHOTO_TAG))
+        assertArrayEquals(notice, (app.graph.stock.evidence.material.value?.step as MaterialsModel.Step.Showing).file.readBytes())
+        press(hasText(app.getString(R.string.materials_close)))
+        compose.onNodeWithTag(THINGS_LIST).performScrollToNode(photo)
+        press(named(R.string.bind_named, R.string.lectures_photo) and inList)
+        press(hasText("자료구조", substring = true) and hasAnyAncestor(isDialog()))
+        waitFor(hasText(app.getString(R.string.agenda_undo)))
     }
 
     private fun whose() = store { app.graph.owner.identity() }.let { listOf(it.hubId, it.epoch, it.deviceId) }
@@ -143,7 +235,7 @@ class AloneTest {
      * Records from home while the microphone gives [sound], with a photo of [photo] taken meanwhile. Unless it is [stopped] it goes
      * on, and the process dies in it.
      */
-    private fun record(sound: String, photo: ByteArray? = null, stopped: Boolean = true) {
+    private fun record(sound: ByteArray, photo: ByteArray? = null, stopped: Boolean = true) {
         compose.goTo(Destination.HOME)
         press(hasTestTag(HOME_RECORD))
         val start = generateSequence { shadowOf(app).nextStartedService }.last { it.action == RecordingService.ACTION_START }
@@ -152,7 +244,7 @@ class AloneTest {
         val recordings = app.graph.recordings
         compose.waitUntil(TIMEOUT) { recordings.state.value is Recordings.State.Recording }
         val id = (recordings.state.value as Recordings.State.Recording).captureId
-        File(app.filesDir, "${AppGraph.RECORDINGS}/$id/seg-00000.m4a").writeText(sound)
+        File(app.filesDir, "${AppGraph.RECORDINGS}/$id/seg-00000.m4a").writeBytes(sound)
         photo?.let(::photograph)
         if (!stopped) return
         service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)
@@ -179,7 +271,11 @@ class AloneTest {
     private fun share(text: String) {
         val sent = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         val screen = Robolectric.buildActivity(ShareActivity::class.java, sent).setup()
-        compose.waitUntil(TIMEOUT) { screen.get().isFinishing }
+        // Nothing asked here reads the screen, which would run what waits on the main thread.
+        compose.waitUntil(TIMEOUT) {
+            shadowOf(Looper.getMainLooper()).idle()
+            screen.get().isFinishing
+        }
         assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
         screen.pause().stop().destroy()
     }
@@ -267,11 +363,15 @@ class AloneTest {
 
     /** What a document gets that the user saves the material called [name] to. */
     private fun saved(name: String, screen: ActivityScenario<MainActivity>): ByteArray {
+        compose.goTo(Destination.CAPTURE)
+        return written(hasContentDescription(app.getString(R.string.materials_save_named, name)), screen)
+    }
+
+    private fun written(save: SemanticsMatcher, screen: ActivityScenario<MainActivity>): ByteArray {
         val chosen = Uri.parse("content://campuslife.test/documents/saved")
         val written = ByteArrayOutputStream()
         shadowOf(app.contentResolver).registerOutputStream(chosen, written)
-        compose.goTo(Destination.CAPTURE)
-        press(hasContentDescription(app.getString(R.string.materials_save_named, name)))
+        press(save)
         answer(screen, chosen)
         waitFor(hasText(app.getString(R.string.materials_saved)))
         return written.toByteArray()
