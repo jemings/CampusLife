@@ -75,6 +75,20 @@ class Owner(private val store: OwnerStore, private val now: () -> Instant, priva
     fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge =
         store.transaction { tables -> purge(Rows(tables), sha256, itemIds, instantText(now()), holdsFile(sha256)) }
 
+    /**
+     * Lets go of every Item that was in the trash for more than thirty days, and returns the ids of those that went. Each goes in
+     * a transaction of its own, which alone judges whether it goes, so a look that stops partway leaves whole Items behind.
+     *
+     * [now] may have been set wrong, and what goes here is gone for good. So the caller names in [writtenUpTo] the last rev it knows
+     * to be thirty days old by something other than that clock: an Item written after it, which a delete is, stays.
+     */
+    fun expireTrash(writtenUpTo: Long): List<String> {
+        val end = TrashEnd(now(), writtenUpTo)
+        return store.transaction { tables -> end.due(Rows(tables)) }
+            .filter { item -> store.transaction { tables -> end.expire(Rows(tables), item) } }
+            .map(Ref::id)
+    }
+
     private fun readable(body: String): SentMutation {
         val json = readJsonObject(body) ?: throw UnreadableMutation("a Mutation is a JSON object")
         val id = json["mutation_id"].textOrNull()?.takeIf(::isUuid) ?: throw UnreadableMutation("a Mutation has a UUIDv4 mutation_id")

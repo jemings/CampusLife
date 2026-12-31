@@ -28,6 +28,7 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     fun differences(newStore: () -> SeededStore): List<String> = when (operation) {
         "apply" -> applied(newStore())
         "purge" -> purged(newStore())
+        "expire" -> expired(newStore())
         "media_type" -> compare("detected_mime", mediaType(FileOf(bytes), textOrNull("original_filename"), textOrNull("declared_mime")).asJson())
         "canonical_json" -> canonicalJson(text("json")).let { compare("canonical", it.asJson()) + compare("sha256", sha256Hex(it).asJson()) }
         else -> listOf("no operation $operation")
@@ -57,15 +58,25 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
             contentOfWhatIsGone(store.state())
     }
 
-    private fun results(store: SeededStore): JsonElement =
-        JsonArray(owner(store).apply(vector.getValue("batch").jsonArray.map(JsonElement::toString), text("device_id")).map(Json::parseToJsonElement))
+    /** As a purge, a case of the generator has a batch, which came at an earlier time. */
+    private fun expired(store: SeededStore): List<String> {
+        store.load(stateOf(vector.getValue("before").jsonObject, emptyList()))
+        val batch = vector["batch"]?.let { compare("results", results(store, now = "applied_at")) }
+        val items = owner(store).expireTrash(writtenUpTo = Long.MAX_VALUE)
+        val after = vector.getValue("after").jsonObject
+        return batch.orEmpty() + compare("expired", JsonArray(items.map(::JsonPrimitive))) + compareRows(after, store.state()) +
+            (if (batch == null) emptyList() else compareAnswers(after, store.state())) + contentOfWhatIsGone(store.state())
+    }
+
+    private fun results(store: SeededStore, now: String = "now"): JsonElement =
+        JsonArray(owner(store, now).apply(vector.getValue("batch").jsonArray.map(JsonElement::toString), text("device_id")).map(Json::parseToJsonElement))
 
     private fun compareAnswers(after: JsonObject, actual: OwnerState): List<String> =
         compareSets("answered", after.getValue("answered").jsonArray.toList(), actual.answered.map { Json.parseToJsonElement(it.result) })
 
-    private fun owner(store: OwnerStore): Owner {
-        val stored = vector.getValue("stored_blobs").jsonArray.map { it.jsonPrimitive.content }.toSet()
-        return Owner(store, { Instant.parse(text("now")) }, stored::contains)
+    private fun owner(store: OwnerStore, now: String = "now"): Owner {
+        val stored = vector["stored_blobs"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }.toSet()
+        return Owner(store, { Instant.parse(text(now)) }, stored::contains)
     }
 
     /** A vector has the answer alone; what was sent for it is not known, and a duplicate does not ask. */

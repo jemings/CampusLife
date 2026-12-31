@@ -28,6 +28,9 @@ class OwnerVectorsTest {
     fun `every purge vector is answered as the Hub answered it`() = replay("purge")
 
     @Test
+    fun `every expire vector is answered as the Hub answered it`() = replay("expire")
+
+    @Test
     fun `every media_type vector is answered as the Hub answered it`() = replay("media_type")
 
     @Test
@@ -37,12 +40,13 @@ class OwnerVectorsTest {
     fun `a store that gives more rows than asked for changes no answer`() {
         replay("apply") { MemoryStore(isGenerous = true) }
         replay("purge") { MemoryStore(isGenerous = true) }
+        replay("expire") { MemoryStore(isGenerous = true) }
     }
 
-    /** A directory added beside these four, and a file that is none of their vectors, is one nobody replays. */
+    /** A directory added beside these five, and a file that is none of their vectors, is one nobody replays. */
     @Test
     fun `every file of the vectors is replayed`() {
-        val replayed = listOf("apply", "purge", "media_type", "canonical_json")
+        val replayed = listOf("apply", "purge", "expire", "media_type", "canonical_json")
 
         assertEquals(replayed.toSet(), root.listFiles().orEmpty().map { it.name }.toSet())
         assertEquals(root.walk().count { it.isFile }, vectors.count { it.operation in replayed && '/' !in it.name })
