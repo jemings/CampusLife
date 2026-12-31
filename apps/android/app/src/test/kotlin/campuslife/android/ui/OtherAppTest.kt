@@ -1,7 +1,11 @@
 package campuslife.android.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -73,6 +77,41 @@ class OtherAppTest {
 
         compose.onNodeWithText(text(R.string.other_app_none)).assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.materials_save_named, "과제.hwp")).assertIsDisplayed()
+    }
+
+    /** What asks for a permission the app has not, or is another user's alone, is found by the system and then refused. */
+    @Test
+    fun `an app that may not be started is as none`() {
+        val refusing = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) = throw SecurityException("Permission Denial: starting Intent")
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides refusing) { ThingList(Stock(listOf(file("과제.hwp", "application/x-hwp"))), OnThing({}, {})) }
+        }
+
+        press("과제.hwp")
+
+        compose.onNodeWithText(text(R.string.other_app_none)).assertIsDisplayed()
+    }
+
+    /** The types of [file] apps are asked by, where only one that [takes] a type is there. */
+    private fun asked(file: Thing.File, takes: (type: String?) -> Boolean): List<String?> {
+        val asked = mutableListOf<String?>()
+        val phone = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) {
+                asked += intent.type
+                if (!takes(intent.type)) throw ActivityNotFoundException()
+            }
+        }
+        compose.setContent { CompositionLocalProvider(LocalContext provides phone) { ThingList(Stock(listOf(file)), OnThing({}, {})) } }
+        press(file.entry.attachment.originalFilename!!)
+        return asked
+    }
+
+    @Test
+    fun `an app that knows a HWP file by another of its names is found, and asked once`() {
+        assertEquals(listOf("application/x-hwp", "application/haansofthwp"), asked(file("과제.hwp", "application/x-hwp")) { it == "application/haansofthwp" })
+        compose.onNodeWithText(text(R.string.other_app_none)).assertDoesNotExist()
     }
 
     @Test

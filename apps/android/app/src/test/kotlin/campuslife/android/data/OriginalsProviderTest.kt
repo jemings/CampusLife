@@ -53,8 +53,28 @@ class OriginalsProviderTest {
         assertArrayEquals("발표 자료".toByteArray(), read(at))
         resolver.query(at, null, null, null, null)!!.use { told ->
             told.moveToFirst()
-            assertEquals("1주차/강의 ../안.pptx", told.getString(told.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
+            assertEquals("1주차_강의 .._안.pptx", told.getString(told.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
             assertEquals("발표 자료".toByteArray().size.toLong(), told.getLong(told.getColumnIndexOrThrow(OpenableColumns.SIZE)))
+        }
+    }
+
+    /** An app that makes a file of that name would make it elsewhere than it means to. */
+    @Test
+    fun `the name that goes out is of one file and of nothing beside, and keeps its ending`() {
+        val names = mapOf(
+            "과제 1.hwp" to "과제 1.hwp",
+            "../../data/강의.pdf" to ".._.._data_강의.pdf",
+            "C:\\강의\\안.pptx" to "C:_강의_안.pptx",
+            "첫\n줄\u0000\u007f.txt" to "첫_줄__.txt",
+            "." to "_",
+            ".." to "_",
+            "" to "_",
+        )
+
+        for ((name, told) in names) {
+            val at = OriginalsProvider.viewing(context, BLOB, name, PPTX).data!!
+            assertEquals(told, resolver.query(at, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)!!.use { it.moveToFirst(); it.getString(0) })
+            assertArrayEquals("발표 자료".toByteArray(), read(at))
         }
     }
 

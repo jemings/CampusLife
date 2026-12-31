@@ -54,10 +54,19 @@ class OriginalsProvider : ContentProvider() {
         BlobFiles(File(context!!.filesDir, AppGraph.BLOBS)).file(asked.sha256).takeIf { it.isFile } ?: throw FileNotFoundException("the original ${asked.sha256} is not here")
 
     companion object {
-        /** Asks for an app that shows the original [sha256], called [name], as [type]; that app may read it until it closes it. */
+        /**
+         * Asks for an app that shows the original [sha256], called [name], as [type]; that app may read it until it closes it. The name
+         * came from another app, and one that makes a file by it must make it where it means to.
+         */
         fun viewing(context: Context, sha256: String, name: String, type: String): Intent {
-            val at = Uri.Builder().scheme("content").authority("${context.packageName}.originals").appendPath(sha256).appendPath(type).appendPath(name).build()
+            val at = Uri.Builder().scheme("content").authority("${context.packageName}.originals").appendPath(sha256).appendPath(type).appendPath(plain(name)).build()
             return Intent(Intent.ACTION_VIEW).setDataAndType(at, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+
+        /** [name] as that of one file: it leads to no folder, and nothing in it is not to be seen. */
+        private fun plain(name: String): String =
+            name.map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }.joinToString("").takeUnless { it in NO_FILE } ?: "_"
+
+        private val NO_FILE = setOf("", ".", "..")
     }
 }

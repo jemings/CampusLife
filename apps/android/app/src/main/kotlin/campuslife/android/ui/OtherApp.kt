@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,12 +51,15 @@ data class Original(val blob: String, val name: String?, val types: List<String>
     }
 }
 
-/** Has another app show [original], one the user picks where there are several; false when there is none for it. */
+/** Has another app show [original], one the user picks where there are several; false when there is none for it that this app may start. */
 private fun handOver(context: Context, original: Original, name: String): Boolean = original.types.any { type ->
     try {
         context.startActivity(OriginalsProvider.viewing(context, original.blob, name, type))
         true
     } catch (_: ActivityNotFoundException) {
+        false
+    } catch (refused: SecurityException) {
+        Log.w("OtherApp", "an app for $type may not be started", refused)
         false
     }
 }
