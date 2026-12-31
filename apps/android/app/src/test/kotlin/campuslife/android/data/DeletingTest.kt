@@ -142,6 +142,17 @@ class DeletingTest {
         assertEquals(setOf(setOf(capture)), cleared.map { (_, gone) -> gone.recordings }.toSet())
     }
 
+    /** Nothing can be made of it, and nothing on its card would tell what it was. */
+    @Test
+    fun `a Capture with nothing left waits in the Inbox no more, and one with a note still does`() {
+        val (empty, noted) = listOf(text("공지"), text("다른 공지", note = "남는 메모"))
+        assertEquals(setOf(empty, noted), runBlocking { review.observe().first() }.captures.map { it.id }.toSet())
+
+        for (capture in listOf(empty, noted)) deleting.delete(thing(capture), asked(thing(capture)), emptySet())
+
+        assertEquals(listOf(noted), runBlocking { review.observe().first() }.captures.map { it.id })
+    }
+
     /** One file is kept for both (D2), so the one cannot go without the other. */
     @Test
     fun `the same bytes taken in twice are told of and go from both`() {

@@ -331,7 +331,7 @@ class ReviewTest {
     }
 
     private fun capture(id: String = UUID.randomUUID().toString(), minute: Int = 0): String =
-        """{"id":"$id","device_id":"${DEVICE}","created_at":"${Instant.parse("2026-03-02T00:00:00Z").plusSeconds(60L * minute)}","origin":{"type":"manual"}}"""
+        """{"id":"$id","device_id":"${DEVICE}","created_at":"${Instant.parse("2026-03-02T00:00:00Z").plusSeconds(60L * minute)}","origin":{"type":"manual"},"user_note":"메모"}"""
             .replace("Z\"", ".000Z\"")
 
     private companion object {
