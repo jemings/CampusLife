@@ -124,12 +124,13 @@ def test_an_original_is_taken_whole_or_not_at_all(name):
     assert answer == asked["answer"]
 
 
-@pytest.mark.parametrize(("bytes_over", "refused"), [(0, False), (1, True)])
-def test_a_row_as_long_as_the_store_reads_back_fits_and_one_byte_more_does_not(bytes_over, refused):
+@pytest.mark.parametrize(("size", "refused"), [(2_000_000, False), (2_000_001, True)])
+def test_a_row_as_long_as_the_store_reads_back_fits_and_one_byte_more_does_not(size, refused):
+    """The app's store refuses to write a row whose data is over 2,000,000 bytes (RoomOwnerStore)."""
     store = fixture("written/small")["store"]
-    row = max((row for row in store["entity_cache"] if row["entity"] == "item"), key=lambda row: len(path_of("item", row["id"])))
+    row = next(row for row in store["entity_cache"] if row["entity"] == "item")
     row["data"]["title"] = ""
-    row["data"]["title"] = "a" * (LIMITS["data_bytes"] - len(canonical_json(row["data"])) + bytes_over)
+    row["data"]["title"] = "a" * (size - len(canonical_json(row["data"])))
     files = files_of(store, SAID)
 
     if refused:
