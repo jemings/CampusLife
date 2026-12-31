@@ -16,6 +16,8 @@ import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.Progress
+import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
 import java.io.IOException
 import java.text.Normalizer
@@ -106,6 +108,18 @@ class CapturesTest {
         assertEquals(listOf(link to false, photo to false, open to true), listed().map { it.id to it.open })
         assertEquals(Captures.Listed(link, Origin(OriginType.SHARE, app = "com.example.notes"), time.instant(), open = false), listed().first())
         assertEquals("one that still takes files is not cut off", listOf(link, open), listed(limit = 1).map { it.id })
+    }
+
+    @Test
+    fun `a capture about an Item is listed as such, and one that an Item was made of is not`() {
+        val session = phone.items.create(ItemData(ItemKind.TASK, "강의", fields = TaskFields(Progress.PLANNED).toJson()))
+        val file = Captures.Incoming({ "사진".byteInputStream() }, Captures.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+        val inLecture = captures.capture(Origin(OriginType.CAMERA), listOf(file), links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:$session")))
+        val alone = captures.capture(Origin(OriginType.CAMERA), listOf(file))
+        val made = captures.capture(Origin(OriginType.CAMERA), listOf(file))
+        Review(phone.owner, phone.files).makeItem(made, "할 일", ItemKind.TASK)
+
+        assertEquals(mapOf(inLecture to true, alone to false, made to false), captures.listed().associate { it.id to it.ofItem })
     }
 
     @Test

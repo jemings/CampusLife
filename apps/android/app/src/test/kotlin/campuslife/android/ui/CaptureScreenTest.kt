@@ -127,6 +127,27 @@ class CaptureScreenTest {
         compose.onAllNodesWithText(context.getString(R.string.capture_kind_record)).assertCountEquals(2)
     }
 
+    /** It is seen or heard in its lecture; one of no lecture is on no screen until #311 PR4. */
+    @Test
+    fun `a photo or a recording of no lecture says that the app cannot open it yet`() {
+        val at = Instant.parse("2026-03-02T01:00:00Z")
+        fun listed(type: OriginType, open: Boolean = false, ofItem: Boolean = false) = Captures.Listed("$type $open $ofItem", Origin(type), at, open, ofItem)
+        var entries by mutableStateOf(emptyList<Captures.Listed>())
+        compose.setContent { CaptureList(entries) }
+        fun told(entry: Captures.Listed): Boolean {
+            compose.runOnIdle { entries = listOf(entry) }
+            compose.waitForIdle()
+            return compose.onAllNodesWithText("아직 앱에서 열 수 없음").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertTrue(told(listed(OriginType.CAMERA)))
+        assertTrue(told(listed(OriginType.RECORD)))
+        assertFalse(told(listed(OriginType.CAMERA, ofItem = true)))
+        assertFalse(told(listed(OriginType.RECORD, ofItem = true)))
+        assertFalse("it is still recorded", told(listed(OriginType.RECORD, open = true)))
+        for (type in listOf(OriginType.SHARE, OriginType.IMPORT, OriginType.MANUAL)) assertFalse("$type", told(listed(type)))
+    }
+
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
         ModelStore(memoryDatabase()).use { store ->

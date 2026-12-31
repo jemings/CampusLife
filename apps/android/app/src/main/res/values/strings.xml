@@ -142,6 +142,7 @@
     <string name="capture_kind_other">기타</string>
     <string name="capture_open">아직 저장하지 않음</string>
     <string name="capture_only_here">이 휴대폰에만 있음</string>
+    <string name="capture_not_opening">아직 앱에서 열 수 없음</string>
     <string name="materials_title">자료</string>
     <string name="materials_none">파일 자료가 아직 없습니다. 녹음과 녹음하며 찍은 사진은 ‘강의’에서 봅니다.</string>
     <string name="materials_unnamed">이름 없는 파일</string>

@@ -294,6 +294,8 @@ fun CaptureList(
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
+                // Only a lecture's screen shows a photo or plays a recording (#311 PR4).
+                if (!entry.open && !entry.ofItem && entry.origin.type in LECTURES_ALONE) Text(stringResource(R.string.capture_not_opening))
                 for (material in files[entry.id].orEmpty()) {
                     val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
                     OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
@@ -304,6 +306,9 @@ fun CaptureList(
         }
     }
 }
+
+/** The kinds of Captures that open nowhere but in the lecture they are of. */
+private val LECTURES_ALONE = setOf(OriginType.RECORD, OriginType.CAMERA)
 
 /** What a Capture came from, as the user reads it. */
 internal fun captureKindOf(type: OriginType): Int = when (type) {

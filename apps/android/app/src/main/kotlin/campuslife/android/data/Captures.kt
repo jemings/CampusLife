@@ -49,8 +49,11 @@ class Captures(private val owner: OwnerDevice, private val files: BlobFiles, pri
     /** Whether a Capture still takes files. */
     enum class Seal { OPEN, SEALED }
 
-    /** A Capture as the capture screen lists it (#3 PR8 review): where it came from and when; [open] while it takes files. */
-    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val open: Boolean)
+    /**
+     * A Capture as the capture screen lists it (#3 PR8 review): where it came from and when; [open] while it takes files, and
+     * [ofItem] when its files are about an Item, as what is recorded or photographed in a lecture is.
+     */
+    data class Listed(val id: String, val origin: Origin, val createdAt: Instant, val open: Boolean, val ofItem: Boolean = false)
 
     fun open(
         origin: Origin,
@@ -205,11 +208,12 @@ class Captures(private val owner: OwnerDevice, private val files: BlobFiles, pri
 
     /** The Captures not finished yet and the latest [limit] of the others, the last made first, as they change. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows ->
+        val ofItems = db.cache().capturesOfItems(rows.filterNot { it.open }.map { it.id }).toSet()
         rows.map { row ->
             if (row.open) {
                 wireJson.decodeFromString(CaptureCommit.serializer(), row.json).let { Listed(it.id, it.origin, it.createdAt, open = true) }
             } else {
-                wireJson.decodeFromString(Capture.serializer(), row.json).let { Listed(it.id, it.origin, it.createdAt, open = false) }
+                wireJson.decodeFromString(Capture.serializer(), row.json).let { Listed(it.id, it.origin, it.createdAt, open = false, it.id in ofItems) }
             }
         }.sortedWith(compareByDescending(Listed::createdAt).thenByDescending(Listed::id))
     }
