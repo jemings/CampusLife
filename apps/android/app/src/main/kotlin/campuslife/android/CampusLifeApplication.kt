@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
@@ -80,6 +81,8 @@ class CampusLifeApplication : Application(), Configuration.Provider {
     /** Whatever starts the process has the [Upkeep] done, and WorkManager keeps to do it daily, so no screen has to open for it. */
     override fun onCreate() {
         super.onCreate()
+        // The process a PDF is drawn in (PdfService) may read none of what is looked after here.
+        if (Process.isIsolated()) return
         thread(name = "upkeep") {
             graph.upkeep.run()
             try {

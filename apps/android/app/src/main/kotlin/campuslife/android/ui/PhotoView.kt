@@ -20,8 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +105,7 @@ fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit
 
 @Composable
 private fun Whole(bitmap: Bitmap, named: String, modifier: Modifier) {
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     BoxWithConstraints(modifier.testTag(PHOTO_TAG).semantics { stateDescription = zoomSaid }.zooms { change -> zoom = change(zoom) }) {
         val room = Modifier.size(maxWidth * zoom, maxHeight * zoom)

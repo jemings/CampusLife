@@ -11,8 +11,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -197,6 +199,26 @@ class PdfViewTest {
         assertEquals(1, saved)
     }
 
+    /** Tried again by itself, a file that ends what draws it would do so over and over. */
+    @Test
+    fun `a PDF that ends what draws it says so, and is opened again only when asked`() {
+        val file = pdf()
+        val dying = object : PdfDocument by slides(3) {
+            override fun render(index: Int, bitmap: Bitmap) = throw RendererDied()
+        }
+        val answers = ArrayDeque(listOf({ throw RendererDied() }, { dying }, { slides(3) }))
+        compose.setContent { PdfView(file, onLost = {}, open = { opens.incrementAndGet(); answers.removeFirst()() }) }
+
+        for (opened in 1..2) {
+            eventually { opens.get() == opened && compose.onAllNodesWithText(text(R.string.pdf_died)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            assertEquals(opened, opens.get())
+            compose.onNodeWithText(text(R.string.materials_reopen)).performClick()
+        }
+
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun `a file the renderer is told is gone asks to open again`() {
         var lost = 0
@@ -219,6 +241,22 @@ class PdfViewTest {
 
         compose.waitForIdle()
         assertNotEquals(before, zoom())
+    }
+
+    /** As by a fold, which makes the activity anew. */
+    @Test
+    fun `the zoom stays as the screen is made again`() {
+        val file = pdf()
+        val again = StateRestorationTester(compose)
+        again.setContent { PdfView(file, onLost = {}, open = opening(slides(3))) }
+        eventually { compose.onAllNodesWithContentDescription(text(R.string.pdf_page, 1)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTouchInput { doubleClick() }
+        compose.waitForIdle()
+
+        again.emulateSavedInstanceStateRestore()
+
+        eventually { compose.onAllNodesWithTag(PDF_PAGES_TAG).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(text(R.string.pdf_zoom, 200), zoom())
     }
 
     @Test

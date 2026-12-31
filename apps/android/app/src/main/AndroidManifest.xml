@@ -63,6 +63,13 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Draws a PDF (#311): one that ends the renderer ends this process and not the app's. -->
+        <service
+            android:name=".ui.PdfService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":pdf" />
+
         <receiver
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />

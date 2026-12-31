@@ -28,16 +28,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -65,7 +70,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -106,14 +115,14 @@ class PlatformPdf private constructor(private val descriptor: ParcelFileDescript
          * ParcelFileDescriptor words the same way), SecurityException when a password locks it, and IOException when
          * PdfRenderer cannot read it.
          */
-        fun open(file: File): PdfDocument {
-            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            return try {
-                PlatformPdf(descriptor, PdfRenderer(descriptor))
-            } catch (unread: Exception) {
-                descriptor.close()
-                throw unread
-            }
+        fun open(file: File): PdfDocument = of(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+        /** The document [descriptor] is open to, which it closes, also when it throws as [open] does. */
+        fun of(descriptor: ParcelFileDescriptor): PdfDocument = try {
+            PlatformPdf(descriptor, PdfRenderer(descriptor))
+        } catch (unread: Exception) {
+            descriptor.close()
+            throw unread
         }
     }
 }
@@ -171,9 +180,16 @@ fun PdfView(
     onSave: (() -> Unit)? = null,
     first: (pages: Int) -> Int = { page },
     ink: InkView = InkView(),
-    open: (File) -> PdfDocument = PlatformPdf::open,
+    open: (File) -> PdfDocument = pdfsApart(),
 ) = key(file) {
     DocumentView(file, modifier, first, onLost, onPage, onSave, ink, open)
+}
+
+/** Opens each PDF in a process of its own ([RemotePdf]). */
+@Composable
+private fun pdfsApart(): (File) -> PdfDocument {
+    val context = LocalContext.current.applicationContext
+    return remember(context) { { file -> RemotePdf.open(context, file) } }
 }
 
 @Composable
@@ -189,8 +205,10 @@ private fun DocumentView(
 ) {
     val lost by rememberUpdatedState(onLost)
     val opener by rememberUpdatedState(open)
-    val opened by produceState<Opening>(Opening.Pending, file) {
+    var attempt by remember { mutableIntStateOf(0) }
+    val opened by produceState<Opening>(Opening.Pending, file, attempt) {
         val held = AtomicReference<Pages?>(null)
+        value = Opening.Pending
         try {
             value = withContext(Dispatchers.IO) { opening(file, opener, held) }
             awaitCancellation()
@@ -206,7 +224,11 @@ private fun DocumentView(
         }
         Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
         Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
-        is Opening.Open -> PageColumn(now, first(now.count), onPage, ink, modifier)
+        Opening.Died -> Died(onSave, modifier) { attempt++ }
+        is Opening.Open -> {
+            val died by now.pages.died.collectAsState()
+            if (died) Died(onSave, modifier) { attempt++ } else PageColumn(now, first(now.count), onPage, ink, modifier)
+        }
     }
 }
 
@@ -220,6 +242,8 @@ private fun opening(file: File, open: (File) -> PdfDocument, held: AtomicReferen
         return Opening.Locked
     } catch (unreadable: IOException) {
         return Opening.Unreadable
+    } catch (died: RendererDied) {
+        return Opening.Died
     }
     val pages = Pages(document, open)
     held.set(pages)
@@ -246,13 +270,20 @@ internal fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
     }
 }
 
+/** What drew the PDF ended with it. It is tried again only as the user asks, as the file may be what ends it. */
+@Composable
+private fun Died(onSave: (() -> Unit)?, modifier: Modifier, onAgain: () -> Unit) = Column(modifier) {
+    Unopened(stringResource(R.string.pdf_died), onSave, Modifier)
+    TextButton(onAgain, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.materials_reopen)) }
+}
+
 @Composable
 private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, ink: InkView, modifier: Modifier) {
     val count = open.count
     val list = rememberLazyListState(initialFirstVisibleItemIndex = first.coerceIn(0, maxOf(0, count - 1)))
     val turned by rememberUpdatedState(onPage)
     LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { turned(it) } }
-    var zoom by remember { mutableFloatStateOf(MIN_ZOOM) }
+    var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
     Column(modifier) {
         Position(list, count)
@@ -372,6 +403,8 @@ private sealed interface Opening {
 
     data object Unreadable : Opening
 
+    data object Died : Opening
+
     class Open(val pages: Pages, val count: Int) : Opening
 }
 
@@ -395,6 +428,11 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
     @Volatile
     private var closed = false
 
+    private val ended = MutableStateFlow(false)
+
+    /** Whether what draws the document ended: no page of it draws any more. */
+    val died: StateFlow<Boolean> = ended.asStateFlow()
+
     /**
      * Page [index] drawn [width] pixels wide, within the bitmap bounds, and over it the first page of each of [overlays],
      * the last on top; failed when the page has no size or cannot draw. An overlay is drawn on the page's own bitmap and
@@ -402,18 +440,29 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
      * highlight would hide the text under it.
      */
     suspend fun render(index: Int, width: Int, overlays: List<File>): Drawn = withContext(thread) {
+        try {
+            draw(index, width, overlays)
+        } catch (gone: RendererDied) {
+            ended.value = true
+            Drawn.Failed
+        }
+    }
+
+    private suspend fun draw(index: Int, width: Int, overlays: List<File>): Drawn = coroutineScope {
         ensureActive()
-        if (closed) return@withContext Drawn.Failed
+        if (closed) return@coroutineScope Drawn.Failed
         val size = try {
             bitmapSize(document.pageSize(index), width)
+        } catch (died: RendererDied) {
+            throw died
         } catch (unread: RuntimeException) {
             null
         }
-        val (w, h) = size ?: return@withContext Drawn.Failed
+        val (w, h) = size ?: return@coroutineScope Drawn.Failed
         val bitmap = try {
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         } catch (full: OutOfMemoryError) {
-            return@withContext Drawn.Failed
+            return@coroutineScope Drawn.Failed
         }
         try {
             bitmap.eraseColor(Color.WHITE)
@@ -429,6 +478,9 @@ private class Pages(private val document: PdfDocument, private val open: (File) 
                 }
             }
             Drawn.Page(bitmap, gone, unread)
+        } catch (died: RendererDied) {
+            bitmap.recycle()
+            throw died
         } catch (unread: RuntimeException) {
             bitmap.recycle()
             Drawn.Failed
