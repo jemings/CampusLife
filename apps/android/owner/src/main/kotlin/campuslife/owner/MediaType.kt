@@ -139,7 +139,7 @@ private val COMPOUND_ROOTS = listOf("WordDocument" to DOC, "Workbook" to XLS, "B
 
 private fun compoundFamily(file: FileBytes): String {
     val roots = CompoundFile(file).rootEntries()
-    // The Hub folds the case of letters the two alphabets of English do not have too: to it "F\u0131leHeader" is no FileHeader.
+    // By upper and lower case, where the Hub folds (casefold): "F\u0131leHeader" is a FileHeader here and not there.
     fun has(name: String) = roots.any { it.equals(name, ignoreCase = true) }
     if (ENCRYPTED_ROOTS.any(::has)) throw NotReadable("an encrypted Office document")
     return COMPOUND_ROOTS.firstOrNull { (name, _) -> has(name) }?.second ?: CFB
