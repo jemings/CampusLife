@@ -512,7 +512,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 데이터의 주인 기기(D50)가 지켜야 할 규칙입니다. 표는 `owner/owner.sql`(`ddl/client.sql`과 함께 씀), 규칙은 `owner/vectors/<operation>/<이름>.json`입니다. 답은 Windows Hub 프로그램이 적었습니다. `fixtures/`에 두지 않는 것은 Kotlin과 Swift의 하네스가 그 파일 수를 세기 때문입니다.
 
-**입력은 모두 파일 안에 있습니다.** 구현은 시계, 기기, 저장소를 스스로 읽지 않고 vector가 준 것을 씁니다. `about`은 그 vector가 보이는 것을 한 문장으로 말합니다.
+**입력은 모두 파일 안에 있습니다.** 구현은 시계, 기기, 저장소를 스스로 읽지 않고 vector가 준 것을 씁니다. `about`은 그 vector가 보이는 것을 말합니다. **vector는 사람이 알아야 할 규칙마다의 보기이지 규칙 전부가 아닙니다.** Kotlin 적용기를 Hub와 만들어 낸 batch 수천 개로 견주는 시험은 #311의 PR2가 CI에 더합니다.
 
 | operation | 입력 | 답 |
 |---|---|---|
@@ -537,10 +537,10 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 **덮지 않는 것**
 - `suggestion.accept`, `suggestion.dismiss`(#315). `layer.save`, `layer.adopt`, `layer.resolve`(필기, #316).
-- 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 봅니다. 저장된 행을 봐야 아는 `schema`는 여기 있습니다.
+- 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 봅니다. 저장된 행을 봐야 아는 `schema`는 여기에 보기가 있습니다: 종류에 없는 field와 꼭 있어야 하는 field, 날짜와 `all_day`, 시작과 끝.
 - purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처. 글이 인용한 strokes는 있습니다.
 - 휴지통 30일이 지난 Item의 삭제와 이름 없는 파일의 정리.
-- purge와 휴지통의 끝에 Outbox의 body가 내용을 잃는 것(D50). Hub는 body를 보관하지 않아 답할 수 없습니다. PR2와 PR3이 시험합니다.
+- Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. PR2와 PR3이 시험합니다.
 - ZIP을 거절하는 까닭 가운데 `..`로 나가는 이름과 읽을 수 없는 파일 밖의 것(`extract/safe_zip.py`).
 
 ## HTTP 표면 (OpenAPI)
