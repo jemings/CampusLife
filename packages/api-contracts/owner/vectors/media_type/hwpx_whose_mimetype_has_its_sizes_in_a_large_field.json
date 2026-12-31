@@ -1,0 +1,15 @@
+{
+  "about": "Sizes and a place the list has no room for are in an extra field (ZIP64), also when they are small.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c82f04147130000001300000008001c00"},
+    {"text": "mimetype"},
+    {"hex": "01001800130000000000000013000000000000000000000000000000"},
+    {"text": "application/hwp+zipPK"},
+    {"hex": "010214031400000000000000625c82f04147ffffffffffffffff08001c0000000000000000008001ffffffff"},
+    {"text": "mimetype"},
+    {"hex": "01001800130000000000000013000000000000000000000000000000504b0506000000000100010052000000550000000000"}
+  ],
+  "original_filename": "공지.hwpx",
+  "declared_mime": null,
+  "detected_mime": "application/hwp+zip"
+}

@@ -894,11 +894,11 @@ def _compound(*streams: str, **storages: tuple[str, ...]) -> tuple[dict, ...]:
     return _spelled(_compound_file(*streams, **storages))
 
 
-def _with_a_list_of_tables(tables: int, after: int) -> bytes:
+def _with_a_list_of_tables(tables: int, after: int, sectors: int = 1) -> bytes:
     """A .doc that says it has so many allocation tables, and one more sector to list those past the 109 of the header. after is what
-    that sector says comes after it."""
+    that sector says comes after it, of as many sectors as the header says there are."""
     usual = _compound_file("WordDocument")
-    lists = struct.pack("<LL", len(usual) // 512 - 1, 1)
+    lists = struct.pack("<LL", len(usual) // 512 - 1, sectors)
     return _written_over(usual, cfb_writer.MAGIC, (44, struct.pack("<L", tables)), (68, lists)) + b"\xff" * 508 + struct.pack("<L", after)
 
 
@@ -965,6 +965,22 @@ MEDIA_TYPE: dict[str, File] = {
         "A member that would end past where the next begins says nothing, however long it says to be.",
         _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}, struct.pack("<HHQ", 1, 8, 2**63 - 1)), LISTED, (20, b"\xff" * 4))), "공지.hwpx",
     ),
+    "zip_with_a_name_in_cp949": File(
+        "A name without the UTF-8 flag may be in CP949, as Windows in Korean writes it.",
+        _spelled(_zip_file({"name.txt": ""}).replace(b"name", "강의".encode("cp949"))), "과제.zip",
+    ),
+    "hwpx_whose_mimetype_has_its_sizes_in_a_large_field": File(
+        "Sizes and a place the list has no room for are in an extra field (ZIP64), also when they are small.",
+        _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}, struct.pack("<HHQQQ", 1, 24, 19, 19, 0)), LISTED, (20, b"\xff" * 8), (42, b"\xff" * 4))),
+        "공지.hwpx",
+    ),
+    "zip_with_a_large_field_too_short": File(
+        "Such a field has to hold every number the list leaves to it.",
+        _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}, struct.pack("<HHQ", 1, 8, 19)), LISTED, (20, b"\xff" * 8))), "공지.hwpx",
+    ),
+    "zip_64_on_a_second_disk": File(
+        "An archive in several parts is refused.", _spelled(_written_over(_zip_64({"mimetype": "application/hwp+zip"}), b"PK\x06\x07", (4, b"\1"))), "공지.hwpx",
+    ),
     "zip_whose_list_begins_before_it": File(
         "The end record of a large ZIP says where the list begins and how long it is, and the two have to end where it stands.",
         _spelled(_written_over(_zip_64({"main.py": ""}), b"PK\x06\x07", (-8, struct.pack("<q", -10)), (8, struct.pack("<Q", 43)))), "과제.zip",
@@ -1007,6 +1023,9 @@ MEDIA_TYPE: dict[str, File] = {
     ),
     "doc_with_a_list_of_tables_without_an_end": File(
         "After the last such sector there is none.", _spelled(_with_a_list_of_tables(110, 0)), "보고서.doc",
+    ),
+    "doc_with_a_list_of_tables_that_goes_on_past_the_end": File(
+        "The next such sector has to be in the file.", _spelled(_with_a_list_of_tables(237, 0xFF000000, sectors=2)), "보고서.doc",
     ),
     "doc_with_small_sectors_as_large_as_any": File(
         "The size of a small sector is never used, but past 2^14284 bytes the file cannot be read.",
