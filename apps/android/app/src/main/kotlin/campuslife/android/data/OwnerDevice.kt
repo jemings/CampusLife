@@ -72,9 +72,9 @@ class OwnerDevice(
     }
 
     /**
-     * Removes every trace of the Blob [sha256]: its rows in one transaction, which writes down that its file is to go, then the
-     * file. If the process dies between them, the next [look] goes on from what was written down. The Items written from it stay
-     * but for [itemIds] ([Owner.purge]).
+     * Removes the Blob [sha256]: its rows in one transaction, which writes down that its file is to go, then the file. If the
+     * process dies between them, the next [look] goes on from what was written down. The Items written from it stay but for
+     * [itemIds] ([Owner.purge]), and so do the words [Review.makeItem] copied into an Item (PR5 of #311 decides on them).
      *
      * This is the only thing an original goes for. That no row names one is no reason: rows may be lost with nothing said, and
      * the original is then all there is.

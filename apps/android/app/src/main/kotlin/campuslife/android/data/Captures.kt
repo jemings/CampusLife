@@ -108,7 +108,7 @@ class Captures(private val owner: OwnerDevice, private val files: BlobFiles, pri
         id: String = newId(),
         createdAt: Instant? = null,
     ): String {
-        // Asked before the files are copied in: a database made now lists the copies it finds as ones that lost their rows (#209).
+        // Asked before the files are copied in: a copy no row comes to name stays.
         if (sealOf(id) == Seal.SEALED) return id
         val draft = draftOf(id, createdAt ?: clock.instant(), origin, links, categoryHint = null, userNote, url)
         this.files.put(files.map { it.open }) { kept ->

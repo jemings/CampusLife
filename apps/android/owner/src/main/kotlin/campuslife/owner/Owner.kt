@@ -14,8 +14,8 @@ class UnsupportedOp(op: String) : IllegalArgumentException("the owner does not a
 /** What [Owner.purge] did. */
 sealed interface Purge {
     /**
-     * The rows are gone. [removedBlobs] are the Blobs no row names any more: the caller deletes their files now, after the
-     * transaction. If the process dies before that, nothing names them, and the daily sweep takes them.
+     * The rows are gone. [removedBlobs] are the Blobs no row names any more: the caller writes them down in the transaction and
+     * deletes their files after it. If the process dies in between, what was written down says which are still to go.
      */
     data class Purged(val removedBlobs: List<String>) : Purge
 
@@ -40,7 +40,7 @@ sealed interface Purge {
  *
  * What it does not know itself comes from the caller. [now] is the clock. [holdsFile] says whether the file of a Blob is
  * there. It is asked within a transaction, so it only looks. The caller keeps the file of a Blob from being
- * deleted between that question and the end of the transaction: what deletes files (a purge's, the sweep) and [apply] take
+ * deleted between that question and the end of the transaction: what deletes the files of a purge and [apply] take
  * turns. No new id is needed: a ConflictRecord has the mutation_id of its Mutation.
  */
 class Owner(private val store: OwnerStore, private val now: () -> Instant, private val holdsFile: (sha256: String) -> Boolean) {
