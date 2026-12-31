@@ -69,6 +69,22 @@ class OriginalsProviderTest {
             "." to "_",
             ".." to "_",
             "" to "_",
+            "강의\u202Efdp.apk" to "강의_fdp.apk",
+            "\u2066안\u2069\u200F.pdf" to "_안__.pdf",
+            "안\u200B\uFEFF\u2060\u00AD.pdf" to "안____.pdf",
+            "첫\u2028둘\u2029.txt" to "첫_둘_.txt",
+            // Letters by their class, and nothing to the eye.
+            "안\u3164\u115F\uFFA0.pdf" to "안___.pdf",
+            "안\u2800\u034F\uDB40\uDC41.pdf" to "안___.pdf",
+            "안\uD83D.pdf" to "안_.pdf",
+            // What joins letters, as in Persian and Hindi, and emoji.
+            "می\u200Cخواهم.pdf" to "می\u200Cخواهم.pdf",
+            "क्\u200Dष.pdf" to "क्\u200Dष.pdf",
+            "👩\u200D💻 ❤\uFE0F\u200D🔥 👩🏽\u200D🚀.pdf" to "👩\u200D💻 ❤\uFE0F\u200D🔥 👩🏽\u200D🚀.pdf",
+            "\u200D안\u200D.pdf" to "_안_.pdf",
+            "1\u200C2 안\u200D\u200D나.pdf" to "1_2 안__나.pdf",
+            "1\uFE0F\u20E3주차.pdf" to "1\uFE0F\u20E3주차.pdf",
+            "안\uFE0F.pdf" to "안_.pdf",
         )
 
         for ((name, told) in names) {
