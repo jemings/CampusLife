@@ -32,7 +32,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
      * @throws NotReadable when it says to inflate more than any honest member does
      */
     fun contentOf(member: Member): String? {
-        if (member.size > maxOf(member.compressedSize, 1) * MAX_RATIO) throw NotReadable("a member that inflates more than $MAX_RATIO times")
+        if (member.size > member.compressedSize.coerceIn(1, MAX_COMPRESSED) * MAX_RATIO) throw NotReadable("a member that inflates more than $MAX_RATIO times")
         if (member.method != STORED && member.method != DEFLATED || member.flags and (PATCHED or STRONGLY_ENCRYPTED) != 0) return null
         val at = contentStart(member) ?: return null
         val compressed = file.read(at, minOf(member.compressedSize, MAX_COMPRESSED).toInt())
@@ -53,7 +53,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
         if (name != member.listedName) return null
         val start = member.headerAt + HEADER_BYTES + header.short(26) + header.short(28)
         val end = endOf(member)
-        return start.takeIf { it + member.compressedSize <= end || end == member.headerAt }
+        return start.takeIf { member.compressedSize <= end - it || end == member.headerAt }
     }
 
     /** Where the next member, or the list of them, begins. */
@@ -90,8 +90,15 @@ internal class ZipNames private constructor(private val file: FileBytes, private
         private const val MAX_COMMENT = 0xFFFF
         private const val MAX_MEMBERS = 10_000
 
-        /** Far past what the list of so many members takes; one longer is not read into memory. */
-        private const val MAX_LIST_BYTES = 64L * 1024 * 1024
+        /**
+         * About 400 bytes for each of so many members. Naming them is the work a made archive can put on a phone, as putting
+         * marks in their order (NFC) takes the square of a name's length: with [MAX_NAME_BYTES] the worst list of this
+         * length takes 1.3 s on a PC, and one name of 64 KiB alone took 0.6 s. The Hub takes both, and stops after 120 s.
+         */
+        private const val MAX_LIST_BYTES = 4L * 1024 * 1024
+
+        /** A path of 680 syllables of Hangul, or of 220 as macOS spells them. */
+        private const val MAX_NAME_BYTES = 2048
         private const val MAX_RATIO = 200
         private const val MAX_COMPRESSED = 64L * 1024
         private const val MAX_VERSION = 63
@@ -156,7 +163,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
             if (!record.startsWith("PK\u0006\u0006")) throw NotReadable("no ZIP64 end record")
             val listBytes = record.long(40)
             val listAt = record.long(48)
-            if (listAt + listBytes != saidAt || record.long(4) + 12 != END_64_BYTES + (rightBefore - at)) throw NotReadable("a damaged ZIP64 end record")
+            if (listAt < 0 || listAt + listBytes != saidAt || record.long(4) + 12 != END_64_BYTES + (rightBefore - at)) throw NotReadable("a damaged ZIP64 end record")
             return End(at, listBytes, listAt)
         }
 
@@ -166,7 +173,8 @@ internal class ZipNames private constructor(private val file: FileBytes, private
             val extraBytes = list.short(at + 30)
             val commentBytes = list.short(at + 32)
             private val flags = list.short(at + 8)
-            private val rawName = part(at + ENTRY_BYTES, nameBytes)
+            private val rawName = part(at + ENTRY_BYTES, nameBytes).also { if (it.size > MAX_NAME_BYTES) throw NotReadable("a name of ${it.size} bytes") }
+            private val rawNameCrc by lazy { CRC32().apply { update(rawName) }.value }
             private val extra = part(at + ENTRY_BYTES + nameBytes, extraBytes)
             private val listedName = if (flags and UTF_8_NAME != 0) utf8(rawName) else rawName.toString(Charsets.ISO_8859_1)
             private var unicodeName: String? = null
@@ -205,7 +213,8 @@ internal class ZipNames private constructor(private val file: FileBytes, private
             /** Version 1, the CRC of the name in the list, and the name. */
             private fun readUnicodeName(field: ByteArray) {
                 if (field.size < 5) throw NotReadable("a damaged Unicode name")
-                if (field.unsigned(0) != 1 || field.int(1) != CRC32().apply { update(rawName) }.value) return
+                if (field.unsigned(0) != 1 || field.int(1) != rawNameCrc) return
+                if (field.size - 5 > MAX_NAME_BYTES) throw NotReadable("a name of ${field.size - 5} bytes")
                 utf8(field.copyOfRange(5, field.size)).takeIf { it.isNotEmpty() }?.let { unicodeName = it }
             }
 

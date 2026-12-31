@@ -1,16 +1,34 @@
 package campuslife.owner
 
+import java.io.ByteArrayOutputStream
+
 /**
  * The directory of an OLE compound file (.doc, .xls, .ppt, .hwp, and an encrypted Office document), read far enough to
  * name what its root holds. It takes a damaged file as the Hub's reader does (olefile): it goes on where it can, and a
  * table or a root it cannot read makes the file [NotReadable].
+ *
+ * A header may say anything, so each number of it that a size or a count is made of is held to a range first: sectors of 2^2 to
+ * 2^[MAX_SHIFT] bytes (real ones are 2^9 or 2^12), small ones of at most 2^[MAX_MINI_SHIFT], at most [MAX_LISTS] sectors that
+ * list the tables, and a directory of at most [MAX_DIRECTORY_BYTES]. The tables are never in memory whole.
  */
 internal class CompoundFile(private val file: FileBytes) {
     private val header = file.read(0, HEADER_BYTES).also { if (it.size < HEADER_BYTES) throw NotReadable("a header cut short") }
-    private val sectorBytes = header.short(30).let { shift -> if (shift in 2..MAX_SHIFT) 1 shl shift else throw NotReadable("sectors of 2^$shift bytes") }
+    private val sectorBytes = header.short(30).let { shift -> if (shift in MIN_SHIFT..MAX_SHIFT) 1 shl shift else throw NotReadable("sectors of 2^$shift bytes") }
     private val sectorsInFile = (file.size + sectorBytes - 1) / sectorBytes - 1
-    private val next = allocationTable()
-    private val directory = chain(header.int(48))
+    private val sectorsInTable = sectorBytes / NUMBER_BYTES
+    private val tables = tableSectors()
+
+    /** The sectors the tables say something of. */
+    private val sectors = minOf(tables.size.toLong() * sectorsInTable, sectorsInFile)
+    private var tableRead = -1L
+    private var table = ByteArray(0)
+    private val directory: ByteArray
+
+    init {
+        val miniShift = header.short(32)
+        if (miniShift > MAX_MINI_SHIFT) throw NotReadable("small sectors of 2^$miniShift bytes")
+        directory = chain(header.int(48))
+    }
 
     /** The names of the streams and storages in the root. */
     fun rootEntries(): List<String> {
@@ -43,51 +61,62 @@ internal class CompoundFile(private val file: FileBytes) {
         walk(entry.child, mutableListOf(), used, depth + 1)
     }
 
-    /** For each sector the one after it. Its own sectors are listed in the header, and in a chain of sectors when they are more than fit there. */
-    private fun allocationTable(): LongArray {
-        val table = mutableListOf<LongArray>()
-        var entries = 0L
-        fun add(sectors: LongArray) {
-            for (each in sectors) {
-                if (each == END_OF_CHAIN || each == FREE || entries >= sectorsInFile) return // what is past the file's sectors is cut off below
-                table += sector(each).ints()
-                entries += sectorBytes / 4
+    /**
+     * Where the allocation tables are, which say for each sector the one after it. The header lists the first ones, and a chain
+     * of sectors those that do not fit there. All of them have to be in the file; those past what its sectors need are not kept.
+     */
+    private fun tableSectors(): List<Long> {
+        val needed = sectorsInFile / sectorsInTable + 1
+        val tables = mutableListOf<Long>()
+        fun add(listed: LongArray) {
+            for (sector in listed) {
+                if (sector == END_OF_CHAIN || sector == FREE) return
+                if ((sector + 2) * sectorBytes > file.size) throw NotReadable("an allocation table past the end")
+                if (tables.size < needed) tables += sector
             }
         }
-        add(header.copyOfRange(TABLE_LIST_AT, HEADER_BYTES).ints())
-        val listed = header.int(72)
-        if (listed != 0L) {
-            val perSector = sectorBytes / 4 - 1
-            val needed = Math.floorDiv(header.int(44) - TABLES_IN_HEADER + perSector - 1, perSector.toLong())
-            var at = header.int(68)
-            if (at >= sectorsInFile || listed != needed || needed > sectorsInFile) throw NotReadable("a damaged list of allocation tables")
-            repeat(needed.toInt()) {
-                val list = sector(at).ints()
-                add(list.copyOf(perSector))
-                at = list[perSector]
-            }
-            if (at != END_OF_CHAIN && at != FREE) throw NotReadable("a list of allocation tables without an end")
+        add(header.copyOfRange(TABLE_LIST_AT, HEADER_BYTES).numbers())
+        val lists = header.int(72)
+        if (lists == 0L) return tables
+        val inList = sectorsInTable - 1 // the last number of a list is the sector of the next list
+        if (inList == 0 || lists > minOf(MAX_LISTS, sectorsInFile)) throw NotReadable("$lists lists of allocation tables")
+        var at = header.int(68)
+        if (at >= sectorsInFile || lists != Math.floorDiv(header.int(44) - TABLES_IN_HEADER + inList - 1, inList.toLong())) {
+            throw NotReadable("a damaged list of allocation tables")
         }
-        val whole = LongArray(table.sumOf { it.size })
-        var at = 0
-        for (part in table) {
-            part.copyInto(whole, at)
-            at += part.size
+        repeat(lists.toInt()) {
+            val list = sector(at).numbers()
+            add(list.copyOf(inList))
+            at = list[inList]
         }
-        return if (whole.size > sectorsInFile) whole.copyOf(sectorsInFile.toInt()) else whole
+        if (at != END_OF_CHAIN && at != FREE) throw NotReadable("a list of allocation tables without an end")
+        return tables
     }
 
     private fun sector(index: Long): ByteArray =
         file.read((index + 1) * sectorBytes, sectorBytes).also { if (it.size < sectorBytes) throw NotReadable("a sector past the end") }
 
-    /** The bytes of a chain of sectors, up to its end or to where it breaks; a chain that turns back on itself is read as long as a whole one could be. */
+    private fun after(sector: Long): Long {
+        val at = tables[(sector / sectorsInTable).toInt()]
+        if (at != tableRead) {
+            table = sector(at)
+            tableRead = at
+        }
+        return table.int((sector % sectorsInTable).toInt() * NUMBER_BYTES)
+    }
+
+    /**
+     * The bytes of a chain of sectors, up to its end or to where it breaks. One that turns back on itself is read as long as a
+     * whole one could be, but no further than [MAX_DIRECTORY_BYTES].
+     */
     private fun chain(first: Long): ByteArray {
-        val bytes = java.io.ByteArrayOutputStream()
+        val bytes = ByteArrayOutputStream()
         var at = first
-        var read = 0
-        while (read < next.size && at < next.size) {
+        var read = 0L
+        while (read < sectors && at < sectors) {
+            if (bytes.size() + sectorBytes > MAX_DIRECTORY_BYTES) throw NotReadable("a directory of more than $MAX_DIRECTORY_BYTES bytes")
             bytes.write(file.read((at + 1) * sectorBytes, sectorBytes))
-            at = next[at.toInt()]
+            at = after(at)
             read++
         }
         return bytes.toByteArray()
@@ -99,7 +128,21 @@ internal class CompoundFile(private val file: FileBytes) {
         const val TABLES_IN_HEADER = 109
         const val ENTRY_BYTES = 128
         const val NAME_BYTES = 64
+        const val NUMBER_BYTES = 4
+        const val MIN_SHIFT = 2
         const val MAX_SHIFT = 20
+
+        /** The Hub's reader writes the size out for its log, and Python writes no number of more than 4300 digits. */
+        const val MAX_MINI_SHIFT = 14_284
+
+        /** With sectors of 512 bytes this many lists are enough for a file of 8 GiB. */
+        const val MAX_LISTS = 1024L
+
+        /**
+         * 32,768 entries. A document has a handful, and a few more for each object embedded in it; only a damaged or a made file
+         * has a longer directory, mostly one whose chain turns back on itself.
+         */
+        const val MAX_DIRECTORY_BYTES = 4 * 1024 * 1024
         const val MAX_DEPTH = 900
         const val STORAGE = 1
         const val STREAM = 2
@@ -114,4 +157,4 @@ internal fun ByteArray.int(at: Int): Long = short(at).toLong() or (short(at + 2)
 
 internal fun ByteArray.long(at: Int): Long = int(at) or (int(at + 4) shl 32)
 
-private fun ByteArray.ints(): LongArray = LongArray(size / 4) { int(it * 4) }
+private fun ByteArray.numbers(): LongArray = LongArray(size / 4) { int(it * 4) }
