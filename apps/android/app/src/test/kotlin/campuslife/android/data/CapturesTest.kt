@@ -279,6 +279,33 @@ class CapturesTest {
         assertEquals(setOf(NIST_448_SHA, EMPTY_SHA), phone.stored())
     }
 
+    /** Its bytes say what a file is (D26); what the sender called it does not. */
+    @Test
+    fun `what is taken in has the kind its bytes show, whatever its name and its declared type say`() {
+        fun kindOf(content: String, name: String?, declared: String?, role: AttachmentRole = AttachmentRole.FILE): String? {
+            val file = Incoming({ content.byteInputStream(Charsets.ISO_8859_1) }, NewFile(role, CloudPolicy.LOCAL_ONLY, name, declared))
+            val id = captures.capture(Origin(OriginType.IMPORT), listOf(file))
+            return attachments().single { it.captureId == id }.detectedMime
+        }
+
+        assertEquals("application/pdf", kindOf("%PDF-1.7\n%%EOF\n", "사진.jpg", "image/jpeg"))
+        assertEquals("image/png", kindOf("\u0089PNG\r\n\u001a\n", "강의.pdf", "application/pdf"))
+        assertEquals("image/png", kindOf("\u0089PNG\r\n\u001a\n", null, "image/jpeg", AttachmentRole.PHOTO))
+        assertEquals("text/plain", kindOf("not a document", "강의.pdf", "application/pdf"))
+        assertEquals("application/octet-stream", kindOf("\u0000\u0001\u0002", "강의.pdf", "application/pdf"))
+    }
+
+    @Test
+    fun `a damaged file is taken as any other, with no kind`() {
+        val damaged = "PK\u0003\u0004 and nothing more"
+        val file = Incoming({ damaged.byteInputStream() }, NewFile(AttachmentRole.FILE, CloudPolicy.LOCAL_ONLY, "과제.docx", "application/zip"))
+
+        captures.capture(Origin(OriginType.IMPORT), listOf(file))
+
+        assertEquals("과제.docx" to null, attachments().single().let { it.originalFilename to it.detectedMime })
+        assertEquals(damaged, phone.files.file(attachments().single().blobSha256).readText())
+    }
+
     private fun course(title: String): String = phone.items.create(ItemData(ItemKind.COURSE, title, fields = CourseFields().toJson()))
 
     private fun about(item: String) = CaptureLink(CaptureLinkType.ABOUT, "item:$item")

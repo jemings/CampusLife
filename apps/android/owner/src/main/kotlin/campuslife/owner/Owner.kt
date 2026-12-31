@@ -42,14 +42,22 @@ sealed interface Purge {
  * there. It is asked within a transaction, so it only looks. The caller keeps the file of a Blob from being
  * deleted between that question and the end of the transaction: what deletes the files of a purge and [apply] take
  * turns. No new id is needed: a ConflictRecord has the mutation_id of its Mutation.
+ *
+ * [typeOf] is what the file of an Attachment is, its detected_mime (as [mediaType] says), or null when that cannot be told. It is
+ * asked once, as the row is made, and a Capture is taken whatever it says.
  */
-class Owner(private val store: OwnerStore, private val now: () -> Instant, private val holdsFile: (sha256: String) -> Boolean) {
+class Owner(
+    private val store: OwnerStore,
+    private val now: () -> Instant,
+    private val holdsFile: (sha256: String) -> Boolean,
+    private val typeOf: (sha256: String, originalFilename: String?, declaredMime: String?) -> String? = { _, _, _ -> null },
+) {
     /**
      * One result (mutation/result) for each Mutation, in order, each in a transaction of its own; after the first retry the
      * rest are not_attempted. [device] is the device that sent them. Every answer but these two is stored with the Mutation, and
      * a Mutation answered before gets duplicate.
      *
-     * What the store or [holdsFile] throws goes on to the caller and ends the batch. The Mutations before that one are applied and
+     * What the store, [holdsFile] or [typeOf] throws goes on to the caller and ends the batch. The Mutations before that one are applied and
      * their answers stored, though the caller did not get them: sent again they say duplicate, with the first answer.
      *
      * @throws UnreadableMutation or [UnsupportedOp] before anything is written
@@ -61,7 +69,7 @@ class Owner(private val store: OwnerStore, private val now: () -> Instant, priva
             results += if (results.lastOrNull()?.outcome in STOPPING) {
                 resultOf(mutation.id, "not_attempted")
             } else {
-                store.transaction { tables -> Applier(Rows(tables), now(), device, holdsFile).apply(mutation) }
+                store.transaction { tables -> Applier(Rows(tables), now(), device, holdsFile, typeOf).apply(mutation) }
             }
         }
         return results.map(JsonObject::toString)

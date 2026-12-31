@@ -30,7 +30,7 @@ class OwnerDevice(
     private val clock: Clock,
     private val elapsed: () -> Long,
 ) {
-    private val owner = Owner(RoomOwnerStore(db, clock::millis), clock::instant, files::has)
+    private val owner = Owner(RoomOwnerStore(db, clock::millis), clock::instant, files::has, files::typeOf)
 
     /** What a [write] can do; it reads the rows itself. */
     inner class Writing internal constructor() {

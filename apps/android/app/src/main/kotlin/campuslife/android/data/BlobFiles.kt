@@ -1,10 +1,14 @@
 package campuslife.android.data
 
+import android.util.Log
+import campuslife.owner.FileBytes
+import campuslife.owner.mediaType
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -28,6 +32,26 @@ open class BlobFiles(private val dir: File) {
     fun file(sha256: String): File = File(dir, sha256)
 
     fun has(sha256: String): Boolean = file(sha256).isFile
+
+    /**
+     * What the original [sha256] is by its bytes, with the names it came under where these say no more; null when that cannot be
+     * told, as of a damaged one or one there is no reading.
+     */
+    fun typeOf(sha256: String, originalFilename: String? = null, declaredMime: String? = null): String? = try {
+        RandomAccessFile(file(sha256), "r").use { mediaType(ReadFile(it), originalFilename, declaredMime) }
+    } catch (failure: IOException) {
+        Log.w(TAG, "$sha256 was not read for its type", failure)
+        null
+    }
+
+    private class ReadFile(private val file: RandomAccessFile) : FileBytes {
+        override val size: Long = file.length()
+
+        override fun read(at: Long, count: Int): ByteArray = ByteArray(count).also {
+            file.seek(at)
+            file.readFully(it)
+        }
+    }
 
     /** The sha256 of every original here. */
     fun all(): Set<String> = names().filterTo(HashSet(), ::isSha256)
@@ -139,6 +163,7 @@ open class BlobFiles(private val dir: File) {
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val TAG = "BlobFiles"
         const val PART_PREFIX = "incoming-"
         const val PART_SUFFIX = ".part"
     }
