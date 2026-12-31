@@ -36,9 +36,10 @@ on:
       unsigned_sha256:
         value: ${{ jobs.android.outputs.unsigned_sha256 }}
 
-# In a called workflow github.workflow is the caller's, so the name is written out. A call has a group of its own.
+# In a called workflow github.workflow is the caller's, so the name is written out. A call has a group of its own,
+# and so has a run by hand: seeds are tried several at a time.
 concurrency:
-  group: android-${{ inputs.whole && github.run_id || github.event.pull_request.number || github.ref }}
+  group: android-${{ (inputs.whole || github.event_name == 'workflow_dispatch') && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
