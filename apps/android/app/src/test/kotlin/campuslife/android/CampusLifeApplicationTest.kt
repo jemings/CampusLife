@@ -38,6 +38,19 @@ class CampusLifeApplicationTest {
         waitFor { WorkManager.getInstance(app).getWorkInfosForUniqueWork("upkeep").get().size == 1 }
     }
 
+    @Test
+    fun `a new process takes in a photo that a process before took and did not store`() {
+        awaitUpkeep()
+        val taken = File(app.filesDir, "${AppGraph.PHOTOS}/1772413200000-11111111-1111-4111-8111-111111111111.jpg")
+        taken.apply { parentFile!!.mkdirs() }.writeText("칠판")
+
+        app.onCreate()
+
+        waitFor { !taken.exists() }
+        assertEquals("11111111-1111-4111-8111-111111111111", offMain { app.graph.db.cache().rowsOf("capture") }.single().id)
+        assertEquals(1, offMain { app.graph.db.cache().rowsOf("attachment") }.size)
+    }
+
     /** The phone alone holds the data (D50): there is nothing to connect to, and the app does not ask for it. */
     @Test
     fun `the app asks for no internet`() {
