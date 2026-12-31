@@ -29,19 +29,15 @@ import campuslife.android.record.Recordings
 
 /**
  * What goes on whichever destination shows (#15 decision 11): the recording going on, first so that the lowest window has
- * it in sight, that no screen lock protects the data (#3 decision 12), and how many Captures are on their way to the Hub.
- * Nothing going on takes no room.
+ * it in sight, and that no screen lock protects the data (#3 decision 12). Nothing going on takes no room.
  */
-fun statusLines(deviceSecure: Boolean, recording: Recordings.State, timetable: Campus.Timetable, toSend: Int): List<StatusLine> {
+fun statusLines(deviceSecure: Boolean, recording: Recordings.State, timetable: Campus.Timetable): List<StatusLine> {
     val line = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     return buildList {
         if (recording is Recordings.State.Recording) {
             add(StatusLine("recording") { Text(recordingLine(recording, timetable), line, style = MaterialTheme.typography.bodyMedium) })
         }
         if (!deviceSecure) add(StatusLine("device-not-secure") { DeviceNotSecure(line) })
-        if (toSend > 0) {
-            add(StatusLine("to-send") { Text(stringResource(R.string.status_to_send, toSend), line, style = MaterialTheme.typography.bodyMedium) })
-        }
     }
 }
 
@@ -58,7 +54,7 @@ internal fun ToldLine(text: String, named: String, onDismiss: () -> Unit, modifi
         ToldButton(R.string.create_lost_dismiss, R.string.told_dismiss_named, named, onDismiss)
     }
 
-/** The line [key] of what was typed on what has not come from the Hub again yet, called [named]: it waits, or is dropped. */
+/** The line [key] of what was typed on what is not here again yet, called [named]: it waits, or is dropped. */
 @Composable
 internal fun awaited(key: String, @StringRes text: Int, named: String, onDiscard: () -> Unit, onOpen: (() -> Unit)? = null): StatusLine {
     val told = stringResource(text, named)

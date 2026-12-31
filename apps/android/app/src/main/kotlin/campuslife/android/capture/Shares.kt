@@ -1,6 +1,7 @@
 package campuslife.android.capture
 
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
+import campuslife.android.data.isTooLong
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
 import campuslife.wire.Origin
@@ -12,18 +13,18 @@ import java.util.Locale
  * is a single URL is the Capture's url, any other text a text file of its UTF-8 bytes, never the note. Nothing shared
  * names a course, so every file is local only (D8).
  */
-class Shares(private val captures: CaptureOutbox) {
+class Shares(private val captures: Captures) {
     /** One file: [open] gives its bytes; [filename] and [mime] are as the provider named them. */
     class Shared(val open: () -> InputStream, val filename: String?, val mime: String?)
 
     /** Returns the Capture made, or null when nothing came. */
     fun keep(origin: Origin, text: String?, files: List<Shared>): String? {
         val words = text?.takeIf { it.isNotBlank() }
-        val url = words?.trim()?.takeIf(::isUrl)
-        val incoming = files.map { CaptureOutbox.Incoming(it.open, file(AttachmentRole.FILE, it.filename, mime(it.mime))) }
+        val url = words?.trim()?.takeIf { isUrl(it) && !isTooLong(it) }
+        val incoming = files.map { Captures.Incoming(it.open, file(AttachmentRole.FILE, it.filename, mime(it.mime))) }
         val note = if (words != null && url == null) {
             val bytes = words.toByteArray(Charsets.UTF_8)
-            listOf(CaptureOutbox.Incoming({ bytes.inputStream() }, file(AttachmentRole.TEXT, null, TEXT_MIME)))
+            listOf(Captures.Incoming({ bytes.inputStream() }, file(AttachmentRole.TEXT, null, TEXT_MIME)))
         } else {
             emptyList()
         }
@@ -32,7 +33,7 @@ class Shares(private val captures: CaptureOutbox) {
     }
 
     private fun file(role: AttachmentRole, filename: String?, mime: String?) =
-        CaptureOutbox.NewFile(role, CloudPolicy.LOCAL_ONLY, filename = filename, declaredMime = mime)
+        Captures.NewFile(role, CloudPolicy.LOCAL_ONLY, filename = filename, declaredMime = mime)
 
     private companion object {
         const val TEXT_MIME = "text/plain"

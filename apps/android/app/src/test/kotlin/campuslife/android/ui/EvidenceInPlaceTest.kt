@@ -15,9 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -30,7 +28,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,7 +44,6 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Review
 import campuslife.android.lectures.Playing
-import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -99,25 +95,11 @@ class EvidenceInPlaceTest {
         rig = LecturesRig(store.db, folder.root)
         for ((sha256, body) in EvidenceRows.bodies) rig.here(sha256, body)
         cards = CardsRig(store.db).model(store.scope())
-        inbox = InboxModel(Review(store.db, ZoneId.of("Asia/Seoul")), store.scope())
+        inbox = InboxModel(Review(store.db), store.scope())
     }
 
     @After
     fun close() = store.close()
-
-    @Test
-    fun `what is typed on a card of the Inbox is there again after each kind of evidence was opened over it`() {
-        showInbox(TWO_PANES)
-        compose.onNode(hasText(text(R.string.inbox_edit)) and hasAnySibling(hasText(CITING))).performScrollTo().performClick()
-        compose.onNode(hasSetTextAction() and hasText(CITING)).performTextReplacement("고친 제목")
-
-        for (kind in EvidenceRows.kinds) {
-            opensAndCloses(kind)
-
-            compose.onNode(hasSetTextAction() and hasText("고친 제목")).assertIsDisplayed()
-            assertEquals(kind.name, CITING, paneTitle())
-        }
-    }
 
     @Test
     fun `the list of the Inbox is at the card again after each kind of evidence was opened in its place`() {
@@ -450,7 +432,7 @@ class EvidenceInPlaceTest {
     private fun Drawn() {
         back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
         if (!shown) return
-        val sources = EvidenceSources(cited, NoExcerpts, {}, {}, viewer = PAGES)
+        val sources = EvidenceSources(cited, NoExcerpts, viewer = PAGES)
         when (screen) {
             Screen.INBOX -> InboxScreen(layout, inbox, sources = sources)
             Screen.CARDS -> CardsScreen(layout, cards, sources)

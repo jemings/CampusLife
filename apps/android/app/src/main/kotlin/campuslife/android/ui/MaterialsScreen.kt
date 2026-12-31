@@ -46,8 +46,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
@@ -95,7 +95,7 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
 }
 
 /**
- * What a save of [subject] is called and typed as, when the Hub gave no name or type: a shelf file as its original; a
+ * What a save of [subject] is called and typed as, when it has no name or type: a shelf file as its original; a
  * cited Blob as the type the cache knows it as, a PDF named after its file with .pdf, and one of no known type as bytes
  * under its name as it is.
  */
@@ -173,22 +173,19 @@ private fun pendingWrite(subject: String, to: Uri): String = "$subject\n$to"
 
 /**
  * An open (#76 decision 2), beside the list it was opened from or in its place: Back closes it, except while an original is
- * being written, which a close would leave unsaid. [removed] tells that its file is no longer among the Hub's. [onPair] and
- * [onSettings] go to the tabs a reason asks the user to visit.
+ * being written, which a close would leave unsaid. [removed] tells that its file is no longer among those of the shelf.
  */
 @Composable
 fun MaterialOpen(
     session: Session,
     actions: MaterialActions,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
     title: String = titleOf(session),
 ) {
     BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
-    MaterialSessionView(session, actions, onPair, onSettings, modifier, viewer, removed, title)
+    MaterialSessionView(session, actions, modifier, viewer, removed, title)
 }
 
 /** What an open is called: its file's name. */
@@ -196,7 +193,7 @@ fun MaterialOpen(
 private fun titleOf(session: Session): String = session.subject.name ?: stringResource(R.string.materials_unnamed)
 
 /**
- * Each file the Hub has, newest first, with what can be done with it: any original can be saved. The one [open] shows as
+ * Each file there is, newest first, with what can be done with it: any original can be saved. The one [open] shows as
  * selected, and while its original is being saved no other takes its place.
  */
 @Composable
@@ -240,8 +237,7 @@ internal fun MaterialRow(
         Text(name, style = MaterialTheme.typography.bodyLarge)
         val said = if (opens) null else when (entry.material) {
             is Material.Opens -> null
-            Material.NoRendition -> R.string.materials_no_rendition
-            Material.Unsupported -> R.string.materials_unsupported
+            Material.NoRendition, Material.Unsupported -> R.string.materials_unsupported
             Material.Identifying -> R.string.materials_identifying
         }
         if (said != null) Text(stringResource(said))
@@ -266,8 +262,6 @@ internal fun MaterialRow(
 fun MaterialSessionView(
     session: Session,
     actions: MaterialActions,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
@@ -309,7 +303,7 @@ fun MaterialSessionView(
                     Modifier.weight(1f).fillMaxWidth(),
                 )
             }
-            is Step.Unavailable -> Unavailable(step.reason, actions::retry, actions::close, onPair, onSettings)
+            is Step.Unavailable -> Unavailable(step.reason, actions::retry, actions::close)
             is Step.Large -> {
                 Text(stringResource(R.string.materials_large, size(context, step.bytes)))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -336,45 +330,27 @@ fun MaterialSessionView(
 }
 
 /**
- * What the user can do about [reason]: a fetch their own clearing stopped is not an error. [onClose] leaves what did not
- * open; null where there is nothing to leave it for.
+ * What the user can do about [reason]: a file here that could not be read is opened again. [onClose] leaves what did not open;
+ * null where there is nothing to leave it for.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Unavailable(reason: Reason, onRetry: () -> Unit, onClose: (() -> Unit)?, onPair: () -> Unit, onSettings: () -> Unit) {
-    if (reason == Reason.CLEARED) {
-        Text(stringResource(R.string.materials_reason_cleared))
-        Button(onClick = onRetry) { Text(stringResource(R.string.materials_reopen)) }
-        return
-    }
+internal fun Unavailable(reason: Reason, onRetry: () -> Unit, onClose: (() -> Unit)?) {
     Text(stringResource(R.string.materials_trouble), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(reason)))
-    val (label, act) = when (reason) {
-        Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB -> R.string.materials_to_pairing to onPair
-        Reason.OFFLINE, Reason.DAMAGED -> R.string.materials_retry to onRetry
-        Reason.NOT_ON_HUB -> R.string.materials_back to onClose
-        Reason.NO_ROOM -> R.string.materials_to_settings to onSettings
-        Reason.CLEARED -> R.string.materials_reopen to onRetry
-    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (act != null) Button(onClick = act) { Text(stringResource(label)) }
-        if (reason in FIXED_ELSEWHERE) OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.materials_retry)) }
+        if (reason in UNREAD) {
+            Button(onClick = onRetry) { Text(stringResource(R.string.materials_reopen)) }
+        } else if (onClose != null) {
+            Button(onClick = onClose) { Text(stringResource(R.string.materials_back)) }
+        }
     }
 }
 
-/** Reasons the user fixes on another tab: back here, the open can be tried again. */
-private val FIXED_ELSEWHERE = setOf(Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB, Reason.NO_ROOM)
+/** The reasons of a file that is here. */
+private val UNREAD = setOf(Reason.DAMAGED, Reason.CLEARED)
 
 /** What the screen says of [reason]. */
-internal fun reasonText(reason: Reason): Int = when (reason) {
-    Reason.NOT_PAIRED -> R.string.materials_reason_not_paired
-    Reason.OFFLINE -> R.string.materials_reason_offline
-    Reason.NOT_ON_HUB -> R.string.materials_reason_not_on_hub
-    Reason.UNAUTHORIZED -> R.string.materials_reason_unauthorized
-    Reason.OTHER_HUB -> R.string.materials_reason_other_hub
-    Reason.DAMAGED -> R.string.materials_reason_damaged
-    Reason.NO_ROOM -> R.string.materials_reason_no_room
-    Reason.CLEARED -> R.string.materials_reason_cleared
-}
+internal fun reasonText(reason: Reason): Int = if (reason in UNREAD) R.string.materials_reason_unread else R.string.materials_reason_not_here
 
 private fun size(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)

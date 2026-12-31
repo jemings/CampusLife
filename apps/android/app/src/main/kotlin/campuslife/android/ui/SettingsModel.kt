@@ -1,8 +1,7 @@
 package campuslife.android.ui
 
 import android.util.Log
-import campuslife.android.data.LocalCleanup
-import campuslife.android.settings.LocalSettings
+import campuslife.android.data.StoreFolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,98 +10,57 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * What the settings screen shows: local copies (decision 8), large uploads (D7), whether the phone has a screen lock
- * (decision 12), and "clear downloaded material", which [clearCopies] does (#76 decision 5). The work runs in [scope],
- * off the main thread in the app.
+ * What the settings screen, and home while it is news, say of how safe the user's data is: whether the phone has a screen
+ * lock (decision 12), the damaged databases that were moved aside, as [damaged] gives them once the database is open, and how
+ * many originals no row names, as [unnamed] counts them. [markRead] keeps that the user read of them. The work runs in [scope], off the main thread in the app.
  */
 class SettingsModel(
-    private val settings: LocalSettings,
-    private val cleanup: LocalCleanup,
-    private val clearCopies: () -> Unit,
     private val deviceSecure: () -> Boolean,
+    private val damaged: () -> List<StoreFolder.Damaged>,
+    private val markRead: () -> Unit,
+    private val unnamed: () -> Int,
     private val scope: CoroutineScope,
 ) {
     data class State(
-        val retentionDays: Int = LocalSettings.DEFAULT_RETENTION_DAYS,
-        val largeBlobsOnMetered: Boolean = false,
         /** False when the phone has no screen lock, so its storage is not encrypted under the user's credential. */
         val deviceSecure: Boolean = true,
-        /** What "free up space" would drop, while the user is asked; null otherwise. */
-        val freeing: LocalCleanup.Plan? = null,
-        /** How many copies the last "free up space" dropped. */
-        val freed: Int? = null,
-        /** Copies committed but in no Hub backup yet, which are never dropped by themselves. */
-        val waitingForBackup: Int = 0,
-        /** The copies fetched from the Hub to be opened were cleared. */
-        val copiesCleared: Boolean = false,
-    )
+        /** The latest first. */
+        val damaged: List<StoreFolder.Damaged> = emptyList(),
+        /** The originals here that no row names: they stay, and no screen shows them yet. */
+        val unnamed: Int = 0,
+    ) {
+        /** The databases moved aside that the user was not told of yet. */
+        val news: List<StoreFolder.Damaged> get() = damaged.filterNot { it.read }
+    }
 
     private val current = MutableStateFlow(State())
 
     val state: StateFlow<State> = current.asStateFlow()
 
     fun load() {
-        work {
-            val waiting = cleanup.plan().notBackedUp.size
-            current.update {
-                it.copy(
-                    retentionDays = settings.retentionDays,
-                    largeBlobsOnMetered = settings.largeBlobsOnMetered,
-                    deviceSecure = deviceSecure(),
-                    waitingForBackup = waiting,
-                )
-            }
-        }
+        work { deviceSecure().let { secure -> current.update { it.copy(deviceSecure = secure) } } }
+        work(::readDamaged)
+        work { unnamed().let { count -> current.update { it.copy(unnamed = count) } } }
     }
 
-    fun setRetentionDays(days: Int) {
-        settings.retentionDays = days
-        current.update { it.copy(retentionDays = settings.retentionDays) }
+    /** The user read that a database was moved aside. */
+    fun dismissDamaged() = work {
+        markRead()
+        readDamaged()
     }
 
-    fun setLargeBlobsOnMetered(on: Boolean) {
-        settings.largeBlobsOnMetered = on
-        current.update { it.copy(largeBlobsOnMetered = on) }
+    private fun readDamaged() {
+        val found = damaged()
+        current.update { it.copy(damaged = found) }
     }
 
-    /** Shows what "free up space" would drop, and its warnings, before anything goes. */
-    fun askToFree() {
-        work {
-            val plan = cleanup.plan()
-            current.update { it.copy(freeing = plan, freed = null) }
-        }
-    }
-
-    /** The user confirmed [plan], the one the dialog showed them; nothing goes unless they are being asked. */
-    fun confirmFree(plan: LocalCleanup.Plan) {
-        if (current.value.freeing == null) return
-        current.update { it.copy(freeing = null) }
-        work {
-            val freed = cleanup.free(plan)
-            val waiting = cleanup.plan().notBackedUp.size
-            current.update { it.copy(freed = freed, waitingForBackup = waiting) }
-        }
-    }
-
-    fun cancelFree() {
-        current.update { it.copy(freeing = null) }
-    }
-
-    /** Drops every copy fetched from the Hub to be opened; the originals kept here stay. */
-    fun clearDownloaded() {
-        work {
-            clearCopies()
-            current.update { it.copy(copiesCleared = true) }
-        }
-    }
-
-    /** Runs [step] in [scope]; a store that cannot be read now leaves the screen as it was, not the app dead. */
+    /** Runs [step] in [scope]; what cannot be read now leaves the screen as it was, not the app dead. */
     private fun work(step: () -> Unit) {
         scope.launch {
             try {
                 step()
             } catch (failure: Exception) {
-                Log.w(TAG, "the settings screen could not read or clean the local copies", failure)
+                Log.w(TAG, "the settings screen could not read how the data stands", failure)
             }
         }
     }

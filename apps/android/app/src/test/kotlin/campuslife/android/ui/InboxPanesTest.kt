@@ -1,45 +1,32 @@
 package campuslife.android.ui
 
 import android.content.Context
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasAnySibling
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
-import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.OutboxRow
 import campuslife.android.data.Review
-import campuslife.android.data.TransferState
-import campuslife.wire.Cell
-import campuslife.wire.CellValue
-import campuslife.wire.Progress
-import java.time.ZoneId
+import campuslife.android.data.applied
+import campuslife.android.data.memoryDatabase
+import campuslife.wire.CreateItem
+import campuslife.wire.ItemKind
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +34,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -67,338 +52,117 @@ class InboxPanesTest {
     private val busy = Held()
     private lateinit var store: ModelStore
     private lateinit var model: InboxModel
-    private lateinit var back: OnBackPressedDispatcher
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
-        for (row in listOf(HubRows.suggestion(1, FIRST), HubRows.suggestion(2, SECOND), HubRows.capture(3, NOTE))) store.db.cache().put(row)
-        model = InboxModel(Review(store.db, SEOUL), store.scope(context = handler()))
+        store = ModelStore(memoryDatabase())
+        for (row in listOf(HubRows.suggestion(1, FIRST), HubRows.capture(3, NOTE), HubRows.capture(4, OTHER))) store.db.cache().put(row)
+        model = InboxModel(Review(store.db), store.scope(context = handler()))
     }
 
     @After
-    fun close() = store.close()
+    fun close() {
+        store.close()
+        assertEquals(emptyList<Throwable>(), uncaught.toList())
+    }
 
     @Test
-    fun `two panes show the cards and beside them the editor, and until one is opened say so`() {
-        show(TWO_PANES)
-        compose.onNodeWithText(text(R.string.inbox_none_open)).assertIsDisplayed()
+    fun `two panes show the cards, and beside them what is opened there`() {
+        show { TWO_PANES }
 
-        edit(FIRST)
+        compose.onNodeWithText("AI 제안의 근거를 여는 자리입니다. 이 기기에서는 아직 AI 제안을 처리하지 않습니다.").assertIsDisplayed()
+        compose.onNode(hasText(NOTE) and hasAnyAncestor(hasTestTag(LIST_PANE))).assertExists()
+    }
 
+    @Test
+    fun `one pane shows the cards alone`() {
+        show { ONE_PANE }
+
+        compose.onNodeWithText(NOTE).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.inbox_none_open)).assertDoesNotExist()
-        title(FIRST).assertIsDisplayed()
-        compose.onNode(hasText(NOTE) and inList).assertExists()
-        assertEquals(FIRST, paneTitle())
-        compose.onNode(isSelected() and inList and hasAnyDescendant(hasText(FIRST))).assertExists()
-        compose.onNode(hasText(text(R.string.inbox_editing)) and inList).assertExists()
     }
 
     @Test
-    fun `one pane shows the editor in place of the cards`() {
-        show(ONE_PANE)
-        edit(FIRST)
-
-        title(FIRST).assertIsDisplayed()
-        compose.onNodeWithText(NOTE).assertDoesNotExist()
-    }
-
-    /** The card beside the editor takes a press as a phone's list never did while one was open. */
-    @Test
-    fun `what was typed on a card is there again after another was opened over it`() {
-        show(TWO_PANES)
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-
-        edit(SECOND)
-        title(SECOND).assertIsDisplayed()
-        compose.onNodeWithText("고친 제목").assertDoesNotExist()
-        // It is kept, which the card says, and is not accepted without it by a press that does not mention it.
-        compose.onNode(hasText(text(R.string.inbox_edit_kept)) and beside(FIRST)).assertExists()
-        compose.onNode(hasText(text(R.string.inbox_accept)) and beside(FIRST)).assertDoesNotExist()
-
-        edit(FIRST)
-        title("고친 제목").assertIsDisplayed()
-    }
-
-    @Test
-    fun `back closes the editor beside the cards, and with none open is the app's`() = backCloses(TWO_PANES)
-
-    @Test
-    fun `back closes the editor in one pane, and with none open is the app's`() = backCloses(ONE_PANE)
-
-    private fun backCloses(layout: AppLayout) {
-        show(layout)
-        assertFalse(back.hasEnabledCallbacks())
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-
-        assertTrue(back.hasEnabledCallbacks())
-        compose.runOnIdle { back.onBackPressed() }
-        compose.waitForIdle()
-
-        compose.onNodeWithText("고친 제목").assertDoesNotExist()
-        compose.onNodeWithText(NOTE).assertIsDisplayed()
-        assertFalse(back.hasEnabledCallbacks())
-        edit(FIRST)
-        title(FIRST).assertIsDisplayed()
-    }
-
-    @Test
-    fun `what is typed stays as the window becomes two panes and one again`() {
+    fun `what is typed on each capture stays as the window becomes two panes and one again`() {
         var layout by mutableStateOf(ONE_PANE)
         show { layout }
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친")
+        typed(HubRows.id(3), "판서")
+        typed(HubRows.id(4), "공지")
 
         for (next in listOf(TWO_PANES, ONE_PANE)) {
             compose.runOnIdle { layout = next }
             compose.waitForIdle()
-            title("고친").assertIsDisplayed()
+            for (each in listOf("판서", "공지")) field(each).performScrollTo().assertIsDisplayed()
         }
-    }
-
-    @Test
-    fun `a card decided on another device while it is edited says so, and what was typed is there to read until closed`() {
-        show(ONE_PANE)
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-
-        store.db.cache().put(HubRows.suggestion(1, FIRST, state = "dismissed", rev = 2))
-
-        waitFor(text(R.string.inbox_gone))
-        compose.onNodeWithText("고친 제목", substring = true).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.create_lost_dismiss)).performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText(NOTE).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_gone)).assertDoesNotExist()
-    }
-
-    @Test
-    fun `a card decided on another device after another was opened over its edits is told over the cards`() {
-        show(TWO_PANES)
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-        edit(SECOND)
-
-        store.db.cache().put(HubRows.suggestion(1, FIRST, state = "dismissed", rev = 2))
-
-        val line = context.getString(R.string.inbox_edit_gone, FIRST)
-        waitFor(line)
-        compose.onNodeWithText(line).assertIsDisplayed()
-        compose.onNodeWithContentDescription(context.getString(R.string.told_dismiss_named, FIRST)).performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText(line).assertDoesNotExist()
-        title(SECOND).assertIsDisplayed()
-    }
-
-    @Test
-    fun `an edited accept a full disk stops is told on its editor, which keeps what was typed`() {
-        show(ONE_PANE)
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-        store.fillDisk()
-
-        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-
-        waitFor(text(R.string.inbox_edit_not_sent))
-        title("고친 제목").assertExists()
-        assertEquals(emptyList<Throwable>(), uncaught.toList())
-
-        store.freeDisk()
-        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-        compose.waitUntil(TIMEOUT) { sent().size == 1 }
-        assertTrue(sent().single().body, "고친 제목" in sent().single().body)
-    }
-
-    @Test
-    fun `an edited accept that fails after another card was opened is told over the cards, and 열기 brings the edits back`() = held { live ->
-        show(live) { TWO_PANES }
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-        store.fillDisk()
-        compose.onNode(hasText(text(R.string.inbox_accept)) and hasAnyAncestor(hasTestTag(DETAIL_PANE))).performScrollTo().performClick()
-        edit(SECOND)
-
-        val line = context.getString(R.string.inbox_edit_lost, FIRST)
-        waitFor(line)
-        compose.onNodeWithText(line).assertIsDisplayed()
-        title(SECOND).assertIsDisplayed()
-
-        compose.onNodeWithContentDescription(context.getString(R.string.told_open_named, FIRST)).performClick()
-        compose.waitForIdle()
-        title("고친 제목").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertExists()
-        assertEquals(emptyList<Throwable>(), uncaught.toList())
-    }
-
-    @Test
-    fun `an edited accept that fails after back closed its editor is told over the cards`() = held { live ->
-        show(live) { ONE_PANE }
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-        store.fillDisk()
-        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-        compose.waitForIdle()
-        compose.runOnIdle { back.onBackPressed() }
-
-        val line = context.getString(R.string.inbox_edit_lost, FIRST)
-        waitFor(line)
-        compose.onNodeWithText(line).assertIsDisplayed()
-        assertEquals(emptyList<Throwable>(), uncaught.toList())
-    }
-
-    @Test
-    fun `while an edited accept is stored its cells take no typing`() = held { live ->
-        show(live) { ONE_PANE }
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-
-        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-
-        compose.onNode(hasText("고친 제목")).assertIsNotEnabled()
-    }
-
-    @Test
-    fun `a dismissal and an Item of a capture a full disk stops are each told over the cards`() {
-        show(ONE_PANE)
-        store.fillDisk()
-
-        compose.onNode(hasText(text(R.string.inbox_dismiss)) and beside(FIRST)).performScrollTo().performClick()
-        val dismissal = context.getString(R.string.inbox_dismiss_lost, FIRST)
-        waitFor(dismissal)
-        compose.onNodeWithText(dismissal).assertIsDisplayed()
-
-        compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차 판서")
-        compose.onNode(hasText(text(R.string.kind_note)) and hasClickAction()).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
-        val made = context.getString(R.string.inbox_make_lost, "3주차 판서")
-        waitFor(made)
-        compose.onNodeWithText(made).assertIsDisplayed()
-        compose.onNode(hasSetTextAction() and hasText("3주차 판서")).assertExists()
-        assertEquals(emptyList<Throwable>(), uncaught.toList())
-    }
-
-    /** Both come before the screen is drawn again, as when it is slow. */
-    @Test
-    fun `an accept pressed right after a letter is typed takes the letter`() {
-        show(ONE_PANE)
-        edit(FIRST)
-        val accept = pressOf(R.string.inbox_accept)
-
-        compose.runOnUiThread {
-            model.change { it.copy(changes = it.changes + (Cell.TITLE to CellValue.Text("고친 제목"))) }
-            accept()
-        }
-
-        compose.waitUntil(TIMEOUT) { sent().size == 1 }
-        assertTrue(sent().single().body, "고친 제목" in sent().single().body)
     }
 
     @Test
     fun `an Item made right after a letter of its title is typed takes the letter`() {
-        show(ONE_PANE)
-        compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement("3주차")
-        compose.onNode(hasText(text(R.string.kind_note)) and hasClickAction()).performScrollTo().performClick()
-        val make = pressOf(R.string.inbox_make)
+        show { ONE_PANE }
+        typed(HubRows.id(3), "3주차")
+        val make = compose.onNode(hasText(text(R.string.inbox_make)) and isEnabled()).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
 
         compose.runOnUiThread {
             model.type(HubRows.id(3)) { it.copy(title = "3주차 판서") }
             make()
         }
 
-        compose.waitUntil(TIMEOUT) { sent().isNotEmpty() }
-        assertTrue(sent().first().body, "3주차 판서" in sent().first().body)
+        compose.waitUntil(TIMEOUT) { made().isNotEmpty() }
+        assertEquals(listOf("3주차 판서"), made())
     }
 
-    /** What was typed is not what failed: it is kept, and only the dismissal is told. */
     @Test
-    fun `a dismissal that fails on a card with edits kept is told as one, and keeps them`() {
-        show(TWO_PANES)
-        edit(FIRST)
-        title(FIRST).performTextReplacement("고친 제목")
-        edit(SECOND)
-        store.fillDisk()
+    fun `while an Item is stored its title takes no typing`() = held { live ->
+        show(live) { ONE_PANE }
+        typed(HubRows.id(3), "판서", live)
 
-        compose.onNode(hasText(text(R.string.inbox_dismiss)) and beside(FIRST)).performScrollTo().performClick()
-        compose.waitUntil(TIMEOUT) { model.begun.value.failed.isNotEmpty() }
+        compose.onNode(hasText(text(R.string.inbox_make)) and isEnabled()).performScrollTo().performClick()
+
+        compose.onNode(hasText("판서")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a title typed on a capture that was made into an Item elsewhere is told, to be read until closed`() {
+        show { ONE_PANE }
+        typed(HubRows.id(3), "판서")
+
+        Review(store.db).makeItem(HubRows.id(3), "다른 이름", ItemKind.TASK)
+
+        val line = context.getString(R.string.inbox_capture_gone, "판서")
+        waitFor(line)
+        compose.onNodeWithContentDescription(context.getString(R.string.told_dismiss_named, "판서")).performClick()
         compose.waitForIdle()
-
-        compose.onNodeWithText(context.getString(R.string.inbox_edit_lost, FIRST)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.inbox_dismiss_lost, FIRST)).assertIsDisplayed()
-        edit(FIRST)
-        title("고친 제목").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_edit_not_sent)).assertDoesNotExist()
+        compose.onNodeWithText(line).assertDoesNotExist()
+        assertEquals(InboxModel.Begun(), model.begun.value)
     }
 
-    /** As one of another build: the note this card proposes has no progress. */
+    /** Whether the store had taken the Item is not known to the process that comes after: the Inbox tells it. */
     @Test
-    fun `an edit brought back with a cell its card lacks opens without it`() {
-        val typed = mapOf(Cell.TITLE to CellValue.Text("고친 제목"), Cell.PROGRESS to CellValue.OfProgress(Progress.IN_PROGRESS))
-        val id = HubRows.id(1)
-        model.restore(InboxModel.Begun(open = id, edits = mapOf(id to InboxModel.Edit(FIRST, typed))))
+    fun `an Item being stored as the process went is told of no more when it was stored, and is there to press when it was not`() {
+        val (stored, not) = HubRows.id(3) to HubRows.id(4)
+        Review(store.db).makeItem(stored, "판서", ItemKind.TASK)
+        val makes = mapOf(stored to InboxModel.Make("판서", "task"), not to InboxModel.Make("공지", "opportunity"))
+        model.restore(InboxModel.Begun(makes = makes, asked = makes.keys))
+
         compose.setContent { InboxScreen(ONE_PANE, model) }
+        waitFor(OTHER)
 
-        waitFor("고친 제목")
-        compose.onNodeWithText(text(R.string.inbox_accept)).performScrollTo().performClick()
-
-        compose.waitUntil(TIMEOUT) { sent().size == 1 }
-        assertTrue(sent().single().body, "고친 제목" in sent().single().body)
+        compose.waitUntil(TIMEOUT) { model.begun.value == InboxModel.Begun(makes = makes - stored) }
+        compose.onNodeWithText(context.getString(R.string.inbox_capture_gone, "판서")).assertDoesNotExist()
+        field("공지").assertExists()
     }
 
-    /** Whether the store had taken the accept is not known: only a card seen decided says it had. */
-    @Test
-    fun `an accept being stored as the process went is told, with what was typed, when its card is gone`() {
-        val gone = HubRows.id(9)
-        val edit = InboxModel.Edit("지워진 제안", mapOf(Cell.TITLE to CellValue.Text("고친 제목")))
-        model.restore(InboxModel.Begun(edits = mapOf(gone to edit), asked = mapOf(gone to 0L)))
-        compose.setContent { InboxScreen(ONE_PANE, model) }
-
-        waitFor(context.getString(R.string.inbox_edit_gone, "지워진 제안"))
-        assertEquals(edit, model.begun.value.edits[gone])
-    }
-
-    /** The accept was stored as the process went, and the Hub refused it since: the process has what was typed back. */
-    @Test
-    fun `a refused accept whose changes are here again does not say that they are not`() {
-        val id = HubRows.id(1)
-        val changes = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))
-        val review = Review(store.db, SEOUL)
-        assertTrue(review.accept(id, changes))
-        store.db.outbox().move(sent().single().seq, TransferState.REJECTED.column)
-        model.restore(InboxModel.Begun(edits = mapOf(id to InboxModel.Edit(FIRST, changes))))
-        compose.setContent { InboxScreen(ONE_PANE, model) }
-        waitFor(text(R.string.inbox_decide_again))
-
-        compose.onNodeWithText(text(R.string.inbox_refused_edits)).assertDoesNotExist()
-    }
-
-    private fun pressOf(button: Int): () -> Boolean =
-        compose.onNodeWithText(text(button)).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-
-    private val inList = hasAnyAncestor(hasTestTag(LIST_PANE))
-
-    /** In the card called [title], whose texts and buttons lie side by side in what a screen reader is given. */
-    private fun beside(title: String) = hasAnySibling(hasText(title))
-
-    private fun edit(title: String) {
-        compose.onNode(hasText(text(R.string.inbox_edit)) and hasClickAction() and beside(title)).performScrollTo().performClick()
+    private fun typed(capture: String, title: String, model: InboxModel = this.model) {
+        compose.runOnIdle { model.type(capture) { InboxModel.Make(title, "task") } }
         compose.waitForIdle()
     }
 
-    /** The title in the editor open, as it reads now. */
-    private fun title(now: String) = compose.onNode(hasSetTextAction() and hasText(now))
+    private fun field(now: String) = compose.onNode(hasSetTextAction() and hasText(now))
 
-    private fun paneTitle(): String? =
-        compose.onNodeWithTag(DETAIL_PANE).fetchSemanticsNode().config.getOrNull(SemanticsProperties.PaneTitle)
-
-    private fun show(layout: AppLayout) = show { layout }
+    private fun made(): List<String> = store.db.applied().filterIsInstance<CreateItem>().map { it.data.title }
 
     private fun show(model: InboxModel = this.model, layout: () -> AppLayout) {
-        compose.setContent {
-            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            InboxScreen(layout(), model)
-        }
+        compose.setContent { InboxScreen(layout(), model) }
         waitFor(NOTE)
     }
 
@@ -406,15 +170,13 @@ class InboxPanesTest {
     private fun held(test: (InboxModel) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + busy + handler())
         try {
-            test(InboxModel(Review(store.db, SEOUL), scope))
+            test(InboxModel(Review(store.db), scope))
         } finally {
             scope.cancel()
         }
     }
 
     private fun handler() = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }
-
-    private fun sent(): List<OutboxRow> = store.db.outbox().inState(TransferState.PENDING.column)
 
     private fun waitFor(text: String) = compose.waitUntil(TIMEOUT) {
         busy.runAll()
@@ -426,8 +188,7 @@ class InboxPanesTest {
     private companion object {
         const val TIMEOUT = 10_000L
         const val FIRST = "세미나 정리"
-        const val SECOND = "장학금 안내"
         const val NOTE = "칠판 사진"
-        val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
+        const val OTHER = "게시판 사진"
     }
 }

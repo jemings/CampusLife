@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Decision 12: nothing of the app goes to a cloud backup or to another device. The vault's Keystore key never leaves
-    this device, Room and the Blob copies hold the user's data, and filesDir/recordings holds recordings going on.
+    Nothing of the app goes to a cloud backup or to another device: a copy of its database would be a second owner of the same
+    epoch (D50).
 -->
 <data-extraction-rules>
     <cloud-backup>

@@ -20,11 +20,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /**
- * "Hub의 자료" (#76 decision 2): the file Attachments the Hub sent, newest Capture first, each with the [Material] it
- * opens as [Material.of] picks it from the cached Artifacts and handwriting. Read from entity_cache alone, so it needs no table.
+ * The shelf of materials (#76 decision 2): the file Attachments, newest Capture first, each with the [Material] it opens as
+ * [Material.of] picks it from the Artifacts and the handwriting there are. Read from entity_cache alone, so it needs no table.
  */
 class MaterialShelf(private val db: CampusLifeDatabase) {
-    /** A file Attachment, when its Capture was made ([createdAt], null when that Capture is not cached), and what it opens. */
+    /** A file Attachment, when its Capture was made ([createdAt], null when that Capture has no row), and what it opens. */
     data class Entry(val attachment: Attachment, val createdAt: Instant?, val material: Material)
 
     /** What the cache knows of a Blob: the [name] of the file it is or was made from, and its [mediaType]; null if none. */

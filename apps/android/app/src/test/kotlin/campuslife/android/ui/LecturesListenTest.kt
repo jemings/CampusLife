@@ -9,6 +9,9 @@ import campuslife.android.HubRows.id
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.data.lose
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
@@ -16,8 +19,6 @@ import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.lectures.Taken
 import campuslife.android.play.Sounds
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesModel.Refused
 import campuslife.android.ui.LecturesModel.Text
 import campuslife.android.ui.LecturesRig.Companion.block
@@ -449,7 +450,7 @@ class LecturesListenTest {
     }
 
     @Test
-    fun `a purge stops and closes it, of its file, of its lecture, and as another Hub is moved to`() {
+    fun `a purge stops and closes it, of its file, of its lecture, and as the lecture is left`() {
         listen()
         val sound = sounding(A)
         gone(parts[0])
@@ -472,7 +473,7 @@ class LecturesListenTest {
         detail { it.lecture != null }
         listen()
         val last = sounding(A)
-        rig.moves.value++
+        model.leave()
         eventually(model.open) { it == null }
         assertTrue(last.closed)
         assertNull(model.heard.value)
@@ -486,7 +487,7 @@ class LecturesListenTest {
         put(HubRows.lecture(1, "3주차", deleted = true))
         detail { it.trashed }
         rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
+        store.db.lose()
         detail { it.read == FeedRead.AGAIN && it.recordings.isEmpty() }
         shortly()
 
@@ -582,7 +583,7 @@ class LecturesListenTest {
         assertEquals(model.open.value, lectureOf(model.saved()!!))
 
         rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
+        store.db.lose()
         detail { it.read == FeedRead.AGAIN && it.files.isEmpty() }
         again.end()
         stopped(Stop.END)

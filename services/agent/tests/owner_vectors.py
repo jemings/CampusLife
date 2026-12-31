@@ -42,7 +42,7 @@ def _blobs_in(steps: Sequence[object]) -> list[str]:
     return [blob for blob in scenarios.BLOBS if blob in said]
 
 
-def _after(hub: Hub, given: Sequence[dict | scenarios.Purge], stored: list[str]) -> tuple[dict, list[str], list[dict]]:
+def _after(hub: Hub, given: Sequence[dict | scenarios.At | scenarios.Purge], stored: list[str]) -> tuple[dict, list[str], list[dict]]:
     """The rows, the Blobs and the answers of an owner that did what was given."""
     rows, answers = EMPTY, []
     for step in given:
@@ -50,9 +50,8 @@ def _after(hub: Hub, given: Sequence[dict | scenarios.Purge], stored: list[str])
             said = hub.purge({"now": scenarios.GIVEN_AT, "stored_blobs": stored, "before": rows, "purge": _purge(step)})
             stored = _without(stored, said["removed_blobs"])
         else:
-            said = hub.apply({
-                "now": scenarios.GIVEN_AT, "device_id": scenarios.PHONE, "stored_blobs": stored, "answered": answers, "before": rows, "batch": [step],
-            })
+            now, step = (step.now, step.mutation) if isinstance(step, scenarios.At) else (scenarios.GIVEN_AT, step)
+            said = hub.apply({"now": now, "device_id": scenarios.PHONE, "stored_blobs": stored, "answered": answers, "before": rows, "batch": [step]})
             if said["results"][0]["result"] not in ("applied", "conflict"):
                 raise ValueError(f"what was given is refused: {step} {said['results'][0]}")
             answers = said["after"].pop("answered")
@@ -79,11 +78,18 @@ def _purge_vector(hub: Hub, asked: scenarios.PurgeOf) -> dict:
     return {"about": asked.about, "now": scenarios.NOW, "stored_blobs": _without(stored, asked.lost), "before": rows, "purge": _purge(asked.purge)}
 
 
+def _expire_vector(hub: Hub, asked: scenarios.Expire) -> dict:
+    rows, _, _ = _after(hub, asked.given, _blobs_in(asked.given))
+    return {"about": asked.about, "now": asked.now, "before": rows}
+
+
 def _asked(hub: Hub) -> Iterator[tuple[str, str, dict]]:
     for name, apply in scenarios.APPLY.items():
         yield "apply", name, _apply_vector(hub, apply)
     for name, purge in scenarios.PURGE.items():
         yield "purge", name, _purge_vector(hub, purge)
+    for name, expire in scenarios.EXPIRE.items():
+        yield "expire", name, _expire_vector(hub, expire)
     for name, file in scenarios.MEDIA_TYPE.items():
         yield "media_type", name, {"about": file.about, "bytes": list(file.parts), "original_filename": file.name, "declared_mime": file.declared}
     for name, value in scenarios.CANONICAL_JSON.items():

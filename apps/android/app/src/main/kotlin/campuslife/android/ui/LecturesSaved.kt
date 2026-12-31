@@ -10,7 +10,7 @@ import java.time.Instant
 
 /**
  * What is open on "강의", for a process the system kills to leave behind ([LecturesModel.restore]). How many slides a deck
- * has is not of it: they are counted again. [of] is the Hub it is of ([hubOf]).
+ * has is not of it: they are counted again. [of] is the hub_id of the owner it is of ([hubOf]).
  */
 internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { out ->
     out.putString(HUB, of)
@@ -52,7 +52,7 @@ internal fun OpenLecture.toBundle(of: String? = null): Bundle = Bundle().also { 
     }
 }
 
-/** The Hub of what [toBundle] saved; null when none was known. */
+/** The hub_id of what [toBundle] saved; null when none was known. */
 internal fun hubOf(saved: Bundle): String? = saved.getString(HUB)
 
 /** What [toBundle] saved. */

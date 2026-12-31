@@ -7,7 +7,6 @@ import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -32,8 +30,6 @@ import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
-import campuslife.android.ui.PairingScreen
-import campuslife.android.ui.QrScanner
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsScreen
 import campuslife.android.ui.begunOf
@@ -67,8 +63,6 @@ class MainActivity : ComponentActivity() {
             chooseCourse(intent)
             showItem(intent)
         }
-        val pairing = graph.pairing
-        pairing.load()
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
         thread(name = "alarm-plan") { graph.alarms.replan() }
         setContent {
@@ -76,17 +70,13 @@ class MainActivity : ComponentActivity() {
             val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
-            val pairingState by pairing.state.collectAsStateWithLifecycle()
-            val pairingRead by pairing.read.collectAsStateWithLifecycle()
-            val toSend by remember { graph.captures.observeToSend() }.collectAsStateWithLifecycle(0)
-            val attention by remember { graph.captures.observeNeedingAttention() }.collectAsStateWithLifecycle(0)
             MaterialTheme {
                 AppShell(
                     AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
                     onGo = { tab = it },
                     awaiting = awaiting,
-                    status = statusLines(settings.deviceSecure, recording, timetable, toSend),
+                    status = statusLines(settings.deviceSecure, recording, timetable),
                 ) { layout ->
                     LaunchedEffect(tab) {
                         if (tab != Destination.CAPTURE) graph.capture.closeCamera()
@@ -115,9 +105,6 @@ class MainActivity : ComponentActivity() {
                                 graph.home,
                                 graph.record,
                                 graph.quickNote,
-                                linked = if (pairingRead) pairingState.linked != null else null,
-                                toSend = toSend,
-                                attention = attention,
                                 awaiting = awaiting,
                                 onPhoto = ::takePhoto,
                                 onImport = {
@@ -127,50 +114,26 @@ class MainActivity : ComponentActivity() {
                                 onOpenItem = ::openItem,
                                 onGo = { tab = it },
                                 cardsDue = cards?.dueInAll ?: 0,
+                                damaged = settings.news,
+                                onDamagedRead = graph.settingsModel::dismissDamaged,
                             )
                         }
-                        Destination.LINK -> PairingScreen(pairing, alone) { onText -> QrScanner(onText, Modifier.fillMaxSize()) }
                         Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
-                        Destination.CAPTURE -> CaptureScreen(
-                            layout,
-                            graph.capture,
-                            graph.materialsModel,
-                            timetable,
-                            onPair = { tab = Destination.LINK },
-                            onSettings = { tab = Destination.SETTINGS },
-                        )
+                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.materialsModel, timetable)
                         Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(
                             layout,
                             graph.inbox,
-                            sources = EvidenceSources(
-                                graph.citations,
-                                graph.excerpts,
-                                onPair = { tab = Destination.LINK },
-                                onSettings = { tab = Destination.SETTINGS },
-                            ),
+                            sources = EvidenceSources(graph.citations, graph.excerpts),
                             list = inboxList,
-                            onOpenItem = ::openItem,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
-                        Destination.LECTURES -> LecturesScreen(
-                            layout,
-                            graph.lectures,
-                            onPair = { tab = Destination.LINK },
-                            onSettings = { tab = Destination.SETTINGS },
-                            list = lecturesList,
-                            page = lecturePage,
-                        )
+                        Destination.LECTURES -> LecturesScreen(layout, graph.lectures, list = lecturesList, page = lecturePage)
                         Destination.CARDS -> CardsScreen(
                             layout,
                             graph.cards,
-                            sources = EvidenceSources(
-                                graph.cardCitations,
-                                graph.excerpts,
-                                onPair = { tab = Destination.LINK },
-                                onSettings = { tab = Destination.SETTINGS },
-                            ),
+                            sources = EvidenceSources(graph.cardCitations, graph.excerpts),
                             list = cardsList,
                             place = cardPlace,
                             onOpenItem = ::openItem,
@@ -181,7 +144,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** A screen lock the user set meanwhile, or copies a pass dropped, show as the app comes back. */
+    /** A screen lock the user set meanwhile shows as the app comes back. */
     override fun onResume() {
         super.onResume()
         (application as CampusLifeApplication).graph.settingsModel.load()
@@ -218,7 +181,7 @@ class MainActivity : ComponentActivity() {
         itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
-    /** An accepted Inbox card's Item, or one pressed on home or on "카드 복습", on the "할 일" tab (#117, #64, #15 decision 17). */
+    /** An Item pressed on home or on "카드 복습", on the "할 일" tab (#117, #15 decision 17). */
     internal fun openItem(itemId: String) {
         (application as CampusLifeApplication).graph.agenda.open(itemId)
         tab = Destination.AGENDA
@@ -263,7 +226,6 @@ class MainActivity : ComponentActivity() {
         LECTURES(R.string.tab_lectures, R.drawable.ic_lectures, inBar = false),
         CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
-        LINK(R.string.tab_link, R.drawable.ic_link, inBar = false),
         SETTINGS(R.string.tab_settings, R.drawable.ic_settings, inBar = false),
     }
 

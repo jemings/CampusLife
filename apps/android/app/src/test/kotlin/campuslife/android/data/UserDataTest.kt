@@ -1,40 +1,23 @@
 package campuslife.android.data
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.agenda.ItemEdits
-import campuslife.wire.CaptureCommit
-import campuslife.wire.Change
-import campuslife.wire.ChangesPage
-import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
 import campuslife.wire.Delete
-import campuslife.wire.EntityName
 import campuslife.wire.Item
 import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Mutation
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
-import campuslife.wire.MutationSerializer
-import campuslife.wire.Origin
-import campuslife.wire.OriginType
 import campuslife.wire.Patch
-import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
 import campuslife.wire.textHash
 import campuslife.wire.wireJson
-import java.io.File
 import java.text.Normalizer
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -44,66 +27,39 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UserDataTest {
-    @get:Rule
-    val folder = TemporaryFolder()
-
-    private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00Z"), ZoneOffset.UTC)
-    private lateinit var db: CampusLifeDatabase
-    private lateinit var items: UserData
-    private lateinit var sync: SyncStore
-    private var rev = 0L
-
-    @Before
-    fun open() {
-        reopen()
-        db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
-    }
+    private val db = memoryDatabase()
+    private val items = UserData(db)
 
     @After
     fun close() = db.close()
 
-    /** Closes the store and opens it again on the same file, as a new process would after the old one died. */
-    private fun reopen() {
-        if (::db.isInitialized) db.close()
-        db = Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path)
-            .allowMainThreadQueries()
-            .build()
-        items = UserData(db)
-        sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
-    }
-
     @Test
-    fun `a created item shows at once, pending, and goes out as a create`() {
+    fun `a created item shows at once, and is a row of the owner's`() {
         val fields = CourseFields(room = "공학관 301").toJson()
         val id = items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = fields))
 
         val shown = shown().single()
         assertEquals(id to "자료구조", shown.id to shown.title)
-        assertEquals(true, shown.pending)
         assertEquals(CourseFields(room = "공학관 301"), shown.typedFields())
         val create = sent().single() as CreateItem
         assertEquals(id, create.id)
         assertEquals(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = fields), create.data)
+        assertEquals(listOf(listOf(id, "1")), db.ask("SELECT id, rev FROM entity_cache"))
     }
 
-    /** #117 decision 7: a repeat's Items are queued in one local transaction, all or none, and replanned once. */
+    /** #117 decision 7: a repeat's Items are stored in one transaction, all or none, and replanned once. */
     @Test
-    fun `createAll queues every Item in one transaction, in order, and reports one write`() {
+    fun `createAll stores every Item in one transaction, in order, and reports one write`() {
         var writes = 0
         val all = UserData(db) { writes += 1 }
         val made = (1..3).map { ItemData(kind = ItemKind.EVENT, title = "스터디 $it", fields = JsonObject(emptyMap())) }
@@ -146,7 +102,7 @@ class UserDataTest {
     }
 
     @Test
-    fun `createAll with one Item refused queues none of them and reports no write`() {
+    fun `createAll with one Item refused stores none of them and reports no write`() {
         var writes = 0
         val all = UserData(db) { writes += 1 }
         val made = listOf(
@@ -161,126 +117,22 @@ class UserDataTest {
         assertEquals(emptyList<UserData.ItemView>(), shown())
     }
 
+    /** No other device writes until #316; what a patch goes over is asked all the same, for a screen that is behind. */
     @Test
-    fun `an applied create shows until the pull that brings the Hub's row`() {
-        val id = items.create(ItemData(kind = ItemKind.COURSE, title = "자료구조", fields = JsonObject(emptyMap())))
-        answer(MutationOutcome.APPLIED)
-
-        assertEquals(listOf("자료구조" to false), shown().map { it.title to it.pending })
-
-        pull(item(id, title = "자료구조 1분반"))
-
-        assertEquals(listOf("자료구조 1분반" to false), shown().map { it.title to it.pending })
-    }
-
-    @Test
-    fun `an applied patch shows until the next pull finishes, then the Hub's row shows`() {
-        val id = cached(title = "A")
-        edit(id, mapOf("title" to JsonPrimitive("B")))
-        answer(MutationOutcome.APPLIED)
-
-        sync.beginPull()
-        sync.applyPage(page(item(id, title = "C"), hasMore = true))
-        assertEquals("B", titleOf(id))
-
-        sync.applyPage(page(hasMore = false))
-        assertEquals("C", titleOf(id))
-    }
-
-    @Test
-    fun `a patch applied after a pull began stays shown through that pull and leaves with the next`() {
-        val id = cached(title = "A")
-        sync.beginPull()
-        edit(id, mapOf("title" to JsonPrimitive("B")))
-        answer(MutationOutcome.APPLIED)
-
-        sync.applyPage(page(hasMore = false))
-        assertEquals("B", titleOf(id))
-
-        pull()
-        assertEquals("A", titleOf(id))
-    }
-
-    @Test
-    fun `a pull cut short by a crash finishes with the next one`() {
-        val id = cached(title = "A")
-        edit(id, mapOf("title" to JsonPrimitive("B")))
-        answer(MutationOutcome.APPLIED)
-        sync.beginPull()
-        sync.applyPage(page(item(id, title = "C"), hasMore = true))
-
-        reopen()
-
-        assertEquals("B", titleOf(id))
-        pull()
-        assertEquals("C", titleOf(id))
-    }
-
-    @Test
-    fun `a conflict takes the patch off at once and the Hub's row shows`() {
-        val id = cached(title = "A")
-        edit(id, mapOf("title" to JsonPrimitive("B")))
-        val mutationId = sync.nextBatch().single().mutationId
-
-        sync.onResults(
-            listOf(
-                MutationResult(
-                    mutationId,
-                    MutationOutcome.CONFLICT,
-                    appliedFields = emptyList(),
-                    conflictedFields = listOf("title"),
-                    conflictRecordIds = listOf("9d8e7f6a-5b4c-4d3e-8f2a-1b0c9d8e7f6a"),
-                ),
-            ),
-        )
-
-        assertEquals(listOf("A" to false), shown().map { it.title to it.pending })
-        assertEquals(emptyList<Mutation>(), sent())
-    }
-
-    @Test
-    fun `a conflict keeps the keys the Hub wrote until the next pull and shows the Hub's row for the rest`() {
+    fun `a value that came since the screen was drawn is kept, and the one chosen is with it in a conflict`() {
         val id = cached(title = "A", fields = CourseFields(room = "1"))
-        edit(id, mapOf("title" to JsonPrimitive("B"), "fields.room" to JsonPrimitive("2")))
-        val mutationId = sync.nextBatch().single().mutationId
+        val drawn = UserData.Drawn(mapOf("title" to JsonPrimitive("A"), "fields.room" to JsonPrimitive("1")), items.item(id)!!.mark)
+        db.hold(item(id, title = "C", fields = CourseFields(room = "1")))
 
-        sync.onResults(
-            listOf(
-                MutationResult(
-                    mutationId,
-                    MutationOutcome.CONFLICT,
-                    appliedFields = listOf("title"),
-                    conflictedFields = listOf("fields.room"),
-                ),
-            ),
-        )
+        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("B"), "fields.room" to JsonPrimitive("2")) }
 
-        val shown = shown().single()
-        assertEquals(Triple("B", CourseFields(room = "1"), false), Triple(shown.title, shown.typedFields(), shown.pending))
-
-        edit(id, mapOf("title" to JsonPrimitive("C")))
-        assertEquals(mapOf("title" to SetEntry(Seen.Value(JsonPrimitive("B")), JsonPrimitive("C"))), (sent().single() as Patch).set)
-        answer(MutationOutcome.APPLIED)
-
-        pull(item(id, title = "D", fields = CourseFields(room = "3")))
-
-        val pulled = shown().single()
-        assertEquals("D" to CourseFields(room = "3"), pulled.title to pulled.typedFields())
+        assertEquals("C" to CourseFields(room = "2"), shown().single().let { it.title to it.typedFields() })
+        val record = db.ask("SELECT data FROM entity_cache WHERE entity = 'conflict_record'").single().single()!!
+        assertTrue(record, """"B"""" in record && """"title"""" in record)
     }
 
     @Test
-    fun `a rejected patch comes off what is shown`() {
-        val id = cached(title = "A")
-        edit(id, mapOf("title" to JsonPrimitive("B")))
-
-        answer(MutationOutcome.REJECTED, RejectReason.OWNER)
-
-        assertEquals("A", titleOf(id))
-        assertEquals(emptyList<Mutation>(), sent())
-    }
-
-    @Test
-    fun `a patch sends what was shown as from`() {
+    fun `a patch says what was shown as from`() {
         val id = cached(title = "A", fields = CourseFields(room = "301"))
 
         edit(
@@ -308,9 +160,7 @@ class UserDataTest {
             put("forked_from_artifact", NOTE)
             put("forked_from_block", BLOCK)
         }
-        rev += 1
-        val card = Item(id = id, kind = ItemKind.FLASHCARD, schemaVersion = 1, title = "스택은?", fields = fields, rev = rev)
-        pull(Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), card).jsonObject))
+        db.hold(wireJson.encodeToString(Item.serializer(), Item(id = id, kind = ItemKind.FLASHCARD, schemaVersion = 1, title = "스택은?", fields = fields, rev = 1)))
 
         edit(id, mapOf("title" to JsonPrimitive("큐는?")))
 
@@ -319,7 +169,7 @@ class UserDataTest {
     }
 
     @Test
-    fun `a patch made before the one before it is answered compares with that one`() {
+    fun `a patch made on the drawing before the last one compares with that one`() {
         val id = cached(title = "A")
         edit(id, mapOf("title" to JsonPrimitive("B")))
         edit(id, mapOf("title" to JsonPrimitive("C")))
@@ -335,7 +185,7 @@ class UserDataTest {
     }
 
     @Test
-    fun `body goes out as the hash of the text shown, and null when there was none`() {
+    fun `body is compared by the hash of the text shown, and null when there was none`() {
         val withBody = cached(title = "A", body = "abc")
         val withoutBody = cached(title = "Z")
 
@@ -349,29 +199,27 @@ class UserDataTest {
     }
 
     @Test
-    fun `a value already shown is not sent again`() {
+    fun `a value already shown is not written again`() {
         val id = cached(title = "A")
 
         edit(id, mapOf("title" to JsonPrimitive("A")))
 
         assertEquals(emptyList<Mutation>(), sent())
-        assertEquals(false, shown().single().pending)
     }
 
     @Test
     fun `a number keeps its digits from the cache into from`() {
         val id = UUID.randomUUID().toString()
-        val data = """{"id":"$id","kind":"course","schema_version":1,"title":"A","fields":{"credits":$CREDITS},"rev":1}"""
-        pull(wireJson.decodeFromString(Change.serializer(), """{"entity":"item","id":"$id","rev":1,"deleted":false,"data":$data}"""))
+        db.cache().put(CachedRow("item", id, 1, """{"fields":{"credits":$CREDITS},"id":"$id","kind":"course","rev":1,"schema_version":1,"title":"A"}"""))
 
         edit(id, mapOf("fields.credits" to JsonPrimitive(3)))
 
-        val body = sync.nextBatch().single().body
+        val body = db.outbox().all().single().body
         assertTrue(body, body.contains(""""from":$CREDITS"""))
     }
 
     @Test
-    fun `text goes out NFC`() {
+    fun `text is stored NFC`() {
         val decomposed = Normalizer.normalize("자료구조", Normalizer.Form.NFD)
         val id = cached(title = "A")
 
@@ -384,14 +232,14 @@ class UserDataTest {
     }
 
     @Test
-    fun `a deleted item leaves at once and an item the Hub soft-deleted is not shown`() {
+    fun `a deleted item leaves at once and stays in the trash`() {
         val id = cached(title = "A")
-        cached(title = "B", deletedAt = Instant.parse("2026-03-01T09:00:00Z"))
 
         items.delete(ref(id))
 
         assertEquals(emptyList<UserData.ItemView>(), shown())
-        assertEquals(listOf(Delete(sync.nextBatch().single().mutationId, MutableEntity.ITEM, id)), sent())
+        assertEquals(listOf(Delete(db.outbox().all().single().mutationId, MutableEntity.ITEM, id)), sent())
+        assertTrue(runBlocking { items.observeItem(id).first() }.trashed)
     }
 
     @Test
@@ -404,31 +252,7 @@ class UserDataTest {
     }
 
     @Test
-    fun `the feed keeps the rows of entities this version does not read, removes tombstones and moves the cursor`() {
-        val id = cached(title = "A")
-        val record = JsonObject(mapOf("id" to JsonPrimitive(RECORD), "note" to JsonPrimitive("2.50")))
-
-        sync.beginPull()
-        sync.applyPage(
-            ChangesPage(
-                hubId = HUB,
-                epoch = EPOCH,
-                changes = listOf(
-                    Change(EntityName("conflict_record"), RECORD, 41, false, record),
-                    Change(EntityName.ITEM, id, 42, true),
-                ),
-                nextSince = 42,
-                hasMore = false,
-            ),
-        )
-
-        assertEquals(emptyList<UserData.ItemView>(), shown())
-        assertEquals(42L, db.syncMeta().get()?.cursor)
-        assertEquals(CachedRow("conflict_record", RECORD, 41, record.toString()), db.cache().get("conflict_record", RECORD))
-    }
-
-    @Test
-    fun `a value the Hub cannot read as JSON is refused and nothing goes out`() {
+    fun `a value that is no JSON is refused and nothing is written`() {
         val id = cached(title = "A")
         val values = listOf(
             JsonPrimitive(Double.NaN),
@@ -450,18 +274,7 @@ class UserDataTest {
     }
 
     @Test
-    fun `a page before the Hub is known is refused`() {
-        val fresh = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
-        try {
-            val store = SyncStore(fresh, BlobFiles(File(folder.root, "other")), clock, HubCopies(folder.newFolder(), clock))
-            assertThrows(IllegalStateException::class.java) { store.applyPage(page(hasMore = false)) }
-        } finally {
-            fresh.close()
-        }
-    }
-
-    @Test
-    fun `find-or-create finds an item shown, a pending create among them, and creates only when none matches`() {
+    fun `find-or-create finds an item shown, and creates only when none matches`() {
         val hubs = cached(title = "A")
         assertEquals(hubs, items.findOrCreate(course("B")) { it.title == "A" })
 
@@ -495,40 +308,18 @@ class UserDataTest {
     }
 
     @Test
-    fun `the write hook runs once for each Mutation queued, after it is queued`() {
-        val queued = mutableListOf<Int>()
-        items = UserData(db) { queued += sync.nextBatch().size }
+    fun `the write hook runs once for each write, after it is stored`() {
+        val stored = mutableListOf<Int>()
+        val items = UserData(db) { stored += db.outbox().all().size }
 
         val id = items.create(course("A"))
-        edit(id, mapOf("title" to JsonPrimitive("A")))
-        edit(id, mapOf("title" to JsonPrimitive("B")))
+        edit(id, mapOf("title" to JsonPrimitive("A")), items)
+        edit(id, mapOf("title" to JsonPrimitive("B")), items)
         items.findOrCreate(course("C")) { it.title == "B" }
         items.findOrCreate(course("C")) { it.title == "C" }
         items.delete(ref(id))
 
-        assertEquals(listOf(1, 2, 3, 4), queued)
-    }
-
-    /**
-     * A capture.commit that waits can be put anew in its row under another id, once a Hub had taken it (#218). An edit reads
-     * the patches of its own Item alone (#239), so it goes over the same write before and after, were the ids the same.
-     */
-    @Test
-    fun `an edit goes over its Item's own writes, whatever becomes of a commit that waits among them`() {
-        val id = cached("A")
-        val drawn = drawn(id)
-        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("B")) }
-        val capture = CaptureCommit(id, Instant.parse("2026-03-02T01:00:00Z"), Origin(OriginType.CAMERA), links = emptyList(), attachments = emptyList())
-        val taken = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
-        db.enqueue(CommitCapture(taken, capture), TransferState.PENDING)
-        db.outbox().decided(db.outbox().byMutationId(taken)!!.seq, TransferState.PENDING.column, "{", 1)
-
-        db.replaceCommit(db.outbox().byMutationId(taken)!!, emptySet(), TransferState.PENDING)
-        items.patch(ref(id), drawn) { mapOf("title" to JsonPrimitive("C")) }
-
-        assertEquals(SetEntry(Seen.Value(JsonPrimitive("B")), JsonPrimitive("C")), (sent().last() as Patch).set["title"])
-        assertEquals(3, sent().size)
-        assertEquals(null, db.outbox().byMutationId(taken))
+        assertEquals(listOf(1, 2, 3, 4), stored)
     }
 
     /** What an edit of an x-text column goes over is named by its hash (E11). */
@@ -562,16 +353,11 @@ class UserDataTest {
 
     private fun titleOf(id: String): String = shown().single { it.id == id }.title
 
-    private fun sent(): List<Mutation> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }
-
-    private fun answer(outcome: MutationOutcome, reason: RejectReason? = null) {
-        val mutationId = sync.nextBatch().last().mutationId
-        sync.onResults(listOf(MutationResult(mutationId, outcome, reason = reason)))
-    }
+    private fun sent(): List<Mutation> = db.applied()
 
     private fun cached(title: String, body: String? = null, fields: ItemFields? = null, deletedAt: Instant? = null): String {
         val id = UUID.randomUUID().toString()
-        pull(item(id, title, body, fields, deletedAt))
+        db.hold(item(id, title, body, fields, deletedAt))
         return id
     }
 
@@ -581,35 +367,23 @@ class UserDataTest {
         body: String? = null,
         fields: ItemFields? = null,
         deletedAt: Instant? = null,
-    ): Change {
-        rev += 1
-        val row = Item(
+    ): String = wireJson.encodeToString(
+        Item.serializer(),
+        Item(
             id = id,
             kind = ItemKind.COURSE,
             schemaVersion = 1,
             title = title,
             body = body,
             fields = fields?.toJson() ?: JsonObject(emptyMap()),
-            rev = rev,
+            rev = 1,
             deletedAt = deletedAt,
-        )
-        return Change(EntityName.ITEM, id, rev, false, wireJson.encodeToJsonElement(Item.serializer(), row).jsonObject)
-    }
-
-    private fun page(vararg changes: Change, hasMore: Boolean) =
-        ChangesPage(hubId = HUB, epoch = EPOCH, changes = changes.toList(), nextSince = rev, hasMore = hasMore)
-
-    private fun pull(vararg changes: Change) {
-        sync.beginPull()
-        sync.applyPage(page(*changes, hasMore = false))
-    }
+        ),
+    )
 
     private companion object {
-        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
         const val NOTE = "0f8fad5b-d9cb-469f-a165-70867728950e"
         val BLOCK = "ab".repeat(32)
-        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val CREDITS = "2.50000000000000000001"
-        const val RECORD = "5f0c2b1a-8d3e-4f6a-9b7c-2e1d0a9f8b7c"
     }
 }

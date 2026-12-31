@@ -201,6 +201,51 @@ class OwnerTest {
         assertTrue(SECRET in body(1))
     }
 
+    // The end of the thirty days in the trash
+
+    private val monthLater = Owner(store, { Instant.parse("2026-04-02T00:00:00Z") }, held::contains)
+
+    @Test
+    fun `an Item that leaves the trash takes its content out of the Outbox, and what was sent for it in a conflict`() {
+        applied(note(1, NOTE), note(2, OTHER_NOTE, "남는 글"))
+        assertEquals("conflict", apply(rename(3, NOTE, "다른 글", "$SECRET 둘")).single().said("result"))
+        applied(resolve(4, 3, "item", """{"title":{"from":"$SECRET","to":"$SECRET 셋"}}"""), delete(5, "item", NOTE))
+
+        assertEquals(listOf(NOTE), monthLater.expireTrash(writtenUpTo = Long.MAX_VALUE))
+
+        assertNothingLeftOf(SECRET)
+        assertTrue("남는 글" in body(2))
+        assertEquals("duplicate", apply(note(1, NOTE)).single().said("result"))
+    }
+
+    /** The clock may have been wrong when it says that a month is over; the rev is what the caller goes by. */
+    @Test
+    fun `an Item written after the rev the caller names stays, whatever the clock says`() {
+        applied(note(1, NOTE), note(2, OTHER_NOTE), delete(3, "item", OTHER_NOTE), delete(4, "item", NOTE))
+
+        assertEquals(emptyList<String>(), monthLater.expireTrash(writtenUpTo = 2))
+        assertEquals(listOf(OTHER_NOTE), monthLater.expireTrash(writtenUpTo = 3))
+        assertEquals(listOf(NOTE), monthLater.expireTrash(writtenUpTo = 4))
+    }
+
+    /** One restored while the trash is looked at is judged again as its turn comes. */
+    @Test
+    fun `each Item goes in a transaction of its own, which judges it`() {
+        applied(note(1, NOTE), note(2, OTHER_NOTE), delete(3, "item", NOTE), delete(4, "item", OTHER_NOTE))
+        var begun = 0
+        val meddled = object : OwnerStore {
+            override fun <R> transaction(work: (OwnerTables) -> R): R {
+                if (++begun == 3) applied("""{"mutation_id":"${m(5)}","op":"restore","entity":"item","id":"$OTHER_NOTE"}""")
+                return store.transaction(work)
+            }
+        }
+
+        assertEquals(listOf(NOTE), Owner(meddled, { Instant.parse("2026-04-02T00:00:00Z") }, held::contains).expireTrash(writtenUpTo = Long.MAX_VALUE))
+
+        assertEquals("a look, and one for each Item", 3, begun)
+        assertEquals(listOf("item:$OTHER_NOTE"), store.state().rows.map { "${it.ref}" })
+    }
+
     // Purge
 
     @Test

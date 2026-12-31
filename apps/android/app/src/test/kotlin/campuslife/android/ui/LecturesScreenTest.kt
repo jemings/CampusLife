@@ -44,16 +44,17 @@ import campuslife.android.R
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.data.FeedRead
-import campuslife.android.data.OutboxRow
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.data.lose
+import campuslife.android.data.ownerOf
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Stop
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.android.ui.LecturesRig.Companion.page
@@ -122,7 +123,7 @@ class LecturesScreenTest {
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             view = LocalView.current
-            LecturesScreen(layout, model, {}, {}, page = page, viewer = { viewing, modifier ->
+            LecturesScreen(layout, model, page = page, viewer = { viewing, modifier ->
                 viewings += viewing
                 val first = viewing.first(PAGES)
                 // As PdfView tells of the page it begins with.
@@ -143,6 +144,16 @@ class LecturesScreenTest {
     private fun lectureWith(vararg blocks: String, warnings: String = "") {
         rig.here(NOTE, body(*blocks, warnings = warnings))
         put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5), HubRows.note(41, 1, NOTE))
+    }
+
+    @Test
+    fun `beside the list it is said what opens there, and no note is promised`() {
+        put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5))
+        show(TWO_PANES)
+        waitFor(TITLE)
+
+        compose.onNodeWithText("강의를 고르면 여기에 열립니다.").assertIsDisplayed()
+        compose.onNodeWithText("노트", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -198,13 +209,13 @@ class LecturesScreenTest {
         questions()
         openLecture(ONE_PANE)
         waitFor(text(R.string.lectures_cards_make_all, 2))
-        onPage(text(R.string.lectures_cards_on_hub))
+        onPage(text(R.string.lectures_cards_where))
         onPage(text(R.string.lectures_question, "큐는?"))
         compose.onAllNodesWithText(text(R.string.lectures_card_make)).assertCountEquals(2)
 
         pressNamedOnPage(text(R.string.lectures_card_make_named, "큐는?"))
 
-        waitFor(text(R.string.lectures_card_made_unsent))
+        waitFor(text(R.string.lectures_card_made))
         compose.onNodeWithContentDescription(text(R.string.lectures_card_make_named, "큐는?")).assertDoesNotExist()
         compose.onNodeWithContentDescription(text(R.string.lectures_card_make_named, "스택은?")).assertExists()
         waitFor(text(R.string.lectures_cards_make_all, 1))
@@ -226,50 +237,16 @@ class LecturesScreenTest {
 
         press(text(R.string.lectures_cards_make_all, 2))
 
-        waitUntil { compose.onAllNodesWithText(text(R.string.lectures_card_made_unsent)).fetchSemanticsNodes().size == 2 }
+        waitUntil { compose.onAllNodesWithText(text(R.string.lectures_card_made)).fetchSemanticsNodes().size == 2 }
         compose.onNodeWithText(text(R.string.lectures_cards_made, 2)).assertIsDisplayed()
         compose.onAllNodesWithText("카드로 만들기", substring = true).assertCountEquals(0)
-    }
-
-    @Test
-    fun `a card the Hub refused says so on its question, told as it comes, and can be made again`() {
-        questions()
-        openLecture(TWO_PANES)
-        waitFor(text(R.string.lectures_cards_make_all, 2))
-        pressNamedOnPage(text(R.string.lectures_card_make_named, "스택은?"))
-        waitFor(text(R.string.lectures_card_made_unsent))
-        val row = store.db.outbox().inState("pending").single()
-
-        store.db.outbox().decided(row.seq, "rejected", """{"mutation_id":"${row.mutationId}","result":"rejected","reason":"schema"}""", 1)
-
-        val why = text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_schema))
-        waitFor(why)
-        compose.onNode(hasText(why) and hasAnyAncestor(TOLD)).assertExists()
-        compose.onNodeWithText(text(R.string.lectures_card_made_unsent)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.lectures_cards_make_all, 2)).assertExists()
-
-        pressNamedOnPage(text(R.string.lectures_card_again_named, "스택은?"))
-
-        waitFor(text(R.string.lectures_card_made_unsent))
-        compose.onNodeWithText(why).assertDoesNotExist()
-    }
-
-    @Test
-    fun `why a card was refused is said as the Hub said it, or that it is not known`() {
-        questions()
-        refused("a", """{"mutation_id":"${id(801)}","result":"rejected","reason":"not_canonical"}""", 1)
-        refused("b", null, 2)
-        openLecture(TWO_PANES)
-
-        waitFor(text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_other, "not_canonical")))
-        waitFor(text(R.string.lectures_card_refused, text(R.string.lectures_card_refused_unknown)))
     }
 
     /** #236 decision 7; what is made already is told all the same. */
     @Test
     fun `no card is made while the feed is not whole, of an earlier note, or for a lecture in the trash, and why is said`() {
         questions()
-        put(card(60, "a"))
+        put(card(60, STACK))
         rig.feed.value = FeedRead.UNKNOWN
         openLecture(TWO_PANES)
         fun none(why: Int) {
@@ -299,7 +276,7 @@ class LecturesScreenTest {
         waitFor("앞 노드를 알면 삽입은 O(1)이다.")
         waitUntil { model.making.shown.value != null }
 
-        compose.onNodeWithText(text(R.string.lectures_cards_on_hub)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.lectures_cards_where)).assertDoesNotExist()
     }
 
     @Test
@@ -341,19 +318,12 @@ class LecturesScreenTest {
         waitFor(text(R.string.lectures_cards_not_stored))
     }
 
-    /** The question "스택은?" is the block "a", and "큐는?" the block "b". */
-    private fun questions() = lectureWith(block("p", "본문"), block("a", "스택은?", "question"), block("b", "큐는?", "question"))
+    private fun questions() = lectureWith(block("p", "본문"), block(STACK, "스택은?", "question"), block(QUEUE, "큐는?", "question"))
 
     /** A card of the block [block] the Hub has. */
     private fun card(at: Int, block: String) = CachedRow("item", id(at), 1, """{"id":"${id(at)}","kind":"flashcard","schema_version":1,"title":"카드","rev":1,"fields":${forked(block)}}""")
 
     private fun forked(block: String) = """{"forked_from_artifact":"${id(41)}","forked_from_block":"$block"}"""
-
-    /** The Hub refused the card this phone made of the block [block], and answered [result]. */
-    private fun refused(block: String, result: String?, at: Int) {
-        val body = """{"mutation_id":"${id(800 + at)}","op":"create","entity":"item","id":"${id(810 + at)}","data":{"kind":"flashcard","title":"카드","fields":${forked(block)}}}"""
-        store.db.outbox().add(OutboxRow(mutationId = id(800 + at), op = "create", entity = "item", entityId = id(810 + at), body = body, state = "rejected", result = result))
-    }
 
     private fun pressNamedOnPage(description: String) {
         compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasContentDescription(description))
@@ -362,7 +332,7 @@ class LecturesScreenTest {
     }
 
     @Test
-    fun `the Hub's warnings are said in words with their counts, and one not known by its name`() {
+    fun `the note's warnings are said in words with their counts, and one not known by its name`() {
         val codes = listOf("inputs_excluded", "inputs_unprocessed", "inputs_truncated", "inputs_cut", "citations_refused", "blocks_refused")
         val counted = codes.mapIndexed { at, code -> """{"code":"$code","payload":{"count":${at + 2}}}""" }
         lectureWith(block("a", "본문"), warnings = (counted + """{"code":"moon_phase"}""" + """{"code":"inputs_cut"}""").joinToString(","))
@@ -792,7 +762,7 @@ class LecturesScreenTest {
         waitFor("새 노트")
 
         rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
+        store.db.lose()
         put(HubRows.lecture(1, TITLE), HubRows.note(41, 1, NOTE))
         waitUntil { model.detail.value?.let { it.read == FeedRead.AGAIN && it.current?.id == id(41) } == true }
         compose.onNodeWithText(text(R.string.lectures_note_earlier)).assertDoesNotExist()
@@ -860,19 +830,11 @@ class LecturesScreenTest {
     }
 
     @Test
-    fun `what the Hub says of a note it did not make is told, with where it is mended`() {
-        put(HubRows.lecture(1, TITLE, summary = """{"blocked":1,"blocked_reasons":{"budget_blocked":1,"moon_blocked":1}}"""))
+    fun `a lecture with no note says that this device makes none yet`() {
+        put(HubRows.lecture(1, TITLE))
         openLecture(ONE_PANE)
 
-        waitFor(text(R.string.lectures_note_blocked, "${text(R.string.lectures_blocked_budget)}, moon_blocked"))
-        onPage(text(R.string.lectures_note_on_hub))
-
-        put(HubRows.lecture(1, TITLE, summary = """{"failed":1}"""))
-        waitFor(text(R.string.lectures_note_failed))
-        put(HubRows.lecture(1, TITLE, summary = """{"running":1}"""))
-        waitFor(text(R.string.lectures_note_making))
-        put(HubRows.lecture(1, TITLE))
-        waitFor(text(R.string.lectures_note_none))
+        waitFor("이 기기에서는 아직 AI 노트를 만들지 않습니다.")
     }
 
     /** Nothing is called gone or none before the whole feed was read (D40). */
@@ -885,7 +847,7 @@ class LecturesScreenTest {
             .map { text(it) } + text(R.string.lectures_gone, TITLE)
 
         rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
+        store.db.lose()
         waitFor(text(R.string.lectures_again))
         waitUntil { model.detail.value?.lecture == null }
         for (each in denials) compose.onNodeWithText(each).assertDoesNotExist()
@@ -994,28 +956,28 @@ class LecturesScreenTest {
     }
 
     @Test
-    fun `a recording that did not go to the Hub yet is told of on the page of its lecture`() {
+    fun `a recording that is not finished is told of on the page of its lecture`() {
         lectureWith(block("a", "본문"))
-        CaptureOutbox(store.db, BlobFiles(folder.newFolder()), Clock.systemUTC())
+        Captures(ownerOf(store.db), BlobFiles(folder.newFolder()), Clock.systemUTC())
             .open(Origin(OriginType.RECORD), listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(1)}")))
 
         openLecture(ONE_PANE)
 
-        waitFor(text(R.string.lectures_unsent))
+        waitFor(text(R.string.lectures_unfinished))
     }
 
     @Test
-    fun `a Hub that does not answer is told of where the note would be, and the materials are there`() {
-        rig.on(NOTE) { flow { emit(Opened.Unavailable(Reason.OFFLINE)) } }
+    fun `a note whose file could not be read is told of where it would be, and the materials are there`() {
+        rig.on(NOTE) { flow { emit(Opened.Unavailable(Reason.DAMAGED)) } }
         put(HubRows.lecture(1, TITLE), HubRows.note(41, 1, NOTE), *pdf())
         openLecture(ONE_PANE)
 
-        waitFor(text(R.string.materials_reason_offline))
+        waitFor(text(R.string.materials_reason_unread))
         waitUntil { model.detail.value?.files?.isNotEmpty() == true }
         onPage("과제.pdf")
-        onPage(text(R.string.materials_retry))
+        onPage(text(R.string.materials_reopen))
         rig.here(NOTE, body(block("a", "본문")))
-        press(text(R.string.materials_retry))
+        press(text(R.string.materials_reopen))
         waitFor("본문")
     }
 
@@ -1082,6 +1044,9 @@ class LecturesScreenTest {
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)
 
     private companion object {
+        /** The blocks of the questions "스택은?" and "큐는?". */
+        const val STACK = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        const val QUEUE = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
         const val TIMEOUT = 10_000L
 
         /** The pages of any document the viewer shows. */

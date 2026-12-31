@@ -1,30 +1,27 @@
 package campuslife.android.record
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
-import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
-import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
-import campuslife.android.data.CaptureOutbox.Seal
-import campuslife.android.data.SyncStore
+import campuslife.android.data.Captures
+import campuslife.android.data.Captures.Seal
 import campuslife.android.data.UserData
+import campuslife.android.data.commits
+import campuslife.android.data.listed
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.wire.AttachmentRole
+import campuslife.wire.CaptureCommit
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
 import campuslife.wire.CapturedAtPrecision
 import campuslife.wire.CloudPolicy
-import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemKind
 import campuslife.wire.LectureSessionFields
 import campuslife.wire.LocalDay
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Timeline
@@ -52,7 +49,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -73,15 +69,13 @@ class RecordingsTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val clock = FakeClock()
     private lateinit var root: File
     private lateinit var files: BlobFiles
     private lateinit var db: CampusLifeDatabase
     private lateinit var items: UserData
     private lateinit var campus: Campus
-    private lateinit var captures: CaptureOutbox
-    private lateinit var sync: SyncStore
+    private lateinit var captures: Captures
     private lateinit var recorder: FakeRecorder
     private lateinit var recordings: Recordings
     private lateinit var photos: Photos
@@ -93,16 +87,15 @@ class RecordingsTest {
         openDatabase()
         recorder = FakeRecorder()
         recordings = Recordings(root, campus, captures, { recorder }, clock)
-        photos = Photos(captures, recordings, clock)
+        photos = Photos(captures, recordings, clock, File(folder.root, "photos"))
     }
 
     private fun openDatabase() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+        db = memoryDatabase()
         val wall = Clock.fixed(Instant.ofEpochMilli(START_WALL), ZoneOffset.UTC)
         items = UserData(db)
         campus = Campus(items)
-        captures = CaptureOutbox(db, files, wall)
-        sync = SyncStore(db, files, wall, HubCopies(folder.newFolder(), wall))
+        captures = Captures(ownerOf(db, files), files, wall)
     }
 
     @After
@@ -122,11 +115,11 @@ class RecordingsTest {
 
         val session = items.items().single { it.kind == ItemKind.LECTURE_SESSION }
         assertEquals(LectureSessionFields(course, LocalDay(LocalDate.of(2026, 3, 2), "Asia/Seoul")), session.typedFields())
-        val commits = captureCommits()
-        assertEquals(listOf(first, second), commits.map { it.capture.id })
+        val commits = db.commits()
+        assertEquals(listOf(first, second), commits.map { it.id })
         for (commit in commits) {
-            assertEquals(Origin(OriginType.RECORD), commit.capture.origin)
-            assertEquals(listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${session.id}")), commit.capture.links)
+            assertEquals(Origin(OriginType.RECORD), commit.origin)
+            assertEquals(listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${session.id}")), commit.links)
         }
         assertEquals(Recordings.State.Idle, recordings.state.value)
     }
@@ -140,11 +133,11 @@ class RecordingsTest {
         recorder.write("de")
 
         assertEquals(0, captures.fileCount(id))
-        assertEquals(emptyList<String>(), sync.uploads().map { it.sha256 })
+        assertEquals("no segment is in the store", emptyList<String>(), File(folder.root, "blobs").list().orEmpty().toList())
 
         recordings.stop()
 
-        assertEquals(2, captures.fileCount(id))
+        assertEquals(2, db.commits().single().attachments.size)
     }
 
     @Test
@@ -165,7 +158,7 @@ class RecordingsTest {
         clock.advance(5_000)
         recordings.stop()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(
             listOf(
                 Segment(ABC_SHA, 0, CloudPolicy.BLOCKED),
@@ -204,7 +197,7 @@ class RecordingsTest {
         recorder.write("abc")
         recordings.stop()
 
-        assertEquals(listOf(CloudPolicy.LOCAL_ONLY), captureCommits().single().capture.attachments.map { it.cloudPolicy })
+        assertEquals(listOf(CloudPolicy.LOCAL_ONLY), db.commits().single().attachments.map { it.cloudPolicy })
     }
 
     @Test
@@ -242,7 +235,7 @@ class RecordingsTest {
                 event(SEGMENT_CLOSE, 28_000, 18_000),
                 event(STOP, 28_000, 18_000),
             ),
-            captureCommits().single().capture.timeline!!.events,
+            db.commits().single().timeline!!.events,
         )
     }
 
@@ -270,7 +263,7 @@ class RecordingsTest {
                 event(SEGMENT_CLOSE, 3_000, 2_000),
                 event(STOP, 3_000, 2_000),
             ),
-            captureCommits().single().capture.timeline!!.events,
+            db.commits().single().timeline!!.events,
         )
     }
 
@@ -293,7 +286,7 @@ class RecordingsTest {
                 event(SEGMENT_CLOSE, 1_000, 1_000),
                 event(STOP, 1_000, 1_000),
             ),
-            captureCommits().single().capture.timeline!!.events,
+            db.commits().single().timeline!!.events,
         )
     }
 
@@ -318,20 +311,20 @@ class RecordingsTest {
         recorder.write("abc")
         recordings.stop()
 
-        assertEquals(3L, captureCommits().single().capture.timeline!!.startUncertaintyMs)
+        assertEquals(3L, db.commits().single().timeline!!.startUncertaintyMs)
     }
 
     @Test
     fun `a photo added to the recording's capture does not cost it a segment`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
         recorder.write("abc")
-        captures.addFile(id, "칠판".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
+        captures.addFile(id, "칠판".byteInputStream(), Captures.NewFile(AttachmentRole.PHOTO, CloudPolicy.LOCAL_ONLY))
 
         recordings.stop()
 
         assertEquals(
             listOf(ABC_SHA to 0L),
-            captureCommits().single().capture.attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.blobSha256 to it.seq },
+            db.commits().single().attachments.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.blobSha256 to it.seq },
         )
     }
 
@@ -343,10 +336,10 @@ class RecordingsTest {
         val shot = photos.shutter()
         clock.advance(500)
 
-        assertEquals(id, photos.keep(shot) { "칠판".byteInputStream() })
+        assertEquals(id, photos.keep(shot, "칠판"))
         recordings.stop()
 
-        val attachments = captureCommits().single().capture.attachments
+        val attachments = db.commits().single().attachments
         assertEquals(listOf(AttachmentRole.PHOTO, AttachmentRole.AUDIO_SEGMENT), attachments.map { it.role })
         val photo = attachments.first()
         assertEquals(null, photo.seq)
@@ -361,9 +354,9 @@ class RecordingsTest {
     @Test
     fun `a photo taken with no recording going on is a camera capture of its own, sealed at once, local only`() {
         clock.advance(1_000)
-        val id = photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+        val id = photos.keep(photos.shutter(), "칠판")
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(Origin(OriginType.CAMERA), capture.origin)
         assertEquals(emptyList<CaptureLink>(), capture.links)
@@ -382,12 +375,12 @@ class RecordingsTest {
         val shot = photos.shutter()
         recordings.stop()
 
-        val id = photos.keep(shot) { "칠판".byteInputStream() }
+        val id = photos.keep(shot, "칠판")
 
-        val commits = captureCommits().associateBy { it.capture.id }
-        val links = commits.getValue(recording).capture.links
-        assertEquals(listOf(AttachmentRole.AUDIO_SEGMENT), commits.getValue(recording).capture.attachments.map { it.role })
-        val capture = commits.getValue(id).capture
+        val commits = db.commits().associateBy { it.id }
+        val links = commits.getValue(recording).links
+        assertEquals(listOf(AttachmentRole.AUDIO_SEGMENT), commits.getValue(recording).attachments.map { it.role })
+        val capture = commits.getValue(id)
         assertEquals(Origin(OriginType.CAMERA), capture.origin)
         assertEquals(links, capture.links)
         assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.role to it.cloudPolicy })
@@ -402,26 +395,26 @@ class RecordingsTest {
         recordings.stop()
         campus.remove(course)
 
-        val id = photos.keep(shot) { "칠판".byteInputStream() }
+        val id = photos.keep(shot, "칠판")
 
-        val capture = captureCommits().single { it.capture.id == id }.capture
+        val capture = db.commits().single { it.id == id }
         assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.BLOCKED), capture.attachments.map { it.role to it.cloudPolicy })
     }
 
     @Test
     fun `a seal cut short goes on from the last segment's seq, whatever photos the capture holds`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields()))
-        photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+        photos.keep(photos.shutter(), "칠판")
         recorder.write("abc")
         recorder.rotate()
-        photos.keep(photos.shutter()) { "판서".byteInputStream() }
+        photos.keep(photos.shutter(), "판서")
         recorder.write("de")
         // A seal that added the first segment, then its process died.
-        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))
+        captures.addFile(id, "abc".byteInputStream(), Captures.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))
 
         Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
 
-        val attachments = captureCommits().single().capture.attachments
+        val attachments = db.commits().single().attachments
         assertEquals(listOf(null, null), attachments.filter { it.role == AttachmentRole.PHOTO }.map { it.seq })
         assertEquals(
             listOf(ABC_SHA to 0L, DE_SHA to 1L),
@@ -448,7 +441,7 @@ class RecordingsTest {
 
         recordings.recover()
 
-        assertEquals(listOf(ABC_SHA), captureCommits().single { it.capture.id == id }.capture.attachments.map { it.blobSha256 })
+        assertEquals(listOf(ABC_SHA), db.commits().single { it.id == id }.attachments.map { it.blobSha256 })
         assertEquals(emptyList<String>(), recordings.unsealed.value)
         assertFalse(File(root, id).exists())
     }
@@ -462,7 +455,7 @@ class RecordingsTest {
 
         assertNull(captures.sealOf(orphan))
         assertEquals(Seal.OPEN, captures.sealOf(photo))
-        assertEquals(listOf(photo), views().map { it.id })
+        assertEquals(listOf(photo), captures.listed().map { it.id })
     }
 
     @Test
@@ -479,7 +472,7 @@ class RecordingsTest {
         next.recover()
 
         assertFalse(File(root, id).exists())
-        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+        assertEquals(listOf(id), db.commits().map { it.id })
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
     }
 
@@ -491,7 +484,7 @@ class RecordingsTest {
 
         Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
 
-        assertEquals(listOf(CloudPolicy.BLOCKED), captureCommits().single().capture.attachments.map { it.cloudPolicy })
+        assertEquals(listOf(CloudPolicy.BLOCKED), db.commits().single().attachments.map { it.cloudPolicy })
     }
 
     @Test
@@ -502,7 +495,7 @@ class RecordingsTest {
         val next = nextProcess()
         next.recover()
 
-        val commits = captureCommits().map { it.capture }
+        val commits = db.commits()
         assertEquals(dead.toSet(), commits.map { it.id }.toSet())
         assertEquals(List(dead.size) { listOf(ABC_SHA to CloudPolicy.BLOCKED) }, commits.map { sealed -> sealed.attachments.map { it.blobSha256 to it.cloudPolicy } })
         assertEquals(List(dead.size) { null }, commits.map { it.timeline })
@@ -522,7 +515,7 @@ class RecordingsTest {
         next.recover()
 
         assertEquals(Seal.OPEN, captures.sealOf(id))
-        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
         assertTrue(File(root, "$id/seg-00000.m4a").isFile)
         assertEquals(listOf(id), next.unsealed.value)
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
@@ -531,7 +524,7 @@ class RecordingsTest {
         val later = nextProcess()
         later.recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
         assertEquals(timeline, capture.timeline)
@@ -547,13 +540,13 @@ class RecordingsTest {
         val timeline = journalTimeline(lost)
         makeDatabaseAnew()
         val dayLater = Clock.fixed(Instant.ofEpochMilli(START_WALL).plusSeconds(86_400), ZoneOffset.UTC)
-        fun processDayLater() = Recordings(root, campus, CaptureOutbox(db, files, dayLater), { FakeRecorder() }, clock)
+        fun processDayLater() = Recordings(root, campus, Captures(ownerOf(db, files), files, dayLater), { FakeRecorder() }, clock)
         assertTrue(journal(lost).setReadable(false))
 
         val next = processDayLater()
         next.recover()
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         assertTrue(File(root, "$lost/seg-00000.m4a").isFile)
         assertEquals(listOf(lost), next.unsealed.value)
 
@@ -561,8 +554,8 @@ class RecordingsTest {
         val later = processDayLater()
         later.recover()
 
-        val capture = captureCommits().single().capture
-        assertEquals(listOf(capture.id), views().map { it.id })
+        val capture = db.commits().single()
+        assertEquals(listOf(capture.id), captures.listed().map { it.id })
         assertEquals(Instant.ofEpochMilli(START_WALL), capture.createdAt)
         assertEquals("되살린 녹음, 2026-03-02 09:00 시작", capture.userNote)
         assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
@@ -581,7 +574,7 @@ class RecordingsTest {
         next.recover()
 
         assertEquals(listOf(failing), next.unsealed.value)
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(after, capture.id)
         assertEquals(listOf(CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.cloudPolicy })
         assertEquals(listOf(after), next.recovered.value.map { it.captureId })
@@ -597,7 +590,7 @@ class RecordingsTest {
 
         recordings.stop()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
         assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), capture.timeline!!.events.map { it.type })
@@ -612,7 +605,7 @@ class RecordingsTest {
 
         assertThrows(IOException::class.java) { recordings.start(course) }
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(listOf(CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.cloudPolicy })
         assertEquals(listOf(START, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
         assertEquals(Recordings.State.Idle, recordings.state.value)
@@ -627,7 +620,7 @@ class RecordingsTest {
         assertThrows(IOException::class.java) { recordings.start(course) }
 
         assertEquals(emptyList<String>(), recordings.unsealed.value)
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(listOf(ABC_SHA to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
         assertEquals(listOf(START, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
         assertFalse(File(root, capture.id).exists())
@@ -636,7 +629,7 @@ class RecordingsTest {
     @Test
     fun `a dead recording that holds photos alone and whose journal fails to be read keeps them, and is sealed whole once it reads again`() {
         val id = recordings.start(campus.addCourse("자료구조", CourseFields(defaultCloudPolicy = CloudPolicy.CLOUD_ALLOWED)))
-        photos.keep(photos.shutter()) { "칠판".byteInputStream() }
+        photos.keep(photos.shutter(), "칠판")
         val timeline = journalTimeline(id)
         assertTrue(journal(id).setReadable(false))
 
@@ -644,7 +637,7 @@ class RecordingsTest {
         next.recover()
 
         assertEquals(Seal.OPEN, captures.sealOf(id))
-        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
         assertEquals(listOf(id), next.unsealed.value)
         assertTrue(File(root, id).isDirectory)
 
@@ -652,7 +645,7 @@ class RecordingsTest {
         val later = nextProcess()
         later.recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(listOf(AttachmentRole.PHOTO to CloudPolicy.CLOUD_ALLOWED), capture.attachments.map { it.role to it.cloudPolicy })
         assertEquals(timeline, capture.timeline)
@@ -668,21 +661,21 @@ class RecordingsTest {
         recorder.write("de")
         val timeline = journalTimeline(id)
         // The process died after the first segment was added and before the seal.
-        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.CLOUD_ALLOWED, seq = 0))
+        captures.addFile(id, "abc".byteInputStream(), Captures.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.CLOUD_ALLOWED, seq = 0))
         assertTrue(journal(id).setReadable(false))
 
         val next = nextProcess()
         next.recover()
 
         assertEquals(Seal.OPEN, captures.sealOf(id))
-        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
         assertEquals(listOf(id), next.unsealed.value)
         assertEquals(1, captures.fileCount(id))
 
         assertTrue(journal(id).setReadable(true))
         nextProcess().recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(
             listOf(Segment(ABC_SHA, 0, CloudPolicy.CLOUD_ALLOWED), Segment(DE_SHA, 1, CloudPolicy.CLOUD_ALLOWED)),
             capture.attachments.map { Segment(it.blobSha256, it.seq, it.cloudPolicy) },
@@ -706,7 +699,7 @@ class RecordingsTest {
 
         assertFalse(File(root, id).exists())
         assertEquals(emptyList<String>(), next.unsealed.value)
-        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+        assertEquals(listOf(id), db.commits().map { it.id })
     }
 
     @Test
@@ -720,7 +713,7 @@ class RecordingsTest {
         val next = nextProcess()
         next.recover()
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         assertEquals(emptyList<String>(), next.unsealed.value)
         assertFalse(File(root, open).exists() || File(root, lost).exists())
     }
@@ -732,7 +725,7 @@ class RecordingsTest {
         val left = folder.newFolder("left")
         File(root, lost).copyRecursively(left, overwrite = true)
         nextProcess().recover()
-        val revived = views().map { it.id }
+        val revived = captures.listed().map { it.id }
         assertEquals(1, revived.size)
         left.copyRecursively(File(root, lost), overwrite = true)
         assertTrue(journal(lost).setReadable(false))
@@ -742,7 +735,7 @@ class RecordingsTest {
 
         assertFalse(File(root, lost).exists())
         assertEquals(emptyList<String>(), next.unsealed.value)
-        assertEquals(revived, views().map { it.id })
+        assertEquals(revived, captures.listed().map { it.id })
     }
 
     @Test
@@ -759,7 +752,7 @@ class RecordingsTest {
 
         assertEquals(listOf("start", "stop"), recorder.calls)
         assertEquals(Recordings.State.Idle, recordings.state.value)
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         dir?.deleteRecursively()
     }
 
@@ -806,7 +799,7 @@ class RecordingsTest {
                 event(SEGMENT_CLOSE, 3_000, 2_000),
                 event(STOP, 3_000, 2_000),
             ),
-            captureCommits().single().capture.timeline!!.events,
+            db.commits().single().timeline!!.events,
         )
     }
 
@@ -823,7 +816,7 @@ class RecordingsTest {
         clock.advance(1_000)
         recordings.stop()
 
-        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), captureCommits().last().capture.timeline!!.events.map { it.type })
+        assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), db.commits().last().timeline!!.events.map { it.type })
     }
 
     @Test
@@ -855,7 +848,7 @@ class RecordingsTest {
 
         assertEquals(Recordings.State.Idle, recordings.state.value)
         assertEquals(listOf("start", "stop"), recorder.calls)
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
         assertEquals(STOP, capture.timeline!!.events.last().type)
@@ -874,7 +867,7 @@ class RecordingsTest {
         val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
         next.recover()
 
-        assertEquals(setOf(first, second), captureCommits().map { it.capture.id }.toSet())
+        assertEquals(setOf(first, second), db.commits().map { it.id }.toSet())
         assertEquals(setOf(first, second), next.recovered.value.map { it.captureId }.toSet())
         next.dismissRecovered()
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
@@ -892,7 +885,7 @@ class RecordingsTest {
         val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
         next.recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), capture.attachments.map { it.blobSha256 to it.seq })
         assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, SEGMENT_OPEN), capture.timeline!!.events.map { it.type })
@@ -916,7 +909,7 @@ class RecordingsTest {
 
         Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
 
-        assertEquals(listOf(ABC_SHA to 0L), captureCommits().single { it.capture.id == id }.capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(listOf(ABC_SHA to 0L), db.commits().single { it.id == id }.attachments.map { it.blobSha256 to it.seq })
     }
 
     @Test
@@ -926,7 +919,7 @@ class RecordingsTest {
         val next = Recordings(root, campus, captures, { FakeRecorder() }, clock)
         next.recover()
 
-        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
         assertNull(captures.sealOf(id))
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
         assertFalse(File(root, id).exists())
@@ -938,7 +931,7 @@ class RecordingsTest {
 
         recordings.stop()
 
-        assertEquals(emptyList<CommitCapture>(), captureCommits())
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
         assertNull(captures.sealOf(id))
         assertEquals(Recordings.State.Idle, recordings.state.value)
     }
@@ -950,11 +943,11 @@ class RecordingsTest {
         recorder.rotate()
         recorder.write("de")
         // the process died after the first segment was added and before the seal
-        captures.addFile(id, "abc".byteInputStream(), CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, declaredMime = "audio/mp4", seq = 0))
+        captures.addFile(id, "abc".byteInputStream(), Captures.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, declaredMime = "audio/mp4", seq = 0))
 
         Recordings(root, campus, captures, { FakeRecorder() }, clock).recover()
 
-        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), captureCommits().single().capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), db.commits().single().attachments.map { it.blobSha256 to it.seq })
     }
 
     /** #215: the platform deletes a corrupt database and makes it anew, and the recording's Capture goes with it. */
@@ -973,7 +966,7 @@ class RecordingsTest {
         val next = nextProcess()
         next.recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertNotEquals(lost, capture.id)
         assertEquals(Origin(OriginType.RECORD), capture.origin)
         assertEquals(emptyList<CaptureLink>(), capture.links)
@@ -996,7 +989,7 @@ class RecordingsTest {
 
         nextProcess().recover()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals("되살린 녹음, 시작 시각을 알 수 없음", capture.userNote)
         assertEquals(listOf(ABC_SHA to CloudPolicy.BLOCKED), capture.attachments.map { it.blobSha256 to it.cloudPolicy })
         assertNull(capture.timeline)
@@ -1010,13 +1003,13 @@ class RecordingsTest {
         val next = nextProcess()
         whileNoCopyFits { next.recover() }
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         assertEquals(listOf(lost), next.unsealed.value)
         assertTrue(File(root, lost).isDirectory)
 
         next.recover()
 
-        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), captureCommits().single().capture.attachments.map { it.blobSha256 to it.seq })
+        assertEquals(listOf(ABC_SHA to 0L, DE_SHA to 1L), db.commits().single().attachments.map { it.blobSha256 to it.seq })
         assertEquals(emptyList<String>(), next.unsealed.value)
         assertFalse(File(root, lost).exists())
     }
@@ -1028,7 +1021,7 @@ class RecordingsTest {
         val left = folder.newFolder("left")
         File(root, lost).copyRecursively(left, overwrite = true)
         nextProcess().recover()
-        val revived = views().map { it.id }
+        val revived = captures.listed().map { it.id }
         assertEquals(1, revived.size)
 
         // the process died after the seal, with none, one or both of the segments deleted
@@ -1039,7 +1032,7 @@ class RecordingsTest {
             val next = nextProcess()
             next.recover()
 
-            assertEquals("the recording is in two captures, with $deleted deleted", revived, views().map { it.id })
+            assertEquals("the recording is in two captures, with $deleted deleted", revived, captures.listed().map { it.id })
             assertEquals(revived, next.recovered.value.map { it.captureId })
             assertFalse(File(root, lost).exists())
         }
@@ -1056,7 +1049,7 @@ class RecordingsTest {
         assertEquals(listOf(lost), next.unsealed.value)
         assertTrue(File(root, lost).setReadable(true))
         next.recover()
-        assertEquals(listOf(ABC_SHA, DE_SHA), captureCommits().single().capture.attachments.map { it.blobSha256 })
+        assertEquals(listOf(ABC_SHA, DE_SHA), db.commits().single().attachments.map { it.blobSha256 })
     }
 
     @Test
@@ -1075,7 +1068,7 @@ class RecordingsTest {
         assertEquals(listOf(id), next.unsealed.value)
 
         next.recover()
-        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+        assertEquals(listOf(id), db.commits().map { it.id })
     }
 
     /** The Hub orders a lecture session's inputs by when their Captures were made. */
@@ -1084,9 +1077,9 @@ class RecordingsTest {
         twoSegmentsWithoutCapture()
         val dayLater = Clock.fixed(Instant.ofEpochMilli(START_WALL).plusSeconds(86_400), ZoneOffset.UTC)
 
-        Recordings(root, campus, CaptureOutbox(db, files, dayLater), { FakeRecorder() }, clock).recover()
+        Recordings(root, campus, Captures(ownerOf(db, files), files, dayLater), { FakeRecorder() }, clock).recover()
 
-        assertEquals(Instant.ofEpochMilli(START_WALL), captureCommits().single().capture.createdAt)
+        assertEquals(Instant.ofEpochMilli(START_WALL), db.commits().single().createdAt)
     }
 
     @Test
@@ -1095,9 +1088,9 @@ class RecordingsTest {
         assertTrue(File(root, "$lost/recording.json").delete())
         val dayLater = Instant.ofEpochMilli(START_WALL).plusSeconds(86_400)
 
-        Recordings(root, campus, CaptureOutbox(db, files, Clock.fixed(dayLater, ZoneOffset.UTC)), { FakeRecorder() }, clock).recover()
+        Recordings(root, campus, Captures(ownerOf(db, files), files, Clock.fixed(dayLater, ZoneOffset.UTC)), { FakeRecorder() }, clock).recover()
 
-        assertEquals(dayLater, captureCommits().single().capture.createdAt)
+        assertEquals(dayLater, db.commits().single().createdAt)
     }
 
     @Test
@@ -1110,7 +1103,7 @@ class RecordingsTest {
 
         nextProcess().recover()
 
-        val ids = captureCommits().map { it.capture.id }
+        val ids = db.commits().map { it.id }
         assertEquals(2, ids.size)
         assertEquals(ids, ids.map { UUID.fromString(it).toString() })
         assertFalse(empty.exists() || torn.exists())
@@ -1154,7 +1147,7 @@ class RecordingsTest {
         val next = nextProcess()
         next.recover()
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         assertEquals(emptyList<Recordings.Recovered>(), next.recovered.value)
         assertFalse(File(root, lost).exists())
     }
@@ -1167,7 +1160,7 @@ class RecordingsTest {
 
         recordings.stop()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
         assertEquals(listOf(START, SEGMENT_OPEN, SEGMENT_CLOSE, STOP), capture.timeline!!.events.map { it.type })
         assertEquals(Recordings.State.Idle, recordings.state.value)
@@ -1184,7 +1177,7 @@ class RecordingsTest {
         assertEquals(Seal.OPEN, captures.sealOf(id))
         assertTrue(recordings.state.value is Recordings.State.Recording)
         recordings.stop()
-        assertEquals(listOf(id), captureCommits().map { it.capture.id })
+        assertEquals(listOf(id), db.commits().map { it.id })
     }
 
     @Test
@@ -1197,7 +1190,7 @@ class RecordingsTest {
 
         assertThrows(IllegalArgumentException::class.java) { recordings.start("c56a4180-65aa-42ec-a945-5fd21dec0538") }
 
-        assertEquals(listOf(id), views().map { it.id })
+        assertEquals(listOf(id), captures.listed().map { it.id })
         assertEquals(emptyList<String>(), root.list().orEmpty().filter { File(root, it).isDirectory })
         assertEquals(Recordings.State.Idle, recordings.state.value)
     }
@@ -1209,7 +1202,7 @@ class RecordingsTest {
 
         assertThrows(IOException::class.java) { recordings.start(course) }
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), views())
+        assertEquals(emptyList<Captures.Listed>(), captures.listed())
         assertEquals(emptyList<String>(), root.list().orEmpty().filter { File(root, it).isDirectory })
         assertEquals(Recordings.State.Idle, recordings.state.value)
     }
@@ -1222,7 +1215,7 @@ class RecordingsTest {
 
         recorder.fail()
 
-        val capture = captureCommits().single().capture
+        val capture = db.commits().single()
         assertEquals(listOf(ABC_SHA), capture.attachments.map { it.blobSha256 })
         assertEquals(event(STOP, 1_000, 1_000), capture.timeline!!.events.last())
         assertEquals(Recordings.State.Idle, recordings.state.value)
@@ -1239,13 +1232,13 @@ class RecordingsTest {
         assertEquals(emptyList<String>(), recorder.calls)
     }
 
-    private data class Segment(val sha256: String, val seq: Long?, val policy: CloudPolicy)
-
-    /** The capture.commits a pass sends, once every Blob is stored. */
-    private fun captureCommits(): List<CommitCapture> {
-        for (upload in sync.uploads()) sync.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
-        return sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
+    /** The camera wrote [content] for [shot], and it is kept. */
+    private fun Photos.keep(shot: Photos.Shot, content: String): String {
+        shot.file.writeText(content)
+        return keep(shot)
     }
+
+    private data class Segment(val sha256: String, val seq: Long?, val policy: CloudPolicy)
 
     /** The app's process after this one: it knows the folders and the store, and no recording goes on in it. */
     private fun nextProcess() = Recordings(root, campus, captures, { FakeRecorder() }, clock)
@@ -1288,8 +1281,6 @@ class RecordingsTest {
         val kept = wireJson.parseToJsonElement(journal(captureId).readText()).jsonObject
         return wireJson.decodeFromJsonElement(Timeline.serializer(), kept.getValue("timeline"))
     }
-
-    private fun views(): List<CaptureOutbox.CaptureView> = runBlocking { captures.observe().first() }
 
     private fun event(type: TimelineEventType, afterMs: Long, mediaPosMs: Long) = TimelineEvent(type, START_MONO + ms(afterMs), mediaPosMs)
 

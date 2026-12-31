@@ -1,0 +1,312 @@
+package campuslife.android
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.MainActivity.Destination
+import campuslife.android.campus.Campus
+import campuslife.android.data.listed
+import campuslife.android.play.Sounds
+import campuslife.android.record.RecordingService
+import campuslife.android.record.Recordings
+import campuslife.android.ui.AGENDA_CREATE
+import campuslife.android.ui.CREATE_SAVE
+import campuslife.android.ui.CREATE_TITLE
+import campuslife.android.ui.HOME_RECORD
+import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.PHOTO_TAG
+import campuslife.android.ui.Photo
+import campuslife.android.ui.QUICK_NOTE_TEXT
+import campuslife.android.ui.ShareActivity
+import campuslife.android.ui.photoOf
+import campuslife.wire.CourseFields
+import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
+import campuslife.wire.LocalTimeRule
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.fakes.RoboCursor
+import org.robolectric.shadows.ShadowActivity
+import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * The app on a new phone with nothing else: no computer, no account, no connection (#311). On the first day a lecture is recorded
+ * with a photo in it, a note and a task are written, a card is reviewed, a text is shared by another app and a file is imported.
+ * The process dies in the middle of a second recording, and the app opened again has all of it: both recordings play, the photo
+ * of the lecture shows, the text is read, and the file is saved out as it came.
+ *
+ * All of this is pressed on the screens, except for what this runtime lacks or no screen offers yet. The test writes the sounds
+ * of the microphone and the pictures of the camera, and puts the course and the card in the store. No screen opens a photo taken
+ * outside a recording, so its original is looked for.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = AppShellTest.FOLDED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AloneTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
+    private val sounds = Sounds()
+
+    /** A picture of the board, 40 px wide and 30 high, and one of a notice on a wall, 20 px each way. */
+    private val board = picture(40, 30)
+    private val notice = picture(20, 20)
+
+    @Test
+    fun `the first day stays through the death of the process, and is played, seen and read`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        awaitUpkeep()
+        val before = whose()
+
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
+            record("앞 강의", photo = board)
+            photograph(notice)
+            press(hasText(app.getString(R.string.home_note)))
+            compose.onNode(hasTestTag(QUICK_NOTE_TEXT)).performTextInput("내일 휴강")
+            press(hasText(app.getString(R.string.item_save)))
+            waitFor(hasText(app.getString(R.string.capture_kept)))
+            add("보고서")
+            // No screen makes a card of nothing: they are made of a note.
+            store { app.graph.items.create(ItemData(ItemKind.FLASHCARD, title = "스택은?", body = "나중에 넣은 것이 먼저 나옵니다.", fields = JsonObject(emptyMap()))) }
+            review()
+            share("동아리 모집, 3월 9일까지")
+            import("강의계획서.pdf", SYLLABUS, screen)
+            record("뒤 강의", stopped = false)
+        }
+        startProcessAgain()
+
+        assertEquals("another owner began", before, whose())
+        val captures = store { app.graph.captures.listed() }
+        assertEquals("$captures", 6, captures.size)
+        assertTrue("a Capture is still open: $captures", captures.none { it.open })
+        assertEquals(1, store { app.graph.db.cache().rowsOf("recall") }.size)
+        assertTrue("the notice is gone", File(app.filesDir, AppGraph.BLOBS).listFiles().orEmpty().any { it.readBytes().contentEquals(notice) })
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            compose.goTo(Destination.AGENDA)
+            waitFor(hasText("보고서"))
+            compose.goTo(Destination.CARDS)
+            waitFor(hasText("오늘 복습할 카드가 없습니다.", substring = true))
+            compose.goTo(Destination.INBOX)
+            waitFor(hasText("내일 휴강"))
+            compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText("동아리 모집, 3월 9일까지"))
+            compose.goTo(Destination.LECTURES)
+            press(hasText("자료구조", substring = true))
+            press(hasText(app.getString(R.string.lectures_to_materials)))
+            assertEquals(setOf("앞 강의", "뒤 강의"), heard())
+            assertEquals(listOf(40 to 30), seen())
+            assertArrayEquals(SYLLABUS, saved("강의계획서.pdf", screen))
+        }
+    }
+
+    private fun whose() = store { app.graph.owner.identity() }.let { listOf(it.hubId, it.epoch, it.deviceId) }
+
+    /**
+     * Records from home while the microphone gives [sound], with a photo of [photo] taken meanwhile. Unless it is [stopped] it goes
+     * on, and the process dies in it.
+     */
+    private fun record(sound: String, photo: ByteArray? = null, stopped: Boolean = true) {
+        compose.goTo(Destination.HOME)
+        press(hasTestTag(HOME_RECORD))
+        val start = generateSequence { shadowOf(app).nextStartedService }.last { it.action == RecordingService.ACTION_START }
+        val service = Robolectric.buildService(RecordingService::class.java, start).create()
+        service.get().onStartCommand(start, 0, 1)
+        val recordings = app.graph.recordings
+        compose.waitUntil(TIMEOUT) { recordings.state.value is Recordings.State.Recording }
+        val id = (recordings.state.value as Recordings.State.Recording).captureId
+        File(app.filesDir, "${AppGraph.RECORDINGS}/$id/seg-00000.m4a").writeText(sound)
+        photo?.let(::photograph)
+        if (!stopped) return
+        service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)
+        compose.waitUntil(TIMEOUT) { recordings.state.value == Recordings.State.Idle && shadowOf(service.get()).isStoppedBySelf }
+        compose.waitForIdle()
+        service.destroy()
+    }
+
+    /** The camera, which this runtime lacks, writes [picture] between the shutter and the keeping of it. */
+    private fun photograph(picture: ByteArray) {
+        store {
+            val shot = app.graph.photos.shutter()
+            shot.file.writeBytes(picture)
+            app.graph.photos.keep(shot)
+        }
+    }
+
+    private fun picture(width: Int, height: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
+
+    /** Another app shares [text], and the user picks this one in the share sheet. */
+    private fun share(text: String) {
+        val sent = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        val screen = Robolectric.buildActivity(ShareActivity::class.java, sent).setup()
+        compose.waitUntil(TIMEOUT) { screen.get().isFinishing }
+        assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
+        screen.pause().stop().destroy()
+    }
+
+    /** Presses the import and picks a document of [bytes] that its provider calls [name]. */
+    private fun import(name: String, bytes: ByteArray, screen: ActivityScenario<MainActivity>) {
+        val picked = Uri.parse("content://campuslife.test/documents/1")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(picked) { bytes.inputStream() }
+        val row = RoboCursor().apply {
+            setColumnNames(listOf(OpenableColumns.DISPLAY_NAME))
+            setResults(arrayOf(arrayOf<Any>(name)))
+        }
+        shadowOf(app.contentResolver).setCursor(picked, row)
+        compose.goTo(Destination.CAPTURE)
+        press(hasText(app.getString(R.string.capture_import)))
+        answer(screen, picked)
+        waitFor(hasText(app.getString(R.string.capture_kept)))
+        waitFor(hasText(name))
+    }
+
+    /** The other app that [screen] asked for a document gives [document]. */
+    private fun answer(screen: ActivityScenario<MainActivity>, document: Uri) {
+        compose.waitUntil(TIMEOUT) {
+            var asked: ShadowActivity.IntentForResult? = null
+            screen.onActivity { activity ->
+                asked = shadowOf(activity).nextStartedActivityForResult?.also {
+                    shadowOf(activity).receiveResult(it.intent, Activity.RESULT_OK, Intent().setData(document))
+                }
+            }
+            asked != null
+        }
+        compose.waitForIdle()
+    }
+
+    private fun add(task: String) {
+        compose.goTo(Destination.AGENDA)
+        press(hasTestTag(AGENDA_CREATE))
+        waitFor(hasTestTag(CREATE_TITLE))
+        compose.onNode(hasTestTag(CREATE_TITLE)).performTextInput(task)
+        press(hasTestTag(CREATE_SAVE))
+        waitFor(hasText(task))
+    }
+
+    private fun review() {
+        compose.goTo(Destination.CARDS)
+        press(hasText(app.getString(R.string.cards_start, 1)))
+        press(hasText(app.getString(R.string.cards_reveal)))
+        press(hasText(app.getString(R.string.cards_good), substring = true))
+        waitFor(hasText(app.getString(R.string.cards_rated, 1)))
+    }
+
+    /** What each recording of the lecture open plays once it is pressed. */
+    private fun heard(): Set<String> = each(named(R.string.lectures_listen_named, R.string.lectures_recording)) { press ->
+        val before = sounds.made.size
+        press()
+        compose.waitUntil(TIMEOUT) { sounds.made.size > before && sounds.sounding() == sounds.made.last() }
+        sounds.made.last().file.readText()
+    }.toSet()
+
+    /** The width and height of what shows as each photo of the lecture open is pressed. */
+    private fun seen(): List<Pair<Int, Int>> = each(named(R.string.materials_open_named, R.string.lectures_photo)) { press ->
+        press()
+        waitFor(hasTestTag(PHOTO_TAG))
+        val open = app.graph.lectures.material.value?.step as MaterialsModel.Step.Showing
+        (photoOf(open.file) as Photo.Shown).bitmap.let { shown -> shown.width to shown.height }
+    }
+
+    /** The buttons that do [what] to each [thing] of a lecture, whenever it was taken. */
+    private fun named(what: Int, thing: Int): SemanticsMatcher =
+        hasContentDescription(app.getString(what, app.getString(thing, "")).trim(), substring = true)
+
+    /** What [look] says as each of the [buttons] is pressed in turn, each closed after. */
+    private fun <T> each(buttons: SemanticsMatcher, look: (press: () -> Unit) -> T): List<T> {
+        waitFor(buttons)
+        return compose.onAllNodes(buttons).fetchSemanticsNodes().indices.map { at ->
+            val said = look {
+                compose.onAllNodes(buttons)[at].performScrollTo().performClick()
+                compose.waitForIdle()
+            }
+            press(hasText(app.getString(R.string.materials_close)))
+            waitFor(buttons)
+            said
+        }
+    }
+
+    /** What a document gets that the user saves the material called [name] to. */
+    private fun saved(name: String, screen: ActivityScenario<MainActivity>): ByteArray {
+        val chosen = Uri.parse("content://campuslife.test/documents/saved")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(chosen, written)
+        compose.goTo(Destination.CAPTURE)
+        press(hasContentDescription(app.getString(R.string.materials_save_named, name)))
+        answer(screen, chosen)
+        waitFor(hasText(app.getString(R.string.materials_saved)))
+        return written.toByteArray()
+    }
+
+    /** What the process held goes without a word, and its files stay; the next one begins as the app does. */
+    private fun startProcessAgain() {
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, openSound = sounds::open)))
+        store { app.graph.upkeep.run() }
+    }
+
+    private fun press(button: SemanticsMatcher) {
+        val here = button and hasClickAction()
+        waitFor(here)
+        val scrolls = compose.onAllNodes(here and hasAnyAncestor(hasScrollAction())).fetchSemanticsNodes().isNotEmpty()
+        if (scrolls) compose.onNode(here).performScrollTo()
+        compose.onNode(here).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun waitFor(what: SemanticsMatcher) {
+        compose.waitUntil(TIMEOUT) { compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    private fun <T> store(work: () -> T): T = runBlocking(Dispatchers.IO) { work() }
+
+    private companion object {
+        const val TIMEOUT = 10_000L
+
+        val SYLLABUS = "%PDF-1.7 강의계획서".toByteArray()
+
+        /** A class all day of every day, so that home offers to record it now. */
+        val ALWAYS = LocalTimeRule(
+            listOf(1, 2, 3, 4, 5, 6, 7), LocalTime.of(0, 0), LocalTime.of(23, 59), "Asia/Seoul", LocalDate.of(2000, 1, 1), LocalDate.of(9999, 12, 31),
+        )
+    }
+}

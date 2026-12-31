@@ -1,6 +1,6 @@
 package campuslife.android.ui
 
-import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.ui.Ink.Extent
 import campuslife.android.ui.Ink.Missing
 import campuslife.android.ui.Ink.Said

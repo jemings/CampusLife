@@ -132,6 +132,27 @@ class AgendaListTest {
         assertFalse(cancelled.checkable)
     }
 
+    /** With no other list of them, and no search, a check would else hide for good what an Item says. */
+    @Test
+    fun `every done item stands in a bucket or among the done, the last changed first`() {
+        val list = of(
+            task("처음 끝낸 일", progress = "completed"),
+            task("지난 완료", progress = "completed", due = date("2026-03-03")),
+            task("오래전 완료", progress = "completed", due = date("2025-03-03")),
+            task("오늘 완료", progress = "completed", due = date("2026-03-04")),
+            task("먼 완료", progress = "completed", due = date("2026-09-01")),
+            item("그만둔 기회", "opportunity", starts = date("2026-02-01"), due = date("2026-02-02"), fields = """{"progress":"cancelled"}"""),
+            item("접수가 지난 기회", "opportunity", starts = date("2026-02-01"), due = date("2026-03-10"), fields = """{"progress":"completed"}"""),
+            task("하지 않은 일"),
+            item("메모", "note"),
+        )
+
+        assertEquals(listOf("그만둔 기회", "먼 완료", "오래전 완료", "지난 완료", "처음 끝낸 일"), list.done.map { it.title })
+        assertEquals(listOf("오늘 완료", "접수가 지난 기회", "하지 않은 일"), list.rows.map { it.title })
+        assertEquals(listOf(Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, null), list.done.map { it.role })
+        assertEquals(listOf(false, true, true, true, true), list.done.map { it.checkable && it.checked })
+    }
+
     @Test
     fun `classes and lecture sessions are no rows, and a kind without progress takes no check`() {
         val list = of(
@@ -146,10 +167,10 @@ class AgendaListTest {
     }
 
     @Test
-    fun `a row carries the progress shown as it is, the item's pending and its conflict`() {
+    fun `a row carries the progress shown as it is, and its conflict`() {
         val unknown = task("새 값", progress = "archived", due = date("2026-03-04"))
         val absent = item("진행 없는 과제", "assignment", due = date("2026-03-04"), fields = """{"course_id":"$COURSE"}""")
-        val list = AgendaList.of(listOf(unknown, absent.copy(pending = true)), setOf(unknown.id), today)
+        val list = AgendaList.of(listOf(unknown, absent), setOf(unknown.id), today)
 
         val rows = list.rows.associateBy { it.title }
         assertEquals(JsonPrimitive("archived") as JsonElement, rows.getValue("새 값").shownProgress)
@@ -157,7 +178,6 @@ class AgendaListTest {
         assertTrue(rows.getValue("새 값").checkable)
         assertTrue(rows.getValue("새 값").conflicted)
         assertEquals(JsonNull as JsonElement, rows.getValue("진행 없는 과제").shownProgress)
-        assertTrue(rows.getValue("진행 없는 과제").pending)
         assertFalse(rows.getValue("진행 없는 과제").conflicted)
     }
 
@@ -171,12 +191,12 @@ class AgendaListTest {
     }
 
     @Test
-    fun `an item with a start and a due time shows once for each, and a create not answered yet shows too`() {
-        val unsent = JsonObject(
+    fun `an item with a start and a due time shows once for each, and one whose row says less than it may shows too`() {
+        val unread = JsonObject(
             mapOf(
                 "id" to JsonPrimitive(ID_2),
                 "kind" to JsonPrimitive("task"),
-                "title" to JsonPrimitive("보낸 적 없음"),
+                "title" to JsonPrimitive("제목과 기한만"),
                 "due_at" to JsonPrimitive("2026-03-05T01:00:00.000Z"),
                 "fields" to JsonObject(mapOf("progress" to JsonPrimitive("planned"))),
             ),
@@ -184,14 +204,14 @@ class AgendaListTest {
         val list = AgendaList.of(
             listOf(
                 item("발표", "task", starts = "\"2026-03-04T01:00:00.000Z\"", due = "\"2026-03-10T01:00:00.000Z\"", fields = """{"progress":"planned"}"""),
-                UserData.ItemView(ID_2, ItemKind.TASK, unsent, pending = true),
+                UserData.ItemView(ID_2, ItemKind.TASK, unread),
             ),
             emptySet(),
             today,
         )
 
         assertEquals(
-            listOf("발표" to Agenda.Role.HAPPENS, "보낸 적 없음" to Agenda.Role.DUE, "발표" to Agenda.Role.DUE),
+            listOf("발표" to Agenda.Role.HAPPENS, "제목과 기한만" to Agenda.Role.DUE, "발표" to Agenda.Role.DUE),
             list.rows.map { it.title to it.role },
         )
         assertEquals(list.rows.size, list.rows.map { it.key }.toSet().size)
@@ -226,7 +246,7 @@ class AgendaListTest {
         val row = Json.parseToJsonElement(
             """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","fields":$fields,"rev":$made$columns}""",
         ) as JsonObject
-        return UserData.ItemView(id, ItemKind(kind), row, pending = false)
+        return UserData.ItemView(id, ItemKind(kind), row)
     }
 
     private fun date(day: String, tz: String = "Asia/Seoul") = """{"date":"$day","tz":"$tz"}"""

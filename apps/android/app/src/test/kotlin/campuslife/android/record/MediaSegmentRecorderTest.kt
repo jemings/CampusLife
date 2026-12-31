@@ -6,9 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import java.io.File
+import java.nio.ByteBuffer
 import java.time.Duration
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,7 +95,7 @@ class MediaSegmentRecorderTest {
     }
 
     @Test
-    fun `a file stopped before any audio came is deleted, as MediaRecorder says it is not a whole file`() {
+    fun `a file stopped before any audio came is deleted, and one that holds sound though it was not finished is kept`() {
         val recorder = MediaSegmentRecorder(app) { context ->
             object : MediaRecorder(context) {
                 override fun stop() {
@@ -100,13 +103,40 @@ class MediaSegmentRecorderTest {
                 }
             }
         }
-        val first = nextFile()
-        recorder.start(first, ::nextFile, heard)
-        first.writeText("header")
+        val silent = nextFile()
+        recorder.start(silent, ::nextFile, heard)
+        silent.writeBytes(HEADER)
+        recorder.stop()
+
+        assertFalse(silent.exists())
+
+        val cut = nextFile()
+        recorder.start(cut, ::nextFile, heard)
+        cut.writeBytes(HEADER + SOUND)
+        recorder.stop()
+
+        assertArrayEquals(HEADER + SOUND, cut.readBytes())
+        assertEquals(listOf("open seg-0", "close seg-0", "open seg-1", "close seg-1"), heard.said)
+    }
+
+    @Test
+    fun `the microphone is let go though the file cannot be judged, and the file stays`() {
+        val recorder = MediaSegmentRecorder(app) { context ->
+            object : MediaRecorder(context) {
+                override fun stop() {
+                    throw RuntimeException("stop failed")
+                }
+            }.also(made::add)
+        }
+        val file = nextFile()
+        recorder.start(file, ::nextFile, heard)
+        // A file that opens and cannot be read any further.
+        file.writeBytes(UNREADABLE)
 
         recorder.stop()
 
-        assertFalse(first.exists())
+        assertEquals(ShadowMediaRecorder.STATE_RELEASED, shadowOf(made.single()).state)
+        assertTrue(file.exists())
         assertEquals(listOf("open seg-0", "close seg-0"), heard.said)
     }
 
@@ -126,5 +156,15 @@ class MediaSegmentRecorderTest {
         override fun onError(cause: Throwable) {
             said += "error"
         }
+    }
+
+    private companion object {
+        /** What a recorder writes before any sound: whose file it is, and a box that will hold the sound, its size not known yet. */
+        val HEADER = byteArrayOf(0, 0, 0, 12) + "ftypmp42".toByteArray() + "????mdat".toByteArray()
+        val SOUND = byteArrayOf(1, 2, 3)
+
+        /** A box so long that the place after it is none a file has. */
+        val UNREADABLE = byteArrayOf(0, 0, 0, 12) + "ftypmp42".toByteArray() +
+            ByteBuffer.allocate(16).putInt(1).put("free".toByteArray()).putLong(Long.MAX_VALUE).array()
     }
 }

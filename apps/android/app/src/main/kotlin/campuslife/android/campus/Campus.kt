@@ -24,8 +24,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Terms, courses and the LectureSession of a course on a day, over the write seam [UserData]. A value the Hub's
- * contract refuses is refused here with an IllegalArgumentException, so it never waits in the Outbox to be rejected.
+ * Terms, courses and the LectureSession of a course on a day, over the write seam [UserData]. A value the contract refuses
+ * is refused here with an IllegalArgumentException.
  */
 class Campus(private val data: UserData) {
     /** A term as shown; [mark] is what an edit of it begins from, with the values shown ([UserData.Drawn]). */
@@ -33,7 +33,6 @@ class Campus(private val data: UserData) {
         val id: String,
         val title: String,
         val fields: TermFields,
-        val pending: Boolean,
         val mark: UserData.Mark = UserData.Mark(),
     )
 
@@ -42,16 +41,15 @@ class Campus(private val data: UserData) {
         val id: String,
         val title: String,
         val fields: CourseFields,
-        val pending: Boolean,
         val mark: UserData.Mark = UserData.Mark(),
     )
 
-    /** Terms latest first, courses by title. Whether one missing here may still come from the Hub, [read] tells. */
+    /** Terms latest first, courses by title. Whether one missing here may still come, [read] tells. */
     data class Timetable(val terms: List<Term>, val courses: List<Course>, val read: FeedRead = FeedRead.WHOLE)
 
     fun observe(): Flow<Timetable> = data.observeItems().map { items ->
         Timetable(
-            terms = items.mapNotNull { item -> typed<TermFields>(item, ItemKind.TERM)?.let { Term(item.id, item.title, it, item.pending, item.mark) } }
+            terms = items.mapNotNull { item -> typed<TermFields>(item, ItemKind.TERM)?.let { Term(item.id, item.title, it, item.mark) } }
                 .sortedWith(compareByDescending<Term> { it.fields.startsOn.date }.thenBy { it.title }),
             courses = items.mapNotNull(::courseOf)
                 .sortedWith(compareBy<Course> { it.title }.thenBy { it.id }),
@@ -85,7 +83,7 @@ class Campus(private val data: UserData) {
         ?.let(::courseOf)
 
     private fun courseOf(item: UserData.ItemView): Course? =
-        typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.pending, item.mark) }
+        typed<CourseFields>(item, ItemKind.COURSE)?.let { Course(item.id, item.title, it, item.mark) }
 
     /** Deletes a term or a course. */
     fun remove(id: String) = data.delete(EntityRef(MutableEntity.ITEM, id))
@@ -110,8 +108,8 @@ class Campus(private val data: UserData) {
     private class Change(val seen: JsonElement, val to: JsonElement)
 
     /**
-     * Sends [changes], begun on what the user saw with [mark]: each goes over this device's own edits since, and is checked
-     * at the Hub against what the user saw, not against what a pull showed since (D18, #239 decision 3).
+     * Stores [changes], begun on what the user saw with [mark]: each goes over this device's own edits since, and is checked
+     * against what the user saw (D18, #239 decision 3).
      */
     private fun patch(id: String, mark: UserData.Mark, changes: Map<String, Change>) {
         val drawn = UserData.Drawn(changes.mapValues { it.value.seen }, mark)

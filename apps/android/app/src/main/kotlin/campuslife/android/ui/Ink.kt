@@ -19,11 +19,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.WrittenLayer
 import campuslife.android.data.WrittenPage
-import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.android.sync.Route
 import java.io.File
+
+/** The [network] a fetch would go over, null for none, and whether it is [metered]. */
+data class Route(val network: String?, val metered: Boolean)
 
 /**
  * The handwriting of the document in the viewer (#17), by page from 0, and how far each layer of it came to this phone;
@@ -92,7 +94,7 @@ data class Ink(
         /** Its page is off the screen, and nothing is fetched ahead for [stop]: never a layer's [Layer.missing], only what [told] says. */
         data class NotAhead(val stop: Stop) : Missing
 
-        /** Its overlay is more than this phone draws ([MOST_OVERLAY_BYTES][campuslife.android.sync.MaterialFiles.MOST_OVERLAY_BYTES]). */
+        /** Its overlay is more than this phone draws ([MOST_OVERLAY_BYTES][campuslife.android.data.MaterialFiles.MOST_OVERLAY_BYTES]). */
         data object TooMuch : Missing
 
         /** The file is here and did not draw: never a layer's [Layer.missing], only what [Page.said] tells. */

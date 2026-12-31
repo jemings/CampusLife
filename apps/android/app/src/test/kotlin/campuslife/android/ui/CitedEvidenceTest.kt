@@ -11,11 +11,11 @@ import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.LecturesModel.Refused
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.wire.Locator
@@ -587,22 +587,6 @@ class CitedEvidenceTest {
         list.shows()
         store.db.cache().remove("attachment", id(31))
         eventually(list.evidence.material) { it?.step == Step.Purged }
-    }
-
-    @Test
-    fun `a move to another Hub closes what is open and what was refused, and calls none of it gone`() {
-        val list = list()
-        for (cited in listOf(EvidenceRows.time, EvidenceRows.page, Locator.Document(1, "ee".repeat(32)))) {
-            list.cite(cited)
-            eventually(list.state) { it.material != null && it.open?.locator == cited || it.refused != null }
-
-            rig.moves.value++
-
-            eventually(list.state) { it == CitedEvidence.State() }
-            eventually(list.evidence.material) { it == null }
-            assertNull(list.evidence.refused.value)
-        }
-        assertNull(sounds.sounding())
     }
 
     /** The name is read off the main thread, and its answer comes to a screen that went on. */

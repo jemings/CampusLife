@@ -9,15 +9,15 @@ import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
+import campuslife.android.data.applied
+import campuslife.android.data.everything
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Semester
 import campuslife.wire.TermFields
-import campuslife.wire.wireJson
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
@@ -92,6 +92,9 @@ class CampusModelTest {
             { model.saveTerm(null, TERM.copy(endsOn = "2026-02-30")) } to CampusModel.Notice.BAD_DATE,
             { model.saveTerm(null, TERM.copy(endsOn = "2026-03-01")) } to CampusModel.Notice.REFUSED,
             { model.saveCourse(null, COURSE.copy(title = "")) } to CampusModel.Notice.NO_TITLE,
+            { model.saveCourse(null, COURSE.copy(title = "가".repeat(100_001))) } to CampusModel.Notice.TOO_LONG,
+            { model.saveCourse(null, COURSE.copy(instructor = "가".repeat(100_001))) } to CampusModel.Notice.TOO_LONG,
+            { model.saveCourse(null, COURSE.copy(room = "가".repeat(100_001))) } to CampusModel.Notice.TOO_LONG,
             { model.saveCourse(null, COURSE.copy(credits = "셋")) } to CampusModel.Notice.BAD_CREDITS,
             { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(start = "9:00")))) } to CampusModel.Notice.BAD_TIME,
             { model.saveCourse(null, COURSE.copy(slots = listOf(slot.copy(end = "24:00")))) } to CampusModel.Notice.BAD_TIME,
@@ -165,24 +168,24 @@ class CampusModelTest {
     @Test
     fun `turning a weekday off and on again queues nothing`() {
         campus.addCourse("자료구조", DS)
-        val queued = pending()
+        val queued = written()
         val draft = CourseDraft.of(shown().courses.single())
         val slot = draft.slots.single()
         val d = slot.weekdays.min()
 
         model.saveCourse(shown().courses.single().id, draft.copy(slots = listOf(slot.copy(weekdays = slot.weekdays - d + d))))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
     fun `weekdays another device wrote out of order stay so when nothing about them changes`() {
         campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -190,11 +193,11 @@ class CampusModelTest {
         val morning = DS.scheduleSlots!!.single()
         val lab = morning.copy(start = LocalTime.of(14, 0), end = LocalTime.of(15, 0))
         campus.addCourse("자료구조", DS.copy(scheduleSlots = listOf(morning.copy(weekdays = listOf(3, 1)), lab.copy(weekdays = listOf(1, 3)))))
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -219,13 +222,13 @@ class CampusModelTest {
     fun `saving what is shown without a change queues nothing`() {
         campus.addCourse("자료구조", CourseFields(room = "공학관 301", defaultCloudPolicy = CloudPolicy.BLOCKED, scheduleSlots = DS.scheduleSlots))
         campus.addTerm("2026년 1학기", SPRING)
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
         model.saveTerm(shown().terms.single().id, TermDraft.of(shown().terms.single()))
 
         assertEquals(CampusModel.Notice.SAVED, notice())
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -259,6 +262,23 @@ class CampusModelTest {
 
         model.saveCourse(id, draft)
 
+        assertEquals(CampusModel.Notice.BROKEN, notice())
+    }
+
+    /** Each text is short enough, and what the edit goes over and what it sets are in one row of the Outbox. */
+    @Test
+    fun `an edit too long for the Outbox is not stored, and what was typed stays on the form`() {
+        fun long(letter: String) = COURSE.copy(title = letter.repeat(300_000), instructor = letter.repeat(300_000), room = letter.repeat(300_000))
+        model.saveCourse(null, long("\""))
+        val course = shown().courses.single()
+        val typed = CampusModel.Editing.Course(course.id, long("\\").copy(original = course))
+        val rows = db.everything()
+
+        model.edit(typed)
+        model.save()
+
+        assertEquals(rows, db.everything())
+        assertEquals(typed, model.forms.value.shown?.typed)
         assertEquals(CampusModel.Notice.BROKEN, notice())
     }
 
@@ -308,7 +328,7 @@ class CampusModelTest {
             live.save()
             while (busy.runLast()) Unit
 
-            val created = db.outbox().inStates(listOf("pending")).map { (wireJson.decodeFromString(MutationSerializer, it.body) as CreateItem).data.title }
+            val created = db.applied().map { (it as CreateItem).data.title }
             assertEquals(listOf(TERM.title, COURSE.title), created)
         } finally {
             scope.cancel()
@@ -329,7 +349,7 @@ class CampusModelTest {
         save()
     }
 
-    private fun pending(): Int = db.outbox().inStates(listOf("pending")).size
+    private fun written(): Int = db.applied().size
 
     private fun shown(): Campus.Timetable = runBlocking { campus.observe().first() }
 

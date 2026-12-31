@@ -4,7 +4,7 @@
 
 CampusLife는 강의 녹음, 학생 정보, 성적, 행정 문서, 개인 일정 등 민감할 수 있는 데이터를 다룹니다.
 
-- 기본 저장 위치는 Windows 노트북(Hub)이며, Fold8·iPad에는 미전송 Outbox와 열람용 cache만 둡니다.
+- 자료는 주인인 Fold8의 앱 전용 저장소에만 있습니다(D50, D51). 앱은 네트워크를 쓰지 않습니다. **백업(#312) 전까지 다른 사본이 없습니다.** 이 문서에서 Hub와 pairing, 토큰을 말하는 곳은 Windows Hub 프로그램과, PC·iPad를 더하는 #316의 것입니다.
 - 외부 AI API 전송은 유형별 허용 설정과 사용자 제어를 따릅니다.
 - 학교/교수자의 녹음·촬영 정책과 참여자 동의를 확인합니다.
 - 다른 학생의 음성/얼굴 등 불필요한 개인정보를 수집하거나 분석하지 않습니다.
@@ -74,7 +74,7 @@ Capture 자신의 선택 열 `cloud_policy`는 Mutation `patch`로만 씁니다(
 - 파일마다 SHA-256, 크기, MIME type, 생성/수집 시각을 기록합니다.
 - 임시 파일을 검증한 후에만 최종 위치로 atomic move합니다.
 - 중복 전송은 같은 ID·같은 내용이면 이전 결과를 돌려주고, 다른 내용이면 `409 id_reuse`로 거부합니다.
-- ACK 전 모바일 원본을 자동 삭제하지 않습니다. ACK 후에도 Hub 백업에 포함된 것이 확인되고(`backed_up_at`) 보존 기간이 지난 뒤에만 정리합니다(D14). 예외는 Hub가 즉시 purge한 파일입니다. 그 원본은 백업과 보존 기간을 보지 않고 지웁니다(D25).
+- ACK 전 모바일 원본을 자동 삭제하지 않습니다. ACK 후에도 Hub 백업에 포함된 것이 확인되고(`backed_up_at`) 보존 기간이 지난 뒤에만 정리합니다(D14). 예외는 Hub가 즉시 purge한 파일입니다. 그 원본은 백업과 보존 기간을 보지 않고 지웁니다(D25). 주인인 휴대폰은 어떤 경우에도 원본을 저절로 지우지 않습니다. 사용자가 완전히 지울 때만 지웁니다(D51).
 - 사용자 삭제는 휴지통(기본 30일)을 거칩니다. 교수자·참여자 삭제 요청은 휴지통을 건너뛰는 즉시 purge로 Blob·파생물·인덱스를 지우고, 백업 세대에는 남아 있음을 알립니다. 그 파일을 담은 휴대폰과 iPad의 원본도 각 기기가 다음에 동기화한 뒤 지워지고, 확인 화면이 그렇게 말합니다. 사용자가 앱 밖에 저장한 파일, 아직 보내지 않은 Capture, 다른 Hub로 옮기기 전에 이전 Hub로 보낸 원본, 앱 데이터베이스를 잃어 이름만 적어 둔 사본은 남고, 동기화하지 않는 기기의 원본도 남습니다(D25). purge는 Blob 단위이고, 그 파일에서 fork한 Note와 카드, 그 파일이 입력이던 저장한 답은 지우지 않고 근거가 지워졌다고 표시합니다(확인 화면에서 함께 지울 수 있음, D21 U2. 카드는 복습 기록과 함께 지워짐, D41). 입력 목록 없이 예전에 저장한 답은 인용한 근거로만 찾으므로, 그런 Note가 있으면 확인 화면이 그 수를 알립니다. 그 PDF나 그 문서의 렌디션에 쓴 필기는 지웠던 획과 이전 revision까지 함께 지우고, 확인 화면이 필기가 있던 쪽 수를 알립니다. 지운 레이어의 id를 기억해, 다른 기기가 늦게 보낸 필기가 되살리지 못하게 합니다(D42). purge 기록(`purge_journal`)은 지운 것의 id와 sha256, 지운 Artifact의 바탕이던 Blob과 그 내용이던 Blob의 sha256만 남기고 글이나 파일명은 남기지 않습니다. 이 기록은 지우지 않고, 백업에도 들어갑니다.
 - AI 산출물은 원본과 구분하고 model/prompt/version을 기록합니다. 재실행 결과가 같다고 보장할 수 없으므로 Artifact는 백업 대상입니다(D9).
 
@@ -144,7 +144,7 @@ OpenAI API 공식 정책 안내에 따르면 API 입력과 출력은 명시적�
 - pairing(성공·실패), revoke, 재승인, dormant 전환, 토큰 재발급과 옛 토큰 폐기는 `audit_log`에 남는다. append-only이고 Hub가 지우지 않는다(백업에 함께 들어감).
 - 로컬 cache와 offline Outbox에도 민감한 자료가 남는다. 앱은 따로 암호화하지 않고 OS의 저장소 암호화(Android는 credential-encrypted 저장소)에 맡기며, 앱 잠금은 두지 않는다(D25). 앱 잠금은 빠른 캡처를 막고, 사용자 인증에 묶인 키는 잠긴 기기의 백그라운드 업로드를 깨기 때문이다. iPadOS(#16)도 같은 결정을 따른다.
   - OS 암호화는 화면 잠금이 있어야 뜻이 있으므로, Android 앱은 화면 잠금이 없으면 모든 목적지 위에 경고한다.
-  - Android 앱 데이터는 클라우드 백업과 기기 이전에서 모두 빠진다(`allowBackup=false`, `dataExtractionRules`의 전 도메인). 장치 토큰은 `noBackupFilesDir/hub-link`에 Keystore 키(alias `campuslife.hub-link`, 사용자 인증에 묶지 않음)로 봉인한다. 자세한 위치와 보존 동작은 `apps/android/README.md`에 있다.
+  - Android 앱 데이터는 클라우드 백업과 기기 이전에서 모두 빠진다(`allowBackup=false`, `dataExtractionRules`의 전 도메인). Android 앱에는 장치 토큰이 없다(D51). 자세한 위치와 없어지는 때는 `apps/android/README.md`에 있다.
 - iPadOS background URLSession task는 인증 만료/작업 복구 상황을 고려하고 로그에 credential이나 문서 내용을 남기지 않는다.
 - Tailscale 연결 여부만으로 앱 사용자를 인증된 것으로 취급하지 않는다. Tailscale network policy와 CampusLife application auth를 함께 적용한다.
 - 각 자료의 `cloud_policy`는 장치가 바뀌어도 동일하게 적용한다.

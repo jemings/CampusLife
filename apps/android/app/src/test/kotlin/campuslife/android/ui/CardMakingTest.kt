@@ -6,20 +6,17 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
-import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CardMaker
-import campuslife.android.data.CardMaker.Card
-import campuslife.android.data.UserData
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.applied
+import campuslife.android.data.hold
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.NoteVersion
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.CardMaking.Told
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
 import campuslife.wire.CreateItem
-import campuslife.wire.MutationSerializer
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -66,7 +63,7 @@ class CardMakingTest {
                 .allowMainThreadQueries().build(),
         )
         rig = LecturesRig(store.db, folder.root)
-        rig.here(NOTE, body(block("a", "스택은?", "question"), block("b", "큐는?", "question")))
+        rig.here(NOTE, body(block(STACK, "스택은?", "question"), block(QUEUE, "큐는?", "question")))
         for (row in listOf(HubRows.lecture(1, "3주차"), HubRows.lecture(2, "4주차"), HubRows.note(41, 1, NOTE))) store.db.cache().put(row)
         model = rig.model(store.scope(Dispatchers.Default))
         val screen = store.scope(Dispatchers.Default)
@@ -85,22 +82,22 @@ class CardMakingTest {
     fun `two presses, on one question or two, store one card at a time`() {
         val held = heldMaking()
 
-        held.make("a")
+        held.make(STACK)
         assertEquals(true, held.state.value.writing)
-        held.make("a")
-        held.make("b")
+        held.make(STACK)
+        held.make(QUEUE)
         busy.runAll()
 
-        assertEquals(listOf("a"), creates())
+        assertEquals(listOf(STACK), creates())
         assertEquals(false, held.state.value.writing)
-        held.make("b")
+        held.make(QUEUE)
         busy.runAll()
-        assertEquals(listOf("a", "b"), creates())
+        assertEquals(listOf(STACK, QUEUE), creates())
     }
 
     @Test
     fun `cards just made are taken back, all of the last press alone`() {
-        make("a")
+        make(STACK)
         val one = making.state.value.undo
         make(null)
         assertEquals(1, eventually(making.state) { it.undo !== one }.undo?.made?.size)
@@ -108,7 +105,7 @@ class CardMakingTest {
         making.undo()
 
         eventually(making.state) { !it.writing && it.undo == null }
-        eventually(making.shown) { it!!.cards.of == mapOf("a" to Card.Made(unsent = true), "b" to Card.Unmade()) }
+        eventually(making.shown) { it!!.cards.of == mapOf(STACK to true, QUEUE to false) }
         assertNull(making.state.value.told)
         making.undo()
         assertEquals(1, ops().count { it == "delete" })
@@ -116,10 +113,10 @@ class CardMakingTest {
 
     @Test
     fun `a press that finds the card made leaves what can be taken back`() {
-        make("a")
+        make(STACK)
         val undo = making.state.value.undo
 
-        making.make("a")
+        making.make(STACK)
 
         eventually(making.state) { !it.writing }
         assertEquals(undo, making.state.value.undo)
@@ -127,7 +124,7 @@ class CardMakingTest {
 
     @Test
     fun `what was made is taken back only for a while on the clock, though the timer has not run`() {
-        make("a")
+        make(STACK)
         rig.now = rig.now.plus(CardMaking.UNDO_FOR)
 
         making.undo()
@@ -141,7 +138,7 @@ class CardMakingTest {
         val time = TestCoroutineScheduler()
         val clock = TestClock { Instant.parse("2026-03-04T01:00:00Z").plusMillis(time.currentTime) }
         val timed = CardMaking(
-            CardMaker(store.db, UserData(store.db), rig.feed),
+            CardMaker(store.db),
             flowOf(making.shown.value!!.note),
             { true },
             clock,
@@ -154,9 +151,9 @@ class CardMakingTest {
         store.scope(Dispatchers.Default).shows(timed.shown)
         eventually(timed.shown) { it != null }
 
-        timed.make("a")
+        timed.make(STACK)
         pass(9_000)
-        timed.make("b")
+        timed.make(QUEUE)
         val second = timed.state.value.undo
         pass(CardMaking.UNDO_FOR.toMillis() - 9_000 + 1)
         assertNotNull(second)
@@ -168,7 +165,7 @@ class CardMakingTest {
 
     @Test
     fun `leaving the lecture ends the taking back, of a card still being stored too`() {
-        make("a")
+        make(STACK)
         model.leave()
         assertNull(making.state.value.undo)
         // What was shown before the leave stays until the page follows it (#271).
@@ -177,11 +174,11 @@ class CardMakingTest {
         openLecture(1)
         eventually(making.shown) { it != null }
         val held = heldMaking()
-        held.make("b")
+        held.make(QUEUE)
         held.forgetUndo()
         busy.runAll()
 
-        assertEquals(listOf("a", "b"), creates())
+        assertEquals(listOf(STACK, QUEUE), creates())
         assertNull(held.state.value.undo)
     }
 
@@ -227,9 +224,9 @@ class CardMakingTest {
         read.complete(Unit)
         turnsUntil { late.making.shown.value != null }
         assertEquals(id(41), late.making.shown.value!!.note.id)
-        late.making.make("a")
+        late.making.make(STACK)
         turnsUntil { !late.making.state.value.writing }
-        assertEquals(listOf("a"), creates())
+        assertEquals(listOf(STACK), creates())
     }
 
     @Test
@@ -260,7 +257,7 @@ class CardMakingTest {
 
     @Test
     fun `a taking back the store does not take is told of, and the card stays`() {
-        make("a")
+        make(STACK)
         store.fillDisk()
 
         making.undo()
@@ -275,9 +272,9 @@ class CardMakingTest {
 
     @Test
     fun `a card recalled on another device since stays, and that is told`() {
-        make("a")
-        val card = store.db.outbox().inState("pending").single().entityId
-        store.db.cache().put(CachedRow("recall", id(70), 1, """{"id":"${id(70)}","item_id":"$card","rating":"good","at":"2026-03-04T01:00:00.000Z"}"""))
+        make(STACK)
+        val card = store.db.outbox().all().single().entityId
+        store.db.hold("""{"id":"${id(70)}","item_id":"$card","rating":"good","at":"2026-03-04T01:00:00.000Z"}""", "recall")
 
         making.undo()
 
@@ -289,7 +286,7 @@ class CardMakingTest {
     private fun heldMaking(): CardMaking {
         val note = making.shown.value!!.note
         val making = CardMaking(
-            CardMaker(store.db, UserData(store.db), rig.feed),
+            CardMaker(store.db),
             flowOf(note),
             { true },
             TestClock { rig.now },
@@ -338,11 +335,10 @@ class CardMakingTest {
         model.open(list.courses.flatMap { it.lectures }.single { it.id == id(at) })
     }
 
-    private fun ops(): List<String> = store.db.outbox().inState("pending").map { it.op }
+    private fun ops(): List<String> = store.db.outbox().all().map { it.op }
 
     /** The blocks cards were made of. */
-    private fun creates(): List<String> = store.db.outbox().inState("pending")
-        .mapNotNull { wireJson.decodeFromString(MutationSerializer, it.body) as? CreateItem }
+    private fun creates(): List<String> = store.db.applied().filterIsInstance<CreateItem>()
         .map { it.data.fields.getValue("forked_from_block").toString().trim('"') }
 
     private fun CoroutineScope.shows(flow: Flow<*>) = launch(start = CoroutineStart.UNDISPATCHED) { flow.collect {} }
@@ -350,6 +346,9 @@ class CardMakingTest {
     private fun <T> eventually(flow: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { flow.first(holds) } }
 
     private companion object {
+        /** The blocks of the questions "스택은?" and "큐는?". */
+        const val STACK = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        const val QUEUE = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
         const val TIMEOUT = 10_000L
         val NOTE = "a1".repeat(32)
     }

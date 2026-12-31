@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -47,7 +48,6 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
@@ -56,15 +56,15 @@ import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CachedRow
-import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
-import campuslife.android.data.CaptureOutbox.CaptureTransfer
+import campuslife.android.data.Captures
+import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
@@ -72,6 +72,7 @@ import campuslife.wire.Material
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -84,6 +85,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -102,56 +104,67 @@ class CaptureScreenTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    /** Until #312 no screen promises a backup, and the row says where the only copy is. */
     @Test
-    fun `each capture shows where it came from and its transfer state, a previous Hub's answer too`() {
+    fun `each capture shows where it came from, and that it is on this phone alone or not finished`() {
         val at = Instant.parse("2026-03-02T01:00:00Z")
         val entries = listOf(
-            CaptureOutbox.Listed("1", Origin(OriginType.RECORD), at, CaptureTransfer.PENDING),
-            CaptureOutbox.Listed("2", Origin(OriginType.CAMERA), at, CaptureTransfer.UPLOADING),
-            CaptureOutbox.Listed("3", Origin(OriginType.SHARE, app = "com.example.notes"), at, CaptureTransfer.RETRY_WAIT),
-            CaptureOutbox.Listed("4", Origin(OriginType.IMPORT), at, CaptureTransfer.COMMITTED),
-            CaptureOutbox.Listed("5", Origin(OriginType.CAMERA), at, CaptureTransfer.NEEDS_ATTENTION),
-            CaptureOutbox.Listed("6", Origin(OriginType.RECORD), at, CaptureTransfer.PREVIOUS_HUB),
-            CaptureOutbox.Listed("7", Origin(OriginType.MANUAL), at, transfer = null),
+            Captures.Listed("1", Origin(OriginType.RECORD), at, open = false),
+            Captures.Listed("2", Origin(OriginType.CAMERA), at, open = false),
+            Captures.Listed("3", Origin(OriginType.SHARE, app = "com.example.notes"), at, open = false),
+            Captures.Listed("4", Origin(OriginType.IMPORT), at, open = false),
+            Captures.Listed("5", Origin(OriginType.MANUAL), at, open = false),
+            Captures.Listed("6", Origin(OriginType.RECORD), at, open = true),
         )
 
         compose.setContent { CaptureList(entries) }
 
-        for (
-            state in listOf(
-                R.string.capture_transfer_pending,
-                R.string.capture_transfer_uploading,
-                R.string.capture_transfer_retry_wait,
-                R.string.capture_transfer_committed,
-                R.string.capture_transfer_needs_attention,
-                R.string.capture_transfer_previous_hub,
-                R.string.capture_open,
-            )
-        ) {
-            compose.onNodeWithText(context.getString(state)).assertIsDisplayed()
+        compose.onAllNodesWithText("이 휴대폰에만 있음").assertCountEquals(5)
+        compose.onNodeWithText(context.getString(R.string.capture_open)).assertIsDisplayed()
+        for (kind in listOf(R.string.capture_kind_camera, R.string.capture_kind_share, R.string.capture_kind_import, R.string.capture_kind_other)) {
+            compose.onNodeWithText(context.getString(kind)).assertIsDisplayed()
         }
-        compose.onNodeWithText(context.getString(R.string.capture_kind_share)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.capture_kind_import)).assertIsDisplayed()
         compose.onAllNodesWithText(context.getString(R.string.capture_kind_record)).assertCountEquals(2)
-        compose.onAllNodesWithText(context.getString(R.string.capture_kind_camera)).assertCountEquals(2)
+    }
+
+    /** It is seen or heard in its lecture; one of no lecture is on no screen until #311 PR4. */
+    @Test
+    fun `a photo or a recording of no lecture says that the app cannot open it yet`() {
+        val at = Instant.parse("2026-03-02T01:00:00Z")
+        fun listed(type: OriginType, open: Boolean = false, ofItem: Boolean = false) = Captures.Listed("$type $open $ofItem", Origin(type), at, open, ofItem)
+        var entries by mutableStateOf(emptyList<Captures.Listed>())
+        compose.setContent { CaptureList(entries) }
+        fun told(entry: Captures.Listed): Boolean {
+            compose.runOnIdle { entries = listOf(entry) }
+            compose.waitForIdle()
+            return compose.onAllNodesWithText("아직 앱에서 열 수 없음").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertTrue(told(listed(OriginType.CAMERA)))
+        assertTrue(told(listed(OriginType.RECORD)))
+        assertFalse(told(listed(OriginType.CAMERA, ofItem = true)))
+        assertFalse(told(listed(OriginType.RECORD, ofItem = true)))
+        assertFalse("it is still recorded", told(listed(OriginType.RECORD, open = true)))
+        for (type in listOf(OriginType.SHARE, OriginType.IMPORT, OriginType.MANUAL)) assertFalse("$type", told(listed(type)))
     }
 
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {
-        ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()).use { store ->
+        ModelStore(memoryDatabase()).use { store ->
             val db = store.db
-            val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
+            val files = BlobFiles(folder.newFolder("blobs"))
+            val captures = Captures(ownerOf(db, files), files, Clock.systemUTC())
             val campus = Campus(UserData(db))
             val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
             val model = CaptureModel(
-                Photos(captures, recordings, StillClock),
+                Photos(captures, recordings, StillClock, folder.newFolder("photos")),
                 Shares(captures),
                 captures.observeRecent(),
                 recordings.state,
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, {}, store.scope(), MaterialShelf(db)::named, MaterialShelf(db)::observeNamed, MutableStateFlow(0))
+            val materials = MaterialsModel(MaterialShelf(db).observe(), { _, _ -> emptyFlow() }, { _, _ -> }, {}, store.scope(), MaterialShelf(db)::named, MaterialShelf(db)::observeNamed)
             captures.capture(Origin(OriginType.IMPORT), emptyList(), url = "https://example.invalid/x")
             db.cache().put(
                 CachedRow(
@@ -164,12 +177,12 @@ class CaptureScreenTest {
                 ),
             )
 
-            compose.setContent { CaptureScreen(ONE_PANE, model, materials, NO_COURSES, onPair = {}, onSettings = {}) }
+            compose.setContent { CaptureScreen(ONE_PANE, model, materials, NO_COURSES) }
 
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText(context.getString(R.string.capture_kind_import)).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText(context.getString(R.string.capture_transfer_uploading)).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.capture_only_here)).assertIsDisplayed()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("1주차 강의.pdf").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(context.getString(R.string.materials_title)).assertIsDisplayed()
         }
@@ -365,7 +378,7 @@ class CaptureScreenTest {
     }
 
     @Test
-    fun `a material that goes from the Hub while it is open says so, and its page stays`() {
+    fun `a material deleted while it is open says so, and its page stays`() {
         val shelf = MutableStateFlow(SHELF)
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf"))), shelf = shelf) { _, _ ->
             open(name(0))
@@ -453,19 +466,20 @@ class CaptureScreenTest {
         } else {
             shadowOf(context as Application).denyPermissions(Manifest.permission.CAMERA)
         }
-        ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()).use { store ->
+        ModelStore(memoryDatabase()).use { store ->
             val db = store.db
-            val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
+            val files = BlobFiles(folder.newFolder("blobs"))
+            val captures = Captures(ownerOf(db, files), files, Clock.systemUTC())
             val recordings = Recordings(folder.newFolder("recordings"), Campus(UserData(db)), captures, { NoRecorder }, StillClock)
             val capture = CaptureModel(
-                Photos(captures, recordings, StillClock),
+                Photos(captures, recordings, StillClock, folder.newFolder("photos")),
                 Shares(captures),
                 captures.observeRecent(),
                 recordings.state,
                 context.contentResolver,
                 store.scope(),
             )
-            val materials = MaterialsModel(shelf, { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) }, MutableStateFlow(0))
+            val materials = MaterialsModel(shelf, { _, _ -> opened }, { _, _ -> }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) })
             val content: @Composable () -> Unit = {
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val screen: @Composable () -> Unit = {
@@ -474,8 +488,6 @@ class CaptureScreenTest {
                         capture,
                         materials,
                         NO_COURSES,
-                        onPair = {},
-                        onSettings = {},
                         viewer = { viewing, modifier ->
                             Column(modifier) {
                                 Text("viewer at ${viewing.page}")
@@ -499,34 +511,69 @@ class CaptureScreenTest {
         }
     }
 
+    /** Each says what became of the photo or the files: whether there is one, and whether the user has anything to do again. */
     @Test
-    fun `a capture refused while the list is at its top is in sight at the top`() {
-        var entries by mutableStateOf(uploading(30))
-        compose.setContent { CaptureList(entries, modifier = Modifier.height(100.dp)) }
+    fun `how a photo or an import ended is said as it is`() {
+        withScreen(emptyFlow()) { capture, _ ->
+            fun says(words: String) = compose.onNodeWithText(words, substring = true).assertIsDisplayed()
 
-        compose.runOnIdle { entries = refused(entries, "3") }
+            capture.keepPhoto(capture.shutter().also { it.file.writeText("칠판") })
+            says("담았습니다.")
 
-        compose.onNodeWithText(context.getString(R.string.capture_transfer_needs_attention)).assertIsDisplayed()
+            capture.photoFailed(capture.shutter())
+            says("사진을 찍지 못했습니다. 다시 찍어 주세요.")
+
+            // The disk was full, as CameraX says of the file, and left nothing or a part of the picture.
+            capture.photoFailed(capture.shutter(), fileFailed = true)
+            says("사진을 저장하지 못했습니다. 저장 공간을 확인하고 다시 찍어 주세요.")
+            val written = capture.shutter()
+            File(written.file.parentFile, "CameraX1.jpg").writeBytes(ONE_PICTURE)
+            capture.photoFailed(written, fileFailed = true)
+            says("사진을 끝까지 저장하지 못했을 수 있습니다. 남은 것은 지우지 않고 두었다가 나중에 담습니다. 저장 공간을 확인하고 다시 찍어 주세요.")
+
+            // CameraX says that it wrote the photo, and its bytes did not reach the disk.
+            capture.keepPhoto(capture.shutter().also { it.file.writeBytes(byteArrayOf()) })
+            says("사진을 저장하지 못했습니다. 저장 공간을 확인하고")
+
+            capture.noCamera()
+            says("이 기기에서 뒤쪽 카메라를 찾지 못해 사진을 찍을 수 없습니다.")
+            compose.onNodeWithText("다시 찍어", substring = true).assertDoesNotExist()
+
+            val gone = Uri.parse("content://campuslife.test/picked/gone")
+            shadowOf(context.contentResolver).registerInputStreamSupplier(gone) { throw IOException("unreadable") }
+            capture.import(listOf(gone))
+            says("가져오지 못했습니다.")
+
+            // A photo that is there and cannot be read now.
+            capture.keepPhoto(capture.shutter().also { assertTrue(it.file.mkdirs()) })
+            says("사진은 찍었지만 아직 담지 못했습니다.")
+        }
     }
 
     @Test
-    fun `a list scrolled away from its top stays where it is as a capture is refused`() {
-        var entries by mutableStateOf(uploading(30))
+    fun `a capture made while the list is at its top is in sight at the top`() {
+        var entries by mutableStateOf(listed(30))
+        compose.setContent { CaptureList(entries, modifier = Modifier.height(100.dp)) }
+
+        compose.runOnIdle { entries = listOf(PHOTO) + entries }
+
+        compose.onNodeWithText(context.getString(R.string.capture_kind_camera)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a list scrolled away from its top stays where it is as a capture is made`() {
+        var entries by mutableStateOf(listed(30))
         compose.setContent { CaptureList(entries, modifier = Modifier.height(100.dp)) }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
 
-        compose.runOnIdle { entries = refused(entries, "3") }
+        compose.runOnIdle { entries = listOf(PHOTO) + entries }
 
-        compose.onNodeWithText(context.getString(R.string.capture_transfer_needs_attention)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.capture_kind_camera)).assertDoesNotExist()
     }
 
-    private fun uploading(count: Int): List<CaptureOutbox.Listed> = List(count) {
-        CaptureOutbox.Listed("$it", Origin(OriginType.MANUAL), Instant.parse("2026-03-02T01:00:00Z"), CaptureTransfer.UPLOADING)
+    private fun listed(count: Int): List<Captures.Listed> = List(count) {
+        Captures.Listed("$it", Origin(OriginType.MANUAL), Instant.parse("2026-03-02T01:00:00Z"), open = false)
     }
-
-    /** As the store lists them: the ones that need the user first. */
-    private fun refused(entries: List<CaptureOutbox.Listed>, id: String): List<CaptureOutbox.Listed> =
-        entries.filter { it.id == id }.map { it.copy(transfer = CaptureTransfer.NEEDS_ATTENTION) } + entries.filterNot { it.id == id }
 
     @Test
     fun `no capture yet says so`() {
@@ -536,7 +583,10 @@ class CaptureScreenTest {
     }
 
     private companion object {
+        /** The start, the picture's own segment and the end, and nothing of a picture. */
+        val ONE_PICTURE = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xDA.toByte(), 0, 2, 0xFF.toByte(), 0xD9.toByte())
         val NO_COURSES = Campus.Timetable(emptyList(), emptyList())
+        val PHOTO = Captures.Listed("photo", Origin(OriginType.CAMERA), Instant.parse("2026-03-02T01:00:00Z"), open = false)
 
         val MATERIAL = MaterialShelf.Entry(
             Attachment(

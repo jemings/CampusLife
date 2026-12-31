@@ -171,7 +171,7 @@ private fun Lists(timetable: Campus.Timetable, forms: CampusModel.Forms, onEdit:
     for (term in timetable.terms) {
         val editing = Editing.Term(term.id, TermDraft.of(term))
         Entry(editing, forms, onEdit) {
-            Text(term.title + if (term.pending) " " + stringResource(R.string.campus_pending) else "")
+            Text(term.title)
             Text(
                 stringResource(R.string.campus_term_dates, term.fields.startsOn.date.toString(), term.fields.endsOn.date.toString()),
                 style = MaterialTheme.typography.bodySmall,
@@ -184,7 +184,7 @@ private fun Lists(timetable: Campus.Timetable, forms: CampusModel.Forms, onEdit:
     for (course in timetable.courses) {
         val editing = Editing.Course(course.id, CourseDraft.of(course))
         Entry(editing, forms, onEdit) {
-            Text(course.title + if (course.pending) " " + stringResource(R.string.campus_pending) else "")
+            Text(course.title)
             for (slot in editing.draft.slots) {
                 Text(
                     slot.weekdays.sorted().joinToString("·") { weekdays[it - 1] } + " ${slot.start}–${slot.end}" +
@@ -388,6 +388,7 @@ private val Semester.text: Int
 private val Notice.text: Int
     get() = when (this) {
         Notice.NO_TITLE -> R.string.campus_notice_no_title
+        Notice.TOO_LONG -> R.string.words_too_long
         Notice.BAD_YEAR -> R.string.campus_notice_bad_year
         Notice.BAD_DATE -> R.string.campus_notice_bad_date
         Notice.BAD_TIME -> R.string.campus_notice_bad_time

@@ -114,15 +114,12 @@ jobs:
         if: ${{ !cancelled() && steps.cases.outcome == 'success' }}
         env:
           CAMPUSLIFE_OWNER_CASES: ${{ runner.temp }}/owner-cases
-        run: gradle --warning-mode all :owner:test
+        run: gradle --continue --warning-mode all :owner:test :app:testDebugUnitTest
       - name: Compare the harness output with the contract fixtures
         working-directory: packages/api-contracts
         run: |
           uv sync --frozen
           uv run campuslife-contracts compare fixtures/valid ../../apps/android/wire/build/contract-harness
-      - name: The sync engine against a Hub served on 127.0.0.1 (decision 4)
-        if: ${{ !cancelled() }}
-        run: uv run --frozen --project ../../services/agent python ../../services/agent/e2e/hub_session.py -- gradle --warning-mode all :app:testDebugUnitTest
       - name: Gradle and the Hub's build read one VERSION and refuse the same (#286 decision 12)
         if: ${{ !cancelled() }}
         working-directory: services/agent

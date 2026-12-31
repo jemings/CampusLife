@@ -21,6 +21,7 @@ ROWS = {"change_seq", "entity_cache", "tombstone", "created_content"}
 MEMBERS = {
     "apply": {"about", "now", "device_id", "stored_blobs", "answered", "before", "batch", "results", "after"},
     "purge": {"about", "now", "stored_blobs", "before", "purge", "result", "removed_blobs", "after"},
+    "expire": {"about", "now", "before", "expired", "after"},
     "media_type": {"about", "bytes", "original_filename", "declared_mime", "detected_mime"},
     "canonical_json": {"about", "json", "canonical", "sha256"},
 }
@@ -60,14 +61,17 @@ def db():
     connection.close()
 
 
-def test_the_owner_has_three_tables_beside_a_clients(db):
+def test_the_owner_has_five_tables_beside_a_clients(db):
     of_a_client = {"meta", "entity_cache", "mutation_outbox", "blob_transfer", "local_capture", "local_attachment"}
 
-    assert tables(db) - of_a_client == {"owner", "tombstone", "created_content"}
-    assert {table: described(db, table) for table in ("owner", "tombstone", "created_content")} == {
+    of_the_owner = ("owner", "tombstone", "created_content", "owner_look", "purged_blob")
+    assert tables(db) - of_a_client == set(of_the_owner)
+    assert {table: described(db, table) for table in of_the_owner} == {
         "owner": {"id": (INTEGER, KEY_1), "hub_id": (TEXT, SET), "epoch": (TEXT, SET), "device_id": (TEXT, SET), "change_seq": (INTEGER, SET)},
         "tombstone": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "rev": (INTEGER, SET), "purged_at": (TEXT, MAY_BE_NULL)},
         "created_content": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "content_sha256": (TEXT, SET)},
+        "owner_look": {"steady_ms": (INTEGER, KEY_1), "elapsed_ms": (INTEGER, SET), "change_seq": (INTEGER, SET), "outbox_seq": (INTEGER, SET)},
+        "purged_blob": {"sha256": (TEXT, KEY_1), "written_ms": (INTEGER, SET)},
     }
 
 
@@ -89,7 +93,7 @@ def test_a_vector_has_the_members_of_its_operation_and_says_what_it_shows(name):
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
-@pytest.mark.parametrize("name", of("apply", "purge"))
+@pytest.mark.parametrize("name", of("apply", "purge", "expire"))
 def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
     rows = read(name)[moment]
 
@@ -107,7 +111,7 @@ def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
     assert rows["change_seq"] == max(revs, default=0), "every write gives a row or a tombstone the next change_seq"
 
 
-@pytest.mark.parametrize("name", of("apply", "purge"))
+@pytest.mark.parametrize("name", of("apply", "purge", "expire"))
 def test_the_rows_of_a_vector_are_those_of_the_changes_feed(name):
     vector = read(name)
 

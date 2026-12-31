@@ -6,13 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Overlay
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.WrittenLayer
 import campuslife.android.data.WrittenPage
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Overlay
-import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.android.sync.Route
 import campuslife.android.ui.Ink.Missing
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
@@ -69,7 +68,6 @@ class MaterialsInkTest {
             scope = store.scope(),
             named = { MaterialShelf.Named(null, null) },
             held = { named },
-            moves = MutableStateFlow(0),
             feed = feed,
             ink = InkSource(
                 { pdf -> if (pdf == PDF) written else flowOf(emptyList()) },
@@ -486,12 +484,12 @@ class MaterialsInkTest {
 
     @Test
     fun `an overlay the Hub no longer has keeps no other from coming`() {
-        answers["p0"] = { Overlay.Unavailable(Reason.NOT_ON_HUB) }
+        answers["p0"] = { Overlay.Unavailable(Reason.NOT_HERE) }
         written.value = listOf(page(0, "p0"), page(1, "p1"))
 
         view()
 
-        assertEquals(Missing.Unavailable(Reason.NOT_ON_HUB), layer(0).missing)
+        assertEquals(Missing.Unavailable(Reason.NOT_HERE), layer(0).missing)
         assertEquals(file("p1"), layer(1).drawn?.file)
     }
 

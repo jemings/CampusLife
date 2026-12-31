@@ -45,6 +45,7 @@ fun QuickNoteScreen(
             modifier = Modifier.fillMaxWidth().focusRequester(field).testTag(QUICK_NOTE_TEXT),
             enabled = !state.saving,
             label = { Text(stringResource(R.string.home_note_text)) },
+            supportingText = if (state.tooLong) ({ Text(stringResource(R.string.words_too_long)) }) else null,
             minLines = 3,
         )
         if (state.kept == false) Text(stringResource(R.string.capture_failed), color = MaterialTheme.colorScheme.error)

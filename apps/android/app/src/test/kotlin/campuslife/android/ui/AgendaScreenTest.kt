@@ -1,15 +1,22 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
@@ -22,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -90,13 +98,11 @@ class AgendaScreenTest {
     }
 
     @Test
-    fun `a row another device's value won over says so, and one waiting for its answer says it is sending`() {
+    fun `a row another device's value won over says so`() {
         val lost = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
-        val waiting = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-04T06:00:00.000Z\"").copy(pending = true)
-        rows(AgendaList.of(listOf(lost, waiting), setOf(REPORT), today))
+        rows(AgendaList.of(listOf(lost), setOf(REPORT), today))
 
         compose.onNodeWithText(text(R.string.agenda_conflict)).assertExists()
-        compose.onNodeWithText(text(R.string.agenda_pending)).assertExists()
     }
 
     @Test
@@ -201,11 +207,79 @@ class AgendaScreenTest {
         assertEquals(1, closed)
     }
 
+    /** What the Capture said is read from the Item made of it, as the Inbox shows it no more. */
+    @Test
+    fun `a long body is read whole when it is asked for, and so is what the Capture said beyond it`() {
+        val (body, whole) = listOf("본문의", "원본의").map { which -> (1..2_000).joinToString("\n") { "$which %04d번째 줄".format(it) } }
+        val report = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T14:59:00.000Z\"")
+        val item = report.copy(row = JsonObject(report.row + ("body" to JsonPrimitive(body))))
+        compose.setContent { ItemScreen(ItemShown.of(item), conflicted = false, onClose = {}, beyondBody = { id -> whole.takeIf { id == REPORT } }) }
+
+        for ((button, last) in listOf(R.string.words_whole to "본문의 2000번째 줄", R.string.words_original to "원본의 2000번째 줄")) {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(text(button)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(last, substring = true).assertDoesNotExist()
+            compose.onNodeWithText(text(button)).performScrollTo().performClick()
+
+            compose.onNodeWithTag(WHOLE_TEXT).performScrollToNode(hasText(last, substring = true))
+            compose.onNodeWithText(last, substring = true).assertExists()
+            compose.onNodeWithText(text(R.string.capture_close)).performClick()
+        }
+    }
+
     @Test
     fun `an Item this device does not have shows that, not an empty screen`() {
         compose.setContent { ItemScreen(ItemShown.of(null), conflicted = false, onClose = {}) }
 
         compose.onNodeWithText(text(R.string.item_missing)).assertExists()
+    }
+
+    @Test
+    fun `the done items are folded at the end until they are asked for, and are opened and unchecked as the others`() {
+        val open = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
+        val done = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-02T05:00:00.000Z\"")
+        var shown by mutableStateOf(false)
+        compose.setContent {
+            AgendaRows(
+                AgendaList.of(listOf(open, done), emptySet(), today),
+                undoable = false,
+                lost = null,
+                onOpen = { opened += it },
+                onCheck = { checked += it.itemId },
+                onUncheck = { unchecked += it.itemId },
+                onUndo = {},
+                onDismissLost = {},
+                doneShown = shown,
+                onShowDone = { shown = it },
+            )
+        }
+
+        compose.onNodeWithText("읽기").assertDoesNotExist()
+        compose.onNodeWithText("완료 1개 펼치기").performClick()
+        compose.onNodeWithText("읽기").performClick()
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "읽기")).assertIsOn().performClick()
+        assertEquals(listOf(READING), opened)
+        assertEquals(listOf(READING), unchecked)
+
+        compose.onNodeWithText("완료 1개 접기").performClick()
+        compose.onNodeWithText("읽기").assertDoesNotExist()
+        compose.onNodeWithText("보고서").assertExists()
+    }
+
+    @Test
+    fun `all of many done items are reached`() {
+        val done = List(300) { n ->
+            view("00000000-0000-4000-8000-%012x".format(n), "끝낸 일 $n", "task", """{"progress":"completed"}""", due = "\"2026-03-02T05:00:00.000Z\"")
+        }
+        compose.setContent {
+            AgendaRows(AgendaList.of(done, emptySet(), today), false, null, {}, {}, {}, {}, {}, doneShown = true)
+        }
+
+        compose.onNodeWithText("완료 300개 접기").assertExists()
+        compose.onNodeWithText(text(R.string.agenda_empty)).assertDoesNotExist()
+        for (n in listOf(0, 299)) {
+            compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText("끝낸 일 $n"))
+            compose.onNodeWithText("끝낸 일 $n").assertExists()
+        }
     }
 
     private fun rows(list: AgendaList, undoable: Boolean = false, lost: ItemCreator.Lost? = null, editsFailed: List<UserData.ItemView> = emptyList()) {
@@ -229,7 +303,7 @@ class AgendaScreenTest {
         val row = Json.parseToJsonElement(
             """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":1}""",
         ) as JsonObject
-        return UserData.ItemView(id, ItemKind(kind), row, pending = false)
+        return UserData.ItemView(id, ItemKind(kind), row)
     }
 
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)

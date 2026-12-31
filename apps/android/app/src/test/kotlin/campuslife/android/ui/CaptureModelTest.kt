@@ -2,27 +2,24 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.net.Uri
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
-import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
-import campuslife.android.data.HubCopies
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
-import campuslife.android.data.SyncStore
+import campuslife.android.data.Captures
+import campuslife.android.data.OwnerDevice
 import campuslife.android.data.UserData
+import campuslife.android.data.commits
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
-import campuslife.wire.CommitCapture
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import org.junit.After
@@ -44,19 +41,19 @@ class CaptureModelTest {
 
     private lateinit var store: ModelStore
     private val db: CampusLifeDatabase get() = store.db
-    private lateinit var sync: SyncStore
     private lateinit var model: CaptureModel
+    private lateinit var owner: OwnerDevice
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        store = ModelStore(memoryDatabase())
         val files = BlobFiles(folder.newFolder("blobs"))
-        val captures = CaptureOutbox(db, files, Clock.systemUTC())
-        sync = SyncStore(db, files, Clock.systemUTC(), HubCopies(folder.newFolder(), Clock.systemUTC()))
+        owner = ownerOf(db, files)
+        val captures = Captures(owner, files, Clock.systemUTC())
         val campus = Campus(UserData(db))
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         model = CaptureModel(
-            Photos(captures, recordings, StillClock),
+            Photos(captures, recordings, StillClock, folder.newFolder("photos")),
             Shares(captures),
             captures.observeRecent(),
             recordings.state,
@@ -78,15 +75,27 @@ class CaptureModelTest {
 
         model.import(uris)
 
-        assertEquals(true, model.lastKept.value)
-        val commit = commits().single().capture
+        assertEquals(CaptureModel.End.KEPT, model.lastEnd.value)
+        val commit = db.commits().single()
         assertEquals(Origin(OriginType.IMPORT), commit.origin)
         assertEquals(2, commit.attachments.size)
     }
 
-    private fun commits(): List<CommitCapture> {
-        for (upload in sync.uploads()) sync.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
-        return sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
+    /** The copy of a failed import stays, as every original no purge wrote down; imported again it has its row. */
+    @Test
+    fun `an import that failed is said not to be there, and importing it again leaves nothing without a name`() {
+        val uri = Uri.parse("content://campuslife.test/picked/1").also { shadowOf(context.contentResolver).registerInputStreamSupplier(it) { "abc".byteInputStream() } }
+        val disk = db.openHelper.writableDatabase
+        disk.execSQL("CREATE TRIGGER disk_full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+
+        model.import(listOf(uri))
+        assertEquals(CaptureModel.End.NOT_IMPORTED, model.lastEnd.value)
+        assertEquals(0 to 1, db.commits().size to owner.unnamed())
+
+        disk.execSQL("DROP TRIGGER disk_full")
+        model.import(listOf(uri))
+        assertEquals(CaptureModel.End.KEPT, model.lastEnd.value)
+        assertEquals(1 to 0, db.commits().size to owner.unnamed())
     }
 
     private object NoRecorder : SegmentRecorder {

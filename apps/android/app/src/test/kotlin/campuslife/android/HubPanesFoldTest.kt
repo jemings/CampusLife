@@ -12,10 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.text.TextRange
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,30 +39,6 @@ class HubPanesFoldTest {
     val compose = createEmptyComposeRule()
 
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
-
-    /** The own category too: which of the two inputs shows is a choice of the user's no value tells of. */
-    @Test
-    fun `an accept being edited goes on, cursor and own category and all`() = inApp(HubRows.suggestion(1, SUGGESTION).asEvent()) { scenario ->
-        compose.goTo(Destination.INBOX)
-        waitFor(SUGGESTION)
-        compose.onNodeWithText(text(R.string.inbox_edit)).performClick()
-        field(SUGGESTION).performTextReplacement("중간 보고서")
-        field("중간 보고서").performTextInputSelection(TextRange(3))
-        compose.onNodeWithText(text(R.string.category_own)).performScrollTo().performClick()
-
-        scenario.becomes(UNFOLDED)
-        compose.onNodeWithTag(LIST_PANE).assertIsDisplayed()
-        field("중간 보고서").performScrollTo().performTextInput("고사 ")
-        compose.onNodeWithText(text(R.string.category_own_label)).performScrollTo().performTextReplacement("lab_tour")
-
-        compose.goTo(Destination.HOME)
-        compose.goTo(Destination.INBOX)
-        scenario.becomes(AppShellTest.FOLDED)
-
-        compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
-        field("중간 고사 보고서").performScrollTo().assertIsDisplayed()
-        field("lab_tour").performScrollTo().assertIsDisplayed()
-    }
 
     @Test
     fun `an Item being made of a capture goes on`() = inApp(HubRows.capture(2, "칠판 사진")) { scenario ->
@@ -103,15 +77,15 @@ class HubPanesFoldTest {
         compose.goTo(Destination.CAPTURE)
         waitFor("1주차.pdf")
         compose.onNodeWithContentDescription(app.getString(R.string.materials_open_named, "1주차.pdf")).performScrollTo().performClick()
-        waitFor(text(R.string.materials_to_pairing))
+        waitFor(text(R.string.materials_back))
 
         scenario.becomes(UNFOLDED)
         compose.onNodeWithTag(LIST_PANE).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_to_pairing)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_back)).assertIsDisplayed()
 
         scenario.becomes(AppShellTest.FOLDED)
         compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
-        compose.onNodeWithText(text(R.string.materials_to_pairing)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_back)).assertIsDisplayed()
     }
 
     private fun field(now: String) = compose.onNode(hasSetTextAction() and hasText(now))
@@ -122,8 +96,6 @@ class HubPanesFoldTest {
     }
 
     private fun text(id: Int): String = app.getString(id)
-
-    private fun CachedRow.asEvent() = copy(data = data.replace(""""kind":"note"""", """"kind":"event"""").replace(""""fields":{}""", """"fields":{"category":"seminar"}"""))
 
     private fun inApp(row: CachedRow, test: (ActivityScenario<MainActivity>) -> Unit) {
         runBlocking(Dispatchers.IO) { app.graph.db.cache().put(row) }

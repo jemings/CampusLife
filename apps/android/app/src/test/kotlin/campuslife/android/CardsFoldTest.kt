@@ -62,7 +62,7 @@ class CardsFoldTest {
             press(app.getString(R.string.cards_again_rating))
             waitFor(app.getString(R.string.cards_rated, 2))
         }
-        assertEquals(2, runBlocking(Dispatchers.IO) { app.graph.db.outbox().inState("pending") }.count { it.entity == "recall" })
+        assertEquals(2, runBlocking(Dispatchers.IO) { app.graph.db.outbox().all() }.count { it.entity == "recall" })
     }
 
     @Test

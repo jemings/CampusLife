@@ -1,0 +1,107 @@
+{
+  "about": "The lecture goes, and with it only the Relation: the recording is no Item, and its Capture and its file stay.",
+  "now": "2026-04-01T00:00:00.001Z",
+  "before": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 3,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000002",
+        "rev": 5,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000002",
+          "to": "item:10000000-0000-4000-8000-000000000002",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000002",
+        "rev": 6,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"course_id": "10000000-0000-4000-8000-000000000001", "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}},
+          "id": "10000000-0000-4000-8000-000000000002",
+          "kind": "lecture_session",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "3주차"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "ab1fc69ddb932534adf085cb564421ab32a8aba492009ec1165c314685f17c6d"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"}
+    ]
+  },
+  "expired": ["10000000-0000-4000-8000-000000000002"],
+  "after": {
+    "change_seq": 8,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 3,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "relation", "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000002", "rev": 7, "purged_at": null},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "rev": 8, "purged_at": null}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "ab1fc69ddb932534adf085cb564421ab32a8aba492009ec1165c314685f17c6d"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"}
+    ]
+  }
+}

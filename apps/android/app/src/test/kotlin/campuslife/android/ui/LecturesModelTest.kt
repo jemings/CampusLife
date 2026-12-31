@@ -10,14 +10,15 @@ import campuslife.android.HubRows.id
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.data.lose
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Slides
 import campuslife.android.play.Player
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesModel.Text
 import campuslife.android.ui.LecturesRig.Companion.block
 import campuslife.android.ui.LecturesRig.Companion.body
@@ -177,7 +178,7 @@ class LecturesModelTest {
         folder.root.resolve(NOTE).delete()
 
         rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
+        store.db.lose()
         detail { it.read == FeedRead.AGAIN && it.current == null }
         assertEquals("연결 리스트", shownText())
         put(HubRows.lecture(1, "3주차"), HubRows.note(41, 1, NOTE))
@@ -275,21 +276,6 @@ class LecturesModelTest {
         model.read(null)
 
         assertEquals("연결 리스트", eventually(model.note) { it?.version?.id == id(41) && it.step is Text.Shown }.let { (it!!.step as Text.Shown).body.blocks.first().text })
-    }
-
-    @Test
-    fun `another Hub closes all that is open, an original on its way to be saved too`() {
-        rig.here(DECK, "원본")
-        openLecture()
-        shownText()
-        model.export(Subject.Shelved(detail { it.files.isNotEmpty() }.files.single()))
-        eventually(model.material) { it?.step == Step.Choosing }
-
-        rig.moves.value++
-
-        eventually(model.open) { it == null }
-        eventually(model.note) { it == null }
-        eventually(model.material) { it == null }
     }
 
     @Test

@@ -17,24 +17,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.agenda.ItemEdits
-import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.HubCopies
-import campuslife.android.data.SyncMeta
-import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
-import campuslife.wire.Change
-import campuslife.wire.ChangesPage
-import campuslife.wire.EntityName
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
-import campuslife.wire.MutationSerializer
+import campuslife.android.data.applied
+import campuslife.android.data.hold
 import campuslife.wire.Patch
 import campuslife.wire.Progress
-import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -79,9 +69,7 @@ class ItemScreenEditTest {
     /** Wednesday 2026-03-04 10:00 in Seoul. */
     private val clock = Clock.fixed(Instant.parse("2026-03-04T01:00:00Z"), ZoneOffset.UTC)
     private lateinit var store: ModelStore
-    private lateinit var sync: SyncStore
     private lateinit var model: AgendaModel
-    private var rev = 0L
 
     /** What the model's scope did not catch: a crash of the app, which has no handler there. */
     private val uncaught = ConcurrentLinkedQueue<Throwable>()
@@ -91,8 +79,6 @@ class ItemScreenEditTest {
         store = ModelStore(
             Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path).allowMainThreadQueries().build(),
         )
-        sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
-        store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
         model = AgendaModel(UserData(store.db), clock, store.scope(context = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }))
         // Held out of time order: the screen shows them sorted, a write compares the array as held.
         pull(item(TASK, "보고서", "task", """{"progress":"planned","reminders":$HELD}""", "\"2026-03-05T01:00:00.000Z\""))
@@ -118,14 +104,14 @@ class ItemScreenEditTest {
 
     @Test
     fun `an assignment's progress can be none, and one it lacks is seen as none`() {
-        pull(item(ASSIGNMENT, "과제", "assignment", "{}", "\"2026-03-05T01:00:00.000Z\""))
+        pull(item(ASSIGNMENT, "과제", "assignment", OF_COURSE, "\"2026-03-05T01:00:00.000Z\""))
         show(ASSIGNMENT)
 
         compose.onNodeWithText(text(R.string.progress_blocked)).performScrollTo().performClick()
         compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonNull), JsonPrimitive("blocked"))), sentPatches().single().set)
 
-        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.agenda_pending)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(TIMEOUT) { (view(ASSIGNMENT).row["fields"] as JsonObject)["progress"] == JsonPrimitive("blocked") }
         compose.onNodeWithText(text(R.string.item_progress_none)).performScrollTo().performClick()
         compose.waitUntil(TIMEOUT) { sentPatches().size == 2 }
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("blocked")), JsonNull)), sentPatches().last().set)
@@ -157,7 +143,7 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `a reminder the Item has, or one that is no time, is refused on the screen and never queued`() {
+    fun `a reminder the Item has, or one that is no time, is refused on the screen and never written`() {
         show(TASK)
 
         type(ITEM_REMINDER_DATE, "2026-03-05")
@@ -219,7 +205,7 @@ class ItemScreenEditTest {
 
     @Test
     fun `an all-day due date is typed as a date in its own zone, and the shape is the Hub's to change`() {
-        pull(item(EXAM, "중간고사", "exam", "{}", """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
+        pull(item(EXAM, "중간고사", "exam", OF_COURSE, """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
         show(EXAM)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
@@ -379,7 +365,7 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `a due time typed outside the years the contract writes is refused on the screen and never queued`() {
+    fun `a due time typed outside the years the contract writes is refused on the screen and never written`() {
         show(TASK)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
@@ -391,33 +377,25 @@ class ItemScreenEditTest {
         assertEquals(emptyList<Patch>(), sentPatches())
     }
 
-    /** One reminder without its milliseconds does not read in this build: the array is the Hub's to edit, the due time is not. */
+    /** One reminder without its milliseconds does not read in this build. The owner writes none: it is of a database made otherwise. */
     @Test
-    fun `reminders this build cannot read are edited on the Hub, and the due time still moves alone`() {
+    fun `reminders this build cannot read are said to be there and are not edited`() {
         pull(item(OTHER, "읽기", "task", """{"progress":"planned","reminders":["2026-03-05T00:00:00Z","2026-03-06T00:00:00.000Z"]}""", "\"2026-03-05T01:00:00.000Z\""))
         show(OTHER)
 
         compose.onNodeWithText("2026-03-06 09:00").assertExists()
-        compose.onNodeWithText(text(R.string.item_reminders_on_hub)).assertExists()
+        compose.onNodeWithText(text(R.string.item_reminders_unread)).assertExists()
         compose.onNodeWithContentDescription(context.getString(R.string.item_reminder_remove, "2026-03-06 09:00")).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.item_reminder_add)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
         compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).assertDoesNotExist()
-        type(ITEM_DUE_TIME, "12:00")
-        compose.onNodeWithText(text(R.string.item_save)).performScrollTo().performClick()
-
-        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
-        assertEquals(
-            mapOf(DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), JsonPrimitive("2026-03-05T03:00:00.000Z"))),
-            sentPatches().single().set,
-        )
     }
 
     /** moved/two_reminders_the_move_makes_one_keep_the_first, on the screen. */
     @Test
     fun `a move that puts two reminders at one moment says it keeps them as one`() {
         val held = """["1987-10-10T16:30:00.000Z","1987-10-01T00:00:00.000Z","1987-10-10T17:30:00.000Z"]"""
-        pull(item(EXAM, "중간고사", "exam", """{"reminders":$held}""", """{"date":"2026-03-03","tz":"Asia/Seoul"}""", allDay = true))
+        pull(item(EXAM, "중간고사", "exam", """{"course_id":"$COURSE","reminders":$held}""", """{"date":"2026-03-03","tz":"Asia/Seoul"}""", allDay = true))
         show(EXAM)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
@@ -431,7 +409,7 @@ class ItemScreenEditTest {
     @Test
     fun `a move that would take a reminder past the last year says the reminders stay`() {
         val held = """["2025-12-30T00:00:00.000Z","2027-01-02T00:00:00.000Z"]"""
-        pull(item(EXAM, "중간고사", "exam", """{"reminders":$held}""", """{"date":"2026-01-01","tz":"Asia/Seoul"}""", allDay = true))
+        pull(item(EXAM, "중간고사", "exam", """{"course_id":"$COURSE","reminders":$held}""", """{"date":"2026-01-01","tz":"Asia/Seoul"}""", allDay = true))
         show(EXAM)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
@@ -740,7 +718,7 @@ class ItemScreenEditTest {
 
     /** Fix 1 row 2: "24:00" is no time; a lenient read took it for 00:00 of the same day, a day early. */
     @Test
-    fun `a due time or a reminder typed for 24 00 is refused on the Item screen and never queued`() {
+    fun `a due time or a reminder typed for 24 00 is refused on the Item screen and never written`() {
         val drawn = view(TASK)
         model.editor.startDue(drawn)
         model.editor.typeDue("2026-03-05", "24:00")
@@ -757,23 +735,6 @@ class ItemScreenEditTest {
         model.editor.typeDue("2026-03-05", "23:59")
         model.editor.saveDue(drawn)
         assertEquals(JsonPrimitive("2026-03-05T14:59:00.000Z"), sentPatches().single().set.getValue(DUE).to)
-    }
-
-    /** Once stored, the write is drawn or answered: a drawing that shows the value it went over is then the Hub's answer. */
-    @Test
-    fun `after the Hub refuses an edit, the next one goes over the value drawn again, not over the refused one`() {
-        val drawn = view(TASK)
-        model.editor.setProgress(drawn, Progress.IN_PROGRESS)
-        runBlocking { withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && it.pending } } } }
-        val id = sync.nextBatch().single().mutationId
-        sync.onResults(listOf(MutationResult(id, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA)))
-        val back = runBlocking {
-            withTimeout(TIMEOUT) { model.items.filterNotNull().first { items -> items.any { it.id == TASK && !it.pending && it !== drawn } } }
-        }.first { it.id == TASK }
-
-        model.editor.setProgress(back, Progress.BLOCKED)
-
-        assertEquals(SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("blocked")), sentPatches().single().set[PROGRESS])
     }
 
     /** #117 PR4 first task 2: what the editor types belongs to the Item screen open; it ends when that screen does. */
@@ -835,26 +796,20 @@ class ItemScreenEditTest {
 
     private fun json(value: String): JsonElement = Json.parseToJsonElement(value)
 
-    private fun sentPatches(): List<Patch> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) as Patch }
+    private fun sentPatches(): List<Patch> = store.db.applied().map { it as Patch }
 
-    private fun item(id: String, title: String, kind: String, fields: String, due: String, allDay: Boolean = false): Change {
-        rev += 1
+    private fun item(id: String, title: String, kind: String, fields: String, due: String, allDay: Boolean = false): String {
         val day = if (allDay) ""","all_day":true""" else ""
         val dueAt = if (due.isEmpty()) "" else ""","due_at":$due"""
-        val row = Json.parseToJsonElement(
-            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title"$dueAt$day,"fields":$fields,"rev":$rev}""",
-        ) as JsonObject
-        return Change(EntityName.ITEM, id, rev, false, row)
+        return """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title"$dueAt$day,"fields":$fields,"rev":1}"""
     }
 
-    private fun pull(vararg changes: Change) {
-        sync.beginPull()
-        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = changes.toList(), nextSince = rev, hasMore = false))
-    }
+    /** Has the owner hold [rows], written by another device. */
+    private fun pull(vararg rows: String) = rows.forEach { store.db.hold(it) }
 
     private companion object {
-        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
-        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
+        const val COURSE = "00000000-0000-4000-8000-000000000099"
+        const val OF_COURSE = """{"course_id":"$COURSE"}"""
         const val PROGRESS = "fields.progress"
         const val REMINDERS = "fields.reminders"
         const val DUE = "due_at"

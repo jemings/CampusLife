@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
@@ -22,12 +21,10 @@ import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.INBOX_BADGE
 import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.ITEM_SCREEN
+import campuslife.android.ui.InboxModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.cardKey
-import campuslife.wire.ChangesPage
 import campuslife.wire.Material
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -103,20 +100,20 @@ class MainActivityTest {
         assertEquals(MainActivity.Destination.HOME, MainActivity.tabFor(null))
     }
 
+    /** Nothing can be decided on a card yet (#315), so none waits. */
     @Test
-    fun `the Inbox tab's badge is how many cards and captures wait on the user`() {
+    fun `the Inbox tab's badge is how many captures wait on the user, and no card is counted`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         compose.onNodeWithText(compose.activity.getString(R.string.tab_inbox)).assertExists()
         runBlocking(Dispatchers.IO) {
-            for ((n, id) in listOf(FIRST, SECOND).withIndex()) {
-                graph.db.cache().put(CachedRow("suggestion", id, n + 1L, suggestion(id)))
-            }
+            graph.db.cache().put(CachedRow("suggestion", FIRST, 1, suggestion(FIRST)))
             graph.db.cache().put(CachedRow("capture", CAPTURE, 3, CAPTURE_ROW))
         }
 
-        compose.waitUntil(10_000) { badge() == "3" }
-        graph.inbox.dismiss(FIRST)
-        compose.waitUntil(10_000) { badge() == "2" }
+        compose.waitUntil(10_000) { badge() == "1" }
+        graph.inbox.type(CAPTURE) { InboxModel.Make("3주차 판서", "task") }
+        graph.inbox.makeItem(CAPTURE)
+        compose.waitUntil(10_000) { badge() == null }
     }
 
     @Test
@@ -206,31 +203,6 @@ class MainActivityTest {
         assertNull(MainActivity.itemFor(null))
     }
 
-    @Test
-    fun `an Inbox card another device accepted opens the Item it made on the 할 일 tab, before this device has it`() {
-        val graph = (compose.activity.application as CampusLifeApplication).graph
-        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("suggestion", FIRST, 1, suggestion(FIRST, title = "과제 2"))) }
-        compose.waitUntil(10_000) { badge() == "1" }
-        graph.inbox.dismiss(FIRST)
-        compose.waitUntil(10_000) { runBlocking(Dispatchers.IO) { graph.store.nextBatch() }.isNotEmpty() }
-        runBlocking(Dispatchers.IO) {
-            val dismiss = graph.store.nextBatch().single().mutationId
-            graph.store.onResults(
-                listOf(MutationResult(dismiss, MutationOutcome.CONFLICT, appliedFields = emptyList(), conflictedFields = listOf("state"))),
-            )
-            graph.db.cache().put(CachedRow("suggestion", FIRST, 2, suggestion(FIRST, title = "과제 2", state = "accepted", createdItem = ITEM)))
-        }
-        tab(R.string.tab_inbox)
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.inbox_open_item)).fetchSemanticsNodes().isNotEmpty() }
-
-        compose.onNodeWithText(compose.activity.getString(R.string.inbox_open_item)).performScrollTo().performClick()
-
-        agendaTab().assertIsSelected()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.item_missing)).fetchSemanticsNodes().isNotEmpty() }
-        runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 3, ITEM_ROW)) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
-    }
-
     /**
      * #117 decision 8 through onNewIntent, as a notification tapped while the app runs; an Item not here says so.
      * onNewIntent sets the activity's intent, and ActivityScenario finds its activity by the intent it launched: the
@@ -303,9 +275,6 @@ class MainActivityTest {
         val lectures = app.graph.lectures
         runBlocking(Dispatchers.IO) {
             LectureRows.put(app)
-            app.graph.store.knowHub(HUB, EPOCH)
-            app.graph.store.beginPull()
-            app.graph.store.applyPage(ChangesPage(HUB, EPOCH, emptyList(), nextSince = 1, hasMore = false))
         }
         tab(R.string.tab_lectures)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(LectureRows.TITLE).fetchSemanticsNodes().isNotEmpty() }

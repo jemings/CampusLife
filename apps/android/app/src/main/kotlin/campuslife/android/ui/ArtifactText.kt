@@ -1,9 +1,9 @@
 package campuslife.android.ui
 
 import android.util.Log
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.lectures.NoteVersion
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Text
 import campuslife.wire.ArtifactBody
@@ -47,13 +47,13 @@ internal class ArtifactText(
         scope.launch { readPurged().collect { (version, purged) -> judge(version, purged) } }
     }
 
-    /** The version read and whether the Hub purged it: followed only while there is one. */
+    /** The version read and whether it was purged: followed only while there is one. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun readPurged(): Flow<Pair<NoteVersion, Boolean>> =
         now.map { it?.version }.distinctUntilChanged()
             .flatMapLatest { version -> if (version == null) emptyFlow() else purged(version).map { version to it } }
 
-    /** Drops the text of [version] once it is [purged]; and reads it again if the Hub has it after all, as restored. */
+    /** Drops the text of [version] once it is [purged]; and reads it again if it is here after all. */
     private fun judge(version: NoteVersion, purged: Boolean) {
         synchronized(lock) {
             val read = now.value?.takeIf { it.version == version } ?: return

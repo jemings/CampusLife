@@ -3,14 +3,13 @@ package campuslife.android.ui
 import android.net.Uri
 import android.util.Log
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Overlay
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.WrittenPage
 import campuslife.android.data.over
 import campuslife.android.data.purged
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Overlay
-import campuslife.android.sync.MaterialFiles.Reason
-import campuslife.android.sync.Route
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,7 +30,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -44,15 +42,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-/** What pressing on "Hub의 자료" asks for. */
+/** What pressing on "자료" asks for. */
 interface MaterialActions {
     /** Opens what [entry] opens, in the viewer; nothing while another original is being saved, nor does [export]. */
     fun view(entry: MaterialShelf.Entry)
 
-    /** Fetches what [subject] saves, then asks where to save it: a shelf file's original, a cited Blob itself. */
+    /** Finds what [subject] saves, then asks where to save it: a shelf file's original, a cited Blob itself. */
     fun export(subject: MaterialsModel.Subject)
 
-    /** Fetches [entry]'s original, then asks where to save it. */
+    /** Finds [entry]'s original, then asks where to save it. */
     fun export(entry: MaterialShelf.Entry) = export(MaterialsModel.Subject.Shelved(entry))
 
     /**
@@ -101,16 +99,14 @@ class InkSource(
 )
 
 /**
- * "Hub의 자료" in the capture tab (#76 PR2), and what evidence cites ([EvidenceModel]): the [shelf], and the one open
+ * "자료" in the capture tab (#76 PR2), and what evidence cites ([EvidenceModel]): the [shelf], and the one open
  * the user started, as a [Session]. [open] is
  * MaterialFiles.open; [save] writes a file to a document the user chose, and [discard] deletes such a document when
  * nothing whole went into it. An export asks where only once the original is here, and its write opens the original
  * again, so a copy dropped while the picker was open, or a process that died meanwhile, still saves. The work runs in
  * [scope], off the main thread in the app. [named] is what the cache knows of a cited Blob, MaterialShelf.named,
- * [held] whether a row still names a Blob, MaterialShelf.observeNamed, and [feed] how much of the Hub's feed the cache
- * holds. A copy pruned is still read by the viewer that has it; a Blob purged at the Hub is closed ([Step.Purged]). A
- * move to another Hub ([moves], as SyncStore counts them) closes whatever is open, a save under way too, and calls none
- * of it gone: nothing was deleted (#179).
+ * [held] whether a row still names a Blob, MaterialShelf.observeNamed, and [feed] whether the rows are all here. A Blob
+ * purged is closed ([Step.Purged]).
  *
  * The handwriting on the document in the viewer comes from [ink], one overlay at a time: that of the page on screen first,
  * then the document's rest, so it is there offline as the document is; over a metered network, or once the copies have no
@@ -124,7 +120,6 @@ class MaterialsModel(
     private val scope: CoroutineScope,
     private val named: (sha256: String) -> MaterialShelf.Named,
     private val held: (sha256: String) -> Flow<Boolean>,
-    moves: StateFlow<Int>,
     private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
     private val ink: InkSource? = null,
 ) : MaterialActions {
@@ -153,7 +148,7 @@ class MaterialsModel(
 
         data object NotSaved : Step
 
-        /** What the viewer showed is no longer at the Hub, so it is shown no more. */
+        /** What the viewer showed was purged, so it is shown no more. */
         data object Purged : Step
     }
 
@@ -207,8 +202,7 @@ class MaterialsModel(
     val session: StateFlow<Session?> = current.asStateFlow()
 
     /**
-     * Whether the file open is no longer among the Hub's, as told while a screen shows it: its copy here still opens. One
-     * that is only not here again yet, as after an epoch change, is not told of.
+     * Whether the file open is no longer on the shelf, as told while a screen shows it.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val removed: StateFlow<Boolean> = current.map { (it?.subject as? Subject.Shelved)?.entry?.attachment?.id }
@@ -239,8 +233,6 @@ class MaterialsModel(
     private var clearsAsked = 0L
 
     init {
-        val begun = moves.value
-        scope.launch { moves.dropWhile { it == begun }.collect { close() } }
         scope.launch { purgedWhileShown().collect(::closePurged) }
         if (ink != null) scope.launch { followInk(ink) }
     }
@@ -327,7 +319,7 @@ class MaterialsModel(
     override fun inkLost(overlay: File) = synchronized(lock) { current.update { it?.copy(ink = it.ink.lost(overlay)) } }
 
     /**
-     * The Blob the viewer shows, once the Hub purged it: followed whatever screen shows, and only while there is one. Each
+     * The Blob the viewer shows, once it was purged: followed whatever screen shows, and only while there is one. Each
      * showing is followed for itself: of a purge and the same Blob shown again right after, only the second may be seen.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -364,7 +356,7 @@ class MaterialsModel(
 
     /**
      * The handwriting [session] begins with: a document open already, as another page of it is cited, keeps what was chosen
-     * for it. One that did not open keeps the switch alone, and one the Hub purged was closed.
+     * for it. One that did not open keeps the switch alone, and one that was purged was closed.
      */
     private fun inkOf(session: Session): Ink {
         val anew = Ink(clears = ink?.clears?.invoke() ?: 0L)

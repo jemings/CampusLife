@@ -6,11 +6,10 @@ import android.util.Log
 import campuslife.android.capture.ContentFiles
 import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.record.Recordings
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,18 +23,25 @@ import kotlinx.coroutines.launch
 class CaptureModel(
     private val photos: Photos,
     private val shares: Shares,
-    recent: Flow<List<CaptureOutbox.Listed>>,
+    recent: Flow<List<Captures.Listed>>,
     val recording: StateFlow<Recordings.State>,
     private val resolver: ContentResolver,
     private val scope: CoroutineScope,
 ) {
-    /** The latest Captures and their transfer state, followed only while the screen shows them. */
-    val recent: StateFlow<List<CaptureOutbox.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
+    /** The latest Captures, followed only while the screen shows them. */
+    val recent: StateFlow<List<Captures.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
-    /** How the last photo or import ended: true kept, false failed, null nothing yet. */
-    private val kept = MutableStateFlow<Boolean?>(null)
+    /**
+     * How a photo or an import ended. [NOT_WRITTEN] is a photo whose file could not be written, as on a full disk, and [PART_STAYS]
+     * one of which the camera left something, perhaps not all. [PHOTO_STAYS] was written and could not be stored. What stays is
+     * stored later.
+     */
+    enum class End { KEPT, NO_CAMERA, NO_PHOTO, NOT_WRITTEN, PART_STAYS, PHOTO_STAYS, NOT_IMPORTED }
 
-    val lastKept: StateFlow<Boolean?> = kept.asStateFlow()
+    private val ended = MutableStateFlow<End?>(null)
+
+    /** How the last photo or import ended; null before the first. */
+    val lastEnd: StateFlow<End?> = ended.asStateFlow()
 
     private val wanted = MutableStateFlow(false)
 
@@ -56,34 +62,45 @@ class CaptureModel(
     /** Taken as the user presses the shutter. */
     fun shutter(): Photos.Shot = photos.shutter()
 
-    /** Keeps the photo CameraX wrote to [file] for [shot], then deletes [file]. */
-    fun keepPhoto(shot: Photos.Shot, file: File) {
+    /** Keeps the photo CameraX wrote for [shot]. */
+    fun keepPhoto(shot: Photos.Shot) {
         scope.launch {
-            kept.value = try {
-                photos.keep(shot) { file.inputStream() }
-                true
+            ended.value = try {
+                photos.keep(shot)
+                End.KEPT
             } catch (failure: Exception) {
-                Log.w(TAG, "a photo was not kept", failure)
-                false
-            } finally {
-                file.delete()
+                Log.w(TAG, "a photo was not stored", failure)
+                if (photos.missed(shot)) End.PHOTO_STAYS else End.NOT_WRITTEN
             }
         }
     }
 
-    fun photoFailed() {
-        kept.value = false
+    /** There is no camera to take a photo with. */
+    fun noCamera() {
+        ended.value = End.NO_CAMERA
+    }
+
+    /** CameraX failed the photo of [shot], and it was the file of it that failed when [fileFailed]. */
+    fun photoFailed(shot: Photos.Shot, fileFailed: Boolean = false) {
+        scope.launch {
+            ended.value = when {
+                photos.missed(shot) -> End.PART_STAYS
+                fileFailed -> End.NOT_WRITTEN
+                else -> End.NO_PHOTO
+            }
+        }
     }
 
     /** Copies the files the system file picker gave into one Capture. */
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
         scope.launch {
-            kept.value = try {
-                shares.keep(Origin(OriginType.IMPORT), null, ContentFiles.shared(resolver, uris, null)) != null
+            ended.value = try {
+                shares.keep(Origin(OriginType.IMPORT), null, ContentFiles.shared(resolver, uris, null))
+                End.KEPT
             } catch (failure: Exception) {
                 Log.w(TAG, "picked files were not kept", failure)
-                false
+                End.NOT_IMPORTED
             }
         }
     }

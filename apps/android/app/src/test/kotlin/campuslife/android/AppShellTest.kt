@@ -14,7 +14,6 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -26,10 +25,6 @@ import campuslife.android.campus.Campus
 import campuslife.android.record.Recordings
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.wire.CourseFields
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
-import campuslife.wire.Origin
-import campuslife.wire.OriginType
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -78,92 +73,63 @@ class AppShellTest {
     }
 
     @Test
-    fun `the captures still to send are counted above every destination until the Hub has them`() {
-        ActivityScenario.launch(MainActivity::class.java).use {
-            for (note in listOf("하나", "둘")) {
-                store { app.graph.captures.seal(app.graph.captures.open(Origin(OriginType.MANUAL), userNote = note)) }
-            }
-            for (destination in Destination.entries) {
-                compose.goTo(destination)
-                waitFor(app.getString(R.string.status_to_send, 2))
-            }
-
-            store {
-                val first = app.graph.store.nextBatch().first()
-                app.graph.store.onResults(listOf(MutationResult(first.mutationId, MutationOutcome.APPLIED)))
-            }
-            waitFor(app.getString(R.string.status_to_send, 1))
-
-            store {
-                val last = app.graph.store.nextBatch().single()
-                app.graph.store.onResults(listOf(MutationResult(last.mutationId, MutationOutcome.APPLIED)))
-            }
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("보낼 수집", substring = true).fetchSemanticsNodes().isEmpty() }
-        }
-    }
-
-    @Test
-    fun `the destination and the connection being typed stay as the window unfolds and folds again`() {
+    fun `the destination and what is being typed stay as the window unfolds and folds again`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.goTo(Destination.LINK)
-            compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
-            compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo()
-                .performTextInput("https://laptop.example.invalid")
+            newItem(scenario)
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("중간 보고서")
 
             scenario.unfold()
 
             compose.onAllNodes(more()).assertCountEquals(0)
-            scenario.onActivity { assertEquals(Destination.LINK, it.shown) }
-            compose.onNodeWithText("https://laptop.example.invalid").assertExists()
+            scenario.onActivity { assertEquals(Destination.AGENDA, it.shown) }
+            compose.onNodeWithText("중간 보고서").assertExists()
 
             RuntimeEnvironment.setQualifiers(FOLDED)
             scenario.recreate()
             compose.waitForIdle()
 
             compose.onAllNodes(more()).assertCountEquals(1)
-            compose.onNodeWithText("https://laptop.example.invalid").assertExists()
+            compose.onNodeWithText("중간 보고서").assertExists()
         }
     }
 
-    /** A screen's own text and a model's: both outlive the field they are typed in. */
     @Test
     fun `typing goes on where it was left as the window unfolds`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.goTo(Destination.LINK)
-            compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
-            compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo().performTextInput("https://laptop")
-            scenario.unfold()
-            compose.onNode(hasSetTextAction() and hasText("https://laptop")).performScrollTo().performTextInput(".example.invalid")
-            compose.waitForIdle()
-            compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertExists()
-
-            scenario.onActivity { app.graph.agenda.creator.start() }
-            compose.goTo(Destination.AGENDA)
+            newItem(scenario)
             compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("중간 ")
+            scenario.unfold()
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("보고서")
+            compose.waitForIdle()
             RuntimeEnvironment.setQualifiers(FOLDED)
             scenario.recreate()
             compose.waitForIdle()
-            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("보고서")
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput(" 쓰기")
             compose.waitForIdle()
-            assertEquals("중간 보고서", app.graph.agenda.creator.form.value?.draft?.title)
+            assertEquals("중간 보고서 쓰기", app.graph.agenda.creator.form.value?.draft?.title)
         }
     }
 
     @Test
     fun `what is typed and where stay as the keyboard comes over the bar and goes`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.goTo(Destination.LINK)
-            compose.onNodeWithText(app.getString(R.string.pairing_type)).performScrollTo().performClick()
-            compose.onNode(hasSetTextAction() and hasText(app.getString(R.string.pairing_hub_url))).performScrollTo()
-                .performTextInput("https://laptop.example.invalid")
+            newItem(scenario)
+            compose.onNodeWithTag(CREATE_TITLE).performScrollTo().performTextInput("중간 보고서")
 
             for (height in listOf(300, 0)) {
                 scenario.keyboard(height)
                 compose.waitForIdle()
 
-                compose.onNode(hasSetTextAction() and hasText("https://laptop.example.invalid")).assertIsFocused()
+                compose.onNode(hasSetTextAction() and hasText("중간 보고서")).assertIsFocused()
             }
         }
+    }
+
+    /** Shows the form of a new Item of "할 일". */
+    private fun newItem(scenario: ActivityScenario<MainActivity>) {
+        compose.goTo(Destination.AGENDA)
+        scenario.onActivity { app.graph.agenda.creator.start() }
+        compose.waitForIdle()
     }
 
     @Test

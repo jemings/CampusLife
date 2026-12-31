@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
  * types into, which live here as the edit state of the tab (#15 draws the same screen in a pane). Each write says what the
  * screen drew from [UserData.ItemView], the reminders as the array is held, in its own order, never as sorted for the screen
  * (decision 9); what it goes over is worked out as it is stored, one after the other in the order pressed ([writes], #239).
- * An edit the Hub would refuse is not queued ([ItemEdits.checked]) and says why in [refusal]; one the store fails leaves the
+ * An edit the owner would refuse is not stored ([ItemEdits.checked]) and says why in [refusal]; one the store fails leaves the
  * value as drawn and says so in [failed] (#205).
  */
 class ItemEditor(
@@ -47,8 +47,8 @@ class ItemEditor(
 
     /**
      * The due time and reminders [startDue] drew: the `due_at` and `fields.reminders` JSON as cached, the shape and value
-     * they read as, and the [mark] of what they were drawn from. A value another device wrote while the user typed is not
-     * taken in: the save goes out over what was drawn, and the Hub answers it with a conflict.
+     * they read as, and the [mark] of what they were drawn from. A value written elsewhere while the user typed is not
+     * taken in: the save goes over what was drawn, and the owner answers it with a conflict.
      */
     data class Drawn(
         val dueJson: JsonElement,

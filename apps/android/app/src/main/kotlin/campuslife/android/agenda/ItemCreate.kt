@@ -1,5 +1,6 @@
 package campuslife.android.agenda
 
+import campuslife.android.data.isTooLong
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.EventFields
@@ -19,8 +20,8 @@ import java.time.ZoneOffset
 /**
  * The Items the "할 일" tab makes (#117 decision 7), as values: a task or an event, one, or one for each day of a weekly
  * repeat as the Hub's repeat form makes them (times only, a rule on Seoul's clock, an until, at most [REPEAT_LIMIT],
- * no reminders and no link between them). [check] is the one check before the Outbox: what it lets through is what
- * the Hub takes, so no create waits there to be refused.
+ * no reminders and no link between them). [check] is the one check before the owner: what it lets through is what the
+ * owner takes.
  */
 object ItemCreate {
     /** The kinds made here: an assignment or an exam takes a course, which this screen does not choose. */
@@ -31,6 +32,7 @@ object ItemCreate {
 
     enum class Refusal {
         NO_TITLE,
+        TITLE_TOO_LONG,
         NOT_A_KIND,
 
         /** A date or a time that does not read as yyyy-MM-dd or HH:mm. */
@@ -83,6 +85,7 @@ object ItemCreate {
         if (draft.kind !in KINDS) return Checked.Refused(Refusal.NOT_A_KIND)
         val title = draft.title.trim()
         if (title.isEmpty()) return Checked.Refused(Refusal.NO_TITLE)
+        if (isTooLong(title)) return Checked.Refused(Refusal.TITLE_TOO_LONG)
         val shown = shown(draft)
         return if (shown.repeat) repeat(shown, title) else single(shown, title)
     }

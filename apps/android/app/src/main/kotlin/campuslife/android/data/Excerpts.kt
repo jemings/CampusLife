@@ -1,8 +1,8 @@
 package campuslife.android.data
 
 import android.util.JsonReader
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.wire.Locator
 import campuslife.wire.Snapshot
 import java.io.FileNotFoundException
@@ -12,7 +12,6 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.text.BreakIterator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -51,13 +50,13 @@ interface ExcerptSource {
 /**
  * A web snapshot's text as an Inbox card cites it (#76 PR3 decisions 1 and 2). The text is the body of the current
  * extraction Artifact of the snapshot Blob, as Review puts it on the card ([Extraction]); the body comes only through
- * [open], which is MaterialFiles.open and checks the sha256, and a large Blob only with the user's yes. A doc_path shows
+ * [open], which is MaterialFiles.open. A doc_path shows
  * the block whose ref is that doc_path, else the head, said to be one; a web_snapshot shows the head, its anchor not
  * being a place the extracted text keeps. At most [READ_BYTES] of the body are read and at most [CHARS] characters
- * shown. What an ask showed is kept, so it is read once, not each time its card is drawn, until the copies are cleared:
- * [clears] counts the clears, the user's and a move to another Hub alike (HubCopies.clears).
+ * shown. What an ask showed is kept, so it is read once, not each time its card is drawn, until [clears] counts on, which is
+ * for a purge to do.
  */
-class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened>, private val clears: () -> Long) : ExcerptSource {
+class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened>, private val clears: () -> Long = { 0L }) : ExcerptSource {
     /** The extraction Artifact [id] whose content Blob [body] is a snapshot's text. */
     data class Extraction(val id: String, val body: String)
 
@@ -205,13 +204,8 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
             return if (head.isEmpty()) Excerpt.None else shown(head.toString(), missed = at != null)
         }
 
-        /** [text] up to [CHARS], cut where a grapheme ends (java.text.BreakIterator, API 1). */
-        private fun shown(text: String, missed: Boolean): Excerpt.Shown {
-            if (text.length <= CHARS) return Excerpt.Shown(text, cut = false, missed = missed)
-            val graphemes = BreakIterator.getCharacterInstance().apply { setText(text) }
-            val end = if (graphemes.isBoundary(CHARS)) CHARS else graphemes.preceding(CHARS)
-            return Excerpt.Shown(text.substring(0, end), cut = true, missed = missed)
-        }
+        private fun shown(text: String, missed: Boolean): Excerpt.Shown =
+            Excerpt.Shown(beginningOf(text, CHARS), cut = text.length > CHARS, missed = missed)
 
         private class Block(val text: String?, val cited: Boolean)
 

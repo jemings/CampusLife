@@ -2,8 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -21,7 +19,7 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
-    <!-- Decision 12: no backup and no device transfer; the vault's key stays in this device's Keystore. -->
+    <!-- No backup and no device transfer by the system: its copy would make a second owner of the same epoch (D50). -->
     <application
         android:name=".CampusLifeApplication"
         android:allowBackup="false"

@@ -7,11 +7,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.play.Player
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.MaterialsModel.Step
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers

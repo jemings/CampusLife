@@ -48,7 +48,7 @@ internal fun OpensCited(locator: Locator, enabled: Boolean, onCite: (Locator) ->
     }
 }
 
-/** [refused], in words. [onLecture] the files are the lecture's own; elsewhere they are those of "Hub의 자료". */
+/** [refused], in words. [onLecture] the files are the lecture's own; elsewhere they are those of "자료". */
 @StringRes
 internal fun whyOf(refused: Refused, onLecture: Boolean): Int = when (refused) {
     Refused.NO_RECORDING -> R.string.lectures_recording_not_here
@@ -91,7 +91,7 @@ internal fun CitedPane(session: Session, open: OpenMaterial?, sources: EvidenceS
     val found by sources.cited.found.collectAsStateWithLifecycle()
     val removed by sources.cited.evidence.removed.collectAsStateWithLifecycle()
     val gone = if (removed) stringResource(R.string.materials_removed) else null
-    EvidencePane(session, open, found, sources.cited.evidence, sources.onPair, sources.onSettings, sources.viewer, gone)
+    EvidencePane(session, open, found, sources.cited.evidence, sources.viewer, gone)
 }
 
 /**
@@ -105,8 +105,6 @@ internal fun EvidencePane(
     open: OpenMaterial?,
     found: Citable?,
     evidence: EvidenceModel,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     viewer: MaterialViewer,
     gone: String?,
 ) {
@@ -123,11 +121,11 @@ internal fun EvidencePane(
         // Said beside the file being fetched, or that did not come, as beside one that plays.
         val said = saidOf(heard?.playing, recordingNow)
         Column(line.semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
-        MaterialOpen(session, evidence, onPair, onSettings, Modifier.weight(1f), title = title, viewer = { viewing, room ->
+        MaterialOpen(session, evidence, Modifier.weight(1f), title = title, viewer = { viewing, room ->
             when (val place = open?.place) {
                 null -> Unit
                 is Place.InPages -> Placed(place, viewing, evidence, room, viewer)
-                is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, found, evidence, onPair, onSettings, viewing.onSave, room) }
+                is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, found, evidence, viewing.onSave, room) }
                 Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room)
             }
         })
@@ -142,8 +140,6 @@ private fun HeardPane(
     recordingNow: Boolean,
     found: Citable?,
     evidence: EvidenceModel,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     onSave: (() -> Unit)?,
     modifier: Modifier,
 ) {
@@ -151,7 +147,7 @@ private fun HeardPane(
     val spoken by evidence.transcript.collectAsStateWithLifecycle()
     val reading by evidence.transcriptText.collectAsStateWithLifecycle()
     val recording = found?.recordings?.firstOrNull { it.holds(blob) }
-    Listening(blob, heard, recording, recordingNow, spoken, reading, evidence, onPair, onSettings, onSave, modifier)
+    Listening(blob, heard, recording, recordingNow, spoken, reading, evidence, onSave, modifier)
 }
 
 /** [viewer] from [place]; for a slide once the slides are counted, as only then its page is known. */

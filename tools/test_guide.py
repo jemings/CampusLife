@@ -151,6 +151,22 @@ CONFIRMED = {
 }
 UNCONFIRMED = {"smartscreen": "Windows의 PC 보호|추가 정보|실행|실행 안 함", "android-version": "소프트웨어 정보"}
 """What was read, or not found, at each source outside. It stands here too, so that the page and its list cannot go wrong together."""
+DROPPED = {
+    tuple(line.split(" ", 1))
+    for line in """\
+home_connect Hub에 연결
+pairing_scan QR 스캔
+notice_paired Hub와 연결했습니다.
+notice_not_reached Hub에 닿지 못했습니다. 다시 하려면 Hub에서 새 QR이나 코드를 받으세요.
+notice_not_an_offer CampusLife Hub의 QR이 아닙니다.
+home_to_send 보낼 수집
+capture_transfer_pending 보낼 차례
+capture_transfer_retry_wait 다시 시도 대기
+capture_transfer_committed 보냄
+capture_transfer_needs_attention 확인 필요""".splitlines()
+}
+"""Words the page still says and the app has no more, since the phone holds the data and is connected to no PC (D50). The page is
+written anew by #313, which empties this list, and is not to go out before that."""
 UNSURE = "(확인하지 못한 말)"
 SCENES = "sac smartscreen setup tray name blocker qr photo".split()
 LATER = ["later", "update", "stuck"]
@@ -264,7 +280,7 @@ def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
     for held, listed in ((confirms, CONFIRMED), (lacks, UNCONFIRMED)):
         for name, text in sorted(held ^ {(name, text) for name, texts in listed.items() for text in texts.split("|")}):
             yield f"{'confirmed' if listed is CONFIRMED else 'not confirmed'} here or on the page, not both: {name}: {text}"
-    used = set()
+    used, owed = set(), set()
     for node in page.walk():
         drawn = node.tag == "text"
         if drawn and node.has("file"):
@@ -280,7 +296,11 @@ def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
             if "data-example" in piece.attrs:
                 continue
             if kind == "android":
-                known = _android_text(read(STRINGS), name) == said
+                here = _android_text(read(STRINGS), name)
+                known = here == said
+                if here is None and (name, said) in DROPPED:
+                    known = True
+                    owed.add((name, said))
             elif kind in ("hub", "setup"):
                 texts = _hub_texts if kind == "hub" else _setup_texts
                 known = bool(said) and said in texts(read((HUB if kind == "hub" else SETUP) + name))
@@ -312,6 +332,8 @@ def _screen_texts(page: Node, read: Callable[[str], str]) -> Iterator[str]:
             yield f"a source without an address and the day it was read: {name}"
         if name not in {source for source, _ in confirms | lacks}:
             yield f"a source of nothing: {name}"
+    for name, text in sorted(DROPPED - owed):
+        yield f"not a word that the page says and the app has no more: {name}: {text}"
     for name, text in sorted((confirms | lacks) - used):
         yield f"a source of what the page does not say: {name}: {text}"
     for name, text in sorted(confirms & lacks):
@@ -510,7 +532,8 @@ class GuideTest(unittest.TestCase):
 
     def test_a_text_changed_at_its_source_is_found(self):
         for path, old, new, expected in (
-            (STRINGS, ">QR 스캔<", ">QR 읽기<", "not at its source android:pairing_scan: QR 스캔"),
+            (STRINGS, ">찍기<", ">촬영<", "not at its source android:capture_shutter: 찍기"),
+            (STRINGS, "</resources>", '<string name="pairing_scan">QR 스캔</string></resources>', "not a word that the page says and the app has no more: pairing_scan: QR 스캔"),
             (STRINGS, 'name="capture_kept"', 'name="capture_is_kept"', "not at its source android:capture_kept: 담았습니다."),
             # Both are still in the module's docstring.
             (HUB + "phone_admin.py", "<button>다시 확인</button>", "<button>한 번 더</button>", "not at its source hub:phone_admin.py: 다시 확인"),
@@ -532,6 +555,7 @@ class GuideTest(unittest.TestCase):
         sac, get = (re.search(rf'<section class="leg rails" id="{name}".*?</section>\n\n', page, re.DOTALL)[0] for name in ("sac", "get"))
         for old, new, expected in (
             ('<b class="ui press" data-from="android:pairing_scan">', '<b class="ui press">', "a screen text without a source: QR 스캔"),
+            ('data-from="android:home_connect">Hub에 연결<', 'data-from="android:home_connect">연결<', "not a word that the page says and the app has no more: home_connect: Hub에 연결"),
             (' data-confirms="Tailscale Inc."', "", "a source of nothing: play"),
             ('data-from="outside:play"', 'data-from="outside:shop"', "not at its source outside:shop: Tailscale Inc."),
             (' <time datetime="2026-12-31">2026-12-31</time> 영어', " 영어", "a source without an address and the day it was read: smartscreen"),

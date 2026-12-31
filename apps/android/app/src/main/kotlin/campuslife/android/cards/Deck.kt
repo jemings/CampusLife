@@ -1,19 +1,17 @@
 package campuslife.android.cards
 
-import campuslife.android.data.FeedRead
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.Locator
 import campuslife.wire.Mcq
 import campuslife.wire.Rating
 import campuslife.wire.Recall
-import campuslife.wire.RejectReason
 import campuslife.wire.Srs
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * A flashcard as this phone has it (#66): its [front], what the answer says, the [evidence] it rests on, and every recall
- * of it that counts, the Hub's and those this phone made.
+ * A flashcard (#66): its [front], what the answer says, the [evidence] it rests on, and every recall of it.
  */
 data class StudyCard(
     val id: String,
@@ -23,8 +21,6 @@ data class StudyCard(
     val mcq: Mcq?,
     val evidence: List<Locator>,
     val recalls: List<Recall>,
-    /** Those of this phone the Hub refused: they are none of [recalls]. */
-    val refused: List<RefusedRecall> = emptyList(),
 ) {
     /** Null for a card never recalled. */
     val schedule: Srs.Schedule? = Srs.schedule(recalls)
@@ -41,35 +37,26 @@ data class StudyCard(
     }
 
     fun counts(recallId: String): Boolean = recalls.any { it.id == recallId }
-
-    fun refusalOf(recallId: String): RefusedRecall? = refused.firstOrNull { it.id == recallId }
 }
-
-/** One recall of this phone the Hub refused, for [reason]. */
-data class RefusedRecall(val id: String, val reason: RejectReason?)
 
 /** An exam to come, on [day]; null when it has no date yet. */
 data class Exam(val id: String, val title: String, val courseId: String, val day: LocalDate?, val lastDay: LocalDate? = day)
 
 data class StudyCourse(val id: String, val title: String)
 
-/** The recalls of this phone the Hub refused for [reason]: they do not count, by the Mutations' places in the Outbox. */
-data class RefusedRecalls(val reason: RejectReason?, val seqs: List<Long>)
-
 /** The cards this phone has, by id, and what they are chosen and told by, whatever the day. */
 data class Cards(
     val cards: List<StudyCard>,
     val courses: List<StudyCourse> = emptyList(),
     val exams: List<Exam> = emptyList(),
-    val refused: List<RefusedRecalls> = emptyList(),
-    val feed: FeedRead = FeedRead.WHOLE,
 )
 
 /**
  * [held] as the "카드 복습" screen lists them on [today] in Seoul, of the course [chosen] or, with none, of all. A value,
  * made off the main thread: what is long to count or sort is done as it is made.
  */
-class Deck(private val held: Cards, val today: LocalDate, chosen: String? = null) {
+class Deck(cards: Cards, val today: LocalDate, chosen: String? = null) {
+    private val held = cards.madeBy(today.plusDays(2).atStartOfDay(ZoneId.of(DISPLAY_ZONE)).toInstant())
     private val byId = held.cards.associateBy { it.id }
 
     /** The courses that have a card or an exam to come, by title. */
@@ -99,16 +86,8 @@ class Deck(private val held: Cards, val today: LocalDate, chosen: String? = null
         .sortedWith(compareBy({ it.day == null }, { it.day }, { it.id }))
         .map { exam -> exam to of(exam.courseId).size }
 
-    val refused: List<RefusedRecalls> get() = held.refused
-
-    /** The cards are read again from the feed's start, as after an epoch change (D24): one missing may still come. */
-    val again: Boolean get() = held.feed == FeedRead.AGAIN
-
-    /** The feed was read to its end: a card missing is gone. */
-    val whole: Boolean get() = held.feed == FeedRead.WHOLE
-
-    /** How many cards are due today, of every course; none while they are read [again], as the count would be wrong. */
-    val dueInAll: Int = if (again) 0 else held.cards.count { it.due(today) }
+    /** How many cards are due today, of every course. */
+    val dueInAll: Int = held.cards.count { it.due(today) }
 
     fun card(id: String): StudyCard? = byId[id]
 
@@ -126,6 +105,14 @@ class Deck(private val held: Cards, val today: LocalDate, chosen: String? = null
         held.cards.count { it.id == from || (it.id > from && it.isIn(course, every)) }
 
     private fun StudyCard.isIn(course: String?, every: Boolean) = (course == null || courseId == course) && (every || due(today))
+
+    /**
+     * These without the recalls made at [end] or later. This phone's clock dates a recall, so one that far ahead was made while
+     * it was wrong, and would keep its card from coming until that day. Set right, the card is due as if that review had not
+     * been; the recall stays, and counts once its day has come (D41).
+     */
+    private fun Cards.madeBy(end: Instant): Cards =
+        copy(cards = cards.map { card -> if (card.recalls.all { it.at < end }) card else card.copy(recalls = card.recalls.filter { it.at < end }) })
 
     private fun Exam.isToCome() = lastDay == null || lastDay >= today
 

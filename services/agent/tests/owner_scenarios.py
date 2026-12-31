@@ -26,6 +26,9 @@ from campuslife_hub.extract import formats, sniff
 GIVEN_AT = "2026-03-02T00:00:00.000Z"
 LATER = "2026-03-02T00:30:00.000Z"
 NOW = "2026-03-02T01:00:00.000Z"
+THIRTY_DAYS = "2026-04-01T00:00:00.000Z"
+"""Thirty days after GIVEN_AT, to the millisecond."""
+OVER_THIRTY_DAYS = "2026-04-01T00:00:00.001Z"
 PHONE = "d0000000-0000-4000-8000-000000000001"
 
 
@@ -73,6 +76,23 @@ class PurgeOf:
     given: tuple[dict | Purge, ...] = ()
     lost: tuple[str, ...] = ()
     held: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class At:
+    """A step of given that the owner took at another time than GIVEN_AT."""
+
+    now: str
+    mutation: dict
+
+
+@dataclass(frozen=True)
+class Expire:
+    """The look at the trash that the owner takes at now."""
+
+    about: str
+    given: tuple[dict | At, ...]
+    now: str = OVER_THIRTY_DAYS
 
 
 @dataclass(frozen=True)
@@ -811,6 +831,53 @@ PURGE: dict[str, PurgeOf] = {
     "nothing_held": PurgeOf("The owner has neither the bytes nor a file of them: refused.", Purge(PDF), given=(TASK_ITEM,)),
     "an_item_not_written_from_it": PurgeOf(
         "An Item goes only when it was written from what goes: refused whole, and the photo stays.", Purge(PHOTO, (TASK,)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), TASK_ITEM | {"mutation_id": m(2)}),
+    ),
+}
+
+EXPIRE: dict[str, Expire] = {
+    "after_thirty_days": Expire("A task a millisecond longer than thirty days in the trash goes for good; a note that is not in the trash stays.", (TASK_ITEM, NOTE_ITEM | {"mutation_id": m(2)}, delete(3, "item", TASK))),
+    "at_thirty_days": Expire("Thirty days to the millisecond are not over yet.", (TASK_ITEM, delete(2, "item", TASK)), now=THIRTY_DAYS),
+    "with_all_that_hangs_on_it": Expire(
+        "The card goes with its resolved record, the Relations at either end of it and its recalls, in this order and each by id. What the Relations led to stays.",
+        (
+            item(1, CARD, "flashcard", "이 그림은?"), create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), NOTE_ITEM | {"mutation_id": m(3)},
+            relation(4, f"item:{NOTE}", "about", f"item:{CARD}"), relation(5, f"item:{CARD}", "tagged", f"tag:{TAG}"),
+            create(6, "recall", OTHER_RECALL, {"item_id": CARD, "rating": "good", "at": GIVEN_AT}), create(7, "recall", RECALL, {"item_id": CARD, "rating": "again", "at": GIVEN_AT}),
+            patch(8, "item", CARD, {"title": change("다른 제목", "그림")}), resolve(9, m(8), "item"), delete(10, "item", CARD),
+        ),
+    ),
+    "with_an_open_record": Expire(
+        "The user has not settled the note's conflict, so the note stays in the trash with it. The task beside it goes.",
+        (
+            NOTE_ITEM, TASK_ITEM | {"mutation_id": m(2)}, patch(3, "item", NOTE, {"title": change("다른 제목", "트리")}),
+            delete(4, "item", NOTE), delete(5, "item", TASK),
+        ),
+    ),
+    "in_the_order_they_were_deleted": Expire(
+        "The one deleted first goes first, and of two deleted at the same time the one of the lower id. A Relation of two that go is taken by the first.",
+        (
+            TASK_ITEM, NOTE_ITEM | {"mutation_id": m(2)}, item(3, OTHER_NOTE, "note", "다른 노트"), relation(4, f"item:{TASK}", "about", f"item:{NOTE}"),
+            At("2026-03-01T00:00:00.000Z", delete(5, "item", OTHER_NOTE)), delete(6, "item", NOTE), delete(7, "item", TASK),
+        ),
+    ),
+    "restored_and_deleted_again": Expire(
+        "The days are counted from the last delete.",
+        (At("2026-01-01T00:00:00.000Z", TASK_ITEM), At("2026-01-01T00:00:00.000Z", delete(2, "item", TASK)), At("2026-01-02T00:00:00.000Z", restore(3, "item", TASK)), delete(4, "item", TASK)),
+        now=THIRTY_DAYS,
+    ),
+    "deleted_by_a_clock_that_was_ahead": Expire(
+        "The clock was a year ahead when the task was deleted: it stays until that time is over too.", (TASK_ITEM, At("2027-03-02T00:00:00.000Z", delete(2, "item", TASK))),
+    ),
+    "session_of_a_recording": Expire(
+        "The lecture goes, and with it only the Relation: the recording is no Item, and its Capture and its file stay.",
+        (
+            COURSE_ITEM, item(2, SESSION, "lecture_session", "3주차", fields={"course_id": COURSE, "date": day("2026-03-02")}),
+            commit(3, CAPTURE, (segment(FIRST_FILE, AUDIO, 0),), about=(SESSION,), origin={"type": "record"}), delete(4, "item", SESSION),
+        ),
+    ),
+    "what_a_purge_marked": Expire(
+        "A note in the trash lost its photo to a purge later. It goes with the time the others go, and its tombstone is of no purge.",
+        (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), BOARD_NOTE, delete(3, "item", NOTE), Purge(PHOTO)),
     ),
 }
 

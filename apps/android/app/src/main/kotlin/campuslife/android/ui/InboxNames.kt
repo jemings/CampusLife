@@ -3,11 +3,8 @@ package campuslife.android.ui
 import androidx.annotation.StringRes
 import campuslife.android.R
 import campuslife.wire.Cell
-import campuslife.wire.EditRule
 import campuslife.wire.ItemKind
-import campuslife.wire.Priority
 import campuslife.wire.Progress
-import campuslife.wire.RejectReason
 
 /** The names the Inbox shows for what the contract names by slug. */
 internal object InboxNames {
@@ -35,28 +32,6 @@ internal object InboxNames {
         Cell.PRIORITY -> R.string.cell_priority
     }
 
-    /** What the user is told under a cell whose value [rule] refuses. */
-    @StringRes
-    fun rule(rule: EditRule): Int = when (rule) {
-        EditRule.URL -> R.string.rule_url
-        EditRule.OPEN_NAME -> R.string.rule_open_name
-        EditRule.ENDS_NEED_START -> R.string.rule_ends_need_start
-        EditRule.RANGE_ORDER -> R.string.rule_range_order
-        EditRule.DATES_FOLLOW_ALL_DAY -> R.string.rule_dates_follow_all_day
-    }
-
-    @StringRes
-    fun reason(reason: RejectReason?): Int = when (reason) {
-        null -> R.string.reason_none
-        RejectReason.ID_REUSE -> R.string.reason_id_reuse
-        RejectReason.NOT_CANONICAL -> R.string.reason_not_canonical
-        RejectReason.OWNER -> R.string.reason_owner
-        RejectReason.SCHEMA -> R.string.reason_schema
-        RejectReason.DELETED -> R.string.reason_deleted
-        RejectReason.LINK_TARGET_MISSING -> R.string.reason_link_target_missing
-        RejectReason.UNSUPPORTED_ENTITY -> R.string.reason_unsupported_entity
-    }
-
     @StringRes
     fun progress(progress: Progress): Int = when (progress) {
         Progress.INBOX -> R.string.progress_inbox
@@ -65,12 +40,6 @@ internal object InboxNames {
         Progress.BLOCKED -> R.string.progress_blocked
         Progress.COMPLETED -> R.string.progress_completed
         Progress.CANCELLED -> R.string.progress_cancelled
-    }
-
-    @StringRes
-    fun priority(priority: Priority): Int = when (priority) {
-        Priority.HIGH -> R.string.priority_high
-        Priority.LOW -> R.string.priority_low
     }
 
     private val KINDS = mapOf(

@@ -9,17 +9,17 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
 /**
- * How much of the Hub's feed the cache holds, as this process has seen it: a row missing from the cache is one the Hub
- * does not have only once the feed was read to its end.
+ * How much of the rows there are is here. The owner has them all, so it is always [WHOLE] on this phone, and what the screens
+ * say of the other two is of a device that reads the changes feed.
  */
 enum class FeedRead {
     /** No pull has ended in this process yet, and one before it may have been killed as it read the feed from its start. */
     UNKNOWN,
 
-    /** The cache is filled from the feed's start, as after an epoch change (D24): what is missing may still come. */
+    /** The rows are read from the feed's start, as after an epoch change (D24): what is missing may still come. */
     AGAIN,
 
-    /** A pull has ended, and the cache was not emptied since. */
+    /** Nothing is missing. */
     WHOLE,
 }
 
@@ -33,8 +33,8 @@ fun <T, R> StateFlow<FeedRead>.over(rows: Flow<T>, of: (T, FeedRead) -> R): Flow
     flatMapLatest { asked -> rows.map { of(it, if (value == asked) asked else FeedRead.AGAIN) } }
 
 /**
- * Whether the Hub purged what [held] tells the cache has: false while a row of it is here, true once the whole feed was
- * read and none is, and nothing while that is not known (D40).
+ * Whether what [held] tells of is gone: false while a row of it is here, true once every row is here and none is of it, and
+ * nothing while that is not known (D40).
  */
 fun StateFlow<FeedRead>.purged(held: Flow<Boolean>): Flow<Boolean> = over(held) { here, read ->
     when {

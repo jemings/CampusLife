@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.util.Log
+import campuslife.android.data.isTooLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,8 +21,11 @@ class QuickNoteModel(private val keep: (String) -> Unit, private val scope: Coro
         /** How the last save ended: true kept, false failed, its [text] still here; null nothing to say. */
         val kept: Boolean? = null,
     ) {
+        /** Longer than a note may be: it stays as it was typed, to be made shorter. */
+        val tooLong: Boolean get() = isTooLong(text)
+
         /** A note with no words is refused, as a share with none is. */
-        val savable: Boolean get() = !saving && text.isNotBlank()
+        val savable: Boolean get() = !saving && text.isNotBlank() && !tooLong
     }
 
     private val current = MutableStateFlow(State())

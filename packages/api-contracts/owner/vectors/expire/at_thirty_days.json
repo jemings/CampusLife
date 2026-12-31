@@ -1,0 +1,47 @@
+{
+  "about": "Thirty days to the millisecond are not over yet.",
+  "now": "2026-04-01T00:00:00.000Z",
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 2,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}]
+  },
+  "expired": [],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 2,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}]
+  }
+}

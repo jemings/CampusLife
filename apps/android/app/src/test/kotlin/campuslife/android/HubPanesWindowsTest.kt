@@ -64,17 +64,14 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
             waitForInbox()
             compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText(text(R.string.inbox_make)))
             compose.onNodeWithText(text(R.string.inbox_make)).assertIsDisplayed()
-            open(Destination.INBOX)
-            detail(text(R.string.inbox_accept)).performScrollTo().assertIsDisplayed()
-            detail(text(R.string.inbox_cancel)).performScrollTo().assertIsDisplayed()
 
             compose.goTo(Destination.CAPTURE)
             compose.onNodeWithText(text(R.string.capture_photo)).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(text(R.string.capture_import)).performScrollTo().assertIsDisplayed()
             open(Destination.CAPTURE)
-            // The fetch ends on a thread of its own, which an idle screen does not wait for.
-            waitFor(text(R.string.materials_to_pairing))
-            detail(text(R.string.materials_to_pairing)).performScrollTo().assertIsDisplayed()
+            // The file is looked for on a thread of its own, which an idle screen does not wait for.
+            waitFor(text(R.string.materials_back))
+            detail(text(R.string.materials_back)).performScrollTo().assertIsDisplayed()
             detail(text(R.string.materials_close)).performScrollTo().assertIsDisplayed()
 
             compose.goTo(Destination.CAMPUS)
@@ -90,6 +87,9 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
     /** In a window as wide and tall enough to show it all, as [assertTouchAreasApart] asks. */
     @Test
     fun `touch areas stay apart, in the lists and with something open`() = inApp(window.replace(Regex("h\\d+dp(-land)?"), "h2400dp")) {
+        compose.goTo(Destination.INBOX)
+        waitForInbox()
+        compose.assertTouchAreasApart()
         for (destination in PANED) {
             compose.goTo(destination)
             waitFor(titleIn(destination))
@@ -100,18 +100,13 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
     }
 
     private fun titleIn(destination: Destination): String = when (destination) {
-        Destination.INBOX -> SUGGESTION
         Destination.CAPTURE -> MATERIAL
         else -> COURSE
     }
 
     private fun open(destination: Destination) {
-        if (destination == Destination.INBOX) waitForInbox() else waitFor(titleIn(destination))
+        waitFor(titleIn(destination))
         when (destination) {
-            Destination.INBOX -> {
-                compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText(text(R.string.inbox_edit)))
-                compose.onNodeWithText(text(R.string.inbox_edit)).assertIsDisplayed().performClick()
-            }
             Destination.CAPTURE -> {
                 // The lists share the pane, or in a low one are under what is above them.
                 val lists = hasScrollAction() and hasAnyDescendant(hasText(text(R.string.capture_photo))) and
@@ -156,7 +151,7 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
         private const val MATERIAL = "1주차 데이터 구조와 알고리즘 강의 자료.pdf"
         private const val TERM = "2026년 1학기"
         private const val COURSE = "데이터 구조와 알고리즘 그리고 그 응용"
-        private val PANED = listOf(Destination.INBOX, Destination.CAPTURE, Destination.CAMPUS)
+        private val PANED = listOf(Destination.CAPTURE, Destination.CAMPUS)
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")

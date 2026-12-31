@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,24 +22,21 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
 import campuslife.android.campus.Campus
+import campuslife.android.data.commits
+import campuslife.android.data.listed
 import campuslife.android.record.RecordingService
 import campuslife.android.record.Recordings
 import campuslife.android.ui.HOME_LIST
 import campuslife.android.ui.HOME_RECORD
 import campuslife.android.ui.QUICK_NOTE_TEXT
 import campuslife.android.ui.TestClock
-import campuslife.wire.CommitCapture
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalTimeRule
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import campuslife.wire.RejectReason
-import campuslife.wire.wireJson
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -51,7 +49,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +60,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** Home in the app itself (#15 decisions 5, 6, 17 and 18): what it starts, keeps and opens. */
 @RunWith(AndroidJUnit4::class)
@@ -101,7 +102,6 @@ class HomeTest {
                 // The status line, and the recording's own Capture in the list.
                 compose.onAllNodes(hasText(app.getString(R.string.record_recording, "자료구조"))).assertCountEquals(2)
                 compose.onNodeWithText(open).assertExists()
-                compose.onNodeWithText(app.getString(R.string.capture_transfer_pending)).assertDoesNotExist()
             } finally {
                 service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 3)
                 compose.waitUntil(TIMEOUT) { app.graph.recordings.state.value == Recordings.State.Idle }
@@ -127,14 +127,11 @@ class HomeTest {
 
             compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(app.getString(R.string.capture_kept))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(QUICK_NOTE_TEXT).assertDoesNotExist()
-            val commit = store { app.graph.store.nextBatch() }
-                .map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>().single().capture
+            val commit = store { app.graph.db.commits() }.single()
             assertEquals("내일 휴강", commit.userNote)
             assertEquals(OriginType.MANUAL, commit.origin.type)
             assertEquals(0, commit.attachments.size + commit.links.size)
-            assertTrue(store { app.graph.captures.views() }.single().sealed)
-            val toSend = hasText(app.getString(R.string.home_to_send)) and hasText("1")
-            compose.waitUntil(TIMEOUT) { compose.onAllNodes(toSend).fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(store { app.graph.captures.listed() }.single().open)
         }
     }
 
@@ -161,19 +158,6 @@ class HomeTest {
     }
 
     @Test
-    fun `a capture the Hub refused needs the user, and is no more to send`() {
-        val captures = app.graph.captures
-        store { captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = "거절될 기록") }
-        val commit = store { app.graph.store.nextBatch() }.single().mutationId
-        store { app.graph.store.onResults(listOf(MutationResult(commit, MutationOutcome.REJECTED, reason = RejectReason.SCHEMA))) }
-
-        ActivityScenario.launch(MainActivity::class.java).use {
-            val card = hasText(app.getString(R.string.home_to_send)) and hasText("0") and hasText(app.getString(R.string.home_attention, 1))
-            compose.waitUntil(TIMEOUT) { runCatching { compose.onNodeWithTag(HOME_LIST).performScrollToNode(card) }.isSuccess }
-        }
-    }
-
-    @Test
     fun `a quick note a full disk refuses leaves no capture, and is kept once there is room`() {
         ActivityScenario.launch(MainActivity::class.java).use {
             press(R.string.home_note)
@@ -183,12 +167,12 @@ class HomeTest {
 
             compose.onNodeWithText(app.getString(R.string.item_save)).performClick()
             compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(app.getString(R.string.capture_failed))).fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(0, store { app.graph.captures.views() }.size)
+            assertEquals(0, store { app.graph.captures.listed() }.size)
 
             store { disk.execSQL("DROP TRIGGER disk_full") }
             compose.onNodeWithText(app.getString(R.string.item_save)).performClick()
             compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(app.getString(R.string.capture_kept))).fetchSemanticsNodes().isNotEmpty() }
-            assertTrue(store { app.graph.captures.views() }.single().sealed)
+            assertFalse(store { app.graph.captures.listed() }.single().open)
         }
     }
 
@@ -227,7 +211,7 @@ class HomeTest {
     @Test
     @Config(qualifiers = "w750dp-h832dp")
     fun `a row pressed on home opens its Item where it can be changed`() {
-        val task = store { app.graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = JsonObject(emptyMap()))) }
+        val task = store { app.graph.items.create(ItemData(kind = ItemKind.TASK, title = "보고서", fields = JsonObject(mapOf("progress" to JsonPrimitive("planned"))))) }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitUntil(TIMEOUT) { runCatching { compose.onNodeWithTag(HOME_LIST).performScrollToNode(hasText("보고서")) }.isSuccess }
 
@@ -243,7 +227,7 @@ class HomeTest {
     @Test
     fun `a clock set within the day turns home at once`() {
         var now = Instant.parse("2026-03-04T01:00:00Z")
-        val graph = AppGraph(app, clock = TestClock { now }) { error("home reads no link") }
+        val graph = AppGraph(app, clock = TestClock { now })
         val following = CoroutineScope(Dispatchers.IO).launch { graph.home.board.collect {} }
         try {
             runBlocking { withTimeout(TIMEOUT) { graph.home.board.filterNotNull().first() } }
@@ -269,15 +253,19 @@ class HomeTest {
     }
 
     @Test
-    fun `a phone with no link is offered one, and it leads to the connection screen`() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val connect = app.getString(R.string.home_connect)
-            compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText(connect)).fetchSemanticsNodes().isNotEmpty() }
+    fun `that a damaged database was put aside is said on home until the user read it, and in the settings after`() {
+        awaitUpkeep()
+        assertTrue(File(File(app.filesDir, AppGraph.DAMAGED_STORES), "1772442000000").mkdirs())
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app)))
+        val told = app.getString(R.string.damaged_kept)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(told).fetchSemanticsNodes().isNotEmpty() }
 
-            compose.onNodeWithText(connect).performClick()
-            compose.waitForIdle()
+            press(R.string.damaged_read)
 
-            scenario.onActivity { assertEquals(Destination.LINK, it.shown) }
+            compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(told).fetchSemanticsNodes().isEmpty() }
+            compose.goTo(Destination.SETTINGS)
+            compose.onNodeWithText(told).assertExists()
         }
     }
 

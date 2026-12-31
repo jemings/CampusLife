@@ -231,7 +231,7 @@ class EvidenceFoldTest {
     @Test
     fun `an audio file cited as a document and still looked up as the app is left does not sound after`() {
         // A file of its own: the parts of a recording are not opened as files.
-        File(app.filesDir, AppGraph.HUB_COPIES).resolve(EvidenceRows.SOUND).writeText("소리")
+        File(app.filesDir, AppGraph.BLOBS).resolve(EvidenceRows.SOUND).writeText("소리")
         runBlocking(Dispatchers.IO) { app.graph.db.cache().put(HubRows.attachment(35, 30, EvidenceRows.SOUND, "file", "강의.m4a", "audio/mp4")) }
         leftAsLookedUp(Locator.Document(1, EvidenceRows.SOUND))
     }

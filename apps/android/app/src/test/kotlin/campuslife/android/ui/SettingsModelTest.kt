@@ -1,141 +1,72 @@
 package campuslife.android.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.data.LocalCleanup
-import org.junit.After
+import campuslife.android.data.StoreFolder.Damaged
+import java.io.IOException
+import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
-/** The settings screen's model: decision 8's settings and "free up space", and decision 12's screen-lock warning. */
+/** How safe the user's data is, as the settings screen and home say it: the screen lock (decision 12) and damaged databases. */
 @RunWith(AndroidJUnit4::class)
 class SettingsModelTest {
-    @get:Rule
-    val folder = TemporaryFolder()
+    private var damaged = listOf<Damaged>()
+    private var read = 0
 
-    private val rigs = mutableListOf<SettingsRig>()
-
-    @After
-    fun close() = rigs.forEach(SettingsRig::close)
+    private fun model(secure: () -> Boolean = { true }, damaged: () -> List<Damaged> = { this.damaged }, unnamed: () -> Int = { 0 }) =
+        SettingsModel(secure, damaged, { read++; this.damaged = this.damaged.map { it.copy(read = true) } }, unnamed, CoroutineScope(Dispatchers.Unconfined))
 
     @Test
-    fun `the screen shows the settings, the copies waiting for a backup, and a phone with no screen lock`() {
-        val rig = rig(secure = false)
-        rig.settings.retentionDays = 30
-        rig.committed("abc")
+    fun `a phone with no screen lock and a database moved aside are both told`() {
+        damaged = listOf(FOUND)
+        val model = model(secure = { false })
 
-        rig.model.load()
+        model.load()
 
-        assertEquals(
-            SettingsModel.State(retentionDays = 30, largeBlobsOnMetered = false, deviceSecure = false, waitingForBackup = 1),
-            rig.model.state.value,
-        )
+        assertEquals(SettingsModel.State(deviceSecure = false, damaged = listOf(FOUND)), model.state.value)
+        assertEquals(listOf(damaged.first()), model.state.value.news)
     }
 
     @Test
-    fun `what the user sets is kept and shown`() {
-        val rig = rig()
-        rig.model.load()
+    fun `what the user read of a damaged database is no news any more, and stays in the settings`() {
+        damaged = listOf(FOUND)
+        val model = model().also { it.load() }
 
-        rig.model.setRetentionDays(14)
-        rig.model.setLargeBlobsOnMetered(true)
+        model.dismissDamaged()
 
-        assertEquals(14, rig.settings.retentionDays)
-        assertEquals(true, rig.settings.largeBlobsOnMetered)
-        assertEquals(14, rig.model.state.value.retentionDays)
-        assertEquals(true, rig.model.state.value.largeBlobsOnMetered)
-        assertTrue(rig.model.state.value.deviceSecure)
+        assertEquals(1, read)
+        assertEquals(emptyList<Damaged>(), model.state.value.news)
+        assertEquals(listOf(FOUND.copy(read = true)), model.state.value.damaged)
     }
 
     @Test
-    fun `free up space shows what would go and its warnings first, and drops nothing until the user confirms`() {
-        val rig = rig()
-        val sha = rig.committed("abc")
-        rig.model.load()
+    fun `one that is found after the user read of another is news again`() {
+        damaged = listOf(FOUND.copy(read = true))
+        val model = model().also { it.load() }
+        assertEquals(emptyList<Damaged>(), model.state.value.news)
 
-        rig.model.askToFree()
+        damaged = listOf(FOUND.copy(at = LATER), FOUND.copy(read = true))
+        model.load()
 
-        assertEquals(LocalCleanup.Plan(files = 1, bytes = 3, notBackedUp = setOf(sha), previousHubOnly = emptySet(), copies = setOf(sha)), rig.model.state.value.freeing)
-        assertTrue(rig.files.has(sha))
-
-        rig.model.confirmFree(rig.shown())
-
-        assertFalse(rig.files.has(sha))
-        assertNull(rig.model.state.value.freeing)
-        assertEquals(1, rig.model.state.value.freed)
-        assertEquals(0, rig.model.state.value.waitingForBackup)
+        assertEquals(listOf(damaged.first()), model.state.value.news)
     }
 
     @Test
-    fun `free up space the user cancels drops nothing`() {
-        val rig = rig()
-        val sha = rig.committed("abc")
-        rig.model.load()
+    fun `what cannot be read leaves the rest told`() {
+        val model = model(secure = { false }, damaged = { throw IOException("unreadable") }, unnamed = { 2 })
 
-        rig.model.askToFree()
-        val shown = rig.shown()
-        rig.model.cancelFree()
-        rig.model.confirmFree(shown)
+        model.load()
 
-        assertTrue(rig.files.has(sha))
-        assertNull(rig.model.state.value.freeing)
-        assertNull(rig.model.state.value.freed)
+        assertEquals(SettingsModel.State(deviceSecure = false, unnamed = 2), model.state.value)
     }
 
-    @Test
-    fun `free up space drops what the dialog showed, not a capture a pass acknowledged meanwhile`() {
-        val rig = rig()
-        val warned = rig.committed("abc")
-        rig.model.load()
-        rig.model.askToFree()
-        val later = rig.committed("de")
-
-        rig.model.confirmFree(rig.shown())
-
-        assertFalse(rig.files.has(warned))
-        assertTrue(rig.files.has(later))
-        assertEquals(1, rig.model.state.value.freed)
+    private companion object {
+        val LATER: Instant = Instant.parse("2026-03-05T01:00:00Z")
+        val FOUND = Damaged(Instant.parse("2026-03-02T01:00:00Z"), read = false)
     }
-
-    @Test
-    fun `free up space keeps a copy the dialog did not warn of as only on the previous Hub, and asks about it the next time`() {
-        val rig = rig()
-        val sha = rig.committed("abc")
-        rig.model.askToFree()
-        rig.movedHub()
-
-        rig.model.confirmFree(rig.shown())
-
-        assertTrue(rig.files.has(sha))
-        assertEquals(0, rig.model.state.value.freed)
-        rig.model.askToFree()
-        assertEquals(setOf(sha), rig.model.state.value.freeing?.previousHubOnly)
-    }
-
-    @Test
-    fun `the user confirms what the dialog showed them, though what would go was read again behind it`() {
-        val rig = rig()
-        val sha = rig.committed("abc")
-        rig.model.askToFree()
-        val shown = rig.shown()
-        val later = rig.committed("de")
-        rig.model.askToFree()
-        assertEquals(setOf(sha, later), rig.shown().copies)
-
-        rig.model.confirmFree(shown)
-
-        assertFalse(rig.files.has(sha))
-        assertTrue(rig.files.has(later))
-        assertEquals(1, rig.model.state.value.freed)
-    }
-
-    /** What the dialog shows now. */
-    private fun SettingsRig.shown(): LocalCleanup.Plan = checkNotNull(model.state.value.freeing)
-
-    private fun rig(secure: Boolean = true) = SettingsRig(folder.newFolder(), secure).also { rigs += it }
 }

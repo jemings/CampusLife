@@ -41,6 +41,7 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
 import campuslife.android.campus.Campus
+import campuslife.android.data.StoreFolder
 import campuslife.android.isPlace
 import campuslife.android.record.Recordings
 import campuslife.android.ui.HomeFixtures.board
@@ -50,6 +51,7 @@ import campuslife.android.ui.HomeFixtures.slot
 import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemKind
 import campuslife.wire.Progress
+import java.time.Instant
 import kotlin.math.roundToInt
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,8 +88,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
             course("선형대수", slot(listOf(3), "13:00", "14:15")),
             agenda = agenda,
         ),
-        linked = false,
-        toSend = 12,
+        damaged = listOf(StoreFolder.Damaged(Instant.parse("2026-03-02T01:00:00Z"), read = false)),
         awaiting = 34,
         cardsDue = 56,
     )
@@ -107,10 +108,10 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         RuntimeEnvironment.setFontScale(2f)
         show(full)
 
-        for (text in listOf(R.string.home_connect, R.string.home_class_next, R.string.home_note, R.string.capture_photo, R.string.capture_import)) {
+        for (text in listOf(R.string.damaged_kept, R.string.home_class_next, R.string.home_note, R.string.capture_photo, R.string.capture_import)) {
             reach(hasText(app.getString(text)))
         }
-        for ((label, count) in listOf(R.string.home_this_week to 3, R.string.home_remaining to 9, R.string.home_to_send to 12, R.string.home_awaiting to 34)) {
+        for ((label, count) in listOf(R.string.home_this_week to 3, R.string.home_remaining to 9, R.string.home_awaiting to 34)) {
             reach(hasText(app.getString(label)) and hasText("$count"))
         }
         reach(hasText(app.getString(R.string.home_cards_due, 56)))
@@ -164,7 +165,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
     fun `all is reached under every status line at a font scale of 2`() {
         RuntimeEnvironment.setFontScale(2f)
         val recording = Recordings.State.Recording("c", "id of $LONG", paused = false, CloudPolicy.LOCAL_ONLY)
-        show(full.copy(microphoneRefused = true)) { statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG))), toSend = 12) }
+        show(full.copy(microphoneRefused = true)) { statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course(LONG)))) }
 
         compose.onNodeWithText(app.getString(R.string.record_recording, LONG)).assertIsDisplayed()
         for (text in listOf(R.string.home_class_next, R.string.home_note, R.string.home_awaiting)) reach(hasText(app.getString(text)))
@@ -178,15 +179,15 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         RuntimeEnvironment.setFontScale(2f)
         val recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY)
         show(full) {
-            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))))
         }
 
         val line = compose.onNodeWithText(app.getString(R.string.record_recording, "자료구조")).assertIsDisplayed().fetchSemanticsNode()
         assertEquals(line.size.height, line.boundsInRoot.height.roundToInt())
 
-        val last = compose.onNodeWithText(app.getString(R.string.status_to_send, 12))
+        val last = compose.onNodeWithText(app.getString(R.string.device_not_secure))
         if (last.isDisplayed()) return
-        val lines = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.status_to_send, 12))))
+        val lines = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.device_not_secure))))
         lines.requestFocus()
         repeat(5) { lines.performKeyInput { pressKey(Key.PageDown) } }
         last.assertIsDisplayed()
@@ -197,9 +198,9 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         RuntimeEnvironment.setFontScale(2f)
         var recording by mutableStateOf<Recordings.State>(Recordings.State.Idle)
         show(full) {
-            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))), toSend = 12)
+            statusLines(deviceSecure = false, recording, Campus.Timetable(emptyList(), listOf(course("자료구조"))))
         }
-        compose.onNodeWithText(app.getString(R.string.status_to_send, 12)).performScrollTo()
+        compose.onNodeWithText(app.getString(R.string.device_not_secure)).performScrollTo()
 
         compose.runOnIdle { recording = Recordings.State.Recording("c", "id of 자료구조", paused = false, CloudPolicy.LOCAL_ONLY) }
 
@@ -230,7 +231,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
         compose.runOnIdle { lines = LINES }
         compose.onNodeWithText("줄 0").assertIsNotDisplayed()
 
-        compose.runOnIdle { lines = LINES + line("보낼 수집") }
+        compose.runOnIdle { lines = LINES + line("새 줄") }
         compose.onNodeWithText("줄 0").assertIsNotDisplayed()
     }
 
@@ -253,7 +254,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
 
     @Test
     fun `two panes have today's classes on the left and the list on the right, one column has no second list`() {
-        show(full.copy(linked = null))
+        show(full.copy(damaged = emptyList()))
 
         compose.onAllNodes(hasScrollToNodeAction()).assertCountEquals(if (twoPanes) 2 else 1)
         if (!twoPanes) return

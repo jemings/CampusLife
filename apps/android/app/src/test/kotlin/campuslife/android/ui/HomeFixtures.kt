@@ -19,7 +19,7 @@ internal object HomeFixtures {
     fun seoul(local: String): Instant = LocalDateTime.parse(local).atZone(ZoneId.of("Asia/Seoul")).toInstant()
 
     fun course(title: String, vararg slots: LocalTimeRule, room: String = "301호") =
-        Campus.Course("id of $title", title, CourseFields(room = room, scheduleSlots = slots.toList()), pending = false)
+        Campus.Course("id of $title", title, CourseFields(room = room, scheduleSlots = slots.toList()))
 
     fun slot(
         weekdays: List<Int>,
@@ -40,7 +40,6 @@ internal object HomeFixtures {
         allDay = false,
         shownProgress = JsonNull,
         progress = progress,
-        pending = false,
         conflicted = false,
     )
 

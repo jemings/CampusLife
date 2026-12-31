@@ -25,7 +25,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.FeedRead
-import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.data.MaterialFiles.Reason
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -454,8 +454,8 @@ class PdfViewTest {
         compose.runOnIdle { layer = Ink.Layer("a", "a", null, Ink.Missing.Coming) }
         says(text(R.string.pdf_ink_coming))
 
-        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Unavailable(Reason.OFFLINE)) }
-        says(text(R.string.pdf_ink_unavailable, text(R.string.materials_reason_offline)))
+        compose.runOnIdle { layer = layer.copy(missing = Ink.Missing.Unavailable(Reason.NOT_HERE)) }
+        says(text(R.string.pdf_ink_unavailable, text(R.string.materials_reason_not_here)))
         compose.onNodeWithText(text(R.string.pdf_ink_fetch, 1)).performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(0), fetched.toList())
 
@@ -469,8 +469,8 @@ class PdfViewTest {
 
     @Test
     fun `a page says one sentence of its handwriting, whatever its layers lack`() {
-        val offline = Ink.Missing.Unavailable(Reason.OFFLINE)
-        val reason = text(R.string.materials_reason_offline)
+        val offline = Ink.Missing.Unavailable(Reason.NOT_HERE)
+        val reason = text(R.string.materials_reason_not_here)
         fun out(why: Ink.Missing) = Ink.Layer("out", "out", null, why)
         fun old(why: Ink.Missing) = Ink.Layer("old", "new", Ink.Copy(File(folder.root, "old")), why)
         val table = listOf(
@@ -536,7 +536,7 @@ class PdfViewTest {
     fun `before the feed was read, a document with some handwriting here says that more may come`() {
         var ink by mutableStateOf(inkOf(overlay("a")).copy(read = FeedRead.UNKNOWN))
         showInk({ ink })
-        fun told() = compose.onAllNodesWithText("아직 다 받지 못했을 수 있습니다", substring = true).fetchSemanticsNodes().isNotEmpty()
+        fun told() = compose.onAllNodesWithText(text(R.string.pdf_ink_some_here)).fetchSemanticsNodes().isNotEmpty()
         eventually { told() }
 
         compose.runOnIdle { ink = ink.copy(read = FeedRead.WHOLE) }

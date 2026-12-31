@@ -1,0 +1,51 @@
+{
+  "about": "A task a millisecond longer than thirty days in the trash goes for good; a note that is not in the trash stays.",
+  "now": "2026-04-01T00:00:00.001Z",
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 3,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}
+    ]
+  },
+  "expired": ["10000000-0000-4000-8000-000000000003"],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "rev": 4, "purged_at": null}],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}
+    ]
+  }
+}

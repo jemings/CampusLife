@@ -34,8 +34,9 @@ import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.data.UserData
+import campuslife.android.data.ownerOf
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
@@ -80,7 +81,8 @@ class HomeStartTest {
         val campus = Campus(data)
         course = campus.addCourse("자료구조", CourseFields(scheduleSlots = listOf(HomeFixtures.slot(listOf(3), "09:00", "10:15"))))
         val clock = TestClock { now }
-        val captures = CaptureOutbox(store.db, BlobFiles(folder.newFolder("blobs")), clock)
+        val files = BlobFiles(folder.newFolder("blobs"))
+        val captures = Captures(ownerOf(store.db, files, clock), files, clock)
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         val record = RecordModel(recordings, Commands(), campus, store.scope())
         val home = HomeModel(campus.observe(), AgendaModel(data, clock, store.scope()), clock, store.scope())
@@ -95,9 +97,6 @@ class HomeStartTest {
                     home,
                     record,
                     note,
-                    linked = true,
-                    toSend = 0,
-                    attention = 0,
                     awaiting = 0,
                     onPhoto = {},
                     onImport = { asked += "import $it" },

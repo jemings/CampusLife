@@ -1,0 +1,77 @@
+{
+  "about": "The one deleted first goes first, and of two deleted at the same time the one of the lower id. A Relation of two that go is taken by the first.",
+  "now": "2026-04-01T00:00:00.001Z",
+  "before": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000003|about|item:10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000003",
+          "id": "item:10000000-0000-4000-8000-000000000003|about|item:10000000-0000-4000-8000-000000000004",
+          "to": "item:10000000-0000-4000-8000-000000000004",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 5,
+        "data": {"deleted_at": "2026-03-01T00:00:00.000Z", "fields": {}, "id": "10000000-0000-4000-8000-000000000006", "kind": "note", "rev": 5, "schema_version": 1, "title": "다른 노트"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 6,
+        "data": {
+          "body": "전위 순회\n중위 순회",
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 7,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 7,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "be476effa644b2501d97bbf62df1302a79d6ae6339775f8b31a30db136733b34"}
+    ]
+  },
+  "expired": ["10000000-0000-4000-8000-000000000006", "10000000-0000-4000-8000-000000000003", "10000000-0000-4000-8000-000000000004"],
+  "after": {
+    "change_seq": 11,
+    "entity_cache": [],
+    "tombstone": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "rev": 8, "purged_at": null},
+      {"entity": "relation", "id": "item:10000000-0000-4000-8000-000000000003|about|item:10000000-0000-4000-8000-000000000004", "rev": 9, "purged_at": null},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "rev": 10, "purged_at": null},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "rev": 11, "purged_at": null}
+    ],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "be476effa644b2501d97bbf62df1302a79d6ae6339775f8b31a30db136733b34"}
+    ]
+  }
+}

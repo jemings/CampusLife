@@ -73,8 +73,9 @@ interface OwnerTables {
     fun row(ref: Ref): String?
 
     /**
-     * Every row of [entity] whose data holds [text], letter for letter. [text] is a UUID, a sha256, or a [Ref] of these, which
-     * JSON writes as they are. It may give more rows, and never fewer: this module reads each to see whether it is meant.
+     * Every row of [entity] whose data holds [text], letter for letter. [text] is a UUID, a sha256, a [Ref] of these, or the name of
+     * a member, which JSON writes as they are. It may give more rows, and never fewer: this module reads each to see whether it
+     * is meant.
      */
     fun rowsHolding(entity: Entity, text: String): List<Row>
 

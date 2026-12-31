@@ -81,8 +81,6 @@ internal fun Listening(
     spoken: Spoken?,
     reading: Reading?,
     actions: EvidenceActions,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     onSave: (() -> Unit)?,
     modifier: Modifier,
 ) {
@@ -107,7 +105,7 @@ internal fun Listening(
             if (apart) controls()
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(TRANSCRIPT), list) {
                 if (!apart) item(key = "player") { controls() }
-                item(key = "told") { TranscriptTold(of, step, lines, actions, onPair, onSettings) }
+                item(key = "told") { TranscriptTold(of, step, lines, actions) }
                 itemsIndexed(lines) { at, line -> Line(line, startMs ?: 0L, at == now, actions) }
             }
         }
@@ -171,8 +169,6 @@ private fun TranscriptTold(
     step: Words?,
     lines: List<TranscriptLine>,
     actions: EvidenceActions,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.transcript), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
@@ -191,7 +187,7 @@ private fun TranscriptTold(
                 Text(stringResource(R.string.transcript_reading))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            is Words.Unavailable -> Unavailable(step.reason, actions::readTranscriptAgain, onClose = null, onPair, onSettings)
+            is Words.Unavailable -> Unavailable(step.reason, actions::readTranscriptAgain, onClose = null)
             Words.Purged -> Text(stringResource(R.string.transcript_purged))
             Words.Unreadable -> Text(stringResource(R.string.transcript_unreadable))
             is Words.Shown -> if (lines.isEmpty()) Text(stringResource(R.string.transcript_empty))

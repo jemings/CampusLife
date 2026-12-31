@@ -6,7 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** entity_cache: the Hub's last state of one changes-feed row; data is the row JSON as the Hub sent it. */
+/** entity_cache: every row this phone, the owner, has (D50); data is the row's canonical JSON, rev the change_seq of its last write. */
 @Entity(tableName = "entity_cache", primaryKeys = ["entity", "id"])
 data class CachedRow(
     val entity: String,
@@ -15,12 +15,7 @@ data class CachedRow(
     val data: String,
 )
 
-/**
- * mutation_outbox: one Mutation this device made; body is sent unchanged on every resend (D4). The retention of a
- * Mutation kept as sent starts at [answeredAtMs] (D24): the last answer the Hub decided, or the first duplicate
- * when none came before; on a capture.commit still to send it says that a Hub took it before (#218). [retries] counts
- * the retry answers a capture.commit got in a row from the Hub it still goes to.
- */
+/** mutation_outbox: a Mutation the owner applied, with its [result]. [body] loses its content once what it is of is gone (D50). */
 @Entity(
     tableName = "mutation_outbox",
     indices = [Index(value = ["mutation_id"], unique = true), Index(value = ["entity", "entity_id"])],
@@ -32,29 +27,31 @@ data class OutboxRow(
     val entity: String,
     @ColumnInfo(name = "entity_id") val entityId: String,
     val body: String,
-    val state: String,
+    val state: String = SETTLED,
     val result: String? = null,
     @ColumnInfo(name = "answered_at_ms") val answeredAtMs: Long? = null,
     val retries: Int = 0,
-)
+) {
+    companion object {
+        /** The one state a Mutation of the owner has: its result is in entity_cache. */
+        const val SETTLED = "settled"
+    }
+}
 
-/** blob_transfer: one Blob file this device keeps, and how far its upload got. */
-@Entity(tableName = "blob_transfer")
-data class BlobRow(
-    @PrimaryKey val sha256: String,
-    val size: Long,
-    val state: String,
-)
-
-/** local_capture: a Capture made on this device; draft is its capture/commit without attachments. */
+/** local_capture: a Capture that still takes files; draft is its capture/commit without attachments. It goes with its capture.commit. */
 @Entity(tableName = "local_capture")
 data class LocalCapture(
     @PrimaryKey val id: String,
-    val seal: String,
+    val seal: String = OPEN,
     val draft: String,
-)
+) {
+    companion object {
+        /** The one seal a row here has on the owner. */
+        const val OPEN = "open"
+    }
+}
 
-/** local_attachment: an Attachment of a local Capture; body is its capture/commit_attachment JSON. */
+/** local_attachment: a file of a [LocalCapture]; body is its capture/commit_attachment JSON. */
 @Entity(
     tableName = "local_attachment",
     foreignKeys = [
@@ -73,4 +70,50 @@ data class LocalAttachment(
     val position: Int,
     val sha256: String,
     val body: String,
+)
+
+/** owner: who this owner is, one row, and the change_seq of its last write. */
+@Entity(tableName = "owner")
+data class OwnerRow(
+    @PrimaryKey val id: Int = 0,
+    @ColumnInfo(name = "hub_id") val hubId: String,
+    val epoch: String,
+    @ColumnInfo(name = "device_id") val deviceId: String,
+    @ColumnInfo(name = "change_seq") val changeSeq: Long = 0,
+)
+
+/** tombstone: a row that is gone, kept for good. */
+@Entity(tableName = "tombstone", primaryKeys = ["entity", "id"])
+data class TombstoneRow(
+    val entity: String,
+    val id: String,
+    val rev: Long,
+    @ColumnInfo(name = "purged_at") val purgedAt: String?,
+)
+
+/** created_content: the sha256 of what a row was first created with. */
+@Entity(tableName = "created_content", primaryKeys = ["entity", "id"])
+data class CreatedRow(
+    val entity: String,
+    val id: String,
+    @ColumnInfo(name = "content_sha256") val contentSha256: String,
+)
+
+/**
+ * purged_blob: an original that a purge took the rows of and whose file, [writtenMs], is still to be deleted ([OwnerDevice.purge]).
+ * Nothing else is a reason to delete one.
+ */
+@Entity(tableName = "purged_blob")
+data class PurgedBlob(
+    @PrimaryKey val sha256: String,
+    @ColumnInfo(name = "written_ms") val writtenMs: Long,
+)
+
+/** owner_look: how far the owner had written once it had seen [steadyMs] of time pass ([OwnerDevice.look]). */
+@Entity(tableName = "owner_look")
+data class LookRow(
+    @PrimaryKey @ColumnInfo(name = "steady_ms") val steadyMs: Long,
+    @ColumnInfo(name = "elapsed_ms") val elapsedMs: Long,
+    @ColumnInfo(name = "change_seq") val changeSeq: Long,
+    @ColumnInfo(name = "outbox_seq") val outboxSeq: Long,
 )
