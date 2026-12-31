@@ -52,7 +52,7 @@ CampusLife is a local-first personal campus-life information hub, not only a lec
 - Document configuration and user-visible data retention behavior.
 
 
-- Test fixtures must be synthetic. Put them under `examples/` or a `fixtures/` directory (the owner vectors have their own place, `packages/api-contracts/owner/vectors`); `.gitignore` blocks media files everywhere else.
+- Test fixtures must be synthetic. Put them under `examples/` or a `fixtures/` directory (the owner vectors have their own place, `packages/api-contracts/owner/vectors`; the backup fixtures are made by `services/agent/tests/backup_fixtures.py`); `.gitignore` blocks media files everywhere else.
 
 ## Pull requests and history
 
