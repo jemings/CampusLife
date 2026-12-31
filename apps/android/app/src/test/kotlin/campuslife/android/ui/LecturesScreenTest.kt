@@ -147,6 +147,16 @@ class LecturesScreenTest {
     }
 
     @Test
+    fun `beside the list it is said what opens there, and no note is promised`() {
+        put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5))
+        show(TWO_PANES)
+        waitFor(TITLE)
+
+        compose.onNodeWithText("강의를 고르면 여기에 열립니다.").assertIsDisplayed()
+        compose.onNodeWithText("노트", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `lectures are under their course, and one pressed shows its note, its course and its day`() {
         lectureWith(block("h", "삽입과 삭제", "heading"), block("a", "앞 노드를 알면 삽입은 O(1)이다."))
         show(ONE_PANE)

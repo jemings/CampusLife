@@ -67,10 +67,10 @@ class InboxPanesTest {
     }
 
     @Test
-    fun `two panes show the cards, and beside them how evidence is opened`() {
+    fun `two panes show the cards, and beside them what is opened there`() {
         show { TWO_PANES }
 
-        compose.onNodeWithText(text(R.string.inbox_none_open)).assertIsDisplayed()
+        compose.onNodeWithText("AI 제안의 근거를 여는 자리입니다. 이 기기에서는 아직 AI 제안을 처리하지 않습니다.").assertIsDisplayed()
         compose.onNode(hasText(NOTE) and hasAnyAncestor(hasTestTag(LIST_PANE))).assertExists()
     }
 
