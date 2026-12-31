@@ -23,9 +23,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.GraphicsMode
 
 /** A PDF drawn in a process of its own ([PdfService]), with both ends of the call in the one process there is here. */
 @RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PdfProcessTest {
     @get:Rule
     val folder = TemporaryFolder()

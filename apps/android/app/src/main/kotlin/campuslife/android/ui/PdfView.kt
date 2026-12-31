@@ -111,13 +111,9 @@ class PlatformPdf private constructor(private val descriptor: ParcelFileDescript
 
     companion object {
         /**
-         * Opens [file]. Throws FileNotFoundException when it cannot be opened (gone, or any other errno, which
-         * ParcelFileDescriptor words the same way), SecurityException when a password locks it, and IOException when
-         * PdfRenderer cannot read it.
+         * The document [descriptor] is open to, which it closes, also when it throws: SecurityException when a password locks it,
+         * and IOException when PdfRenderer cannot read it.
          */
-        fun open(file: File): PdfDocument = of(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
-
-        /** The document [descriptor] is open to, which it closes, also when it throws as [open] does. */
         fun of(descriptor: ParcelFileDescriptor): PdfDocument = try {
             PlatformPdf(descriptor, PdfRenderer(descriptor))
         } catch (unread: Exception) {
