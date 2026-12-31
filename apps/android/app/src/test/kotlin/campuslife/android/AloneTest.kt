@@ -232,20 +232,24 @@ class AloneTest {
     }
 
     /** What each recording of the lecture open plays once it is pressed. */
-    private fun heard(): Set<String> = each(hasContentDescription(app.getString(R.string.lectures_listen_named, app.getString(R.string.lectures_recording, "")).trim(), substring = true)) {
+    private fun heard(): Set<String> = each(named(R.string.lectures_listen_named, R.string.lectures_recording)) { press ->
         val before = sounds.made.size
-        it()
+        press()
         compose.waitUntil(TIMEOUT) { sounds.made.size > before && sounds.sounding() == sounds.made.last() }
         sounds.made.last().file.readText()
     }.toSet()
 
     /** The width and height of what shows as each photo of the lecture open is pressed. */
-    private fun seen(): List<Pair<Int, Int>> = each(hasContentDescription(app.getString(R.string.materials_open_named, app.getString(R.string.lectures_photo, "")).trim(), substring = true)) {
-        it()
+    private fun seen(): List<Pair<Int, Int>> = each(named(R.string.materials_open_named, R.string.lectures_photo)) { press ->
+        press()
         waitFor(hasTestTag(PHOTO_TAG))
         val open = app.graph.lectures.material.value?.step as MaterialsModel.Step.Showing
         (photoOf(open.file) as Photo.Shown).bitmap.let { shown -> shown.width to shown.height }
     }
+
+    /** The buttons that do [what] to each [thing] of a lecture, whenever it was taken. */
+    private fun named(what: Int, thing: Int): SemanticsMatcher =
+        hasContentDescription(app.getString(what, app.getString(thing, "")).trim(), substring = true)
 
     /** What [look] says as each of the [buttons] is pressed in turn, each closed after. */
     private fun <T> each(buttons: SemanticsMatcher, look: (press: () -> Unit) -> T): List<T> {
