@@ -62,6 +62,7 @@ def _no_jobs() -> Iterator[None]:
 
 
 def _seed(tx: Tx, vector: dict, device_id: str) -> None:
+    """Rows go in by id: the Hub marks the Items of a purge in the order it stored them, and the owner in that of their ids."""
     before, now = vector["before"], vector["now"]
     tx.execute("UPDATE hub_state SET change_seq = ?", (before["change_seq"],))
     tx.execute(
@@ -69,7 +70,7 @@ def _seed(tx: Tx, vector: dict, device_id: str) -> None:
     )
     for sha256 in vector["stored_blobs"]:
         tx.execute("INSERT INTO blobs (sha256, size, stored_at) VALUES (?, 1, ?)", (sha256, now))
-    for row in before["entity_cache"]:
+    for row in sorted(before["entity_cache"], key=lambda row: row["id"]):
         tx.execute(f"INSERT INTO {store.TABLES[Entity(row['entity'])]} (id, data) VALUES (?, ?)", (row["id"], json.dumps(row["data"], ensure_ascii=False)))
         tx.execute("INSERT INTO sync_index (entity, id, rev, deleted) VALUES (?, ?, ?, 0)", (row["entity"], row["id"], row["rev"]))
     for number, row in enumerate(before["tombstone"]):
@@ -90,6 +91,10 @@ def _remember(tx: Tx, answers: Sequence[dict], device_id: str, now: str) -> None
             "INSERT INTO applied_mutations (mutation_id, device_id, result, applied_at) VALUES (?, ?, ?, ?)",
             (answer["mutation_id"], device_id, json.dumps(answer, ensure_ascii=False), now),
         )
+
+
+def _answered(snap: Snapshot) -> list[dict]:
+    return [json.loads(result) for (result,) in snap.execute("SELECT result FROM applied_mutations ORDER BY mutation_id")]
 
 
 def _rows(snap: Snapshot, purged_at: dict[tuple[str, str], str]) -> dict:
@@ -164,7 +169,8 @@ class Hub:
             await db.write(lambda tx: _seed(tx, vector, device_id))
             await db.write(lambda tx: _remember(tx, vector["answered"], device_id, now))
             results = await mutations.apply(db, vector["batch"], device_id)
-            return {"results": results, "after": await db.read(lambda snap: _rows(snap, _purged_at(vector["before"])))}
+            after = await db.read(lambda snap: _rows(snap, _purged_at(vector["before"])))
+            return {"results": results, "after": {**after, "answered": await db.read(_answered)}}
 
         with _clock_at(now), _no_jobs():
             return self._with_database(use)

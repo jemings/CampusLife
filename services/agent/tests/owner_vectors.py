@@ -33,9 +33,13 @@ def answered(hub: Hub, operation: str, vector: dict) -> dict:
     return vector | getattr(hub, operation)(vector)
 
 
-def _blobs_in(steps: Sequence[object], lost: Sequence[str]) -> list[str]:
+def _without(blobs: Sequence[str], gone: Sequence[str]) -> list[str]:
+    return [blob for blob in blobs if blob not in gone]
+
+
+def _blobs_in(steps: Sequence[object]) -> list[str]:
     said = json.dumps([step for step in steps if isinstance(step, dict)])
-    return [blob for blob in scenarios.BLOBS if blob in said and blob not in lost]
+    return [blob for blob in scenarios.BLOBS if blob in said]
 
 
 def _after(hub: Hub, given: Sequence[dict | scenarios.Purge], stored: list[str]) -> tuple[dict, list[str], list[dict]]:
@@ -44,14 +48,14 @@ def _after(hub: Hub, given: Sequence[dict | scenarios.Purge], stored: list[str])
     for step in given:
         if isinstance(step, scenarios.Purge):
             said = hub.purge({"now": scenarios.GIVEN_AT, "stored_blobs": stored, "before": rows, "purge": _purge(step)})
-            stored = [blob for blob in stored if blob not in said["removed_blobs"]]
+            stored = _without(stored, said["removed_blobs"])
         else:
             said = hub.apply({
                 "now": scenarios.GIVEN_AT, "device_id": scenarios.PHONE, "stored_blobs": stored, "answered": answers, "before": rows, "batch": [step],
             })
             if said["results"][0]["result"] not in ("applied", "conflict"):
                 raise ValueError(f"what was given is refused: {step} {said['results'][0]}")
-            answers = [*answers, *said["results"]]
+            answers = said["after"].pop("answered")
         rows = said["after"]
     return rows, stored, answers
 
@@ -61,18 +65,18 @@ def _purge(purge: scenarios.Purge) -> dict:
 
 
 def _apply_vector(hub: Hub, asked: scenarios.Apply) -> dict:
-    rows, stored, answers = _after(hub, asked.given, _blobs_in((*asked.given, *asked.batch), asked.lost))
+    rows, stored, answers = _after(hub, asked.given, _blobs_in((*asked.given, *asked.batch)))
     sent = {mutation["mutation_id"] for mutation in asked.batch}
     return {
-        "about": asked.about, "now": scenarios.NOW, "device_id": scenarios.PHONE, "stored_blobs": stored,
+        "about": asked.about, "now": scenarios.NOW, "device_id": scenarios.PHONE, "stored_blobs": _without(stored, asked.lost),
         "answered": [] if asked.forgotten else [answer for answer in answers if answer["mutation_id"] in sent],
         "before": rows if asked.rows is None else dict(asked.rows), "batch": list(asked.batch),
     }
 
 
 def _purge_vector(hub: Hub, asked: scenarios.PurgeOf) -> dict:
-    rows, stored, _ = _after(hub, asked.given, _blobs_in(asked.given, ()))
-    return {"about": asked.about, "now": scenarios.NOW, "stored_blobs": stored, "before": rows, "purge": _purge(asked.purge)}
+    rows, stored, _ = _after(hub, asked.given, [*_blobs_in(asked.given), *asked.held])
+    return {"about": asked.about, "now": scenarios.NOW, "stored_blobs": _without(stored, asked.lost), "before": rows, "purge": _purge(asked.purge)}
 
 
 def _asked(hub: Hub) -> Iterator[tuple[str, str, dict]]:

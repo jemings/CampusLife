@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from test_ddl import DDL, assert_only_what_room_can_declare, columns, tables
 
-from campuslife_contracts import canonical_json, validate
+from campuslife_contracts import Rule, canonical_json, validate
 from campuslife_contracts.jsonio import loads_strict, read_strict
 
 OWNER = Path(__file__).resolve().parents[1] / "owner"
@@ -34,6 +34,18 @@ def of(*operations):
     return [name for name in VECTORS if name.split("/")[0] in operations]
 
 
+KEY_1, KEY_2, SET, MAY_BE_NULL = "key 1", "key 2", "set", "may be null"
+
+
+def described(db, table):
+    """What each column of a table is: its place in the primary key, or whether it is always set."""
+    described = {}
+    for _, name, _, not_null, _, key in db.execute(f"PRAGMA table_info({table})"):
+        assert not_null or not key, "a key is never null"
+        described[name] = f"key {key}" if key else SET if not_null else MAY_BE_NULL
+    return described
+
+
 def read(name):
     return read_strict(VECTORS[name])
 
@@ -51,7 +63,11 @@ def test_the_owner_has_three_tables_beside_a_clients(db):
     of_a_client = {"meta", "entity_cache", "mutation_outbox", "blob_transfer", "local_capture", "local_attachment"}
 
     assert tables(db) - of_a_client == {"owner", "tombstone", "created_content"}
-    assert columns(db, "owner") == ["id", "hub_id", "epoch", "device_id", "change_seq"]
+    assert {table: described(db, table) for table in ("owner", "tombstone", "created_content")} == {
+        "owner": {"id": KEY_1, "hub_id": SET, "epoch": SET, "device_id": SET, "change_seq": SET},
+        "tombstone": {"entity": KEY_1, "id": KEY_2, "rev": SET, "purged_at": MAY_BE_NULL},
+        "created_content": {"entity": KEY_1, "id": KEY_2, "content_sha256": SET},
+    }
 
 
 def test_the_owners_ddl_uses_only_what_room_can_declare(db):
@@ -76,7 +92,7 @@ def test_a_vector_has_the_members_of_its_operation_and_says_what_it_shows(name):
 def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
     rows = read(name)[moment]
 
-    assert set(rows) == ROWS
+    assert set(rows) == ROWS | ({"answered"} if name.startswith("apply/") and moment == "after" else set())
     for table in ("entity_cache", "tombstone", "created_content"):
         for row in rows[table]:
             assert set(row) == set(columns(db, table))
@@ -108,8 +124,19 @@ def test_a_mutation_breaks_the_contract_only_where_its_vector_says_so(name):
     for mutation, result in zip(vector["batch"], vector["results"], strict=True):
         assert validate("mutation/result", result) == []
         assert result["mutation_id"] == mutation["mutation_id"]
-        broken = [getattr(violation, "rule", None) for violation in validate("mutation/mutation", mutation)]
-        assert broken == [] or {str(rule) for rule in broken} == {{"owner": "owner", "not_canonical": "nfc"}[result["reason"]]}
+        broken = {getattr(violation, "rule", None) for violation in validate("mutation/mutation", mutation)}
+        assert broken <= {Rule.OWNER, Rule.NFC}
+        assert not broken or result["reason"] == ("owner" if Rule.OWNER in broken else "not_canonical")
+
+
+@pytest.mark.parametrize("name", of("apply"))
+def test_what_a_vector_remembers_is_what_was_answered(name):
+    """Every answer but retry and not_attempted, which are said again when the Mutation comes again, and no duplicate."""
+    vector = read(name)
+    given = {answer["mutation_id"]: answer for answer in vector["answered"]}
+    new = {result["mutation_id"]: result for result in vector["results"] if result["result"] not in ("retry", "not_attempted", "duplicate")}
+
+    assert {answer["mutation_id"]: answer for answer in vector["after"]["answered"]} == given | new
 
 
 @pytest.mark.parametrize("name", of("canonical_json"))
