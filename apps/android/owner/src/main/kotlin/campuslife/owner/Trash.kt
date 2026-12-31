@@ -9,10 +9,8 @@ import kotlinx.serialization.json.long
 private val TRASH_AFTER = Duration.ofDays(30)
 private const val DELETED_AT = "deleted_at"
 
-/** Which Items may leave the trash for good: deleted more than [TRASH_AFTER] before [now], and not written since the rev [upTo]. */
-internal class TrashEnd(now: Instant, private val upTo: Long) {
-    private val cutoff = instantText(now - TRASH_AFTER)
-
+/** Which Items may leave the trash for good: deleted before [cutoff], and not written since the rev [upTo]. */
+internal class TrashEnd private constructor(private val cutoff: String, private val upTo: Long) {
     /** The Items to be looked at, the one deleted first before the others, and of two deleted at once the one of the lower id. */
     fun due(rows: Rows): List<Ref> = rows.holding(Entity.ITEM, DELETED_AT)
         .filter { (_, item) -> letsGo(item) }
@@ -36,4 +34,12 @@ internal class TrashEnd(now: Instant, private val upTo: Long) {
     }
 
     private val JsonObject.deletedAt: String? get() = get(DELETED_AT).textOrNull()
+
+    companion object {
+        /** Whatever is in the trash. */
+        val NOW = TrashEnd("9999-12-31T23:59:59.999Z", Long.MAX_VALUE)
+
+        /** What was deleted more than [TRASH_AFTER] before [now]. */
+        fun after30Days(now: Instant, upTo: Long) = TrashEnd(instantText(now - TRASH_AFTER), upTo)
+    }
 }

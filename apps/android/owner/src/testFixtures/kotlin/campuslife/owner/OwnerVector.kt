@@ -62,7 +62,8 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     private fun expired(store: SeededStore): List<String> {
         store.load(stateOf(vector.getValue("before").jsonObject, emptyList()))
         val batch = vector["batch"]?.let { compare("results", results(store, now = "applied_at")) }
-        val items = owner(store).expireTrash(writtenUpTo = Long.MAX_VALUE)
+        val chosen = vector["item_ids"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet()
+        val items = if (chosen == null) owner(store).expireTrash(writtenUpTo = Long.MAX_VALUE) else owner(store).letGo(chosen)
         val after = vector.getValue("after").jsonObject
         return batch.orEmpty() + compare("expired", JsonArray(items.map(::JsonPrimitive))) + compareRows(after, store.state()) +
             (if (batch == null) emptyList() else compareAnswers(after, store.state())) + contentOfWhatIsGone(store.state())
