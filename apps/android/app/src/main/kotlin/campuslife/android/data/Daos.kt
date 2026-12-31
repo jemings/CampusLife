@@ -174,21 +174,9 @@ interface CacheDao {
     )
     fun attachmentsOf(ids: Collection<String>, captures: Collection<String>, blobs: Collection<String>): List<CachedRow>
 
-    /**
-     * Those of [captures] with an Attachment that is about an Item, found as [attachmentsOf] finds. A Relation's id is
-     * `from|type|to` (relation/relation.json id), and `;` is the character after `:`.
-     */
-    @Query(
-        """
-        SELECT DISTINCT substr(data, instr(data, '"capture_id":"') + 14, 36) FROM entity_cache AS file WHERE entity = 'attachment'
-            AND substr(data, instr(data, '"capture_id":"') + 14, 36) IN (:captures)
-            AND EXISTS (
-                SELECT 1 FROM entity_cache AS tie WHERE tie.entity = 'relation'
-                    AND tie.id > 'attachment:' || file.id || '|about|item:' AND tie.id < 'attachment:' || file.id || '|about|item;'
-            )
-        """,
-    )
-    fun capturesOfItems(captures: Collection<String>): List<String>
+    /** The ids of the Relations that say what something is about: `from|about|to` (relation/relation.json id). */
+    @Query("SELECT id FROM entity_cache WHERE entity = 'relation' AND instr(id, '|about|') > 0")
+    fun abouts(): List<String>
 
     /** [attachmentsOf], again each time the cache changes. */
     @Query(

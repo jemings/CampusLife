@@ -370,6 +370,7 @@ class CitedEvidenceTest {
         store.db.cache().put(HubRows.captured(50, "2026-03-02T03:00:00.000Z", timeline = HubRows.timeline(0, 60_000, 120_000, end = 180_000)))
         store.db.cache().put(HubRows.part(51, 50, "e1".repeat(32), 0))
         store.db.cache().put(HubRows.part(52, 50, "e3".repeat(32), 2))
+        store.db.cache().put(HubRows.attachment(53, 50, "e4".repeat(32), "file", "실습.mp4", "video/mp4"))
         val list = list()
         val none = "ee".repeat(32)
         val cites = listOf(
@@ -380,7 +381,7 @@ class CitedEvidenceTest {
             timeOf(MediaAnchor.Blob(none), 0) to Refused.NOT_HERE,
             timeOf(MediaAnchor.Capture(id(50)), 70_000) to Refused.NO_TIME,
             timeOf(MediaAnchor.Blob(EvidenceRows.SUBTITLE), 0) to Refused.NO_SOUND,
-            Locator.Document(1, EvidenceRows.SUBTITLE) to Refused.NOT_OPENING,
+            Locator.Document(1, "e4".repeat(32)) to Refused.NOT_OPENING,
         )
         for (read in listOf(FeedRead.UNKNOWN, FeedRead.AGAIN, FeedRead.WHOLE)) {
             rig.feed.value = read

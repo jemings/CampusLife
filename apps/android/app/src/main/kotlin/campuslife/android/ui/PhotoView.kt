@@ -6,10 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +44,8 @@ internal const val PHOTO_TAG = "photo"
 
 /** What reading a photo came to. */
 internal sealed interface Photo {
-    class Shown(val bitmap: Bitmap) : Photo
+    /** [cut] when the file ends before the picture does, and what follows is blank. */
+    class Shown(val bitmap: Bitmap, val cut: Boolean = false) : Photo
 
     /** Its file is not there to read. */
     data object Gone : Photo
@@ -54,13 +59,17 @@ internal sealed interface Photo {
  */
 internal fun photoOf(file: File): Photo = try {
     FileInputStream(file).close()
-    Photo.Shown(
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-            // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)?.let { (width, height) -> decoder.setTargetSize(width, height) }
-        },
-    )
+    var cut = false
+    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+        // A bitmap of the GPU's has a side of its own that it cannot pass, and that is not known here.
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setOnPartialImageListener { why ->
+            cut = why.error != ImageDecoder.DecodeException.SOURCE_EXCEPTION
+            cut
+        }
+        bitmapSize(PageSize(info.size.width, info.size.height), info.size.width)?.let { (width, height) -> decoder.setTargetSize(width, height) }
+    }
+    Photo.Shown(bitmap, cut)
 } catch (gone: FileNotFoundException) {
     Photo.Gone
 } catch (unreadable: IOException) {
@@ -87,7 +96,10 @@ fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit
             Waiting(modifier, R.string.photo_opening)
         }
         Photo.Unreadable -> Unopened(stringResource(R.string.photo_unreadable), onSave, modifier)
-        is Photo.Shown -> Whole(now.bitmap, named, modifier)
+        is Photo.Shown -> Column(modifier) {
+            if (now.cut) Text(stringResource(R.string.photo_cut), color = MaterialTheme.colorScheme.error)
+            Whole(now.bitmap, named, Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }
 

@@ -82,7 +82,7 @@ private val FORMATS = listOf(
     Format("application/x-ipynb+json", TEXT, "ipynb"),
 )
 
-private const val TEXT_SAMPLE_BYTES = 64 * 1024
+internal const val TEXT_SAMPLE_BYTES = 64 * 1024
 private const val PDF_HEADER = "%PDF-"
 private const val PDF_HEADER_WITHIN = 1024
 private val HEIF_BRANDS = setOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1")

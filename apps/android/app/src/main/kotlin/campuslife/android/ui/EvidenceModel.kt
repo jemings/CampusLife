@@ -17,6 +17,7 @@ import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Slides
 import campuslife.android.lectures.Stop
 import campuslife.android.lectures.Taken
+import campuslife.android.lectures.isSharedText
 import campuslife.android.lectures.first
 import campuslife.android.lectures.holds
 import campuslife.android.lectures.next
@@ -409,10 +410,17 @@ class EvidenceModel(
         when (OpensAs.of(entry)) {
             OpensAs.PAGES -> view(Subject.Shelved(entry), OpenMaterial(attachment.id, attachment.originalFilename, place))
             OpensAs.SOUND -> hear(entry, 0)
-            OpensAs.PICTURE -> Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
-                .let { view(it, OpenMaterial(it.key, it.name, Place.Whole)) }
+            OpensAs.PICTURE -> itself(entry, Place.Whole)
+            OpensAs.TEXT -> itself(entry, Place.Piece(0))
             null -> refuse(Refused.NOT_OPENING, null)
         }
+    }
+
+    /** Opens the original of [entry]. */
+    private fun itself(entry: MaterialShelf.Entry, place: Place) {
+        val attachment = entry.attachment
+        val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+        view(subject, OpenMaterial(subject.key, subject.name, place, taken = if (entry.isSharedText) Taken(entry.createdAt) else null))
     }
 
     override fun export(subject: Subject) {

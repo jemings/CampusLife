@@ -8,6 +8,8 @@ import campuslife.android.lectures.LectureList
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
 import campuslife.android.lectures.NoteVersion
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
@@ -74,6 +76,24 @@ class Lectures(
         val captures = locators.mapNotNull { ((it as? Locator.MediaTime)?.anchor as? MediaAnchor.Capture)?.id }
         val cited = db.cache().observeAttachmentsOf(ids = emptyList(), captures, locators.mapNotNull { it.blob })
         return feed.over(cited) { rows, read -> citedOf(locators, rows, read) }.conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
+
+    /** All that was taken in and is on this phone. */
+    fun observeStock(): Flow<Stock> = db.cache().observeMaterialRows().map(::stockOf).conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    private fun stockOf(rows: List<CachedRow>): Stock {
+        val attachments = rows.filter { it.entity == EntityName.ATTACHMENT.value }.mapNotNull { read(it, Attachment.serializer()) }
+        val captures = capturesIn(rows.filter { it.entity == EntityName.CAPTURE.value })
+        val sessions = items.items().filter { it.kind == ItemKind.LECTURE_SESSION }.mapTo(HashSet()) { "$ITEM${it.id}" }
+        val tied = db.cache().abouts().map { it.split('|') }.filter { it.last() in sessions }.mapTo(HashSet()) { it.first() }
+        val filled = attachments.mapTo(HashSet()) { it.captureId }
+        val things = shelf.shelfOf(rows).map(Thing::File) +
+            photosOf(attachments, captures).map(Thing::Photo) +
+            recordingsOf(attachments, attachments, captures).map(Thing::Sound) +
+            captures.values.filter { it.id !in filled && (it.userNote != null || it.url != null) }.map(Thing::Words)
+        val inLecture = attachments.filter { "$ATTACHMENT${it.id}" in tied || "$CAPTURE${it.captureId}" in tied }
+            .flatMapTo(HashSet()) { if (it.role == AttachmentRole.AUDIO_SEGMENT) listOf(it.captureId) else listOf(it.id) }
+        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), inLecture)
     }
 
     private fun citedOf(locators: Set<Locator>, rows: List<CachedRow>, read: FeedRead): CitedRows {
@@ -166,7 +186,7 @@ class Lectures(
 
     private fun photosOf(attachments: List<Attachment>, captures: Map<String, Capture>): List<LecturePhoto> =
         attachments.filter { it.role == AttachmentRole.PHOTO }
-            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256) }
+            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256, it.captureId) }
             .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id })
 
     /** The recordings that the audio among [attachments] is of, each with those of its parts that [held] has. */

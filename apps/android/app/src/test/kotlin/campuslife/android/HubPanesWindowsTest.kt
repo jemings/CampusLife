@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +27,7 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.INBOX_LIST
 import campuslife.android.ui.LIST_PANE
+import campuslife.android.ui.THINGS_LIST
 import campuslife.android.ui.assertTouchAreasApart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -92,20 +94,23 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
         compose.assertTouchAreasApart()
         for (destination in PANED) {
             compose.goTo(destination)
-            waitFor(titleIn(destination))
+            reach(destination)
             compose.assertTouchAreasApart()
             open(destination)
             compose.assertTouchAreasApart()
         }
     }
 
-    private fun titleIn(destination: Destination): String = when (destination) {
-        Destination.CAPTURE -> MATERIAL
-        else -> COURSE
+    /** The row [open] presses: of the materials it is the last, below what is newer. */
+    private fun reach(destination: Destination) {
+        if (destination != Destination.CAPTURE) return waitFor(COURSE)
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(THINGS_LIST).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(THINGS_LIST).performScrollToNode(hasText(MATERIAL))
+        compose.waitForIdle()
     }
 
     private fun open(destination: Destination) {
-        waitFor(titleIn(destination))
+        reach(destination)
         when (destination) {
             Destination.CAPTURE -> {
                 // The lists share the pane, or in a low one are under what is above them.

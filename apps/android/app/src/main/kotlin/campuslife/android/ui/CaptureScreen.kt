@@ -47,8 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -58,9 +58,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.Captures
-import campuslife.android.data.MaterialShelf
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.android.record.Recordings
-import campuslife.wire.Material
+import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.OriginType
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -79,7 +81,7 @@ typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
 fun CaptureScreen(
     layout: AppLayout,
     model: CaptureModel,
-    materials: MaterialsModel,
+    materials: StockModel,
     timetable: Campus.Timetable,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
@@ -89,8 +91,13 @@ fun CaptureScreen(
     val recording by model.recording.collectAsState()
     val lastEnd by model.lastEnd.collectAsState()
     val recent by model.recent.collectAsState()
-    val shelf by materials.entries.collectAsStateWithLifecycle()
-    val session by materials.session.collectAsStateWithLifecycle()
+    val stock by materials.stock.collectAsStateWithLifecycle()
+    val open by materials.open.collectAsStateWithLifecycle()
+    val evidence = materials.evidence
+    val session by evidence.material.collectAsStateWithLifecycle()
+    val heard by evidence.heard.collectAsStateWithLifecycle()
+    val refusal by evidence.refused.collectAsStateWithLifecycle()
+    KeepLit(heard?.playing == Playing.Sounding)
     val wanted by model.camera.collectAsState()
     var allowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by rememberSaveable { mutableStateOf(false) }
@@ -108,7 +115,7 @@ fun CaptureScreen(
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::import)
-    MaterialExport(materials, session)
+    MaterialExport(evidence, session)
     if (wanted && allowed) {
         BackHandler(onBack = model::closeCamera)
         Column(modifier.besideHinge(layout.hinge).fillMaxSize()) {
@@ -122,12 +129,13 @@ fun CaptureScreen(
     val lists = rememberScrollState()
     val captured = rememberLazyListState()
     val shelved = rememberLazyListState()
-    val open = session
+    val shown = session
+    val on = remember(evidence) { evidence.onThing() }
     Panes(
         layout,
-        detailOpen = open != null,
+        detailOpen = shown != null || open != null,
         modifier,
-        detailTitle = open?.let { it.subject.name ?: stringResource(R.string.materials_unnamed) },
+        detailTitle = shown?.let { titleOf(it, open) },
         list = {
             ListsUnder(
                 lists,
@@ -137,30 +145,31 @@ fun CaptureScreen(
                     if (refused) Text(stringResource(R.string.capture_camera_needed))
                     OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
                     lastEnd?.let { Text(stringResource(wordsOf(it))) }
+                    refusal?.let { ToldLine(stringResource(whyOf(it, onLecture = false)), stringResource(R.string.materials_title), evidence::dismissRefused) }
                 },
                 first = { place ->
                     val live = recording as? Recordings.State.Recording
                     Text(stringResource(R.string.capture_recent), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                    CaptureList(recent, shelf, materials::view, place, captured, session?.exporting != true) { id ->
+                    CaptureList(recent, { stock?.of(it).orEmpty() }, on.open, place, captured, session?.exporting != true) { id ->
                         if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
                     }
                 },
                 second = { place ->
                     Text(stringResource(R.string.materials_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                    MaterialList(shelf, materials::view, { materials.export(it) }, place, shelved, open)
+                    ThingList(stock, on, place, shelved, shown)
                 },
             )
         },
         detail = {
-            if (open == null) {
-                Text(stringResource(R.string.capture_none_open), Modifier.padding(16.dp))
+            if (shown == null) {
+                Text(stringResource(if (open == null) R.string.capture_none_open else R.string.lectures_finding), Modifier.padding(16.dp))
             } else {
                 Column(Modifier.fillMaxSize()) {
                     if (refused && !layout.twoPanes) {
                         Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
-                    val removed by materials.removed.collectAsStateWithLifecycle()
-                    MaterialOpen(open, materials, Modifier.weight(1f).fillMaxWidth(), viewer, removed)
+                    val removed by evidence.removed.collectAsStateWithLifecycle()
+                    EvidencePane(shown, open, stock, evidence, viewer, if (removed) stringResource(R.string.materials_removed) else null)
                 }
             }
         },
@@ -265,17 +274,27 @@ private fun wordsOf(end: CaptureModel.End): Int = when (end) {
     CaptureModel.End.NOT_IMPORTED -> R.string.capture_not_imported
 }
 
+const val THINGS_LIST = "things-list"
+
+/** What there is of [stock] to open or save, the last taken in first; [open] is what is open of it. */
+@Composable
+internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier, state: LazyListState = rememberLazyListState(), open: Session? = null) {
+    val things = stock?.listed ?: return Text(stringResource(R.string.agenda_loading), modifier)
+    if (things.isEmpty()) return Text(stringResource(R.string.materials_none), modifier)
+    LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(things, key = { it.id }) { ThingRow(it, on, open) } }
+}
+
 /**
- * The Captures of [entries] with where each came from, when, and that it is on this phone alone. One with a file of
- * [materials] opens it as the list of materials does (#76 decision 2), and not while an original is being saved, when [opens]
- * is false. [openLine] says of one still open what goes on with it, as the status line does of a recording.
+ * The Captures of [entries] with where each came from, when, and that it is on this phone alone. Each opens its [things] as the
+ * list of materials does (#76 decision 2), and not while an original is being saved, when [opens] is false; of a recording
+ * that is the sound, as the photos taken in it are many. [openLine] says of one still open what goes on with it, as the status line does of a recording.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureList(
     entries: List<Captures.Listed>,
-    materials: List<MaterialShelf.Entry> = emptyList(),
-    onView: (MaterialShelf.Entry) -> Unit = {},
+    things: (captureId: String) -> List<Thing> = { emptyList() },
+    onOpen: (Thing) -> Unit = {},
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
     opens: Boolean = true,
@@ -285,7 +304,6 @@ fun CaptureList(
         Text(stringResource(R.string.capture_none), modifier)
         return
     }
-    val files = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
     // The list follows by its key the row it had first, and one that comes to stand before that row would be above the
     // screen. A list at its top stays there.
     DisposableEffect(entries) {
@@ -298,21 +316,13 @@ fun CaptureList(
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
-                // Only a lecture's screen shows a photo or plays a recording (#311 PR4).
-                if (!entry.open && !entry.ofItem && entry.origin.type in LECTURES_ALONE) Text(stringResource(R.string.capture_not_opening))
-                for (material in files[entry.id].orEmpty()) {
-                    val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
-                    OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
-                        Text(stringResource(R.string.materials_open_capture))
-                    }
+                for (thing in things(entry.id)) {
+                    if (thing.opens != null && (entry.origin.type != OriginType.RECORD || thing is Thing.Sound)) OpensThing(thing, opens, onOpen)
                 }
             }
         }
     }
 }
-
-/** The kinds of Captures that open nowhere but in the lecture they are of. */
-private val LECTURES_ALONE = setOf(OriginType.RECORD, OriginType.CAMERA)
 
 /** What a Capture came from, as the user reads it. */
 internal fun captureKindOf(type: OriginType): Int = when (type) {

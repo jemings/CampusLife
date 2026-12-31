@@ -2,11 +2,11 @@ package campuslife.android
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import campuslife.android.R
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.ui.AgendaScreen
 import campuslife.android.ui.AppLayout
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
+            savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -79,7 +81,10 @@ class MainActivity : ComponentActivity() {
                     status = statusLines(settings.deviceSecure, recording, timetable),
                 ) { layout ->
                     LaunchedEffect(tab) {
-                        if (tab != Destination.CAPTURE) graph.capture.closeCamera()
+                        if (tab != Destination.CAPTURE) {
+                            graph.capture.closeCamera()
+                            graph.stock.evidence.hush()
+                        }
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
                         if (tab != Destination.INBOX) graph.citations.hush()
@@ -120,12 +125,12 @@ class MainActivity : ComponentActivity() {
                         }
                         Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
-                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.materialsModel, timetable)
+                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable)
                         Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(
                             layout,
                             graph.inbox,
-                            sources = EvidenceSources(graph.citations, graph.excerpts),
+                            sources = EvidenceSources(graph.citations, graph.excerpts, stock = graph.stock.stock),
                             list = inboxList,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
@@ -211,6 +216,7 @@ class MainActivity : ComponentActivity() {
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
+        graph.stock.saved()?.let { outState.putBundle(STOCK, it) }
     }
 
     /**
@@ -237,6 +243,7 @@ class MainActivity : ComponentActivity() {
         private const val INBOX = "inbox"
         private const val CARDS = "cards"
         private const val LECTURES = "lectures"
+        private const val STOCK = "stock"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

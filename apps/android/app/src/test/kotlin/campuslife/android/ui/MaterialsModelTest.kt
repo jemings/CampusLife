@@ -696,13 +696,6 @@ class MaterialsModelTest {
     }
 
     @Test
-    fun `the shelf the model shows is the store's`() {
-        shelf.value = listOf(original, rendered)
-
-        assertEquals(listOf(original, rendered), runBlocking { withTimeout(10_000) { model.entries.first { it.isNotEmpty() } } })
-    }
-
-    @Test
     fun `a cited page opens the cited Blob itself, a rendition too, at that page`() {
         answer(Opened.Progress(0, 10), Opened.Ready(file))
 

@@ -1,5 +1,9 @@
 package campuslife.owner
 
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
+
 /**
  * Whether bytes are text in an encoding, told without the platform's decoders: Android's and the JDK's do not agree on what
  * CP949 holds, nor on a letter cut off by the end of a sample.
@@ -24,6 +28,25 @@ internal fun byteOrderMarkOf(bytes: ByteArray): ByteOrderMark? = ByteOrderMark.e
 
 /** Bytes without a byte order mark that are UTF-8 or CP949 and hold no NUL. */
 internal fun isPlainText(bytes: ByteArray, isWhole: Boolean): Boolean = 0.toByte() !in bytes && (isUtf8(bytes, isWhole) || isCp949(bytes, isWhole))
+
+/**
+ * [bytes], the whole of a text or as much of its beginning as is read, in the encoding [mediaType] found it to be a text in. A
+ * letter the end cut off is left out, and what is no letter shows as U+FFFD.
+ */
+fun textOf(bytes: ByteArray): String {
+    val mark = byteOrderMarkOf(bytes)
+    val sample = bytes.copyOf(minOf(bytes.size, TEXT_SAMPLE_BYTES))
+    val charset = when {
+        mark == ByteOrderMark.UTF_16_LOW_FIRST -> Charsets.UTF_16LE
+        mark == ByteOrderMark.UTF_16_HIGH_FIRST -> Charsets.UTF_16BE
+        mark == null && !isUtf8(sample, isWhole = false) && isCp949(sample, isWhole = false) -> charset("windows-949")
+        else -> Charsets.UTF_8
+    }
+    val rest = ByteBuffer.wrap(bytes, mark?.length ?: 0, bytes.size - (mark?.length ?: 0))
+    val letters = CharBuffer.allocate(rest.remaining())
+    charset.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(rest, letters, false)
+    return letters.flip().toString()
+}
 
 internal fun isUtf8(bytes: ByteArray, isWhole: Boolean): Boolean {
     var at = 0

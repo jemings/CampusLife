@@ -63,7 +63,14 @@ internal fun whyOf(refused: Refused, onLecture: Boolean): Int = when (refused) {
 @Composable
 internal fun titleOf(open: OpenMaterial): String = when (val taken = open.taken) {
     null -> open.name ?: stringResource(R.string.materials_unnamed)
-    else -> stringResource(if (open.place is Place.Time) R.string.lectures_recording else R.string.lectures_photo, takenAt(taken.at))
+    else -> {
+        val what = when (open.place) {
+            is Place.Time -> R.string.lectures_recording
+            is Place.Piece -> R.string.things_text
+            else -> R.string.lectures_photo
+        }
+        stringResource(what, takenAt(taken.at))
+    }
 }
 
 /** What [session] is called, with [open] what it shows, or without for an original alone: its file's name. */
@@ -126,6 +133,7 @@ internal fun EvidencePane(
                 null -> Unit
                 is Place.InPages -> Placed(place, viewing, evidence, room, viewer)
                 is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, found, evidence, viewing.onSave, room) }
+                is Place.Piece -> TextView(viewing.file, place.at, viewing.onPage, viewing.onLost, viewing.onSave, room)
                 Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room)
             }
         })

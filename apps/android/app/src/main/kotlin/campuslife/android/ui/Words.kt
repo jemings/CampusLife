@@ -42,13 +42,17 @@ internal fun Words(text: String) {
     WholeButton(R.string.words_whole, text)
 }
 
-/** A button named [label] that shows the whole of [text] over the screen, laid out only where it is scrolled to. */
+/** A button named [label] that shows the whole of [text]. */
 @Composable
 private fun WholeButton(label: Int, text: String) {
     var open by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text(stringResource(label)) }
-    if (!open) return
-    val close = { open = false }
+    if (open) WholeText(text) { open = false }
+}
+
+/** The whole of [text] over the screen, laid out only where it is scrolled to. */
+@Composable
+internal fun WholeText(text: String, close: () -> Unit) {
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column {

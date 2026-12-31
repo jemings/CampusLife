@@ -193,9 +193,6 @@ class MaterialsModel(
         fun shownAs(attempt: Int): Boolean = (step as? Step.Showing)?.attempt == attempt
     }
 
-    /** The shelf, followed only while a screen shows it. */
-    val entries: StateFlow<List<MaterialShelf.Entry>> = shelf.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
-
     private val current = MutableStateFlow<Session?>(null)
 
     /** The open the user started, null while the list shows. */

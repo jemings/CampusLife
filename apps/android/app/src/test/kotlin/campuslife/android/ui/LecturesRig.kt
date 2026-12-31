@@ -68,6 +68,12 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
         )
     }
 
+    /** "자료" of the capture tab. */
+    fun stock(scope: CoroutineScope, player: Player = onePlayer(scope)): StockModel {
+        val lectures = Lectures(db, UserData(db), feed)
+        return StockModel(lectures.observeStock(), lectures, ::open, MaterialShelf(db)::named, opener(MaterialShelf(db).observe(), scope), player, scope)
+    }
+
     /** The evidence of a list, which [cites] and [turns] say may be open. */
     fun cited(
         scope: CoroutineScope,

@@ -57,6 +57,7 @@ import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
+import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
@@ -201,8 +202,12 @@ class AppGraph(
     /** The files screens open for a Blob: the original here. */
     val materials: MaterialFiles by lazy { MaterialFiles(files) }
 
-    /** "자료" in the capture tab; an export writes the original where the user chose, through the system's picker. */
-    val materialsModel: MaterialsModel by lazy { materialsModel(MaterialShelf(db).observe()) }
+    /** "자료" in the capture tab. */
+    val stock: StockModel by lazy {
+        val lectures = Lectures(db, items)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        StockModel(lectures.observeStock(), lectures, materials::open, MaterialShelf(db)::named, materialsModel(MaterialShelf(db).observe()), player, scope)
+    }
 
     /** The evidence open in the Inbox (#76 PR3, #236). */
     val citations: CitedEvidence by lazy { citedEvidence() }
@@ -245,6 +250,7 @@ class AppGraph(
         )
     }
 
+    /** What opens the originals of [files]; an export writes one where the user chose, through the system's picker. */
     private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
         val shelf = MaterialShelf(db)

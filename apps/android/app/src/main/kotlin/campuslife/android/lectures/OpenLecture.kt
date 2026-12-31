@@ -42,6 +42,9 @@ sealed interface Place {
     /** [ms] into an audio file, a part of a recording being one: where it rests, or began to sound ([Playing]). */
     data class Time(val ms: Long) : Place
 
+    /** The piece of a text the reader is at, from 0. */
+    data class Piece(val at: Int) : Place
+
     /** All of a photo at once. */
     data object Whole : Place
 }
@@ -49,7 +52,7 @@ sealed interface Place {
 /** How many slides a deck has; null when nothing here tells. */
 data class Slides(val count: Long?)
 
-/** That a material was taken on a phone, a recording or a photo, and is called by when; [at] is null when its row does not tell. */
+/** That a material has no name, being a recording, a photo or a text another app shared, and is called by when it was taken in; [at] is null when its row does not tell. */
 data class Taken(val at: Instant?)
 
 /**
@@ -64,7 +67,7 @@ data class OpenMaterial(
     val unfound: Long? = null,
     /** The page, from 1, it was opened for, when the document ends before it and its last page shows. */
     val pastEnd: Long? = null,
-    /** Set for a recording's part and a photo; null for a file, whether or not that has a name. */
+    /** Set for a recording's part, a photo and a shared text; null for a file, whether or not that has a name. */
     val taken: Taken? = null,
 )
 
@@ -105,7 +108,7 @@ sealed interface LectureEvent {
     /** The document cited at [page] turned out to have [pages] pages. */
     data class PagePlaced(val page: Place.Page, val pages: Int) : OfMaterial
 
-    /** The viewer of the material [key] shows [page]. */
+    /** The viewer of the material [key] shows [page], which of a text is a piece. */
     data class Turned(val key: String, val page: Int) : OfMaterial
 
     /** The audio file [key] rests at [ms]. */
@@ -138,7 +141,7 @@ fun OpenMaterial?.after(event: LectureEvent.OfMaterial): OpenMaterial? = when (e
     is LectureEvent.PagePlaced -> this?.takeIf { it.place == event.page && event.page.page >= event.pages }
         ?.copy(place = Place.Page(event.pages - 1), pastEnd = event.page.page + 1L) ?: this
     is LectureEvent.Rested -> if (this?.key == event.key) placed { if (it is Place.Time) Place.Time(event.ms) else it } else this
-    is LectureEvent.Turned -> if (this?.key == event.key) placed { Place.Page(event.page) } else this
+    is LectureEvent.Turned -> if (this?.key == event.key) placed { if (it is Place.Piece) Place.Piece(event.page) else Place.Page(event.page) } else this
 }
 
 private fun OpenMaterial?.placed(change: (Place) -> Place): OpenMaterial? = this?.copy(place = change(place))

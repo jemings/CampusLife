@@ -37,10 +37,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.Captures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
@@ -49,10 +50,7 @@ import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
 import campuslife.wire.Material
-import campuslife.wire.Origin
-import campuslife.wire.OriginType
 import java.io.File
-import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -174,7 +172,8 @@ class MaterialsScreenTest {
     }
 
     private fun list(vararg entries: MaterialShelf.Entry) = compose.setContent {
-        MaterialList(entries.toList(), actions::view, { calls += "export ${it.attachment.id}" })
+        val on = OnThing({ calls += "open ${it.id}" }, { calls += "export ${it.attachment.id}" })
+        ThingList(Stock(entries.map(Thing::File)), on)
     }
 
     @Test
@@ -194,11 +193,11 @@ class MaterialsScreenTest {
 
         compose.onNodeWithText("1주차.pdf").assertIsDisplayed()
         compose.onAllNodesWithText(text(R.string.materials_unsupported)).assertCountEquals(2)
-        compose.onNodeWithText(text(R.string.materials_identifying)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_unknown)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_unnamed)).assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.materials_open)).assertTouchHeightIsAtLeast(48.dp).performClick()
-        assertEquals(listOf("view ${original.attachment.id}"), calls)
+        assertEquals(listOf("open ${original.attachment.id}"), calls)
     }
 
     @Test
@@ -207,7 +206,7 @@ class MaterialsScreenTest {
 
         compose.onNodeWithText(text(R.string.materials_open)).assertDoesNotExist()
         compose.onNodeWithContentDescription(text(R.string.materials_save_named, "과제.doc")).assertTouchHeightIsAtLeast(48.dp).performClick()
-        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "메모.txt")).assertTouchHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "실습.mp4")).assertTouchHeightIsAtLeast(48.dp).performClick()
 
         assertEquals(listOf("export ${noRendition.attachment.id}", "export ${unsupported.attachment.id}"), calls)
     }
@@ -223,10 +222,10 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `an original the Hub has not identified can be saved`() {
+    fun `an original of no known type says so, and can be saved`() {
         list(identifying)
 
-        compose.onNodeWithText(text(R.string.materials_identifying)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.materials_unknown)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_save)).assertTouchHeightIsAtLeast(48.dp).performClick()
 
         assertEquals(listOf("export ${identifying.attachment.id}"), calls)
@@ -246,9 +245,9 @@ class MaterialsScreenTest {
         list(original, unsupported)
 
         compose.onNodeWithContentDescription(text(R.string.materials_open_named, "1주차.pdf")).performClick()
-        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "메모.txt")).performClick()
+        compose.onNodeWithContentDescription(text(R.string.materials_save_named, "실습.mp4")).performClick()
 
-        assertEquals(listOf("view ${original.attachment.id}", "export ${unsupported.attachment.id}"), calls)
+        assertEquals(listOf("open ${original.attachment.id}", "export ${unsupported.attachment.id}"), calls)
     }
 
     @Test
@@ -330,21 +329,6 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `a recent Capture with a file opens from the recent list, named`() {
-        val at = Instant.parse("2026-03-02T01:00:00Z")
-        val entries = listOf(
-            Captures.Listed(original.attachment.captureId, Origin(OriginType.IMPORT), at, open = false),
-            Captures.Listed("00000000-0000-4000-8000-000000000019", Origin(OriginType.CAMERA), at, open = false),
-        )
-
-        compose.setContent { CaptureList(entries, listOf(original, unsupported), actions::view) }
-
-        compose.onNodeWithText(text(R.string.materials_open_capture)).assertTouchHeightIsAtLeast(48.dp)
-        compose.onNodeWithContentDescription(text(R.string.materials_open_named, "1주차.pdf")).performClick()
-        assertEquals(listOf("view ${original.attachment.id}"), calls)
-    }
-
-    @Test
     fun `Back while a material is open closes it`() {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
@@ -390,7 +374,7 @@ class MaterialsScreenTest {
 
     @Test
     fun `a write the process lost is written again when the screen comes back`() {
-        val before = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))), held())
+        val before = Exporting(flowOf(Opened.Ready(folder.newFile("실습.mp4"))), held())
         val registry = Answering(TARGET)
         val restoration = StateRestorationTester(compose)
         var current = before
@@ -410,7 +394,7 @@ class MaterialsScreenTest {
 
     @Test
     fun `a write that goes on through a turn of the device is not started again`() {
-        val exporting = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))), held())
+        val exporting = Exporting(flowOf(Opened.Ready(folder.newFile("실습.mp4"))), held())
         val registry = Answering(TARGET)
         val restoration = StateRestorationTester(compose)
         restoration.setContent { exportHost(exporting.model, registry) }
@@ -426,7 +410,7 @@ class MaterialsScreenTest {
 
     @Test
     fun `a write that ended is not done again when the screen comes back`() {
-        val before = Exporting(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val before = Exporting(flowOf(Opened.Ready(folder.newFile("실습.mp4"))))
         val registry = Answering(TARGET)
         val restoration = StateRestorationTester(compose)
         var current = before
@@ -478,14 +462,14 @@ class MaterialsScreenTest {
 
     @Test
     fun `an export asks where only once the original is here, and writes where the user chose`() {
-        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("실습.mp4"))))
         val registry = Answering(TARGET)
         exporting(model, registry)
 
         compose.runOnIdle { model.export(unsupported) }
 
         compose.waitUntil(5_000) { saved.isNotEmpty() }
-        assertEquals(listOf(SaveAs.Request("메모.txt", "text/plain")), registry.asked)
+        assertEquals(listOf(SaveAs.Request("실습.mp4", "video/mp4")), registry.asked)
         assertEquals(TARGET, saved.single().second)
         compose.waitUntil(5_000) { model.session.value?.step == Step.Saved }
     }
@@ -516,7 +500,7 @@ class MaterialsScreenTest {
 
     @Test
     fun `an export the user cancels in the picker ends the open`() {
-        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("메모.txt"))))
+        val (model, saved) = exportModel(flowOf(Opened.Ready(folder.newFile("실습.mp4"))))
         val registry = Answering(null)
         exporting(model, registry)
 
@@ -585,7 +569,7 @@ class MaterialsScreenTest {
 
         val original = entry("00000000-0000-4000-8000-000000000021", "11".repeat(32), Material.PDF, "1주차.pdf", Material.Original("11".repeat(32)))
         val noRendition = entry("00000000-0000-4000-8000-000000000022", "12".repeat(32), "application/msword", "과제.doc", Material.NoRendition)
-        val unsupported = entry("00000000-0000-4000-8000-000000000023", "13".repeat(32), "text/plain", "메모.txt", Material.Unsupported)
+        val unsupported = entry("00000000-0000-4000-8000-000000000023", "13".repeat(32), "video/mp4", "실습.mp4", Material.Unsupported)
         val identifying = entry("00000000-0000-4000-8000-000000000024", "14".repeat(32), null, null, Material.Identifying)
     }
 }

@@ -1,7 +1,6 @@
 package campuslife.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,8 +45,8 @@ import campuslife.android.lectures.NoCards
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
-import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Thing
 import campuslife.android.lectures.noteOf
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Refused
@@ -187,38 +185,15 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
             )
         }
     }
-    items(detail.files, key = { "file:${it.attachment.id}" }) { file ->
-        val opens = OpensAs.of(file)
-        val (view, named) = when (opens) {
-            OpensAs.SOUND -> R.string.lectures_listen to R.string.lectures_listen_named
-            else -> R.string.materials_open to R.string.materials_open_named
-        }
-        MaterialRow(file, opens != null, actions::view, { entry -> actions.export(Subject.Shelved(entry)) }, material, view, named)
-    }
-    val free = material?.exporting != true
+    val on = actions.onThing()
+    items(detail.files, key = { "file:${it.attachment.id}" }) { ThingRow(Thing.File(it), on, material) }
     if (detail.recordings.isNotEmpty()) {
         item(key = "recordings") { Heading(stringResource(R.string.lectures_recordings)) }
-        items(detail.recordings, key = { "recording:${it.capture}" }) { recording ->
-            val name = stringResource(R.string.lectures_recording, takenAt(recording.at))
-            Taken(name, R.string.lectures_listen, R.string.lectures_listen_named, free) { actions.listen(recording) }
-        }
+        items(detail.recordings, key = { "recording:${it.capture}" }) { ThingRow(Thing.Sound(it), on, material) }
     }
     if (detail.photos.isNotEmpty()) {
         item(key = "photos") { Heading(stringResource(R.string.lectures_photos)) }
-        items(detail.photos, key = { "photo:${it.id}" }) { photo ->
-            val name = stringResource(R.string.lectures_photo, takenAt(photo.at))
-            Taken(name, R.string.materials_open, R.string.materials_open_named, free) { actions.see(photo) }
-        }
-    }
-}
-
-/** The row of what is called [name] after when it was taken, and the button that opens it. */
-@Composable
-private fun Taken(name: String, @StringRes open: Int, @StringRes openNamed: Int, enabled: Boolean, onOpen: () -> Unit) {
-    val named = stringResource(openNamed, name)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, style = MaterialTheme.typography.bodyLarge)
-        Button(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(open)) }
+        items(detail.photos, key = { "photo:${it.id}" }) { ThingRow(Thing.Photo(it), on, material) }
     }
 }
 

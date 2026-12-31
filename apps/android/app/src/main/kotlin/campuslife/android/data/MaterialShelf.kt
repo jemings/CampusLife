@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /**
- * The shelf of materials (#76 decision 2): the file Attachments, newest Capture first, each with the [Material] it opens as
+ * The shelf of materials (#76 decision 2): the file Attachments and the texts other apps shared, newest Capture first, each with the [Material] it opens as
  * [Material.of] picks it from the Artifacts and the handwriting there are. Read from entity_cache alone, so it needs no table.
  */
 class MaterialShelf(private val db: CampusLifeDatabase) {
@@ -80,7 +80,7 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         val layers = Handwriting.layersIn(rows)
         return rows.filter { it.entity == EntityName.ATTACHMENT.value }
             .mapNotNull { row -> read(row, Attachment.serializer()) }
-            .filter { it.role == AttachmentRole.FILE }
+            .filter { it.role == AttachmentRole.FILE || it.role == AttachmentRole.TEXT }
             .map { Entry(it, made[it.captureId], materialOf(it, artifacts, layers)) }
             .sortedWith(compareByDescending<Entry, Instant?>(nullsFirst<Instant>()) { it.createdAt }.thenBy { it.attachment.id })
     }
