@@ -52,16 +52,13 @@ import kotlin.concurrent.thread
 class EveryTraceTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private val notifications = app.getSystemService(NotificationManager::class.java)
-    private lateinit var graph: AppGraph
+    private val graph get() = app.graph
 
     /** The page whose text the excerpt is of. */
     private val page = "ab".repeat(32)
 
     @Before
-    fun open() {
-        awaitUpkeep()
-        graph = AppGraph(app)
-    }
+    fun open() = awaitUpkeep()
 
     /** Whether [place] holds the [SECRET], which is in the bytes and the words of each original here. */
     private fun holds(place: Trace): Boolean = when (place) {

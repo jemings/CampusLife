@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -39,6 +40,7 @@ import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.HOME_RECORD
 import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PHOTO_TAG
 import campuslife.android.ui.Photo
@@ -287,6 +289,13 @@ class AloneTest {
             sayYes()
             waitFor(hasText(app.getString(R.string.materials_purged)))
             assertNull(sounds.sounding())
+            press(hasText(app.getString(R.string.materials_close)))
+            compose.onNodeWithTag(LECTURE_PAGE).performScrollToIndex(0)
+            press(hasText(app.getString(R.string.trash_throw)))
+            waitFor(hasText(app.getString(R.string.agenda_undo)))
+            compose.goTo(Destination.TRASH)
+            press(hasContentDescription("자료구조", substring = true) and hasText(app.getString(R.string.trash_restore)))
+            waitFor(hasText(app.getString(R.string.trash_empty)))
 
             compose.goTo(Destination.SETTINGS)
             press(hasText(app.getString(R.string.settings_unnamed_open)))

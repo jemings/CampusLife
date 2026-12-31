@@ -36,6 +36,8 @@ import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -77,9 +79,9 @@ class DeletingScreenTest {
     private fun task(capture: String, title: String): String = Review(phone.owner, phone.files).makeItem(capture, title, ItemKind.TASK)!!
 
     private fun show(damagedKept: Boolean = false, asks: Boolean = true) {
-        val stock = Lectures(phone.db, phone.items).observeStock()
+        val stock = Lectures(phone.db, phone.items).observeStock().stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
         compose.setContent {
-            val shown: Stock? by stock.collectAsState(null)
+            val shown by stock.collectAsState()
             CompositionLocalProvider(LocalDeletion provides if (asks) model::ask else null) {
                 Column {
                     deletingLine(model)?.content?.invoke()
