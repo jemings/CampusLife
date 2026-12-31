@@ -20,7 +20,9 @@ import java.io.InputStream
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -206,7 +208,7 @@ class Captures(private val owner: OwnerDevice, private val files: BlobFiles, pri
     /** The open Captures of [origin], oldest first. */
     fun openIds(origin: OriginType): List<String> = db.captures().all().filter { draft(it).origin.type == origin }.map { it.id }
 
-    /** The Captures not finished yet and the latest [limit] of the others, the last made first, as they change. */
+    /** The Captures not finished yet and the latest [limit] of the others, the last made first, as they change; read on [Dispatchers.IO]. */
     fun observeRecent(limit: Int = RECENT): Flow<List<Listed>> = db.captures().observeRecent(limit).map { rows ->
         val ofItems = db.cache().capturesOfItems(rows.filterNot { it.open }.map { it.id }).toSet()
         rows.map { row ->
@@ -216,7 +218,7 @@ class Captures(private val owner: OwnerDevice, private val files: BlobFiles, pri
                 wireJson.decodeFromString(Capture.serializer(), row.json).let { Listed(it.id, it.origin, it.createdAt, open = false, it.id in ofItems) }
             }
         }.sortedWith(compareByDescending(Listed::createdAt).thenByDescending(Listed::id))
-    }
+    }.flowOn(Dispatchers.IO)
 
     private fun requireOpen(captureId: String) {
         val seal = requireNotNull(sealOf(captureId)) { "no capture $captureId" }
