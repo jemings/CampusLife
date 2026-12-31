@@ -5,7 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
 import androidx.work.ListenableWorker.Result
 import androidx.work.NetworkType
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -52,8 +51,7 @@ class UpkeepTest {
 
     @Test
     fun `it is asked for once, every day, on any network and none`() {
-        var ran = 0
-        val upkeep = Upkeep(listOf("하나" to { ran += 1 }))
+        val upkeep = Upkeep(emptyList())
         val configuration = Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(UpkeepWorkerFactory { upkeep }).build()
         awaitUpkeep()
         WorkManagerTestInitHelper.initializeTestWorkManager(app, configuration)
@@ -65,7 +63,8 @@ class UpkeepTest {
 
         val asked = work.getWorkInfosForUniqueWork("upkeep").get().single()
         assertEquals("a second start asked anew", first.id, asked.id)
-        assertEquals(WorkInfo.State.ENQUEUED, asked.state)
+        // The run WorkManager began at the first asking may go on still, on its own thread.
+        assertFalse("${asked.state}", asked.state.isFinished)
         assertEquals(TimeUnit.DAYS.toMillis(1), asked.periodicityInfo?.repeatIntervalMillis)
         assertEquals(NetworkType.NOT_REQUIRED, asked.constraints.requiredNetworkType)
     }
