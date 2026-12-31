@@ -35,9 +35,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import astuple, dataclass
 from pathlib import Path
 
+# Of the contracts, only what the app and its kit read: the owner's tables and vectors are the phone's (D50).
 APP_JOB_INPUTS = (
     "apps/ipados/",
-    "packages/api-contracts/",
+    "packages/api-contracts/ddl/",
+    "packages/api-contracts/fixtures/",
+    "packages/api-contracts/schemas/",
+    "packages/api-contracts/src/",
     ".github/workflows/ipados.yml",
     "tools/ipados_ci.py",
 )

@@ -220,6 +220,9 @@ class AppChangedTest(unittest.TestCase):
         for path in [
             "apps/ipados/project.yml",
             "packages/api-contracts/fixtures/valid/common/instant/utc_millis.json",
+            "packages/api-contracts/ddl/client.sql",
+            "packages/api-contracts/schemas/item/item.json",
+            "packages/api-contracts/src/campuslife_contracts/__init__.py",
             ".github/workflows/ipados.yml",
             "tools/ipados_ci.py",
         ]:
@@ -233,7 +236,22 @@ class AppChangedTest(unittest.TestCase):
             "apps/ipados-notes.md",
             "tools/repo_guard.py",
             "docs/DECISIONS.md",
+            "packages/api-contracts/owner/owner.sql",
+            "packages/api-contracts/owner/vectors/expire/three.json",
+            "packages/api-contracts/tests/test_owner.py",
+            "packages/api-contracts/HARNESS.md",
         ]))
+
+    def test_every_folder_of_the_contracts_the_ipad_names_is_an_input(self):
+        """A test of the app or the kit that reads another folder must add it to APP_JOB_INPUTS."""
+        named = set()
+        for file in (Path(__file__).resolve().parents[1] / "apps/ipados").rglob("*.swift"):
+            named.update(re.findall(r"packages/api-contracts/(\w+)/", file.read_text(encoding="utf-8")))
+        self.assertLessEqual({"fixtures", "ddl"}, named)
+        # A comment names the Python test beside a value it shares; no Swift reads it.
+        for folder in named - {"tests"}:
+            with self.subTest(folder=folder):
+                self.assertTrue(app_changed([f"packages/api-contracts/{folder}/any"]))
 
     def test_no_change_runs_nothing(self):
         self.assertFalse(app_changed([]))
