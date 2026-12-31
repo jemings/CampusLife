@@ -515,6 +515,11 @@ APPLY: dict[str, Apply] = {
         "rev is not the user's to write and the title is in decomposed letters (NFD): owner is said before not_canonical.",
         (patch(2, "item", NOTE, {"title": change("트리 순회", unicodedata.normalize("NFD", "순회")), "rev": change(1, 2)}),), given=(NOTE_ITEM,),
     ),
+    "patch_from_a_name_not_nfc": Apply(
+        "What the client saw is taken as it was, but a name in it is NFC like any other: here é is spelled in two letters.",
+        (patch(2, "item", NOTE, {"fields.refs": change([{**cites({"kind": "document", "blob": PDF})["refs"][0], "e\u0301": 1}], cites({"kind": "document", "blob": PDF})["refs"])}),),
+        given=(NOTE_ITEM,),
+    ),
     "patch_no_owner_would_take": Apply(
         "rev is not the user's to write and a title is no number: schema is said before owner.",
         (patch(2, "item", NOTE, {"title": change("트리 순회", 3), "rev": change(1, 2)}),), given=(NOTE_ITEM,),
@@ -969,6 +974,21 @@ MEDIA_TYPE: dict[str, File] = {
     "doc_with_a_list_of_tables_it_does_not_need": File(
         "The header counts a sector that lists allocation tables where they all fit in the header: it cannot be read.",
         _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (72, b"\1"))), "보고서.doc",
+    ),
+    "doc_with_a_second_table_past_the_end": File(
+        "Every allocation table the header lists has to be in the file, also one the file is too short to need.",
+        _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (80, struct.pack("<L", 0xFF00FFFF)))), "보고서.doc",
+    ),
+    "doc_with_sectors_of_four_bytes": File(
+        "A sector of four bytes that lists allocation tables has room for the next such sector alone: it cannot be read.",
+        _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (30, b"\2\0"), (68, bytes(4)), (72, b"\1"))[:512]), "보고서.doc",
+    ),
+    "doc_with_small_sectors_as_large_as_any": File(
+        "The size of a small sector is never used, but past 2^14284 bytes the file cannot be read.",
+        _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (32, struct.pack("<H", 14284)))), "보고서.doc",
+    ),
+    "doc_with_small_sectors_too_large": File(
+        "One power of two more is refused.", _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (32, struct.pack("<H", 14285)))), "보고서.doc",
     ),
     "compound_file_with_an_entry_of_no_kind": File(
         "An entry of the root that is neither a stream nor a storage does not count.",
