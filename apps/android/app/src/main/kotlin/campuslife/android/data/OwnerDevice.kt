@@ -127,7 +127,7 @@ class OwnerDevice(
 
     /**
      * Has the -wal, which holds rows as they were, emptied into the database's file, where what goes is written over
-     * ([EveryCommitSynced]). A long read of another thread keeps it: then the next look tries again, or what is written next goes
+     * ([inTransaction]). A long read of another thread keeps it: then the next look tries again, or what is written next goes
      * over it.
      */
     private fun emptyLog() {
