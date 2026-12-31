@@ -1,0 +1,181 @@
+{
+  "about": "The file, its Relations and the bytes go. The Capture and its other photo stay, and so does the note that cites the photo, marked.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"],
+  "before": {
+    "change_seq": 8,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 5,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+          "to": "item:10000000-0000-4000-8000-000000000001",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 6,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000002",
+          "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000001",
+          "to": "item:10000000-0000-4000-8000-000000000001",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 7,
+        "data": {
+          "body": "그림[^1]",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 7,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 8,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000006", "kind": "note", "rev": 8, "schema_version": 1, "title": "다른 노트"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "6ece45f8126ed3f98134e768f4cf5108de94ac4ccf2d3d585130b2720bbf15b5"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "d5ed8d1df4e8f5967d6ca8f25732862beffb07369c366874fe04917c0c681b41"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "be476effa644b2501d97bbf62df1302a79d6ae6339775f8b31a30db136733b34"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 11,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 6,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000002",
+          "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000001",
+          "to": "item:10000000-0000-4000-8000-000000000001",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 8,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000006", "kind": "note", "rev": 8, "schema_version": 1, "title": "다른 노트"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 11,
+        "data": {
+          "body": "그림[^1]",
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 11,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      }
+    ],
+    "tombstone": [
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 9,
+        "purged_at": "2026-03-02T01:00:00.000Z"
+      },
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 10, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "6ece45f8126ed3f98134e768f4cf5108de94ac4ccf2d3d585130b2720bbf15b5"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "d5ed8d1df4e8f5967d6ca8f25732862beffb07369c366874fe04917c0c681b41"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "be476effa644b2501d97bbf62df1302a79d6ae6339775f8b31a30db136733b34"}
+    ]
+  }
+}

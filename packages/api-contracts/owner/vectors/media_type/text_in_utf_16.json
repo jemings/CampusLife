@@ -1,0 +1,7 @@
+{
+  "about": "UTF-16 is known by its byte order mark alone (본문).",
+  "bytes": [{"hex": "fffef8bc38bb"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

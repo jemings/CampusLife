@@ -1,0 +1,7 @@
+{
+  "about": "Windows declares a .csv file as the program it opens with.",
+  "bytes": [{"text": "a,b\n"}],
+  "original_filename": "성적.csv",
+  "declared_mime": "application/vnd.ms-excel",
+  "detected_mime": "text/csv"
+}

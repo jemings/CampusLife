@@ -1,0 +1,6 @@
+{
+  "about": "Members by code point, no blanks; a list keeps its order.",
+  "json": "{ \"b\": [2, 1], \"a\": {\"z\": null, \"Z\": true}, \"가\": false }",
+  "canonical": "{\"a\":{\"Z\":true,\"z\":null},\"b\":[2,1],\"가\":false}",
+  "sha256": "0a649cbfe59f827b28b42f7591c0841e6692fa7eabb9b6db9e409cb3b9a9e9aa"
+}

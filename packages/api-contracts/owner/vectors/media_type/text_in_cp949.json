@@ -1,0 +1,7 @@
+{
+  "about": "Text that is no UTF-8 is read as CP949 (한글 문서).",
+  "bytes": [{"hex": "c7d1b1db20b9aebcad"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

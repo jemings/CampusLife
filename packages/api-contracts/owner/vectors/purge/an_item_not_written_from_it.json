@@ -1,0 +1,78 @@
+{
+  "about": "An Item goes only when it was written from what goes: refused whole, and the photo stays.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 3, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": ["10000000-0000-4000-8000-000000000003"]},
+  "result": "refused",
+  "removed_blobs": [],
+  "after": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 3, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}
+    ]
+  }
+}

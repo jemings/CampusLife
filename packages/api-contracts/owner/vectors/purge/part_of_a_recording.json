@@ -1,0 +1,111 @@
+{
+  "about": "A note cites a time of the recording, which is named by its Capture: losing one part marks it.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 1
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "body": "삽입[^1]",
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "9e9090aae4c1130f6d5763090e158700f0a295f2209647f7a4ae3b69681f9d07"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "6b9d28636572c3cf4917f1a26ea337b6a3b7de5b285c122a37772d271d31cbfc"}
+    ]
+  },
+  "purge": {"blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"],
+  "after": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 1
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 6,
+        "data": {
+          "body": "삽입[^1]",
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T01:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "9e9090aae4c1130f6d5763090e158700f0a295f2209647f7a4ae3b69681f9d07"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "6b9d28636572c3cf4917f1a26ea337b6a3b7de5b285c122a37772d271d31cbfc"}
+    ]
+  }
+}

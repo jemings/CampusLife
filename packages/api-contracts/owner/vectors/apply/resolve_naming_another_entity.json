@@ -1,0 +1,55 @@
+{
+  "about": "The record is a note's.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"body": "레벨 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"body": {"from_hash": "76ace11bbe2605a3eaf6ee9b5f21c648bbe2774c1bf4e40e1949f4fa26feb065", "to": "후위 순회"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [{"mutation_id": "f0000000-0000-4000-8000-000000000004", "op": "conflict.resolve", "conflict_record_id": "f0000000-0000-4000-8000-000000000003", "entity": "tag"}],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"}],
+  "after": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"body": "레벨 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"body": {"from_hash": "76ace11bbe2605a3eaf6ee9b5f21c648bbe2774c1bf4e40e1949f4fa26feb065", "to": "후위 순회"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  }
+}

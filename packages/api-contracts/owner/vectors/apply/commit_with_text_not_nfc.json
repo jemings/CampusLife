@@ -1,0 +1,24 @@
+{
+  "about": "The note is the same word in decomposed letters (NFD).",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "capture.commit",
+      "capture": {
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "created_at": "2026-03-02T00:00:00.000Z",
+        "origin": {"type": "share"},
+        "user_note": "\u1109\u116e\u11ab\u1112\u116c",
+        "links": [],
+        "attachments": []
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "not_canonical"}],
+  "after": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []}
+}

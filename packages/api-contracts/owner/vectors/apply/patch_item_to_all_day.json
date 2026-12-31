@@ -1,0 +1,67 @@
+{
+  "about": "The dates go over to whole days together.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {
+          "all_day": false,
+          "ends_at": "2026-03-05T03:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 1,
+          "schema_version": 1,
+          "starts_at": "2026-03-05T01:00:00.000Z",
+          "title": "보고서 쓰기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {
+        "all_day": {"from": false, "to": true},
+        "starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": {"date": "2026-03-05", "tz": "Asia/Seoul"}},
+        "ends_at": {"from": "2026-03-05T03:00:00.000Z", "to": {"date": "2026-03-05", "tz": "Asia/Seoul"}}
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["all_day", "starts_at", "ends_at"]}],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {
+          "all_day": true,
+          "ends_at": {"date": "2026-03-05", "tz": "Asia/Seoul"},
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 2,
+          "schema_version": 1,
+          "starts_at": {"date": "2026-03-05", "tz": "Asia/Seoul"},
+          "title": "보고서 쓰기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"}]
+  }
+}

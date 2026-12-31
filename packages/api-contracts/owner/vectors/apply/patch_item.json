@@ -1,0 +1,48 @@
+{
+  "about": "Each key wins when the row holds its from: a column, a field that is not there yet (from null), a field taken away (to null), and a long text by the hash of what it was.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "set": {
+        "title": {"from": "자료구조", "to": "자료구조론"},
+        "fields.instructor": {"from": null, "to": "담당 교수"},
+        "fields.room": {"from": "공학관 301", "to": null},
+        "body": {"from_hash": null, "to": "퀴즈는 매주"}
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["title", "fields.instructor", "fields.room", "body"]}],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {"body": "퀴즈는 매주", "fields": {"instructor": "담당 교수"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 2, "schema_version": 1, "title": "자료구조론"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"}]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "about": "The row is the data with id, schema_version and rev; the first content of the id is remembered by the sha256 of its canonical JSON.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "data": {"kind": "task", "title": "복습하기", "due_at": "2026-03-05T14:59:00.000Z", "all_day": false, "fields": {"progress": "planned"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {
+          "all_day": false,
+          "due_at": "2026-03-05T14:59:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 1,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "6372bdf61f78bbca87d62e293a867a1e7965ee73cac943f68297b540efcac723"}]
+  }
+}

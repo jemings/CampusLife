@@ -1,0 +1,7 @@
+{
+  "about": "A NUL and no signature.",
+  "bytes": [{"hex": "00010200"}],
+  "original_filename": "data.bin",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

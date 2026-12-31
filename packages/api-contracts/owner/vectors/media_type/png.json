@@ -1,0 +1,7 @@
+{
+  "about": "The eight bytes every PNG starts with.",
+  "bytes": [{"hex": "89504e470d0a1a0a"}],
+  "original_filename": "캡처.png",
+  "declared_mime": "image/png",
+  "detected_mime": "image/png"
+}

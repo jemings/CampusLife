@@ -1,0 +1,13 @@
+{
+  "about": "A ZIP of anything else.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c0000000000000000000000000b000000"},
+    {"text": "src/main.pyPK"},
+    {"hex": "010214031400000000000000625c0000000000000000000000000b0000000000000000000000800100000000"},
+    {"text": "src/main.pyPK"},
+    {"hex": "0506000000000100010039000000290000000000"}
+  ],
+  "original_filename": "과제.zip",
+  "declared_mime": null,
+  "detected_mime": "application/zip"
+}

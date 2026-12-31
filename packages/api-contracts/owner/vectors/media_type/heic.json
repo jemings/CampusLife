@@ -1,0 +1,7 @@
+{
+  "about": "An ISO media file whose brand is a picture's.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypheic"}],
+  "original_filename": "IMG_0001.HEIC",
+  "declared_mime": "image/heic",
+  "detected_mime": "image/heic"
+}

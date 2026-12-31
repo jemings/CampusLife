@@ -1,0 +1,7 @@
+{
+  "about": "The bytes say a PDF.",
+  "bytes": [{"text": "%PDF-1.7\n"}],
+  "original_filename": "강의 3주차.pdf",
+  "declared_mime": "application/pdf",
+  "detected_mime": "application/pdf"
+}

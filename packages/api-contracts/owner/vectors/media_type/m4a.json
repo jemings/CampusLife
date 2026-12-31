@@ -1,0 +1,7 @@
+{
+  "about": "An ISO media file says no more than that; its name says audio.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypisom"}],
+  "original_filename": "녹음.m4a",
+  "declared_mime": null,
+  "detected_mime": "audio/mp4"
+}

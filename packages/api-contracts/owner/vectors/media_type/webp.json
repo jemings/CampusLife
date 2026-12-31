@@ -1,0 +1,7 @@
+{
+  "about": "A RIFF file that says WEBP.",
+  "bytes": [{"text": "RIFF"}, {"hex": "00000000"}, {"text": "WEBPVP8 "}],
+  "original_filename": "사진.webp",
+  "declared_mime": null,
+  "detected_mime": "image/webp"
+}

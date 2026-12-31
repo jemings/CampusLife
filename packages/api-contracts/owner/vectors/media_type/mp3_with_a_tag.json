@@ -1,0 +1,7 @@
+{
+  "about": "An ID3 tag comes before the sound.",
+  "bytes": [{"text": "ID3"}, {"hex": "04"}],
+  "original_filename": "강의.mp3",
+  "declared_mime": null,
+  "detected_mime": "audio/mpeg"
+}

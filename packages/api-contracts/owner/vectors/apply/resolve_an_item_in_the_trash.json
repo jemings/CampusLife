@@ -1,0 +1,82 @@
+{
+  "about": "A set for an Item in the trash is refused, keeps nothing and leaves the record open; without set the record is resolved.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"body": {"from_hash": "76ace11bbe2605a3eaf6ee9b5f21c648bbe2774c1bf4e40e1949f4fa26feb065", "to": "후위 순회"}}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "body": "레벨 순회",
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "conflict.resolve",
+      "conflict_record_id": "f0000000-0000-4000-8000-000000000003",
+      "entity": "item",
+      "set": {"body": {"from_hash": "c7d2b84687f81544845f0992249adf1f65e9a1b7e79153eba696ba01e81af9fe", "to": "후위 순회"}}
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "op": "conflict.resolve", "conflict_record_id": "f0000000-0000-4000-8000-000000000003", "entity": "item"}
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "deleted"}, {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}],
+  "after": {
+    "change_seq": 5,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "body": "레벨 순회",
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 5,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T01:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000006"}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "UTF-16 without a byte order mark is not guessed.",
+  "bytes": [{"hex": "f8bc38bb2000"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

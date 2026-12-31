@@ -1,0 +1,7 @@
+{
+  "about": "With nothing to tell video from audio it stays an ISO media file.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypmp42"}],
+  "original_filename": null,
+  "declared_mime": null,
+  "detected_mime": "application/mp4"
+}

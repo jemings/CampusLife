@@ -1,0 +1,43 @@
+{
+  "about": "A key whose to is already there wins whatever its from says, and a patch that changes nothing writes nothing.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 1, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {"title": {"from": "다른 제목", "to": "복습하기"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["title"]}],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 1, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "The declared type comes before the name.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypisom"}],
+  "original_filename": "녹음.m4a",
+  "declared_mime": "video/mp4",
+  "detected_mime": "video/mp4"
+}

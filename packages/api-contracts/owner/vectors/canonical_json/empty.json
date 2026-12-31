@@ -1,0 +1,6 @@
+{
+  "about": "An object, a list and a string with nothing in them.",
+  "json": "[{}, [], \"\"]",
+  "canonical": "[{},[],\"\"]",
+  "sha256": "fc085be683f7d07ad0f4ba298541bbb5fa1fe08755bdadf3ccaa5202b42cdcd8"
+}

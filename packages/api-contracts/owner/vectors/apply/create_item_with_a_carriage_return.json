@@ -1,0 +1,19 @@
+{
+  "about": "A long text has LF line ends alone.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "data": {"kind": "note", "title": "트리 순회", "body": "전위\r\n중위", "fields": {}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "not_canonical"}],
+  "after": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []}
+}

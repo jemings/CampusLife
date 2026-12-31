@@ -1,0 +1,17 @@
+{
+  "about": "A ZIP with the parts of an Excel workbook.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c00000000000000000000000013000000"},
+    {"text": "[Content_Types].xmlPK"},
+    {"hex": "03041400000000000000625c0000000000000000000000000f000000"},
+    {"text": "xl/workbook.xmlPK"},
+    {"hex": "010214031400000000000000625c000000000000000000000000130000000000000000000000800100000000"},
+    {"text": "[Content_Types].xmlPK"},
+    {"hex": "010214031400000000000000625c0000000000000000000000000f0000000000000000000000800131000000"},
+    {"text": "xl/workbook.xmlPK"},
+    {"hex": "050600000000020002007e0000005e0000000000"}
+  ],
+  "original_filename": "성적.xlsx",
+  "declared_mime": null,
+  "detected_mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+}
