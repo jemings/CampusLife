@@ -176,29 +176,40 @@ class Hub:
             return self._with_database(use)
 
     def purge(self, vector: dict) -> dict:
-        """result, removed_blobs and after of a purge vector."""
+        """result, removed_blobs and after of a purge vector. One with a batch (owner_cases.py) has it applied first: then also
+        results, the answers beside the rows of after, and why the purge was refused, null when it was not."""
+        if "batch" not in vector:
+            return self._purge(vector)[0]
+        applied = self.apply(vector)
+        answered = applied["after"].pop("answered")
+        purged, why = self._purge({**vector, "before": applied["after"]})
+        return {**purged, "results": applied["results"], "why": why, "after": {**purged["after"], "answered": answered}}
+
+    def _purge(self, vector: dict) -> tuple[dict, str | None]:
         before, chosen = vector["before"], vector["purge"]
 
-        async def use(db: Database, blobs: BlobStore) -> dict:
+        async def use(db: Database, blobs: BlobStore) -> tuple[dict, str | None]:
             await db.write(lambda tx: _seed(tx, vector, "00000000-0000-4000-8000-000000000000"))
             try:
                 purged = await purge.purge_blob(db, blobs, chosen["blob_sha256"], delete_items=chosen["item_ids"], hooks=purge.PurgeHooks())
-            except purge.PurgeRefused:
-                return {"result": "refused", "removed_blobs": [], "after": await db.read(lambda snap: _rows(snap, _purged_at(before)))}
+            except purge.PurgeRefused as refused:
+                why = "nothing_held" if "holds no Blob" in str(refused) else "item_not_reached"
+                return {"result": "refused", "removed_blobs": [], "after": await db.read(lambda snap: _rows(snap, _purged_at(before)))}, why
             gone = await db.read(lambda snap: snap.execute("SELECT entity, id FROM sync_index WHERE deleted AND rev > ?", (before["change_seq"],)).fetchall())
             purged_at = {**_purged_at(before), **dict.fromkeys(gone, vector["now"])}
-            return {"result": "purged", "removed_blobs": list(purged.target.blobs), "after": await db.read(lambda snap: _rows(snap, purged_at))}
+            return {"result": "purged", "removed_blobs": list(purged.target.blobs), "after": await db.read(lambda snap: _rows(snap, purged_at))}, None
 
         with _clock_at(vector["now"]):
             return self._with_database(use)
 
     def media_type(self, vector: dict) -> dict:
-        """detected_mime of a media_type vector: null when identify refuses the file."""
+        """detected_mime of a media_type vector: null when identify refuses the file, or runs out of memory on it, which ends the
+        process it has to itself in the Hub (extract/cfb.py)."""
         path = self._directory / f"{next(self._numbers)}.bin"
         path.write_bytes(bytes_of(vector["bytes"]))
         try:
             family = sniff.identify(path, IDENTIFY_LIMITS)
-        except Refused:
+        except (Refused, MemoryError):
             return {"detected_mime": None}
         finally:
             path.unlink()

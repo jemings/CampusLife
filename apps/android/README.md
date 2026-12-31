@@ -4,7 +4,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 
 ## 빌드
 
-- 모듈은 둘입니다. `:wire`는 순수 Kotlin/JVM(계약 모델, codec, 계약 하네스)이고, `:app`은 Room·WorkManager·sync 엔진·Compose 화면입니다.
+- 모듈은 셋입니다. `:wire`는 순수 Kotlin/JVM(계약 모델, codec, 계약 하네스)이고, `:owner`는 데이터의 주인 기기가 지킬 규칙(D50, 아래 "주인 기기의 규칙")이며 역시 순수 Kotlin/JVM입니다. `:app`은 Room·WorkManager·sync 엔진·Compose 화면입니다.
 - minSdk 31, compileSdk·targetSdk 36입니다. JDK 21과 Gradle 버전은 `gradle/libs.versions.toml`의 `jdk`·`gradle`에 있습니다.
 - **Gradle wrapper가 없습니다.** CI는 `gradle/actions/setup-gradle`에 위 Gradle 버전을 고정해 씁니다(D25 결정 1). 로컬이나 Android Studio에서 빌드하려면 사람이 wrapper를 더해야 합니다.
   - 그 버전의 Gradle을 설치하고, 이 디렉터리에서 `gradle wrapper --gradle-version <libs.versions.toml의 gradle>`를 실행합니다.
@@ -16,6 +16,22 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 - 라이브러리를 더하거나 올릴 때 그 안에 든 제3자의 코드나 자료와 그 저장소의 NOTICE를 봅니다. 라이브러리의 패키지가 고지를 넣어 주지 않으면 원문을 `app/src/main/resources/META-INF/licenses`에 두고 `tools/apk_check.py`의 `LICENCES`에 적습니다(D47).
 - 앱 아이콘은 `res/drawable/ic_launcher_foreground.xml` 하나를 앞면과 단색 층이 함께 씁니다. 배경색은 `res/values/colors.xml`에 있습니다.
 - Room 표는 계약 패키지의 참조 DDL `packages/api-contracts/ddl/client.sql`과 같아야 하고, 단위 시험이 둘을 비교합니다(D25 결정 17).
+
+## 주인 기기의 규칙 (#311, D50)
+
+`:owner`는 Mutation을 받아 데이터를 바꾸는 규칙입니다. Windows Hub 프로그램의 적용기와 같은 답을 냅니다. **앱은 아직 이 모듈을 쓰지 않습니다.** #311의 PR3이 Room을 붙이고 휴대폰을 주인으로 만듭니다.
+
+- 들어가는 곳은 `Owner`의 `apply`와 `purge`, 그리고 `mediaType`입니다. 시계와 파일이 있는지는 부르는 쪽이 줍니다.
+- 저장은 `OwnerStore`가 합니다. 저장소가 지킬 것은 `OwnerStore.kt`의 KDoc에 있습니다. 새 저장소는 test fixtures의 `SeededStore`로 만들어 `OwnerVector`를 그대로 다시 풀어 봅니다.
+- 검증은 계약의 schema 파일을 읽어서 합니다. 빌드가 `packages/api-contracts/schemas`를 모듈의 resource로 넣습니다. Mutation이 닿는 schema에 모듈이 모르는 keyword가 하나라도 있으면 `ContractTest`가 실패합니다(schema를 따라가며 모두 봅니다). 기기에서는 그 keyword를 만난 Mutation에서 예외가 나므로, 이 시험이 먼저 알려야 합니다.
+- 시험은 계약의 vector 전부와, CI에서는 Hub가 답한 무작위 6000건입니다([HARNESS.md](../../packages/api-contracts/HARNESS.md)).
+  - PR과 main은 `owner_cases.py`의 `SEED` 하나로 만든 같은 6000건을 풉니다. 그래서 실패는 그 변경 때문이고, 다시 돌려도 같습니다. 규칙을 바꾸면 `SEED`도 바꿉니다.
+  - 새 씨앗은 손으로 물어봅니다: `android` workflow를 `owner_seed`에 숫자를 적어 실행합니다.
+  - 무작위 비교를 손으로 돌리려면 `services/agent/tests/owner_cases.py`가 만든 디렉터리를 `CAMPUSLIFE_OWNER_CASES`에 적고 `gradle :owner:test`를 실행합니다. 한 건만 만들어(`--only`) 풀면 그 건의 차이가 먼저 나오고, 차이가 없으면 건수가 모자란다는 실패로 끝납니다.
+- **`mediaType`은 어떤 파일에도 예외를 내지 않습니다.** 읽을 수 없으면 종류를 모르는 것(null)입니다. 메모리와 시간을 지키려고 Hub보다 먼저 멈추는 곳이 있습니다. 그런 파일은 Hub가 종류를 말해도 여기서는 null입니다.
+  - OLE 파일(.doc, .hwp 등): 목록(directory)이 4 MiB(32,768개)를 넘는 것, 섹터가 1 MiB보다 큰 것(실제 파일은 512바이트나 4 KiB), 할당표의 목록이 1024섹터를 넘는 것(512바이트 섹터로 8 GiB가 넘는 파일).
+    거꾸로, 항목이 수백 겹 넘게 이어진 OLE 파일은 Hub가 거절하지만 여기서는 끝까지 따라갑니다.
+  - ZIP: 이름 하나가 2048바이트, 멤버 목록이 4 MiB를 넘는 것.
 
 ## 이 휴대폰에 두는 데이터
 

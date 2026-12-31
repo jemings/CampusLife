@@ -18,6 +18,12 @@ on:
       - "packages/api-contracts/**"
       - "services/agent/**"
       - ".github/workflows/android.yml"
+  workflow_dispatch:
+    inputs:
+      owner_seed:
+        description: Seed of the random cases for the owner's rules (empty takes the one in owner_cases.py)
+        type: string
+        default: ""
   workflow_call: # by release.yml
     inputs:
       whole:
@@ -30,9 +36,10 @@ on:
       unsigned_sha256:
         value: ${{ jobs.android.outputs.unsigned_sha256 }}
 
-# In a called workflow github.workflow is the caller's, so the name is written out. A call has a group of its own.
+# In a called workflow github.workflow is the caller's, so the name is written out. A call has a group of its own,
+# and so has a run by hand: seeds are tried several at a time.
 concurrency:
-  group: android-${{ inputs.whole && github.run_id || github.event.pull_request.number || github.ref }}
+  group: android-${{ (inputs.whole || github.event_name == 'workflow_dispatch') && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -94,6 +101,20 @@ jobs:
           name: unsigned-apk
           path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
+      # The seed is the one in owner_cases.py, so what turns red is the change and not the draw. New seeds are tried by hand, with
+      # owner_seed. A release has none: main ran the same cases.
+      - name: Random cases for the owner's rules, answered by the Hub (#311, D50)
+        id: cases
+        if: ${{ !cancelled() && !inputs.whole }}
+        working-directory: services/agent
+        env:
+          OWNER_SEED: ${{ inputs.owner_seed }}
+        run: uv run --frozen python tests/owner_cases.py "$RUNNER_TEMP/owner-cases" ${OWNER_SEED:+"--seed=$OWNER_SEED"}
+      - name: The owner's rules answer them as the Hub did
+        if: ${{ !cancelled() && steps.cases.outcome == 'success' }}
+        env:
+          CAMPUSLIFE_OWNER_CASES: ${{ runner.temp }}/owner-cases
+        run: gradle --warning-mode all :owner:test
       - name: Compare the harness output with the contract fixtures
         working-directory: packages/api-contracts
         run: |

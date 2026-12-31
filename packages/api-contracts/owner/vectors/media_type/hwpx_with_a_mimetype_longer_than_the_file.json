@@ -1,0 +1,15 @@
+{
+  "about": "A member that would end past where the next begins says nothing, however long it says to be.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c82f04147130000001300000008000c00"},
+    {"text": "mimetype"},
+    {"hex": "01000800ffffffffffffff7f"},
+    {"text": "application/hwp+zipPK"},
+    {"hex": "010214031400000000000000625c82f04147ffffffff1300000008000c000000000000000000800100000000"},
+    {"text": "mimetype"},
+    {"hex": "01000800ffffffffffffff7f504b0506000000000100010042000000450000000000"}
+  ],
+  "original_filename": "공지.hwpx",
+  "declared_mime": null,
+  "detected_mime": "application/zip"
+}

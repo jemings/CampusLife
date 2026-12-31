@@ -1,0 +1,108 @@
+{
+  "about": "Each has one thing the contract refuses: a zone the tz database has not, a slot that ends as it begins, a weekday said twice, a weekday written 1.0, and credits past 99. The last has none.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000021",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {"schedule_slots": [{"weekdays": [1, 3], "start": "10:30", "end": "11:45", "tz": "Asia/Nowhere", "from_date": "2026-03-02", "until_date": "2026-06-19"}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000022",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {"schedule_slots": [{"weekdays": [1, 3], "start": "10:30", "end": "10:30", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000023",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {"schedule_slots": [{"weekdays": [1, 1], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000024",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {"schedule_slots": [{"weekdays": [1.0], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000025",
+      "data": {"kind": "course", "title": "자료구조", "fields": {"credits": 100}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000006",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000026",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {"credits": 99, "schedule_slots": [{"weekdays": [1, 3], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}]}
+      }
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}
+  ],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000026",
+        "rev": 1,
+        "data": {
+          "fields": {"credits": 99, "schedule_slots": [{"end": "11:45", "from_date": "2026-03-02", "start": "10:30", "tz": "Asia/Seoul", "until_date": "2026-06-19", "weekdays": [1, 3]}]},
+          "id": "10000000-0000-4000-8000-000000000026",
+          "kind": "course",
+          "rev": 1,
+          "schema_version": 1,
+          "title": "자료구조"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000026", "content_sha256": "ec9ca0c2eda7bf8e5a0539c6baf346892d9942ea451dfd500c3441522fda6bff"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}
+    ]
+  }
+}

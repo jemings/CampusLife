@@ -512,7 +512,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 데이터의 주인 기기(D50)가 지켜야 할 규칙입니다. 표는 `owner/owner.sql`(`ddl/client.sql`과 함께 씀), 규칙은 `owner/vectors/<operation>/<이름>.json`입니다. 답은 Windows Hub 프로그램이 적었습니다. `fixtures/`에 두지 않는 것은 Kotlin과 Swift의 하네스가 그 파일 수를 세기 때문입니다.
 
-**입력은 모두 파일 안에 있습니다.** 구현은 시계, 기기, 저장소를 스스로 읽지 않고 vector가 준 것을 씁니다. `about`은 그 vector가 보이는 것을 말합니다. **vector는 사람이 알아야 할 규칙마다의 보기이지 규칙 전부가 아닙니다.** Kotlin 적용기를 Hub와 만들어 낸 batch 수천 개로 견주는 시험은 #311의 PR2가 CI에 더합니다.
+**입력은 모두 파일 안에 있습니다.** 구현은 시계, 기기, 저장소를 스스로 읽지 않고 vector가 준 것을 씁니다. `about`은 그 vector가 보이는 것을 말합니다. **vector는 사람이 알아야 할 규칙마다의 보기이지 규칙 전부가 아닙니다.** 나머지는 `services/agent/tests/owner_cases.py`가 무작위로 묻습니다(아래 "무작위 비교").
 
 | operation | 입력 | 답 |
 |---|---|---|
@@ -535,13 +535,16 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 **만들기:** `services/agent`에서 `uv run python tests/owner_vectors.py`. 묻는 것은 `tests/owner_scenarios.py`에 있고, vector 파일은 손으로 고치지 않습니다. 실행할 때마다 같은 바이트입니다. `tests/test_owner_vectors.py`가 파일만 읽어 Hub에 다시 묻고, 만든 것과 바이트로 견주고, `ANSWERS`에 적은 답(op, entity, 결과나 이유)과 `FORMATS`의 확장자가 모두 있는지 봅니다. `ANSWERS`에는 op마다 나올 수 있는 답이 모두 있지만, 모든 entity마다 있지는 않습니다. `tests/test_owner.py`(이 패키지)는 행이 표와 스키마에 맞는지 봅니다.
 
+**무작위 비교:** `services/agent`에서 `uv run python tests/owner_cases.py <디렉터리> [--seed N] [--cases N]`. 씨앗에서 표, batch, purge(batch 하나를 먼저 적용한 뒤), 파일, JSON을 만들어 Hub에 묻고 `<operation>.jsonl`에 vector와 같은 모양으로 한 줄씩 적습니다. 저장소에는 넣지 않습니다. purge에는 batch의 답(`results`)과 거절한 까닭(`why`)이 더 있습니다. `android` CI가 만들고 Kotlin 적용기가 모두 다시 풉니다(`OwnerComparisonTest`). operation마다 정한 건수에 모자라거나 답의 가짓수가 적으면 실패합니다. PR과 main은 `owner_cases.py`의 `SEED` 하나만 써서 실패가 그 변경 때문임을 알 수 있고, 새 씨앗은 workflow를 손으로 실행해(`owner_seed`) 물어봅니다. 규칙을 바꾸면 `SEED`도 바꿉니다. 씨앗과 답마다의 횟수를 적으므로, 어긋난 줄은 `--seed`와 `--only apply/123`으로 다시 만듭니다. 어긋난 것은 작게 줄여 `owner_scenarios.py`에 vector로 더합니다.
+
 **덮지 않는 것**
 - `suggestion.accept`, `suggestion.dismiss`(#315). `layer.save`, `layer.adopt`, `layer.resolve`(필기, #316).
-- 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 봅니다. 저장된 행을 봐야 아는 `schema`는 여기에 보기가 있습니다: 종류에 없는 field와 꼭 있어야 하는 field, 날짜와 `all_day`, 시작과 끝.
+- 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 보고, 거기에 없던 몇 가지만 여기에 있습니다(`create_courses_the_contract_refuses` 등). 저장된 행을 봐야 아는 `schema`는 여기에 보기가 있습니다: 종류에 없는 field와 꼭 있어야 하는 field, 날짜와 `all_day`, 시작과 끝.
 - purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처. 글이 인용한 strokes는 있습니다.
 - 휴지통 30일이 지난 Item의 삭제와 이름 없는 파일의 정리.
-- Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. PR2와 PR3이 시험합니다.
-- ZIP을 거절하는 까닭 가운데 `..`로 나가는 이름과 읽을 수 없는 파일 밖의 것(`extract/safe_zip.py`).
+- Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. 앞의 것은 Kotlin 모듈의 `OwnerTest`가 시험하고, 뒤의 것은 #311의 PR3이 시험합니다.
+- Hub의 답이 Python 버전에 따라 다른 파일. ZIP64의 끝 기록이 스스로 말하는 자리와 다른 곳에 있는 ZIP을 3.12.13의 `zipfile`은 거절하고 3.12.10(`hub` CI의 Windows)은 받습니다. Kotlin 모듈은 거절합니다(`MediaTypeTest`). 무작위 비교는 `android` CI(Ubuntu)의 Python으로만 답을 만듭니다.
+- 멤버가 10,000개를 넘는 ZIP과, 휴대폰의 메모리와 시간을 지키려고 Kotlin 모듈이 Hub보다 먼저 거절하는 파일(`apps/android/README.md`의 "주인 기기의 규칙"). Kotlin 모듈의 `MediaTypeTest`가 시험합니다.
 
 ## HTTP 표면 (OpenAPI)
 

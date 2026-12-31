@@ -1,0 +1,28 @@
+{
+  "about": "An entry that says to stand left of itself is read once.",
+  "bytes": [
+    {"hex": "d0cf11e0a1b11ae1"},
+    {"hex": "00", "times": 16},
+    {"hex": "3e000300feff090006000000000000000000000001000000010000000000000000100000feffffff00000000feffffff0000000000000000"},
+    {"hex": "ff", "times": 432},
+    {"hex": "fdfffffffeffffff03000000040000000500000006000000070000000800000009000000fe"},
+    {"hex": "ff", "times": 475},
+    {"hex": "52006f006f007400200045006e007400720079"},
+    {"hex": "00", "times": 45},
+    {"hex": "16000501ffffffffffffffff01"},
+    {"hex": "00", "times": 39},
+    {"hex": "feffffff000000000000000057006f007200640044006f00630075006d0065006e0074"},
+    {"hex": "00", "times": 41},
+    {"hex": "1a00020101000000ffffffffffffffff"},
+    {"hex": "00", "times": 36},
+    {"hex": "020000000010"},
+    {"hex": "00", "times": 74},
+    {"hex": "ffffffffffffffffffffffff"},
+    {"hex": "00", "times": 116},
+    {"hex": "ffffffffffffffffffffffff"},
+    {"hex": "00", "times": 4144}
+  ],
+  "original_filename": "보고서.doc",
+  "declared_mime": null,
+  "detected_mime": "application/msword"
+}

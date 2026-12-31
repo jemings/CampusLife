@@ -1,0 +1,49 @@
+{
+  "about": "What the client saw is taken as it was, but a name in it is NFC like any other: here é is spelled in two letters.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "answered": [],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 1,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 1, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {
+        "fields.refs": {
+          "from": [{"key": "1", "locators": [{"v": 1, "kind": "document", "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}], "e\u0301": 1}],
+          "to": [{"key": "1", "locators": [{"v": 1, "kind": "document", "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}]}]
+        }
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "not_canonical"}],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 1,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 1, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "not_canonical"}]
+  }
+}

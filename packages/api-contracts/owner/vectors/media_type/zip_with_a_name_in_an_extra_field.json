@@ -1,0 +1,13 @@
+{
+  "about": "The name in the Unicode field of a member takes the place of the one it is listed under.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c000000000000000000000000010013006175700f000143beb7e8"},
+    {"text": "../main.pyPK"},
+    {"hex": "010214031400000000000000625c0000000000000000000000000100130000000000000000008001000000006175700f000143beb7e8"},
+    {"text": "../main.pyPK"},
+    {"hex": "0506000000000100010042000000320000000000"}
+  ],
+  "original_filename": "과제.zip",
+  "declared_mime": null,
+  "detected_mime": null
+}

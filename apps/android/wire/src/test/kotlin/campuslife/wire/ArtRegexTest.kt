@@ -27,8 +27,8 @@ class ArtRegexTest {
     }
 
     @Test
-    fun `the sources read are the main sources of both modules`() {
-        assertEquals(listOf("app", "wire"), sources.map { it.parentFile.parentFile.name }.sorted())
+    fun `the sources read are the main sources of every module`() {
+        assertEquals(listOf("app", "owner", "wire"), sources.map { it.parentFile.parentFile.name }.sorted())
         sources.forEach { assertEquals(true, it.resolve("kotlin").isDirectory) }
     }
 

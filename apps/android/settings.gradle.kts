@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "campuslife-android"
 
-include(":wire", ":app")
+include(":wire", ":owner", ":app")

@@ -23,8 +23,10 @@ import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -145,3 +147,16 @@ object DateValueSerializer : KSerializer<DateValue> {
         }
     }
 }
+
+/**
+ * Whether one date of an Item is before (negative), at (zero) or after (positive) [other], for the contract's rule
+ * x-range-order: two instants, whose one form sorts as time does, and two local dates by their days, whatever their zones.
+ * null when they are not two of a kind, which the rule does not judge.
+ */
+fun compareDates(one: JsonElement, other: JsonElement): Int? = when {
+    one is JsonObject && other is JsonObject -> dayOf(one)?.let { day -> dayOf(other)?.let(day::compareTo) }
+    one is JsonPrimitive && other is JsonPrimitive && one.isString && other.isString -> one.content.compareTo(other.content)
+    else -> null
+}
+
+private fun dayOf(localDate: JsonObject): String? = (localDate["date"] as? JsonPrimitive)?.takeIf { it.isString }?.content

@@ -1,0 +1,7 @@
+{
+  "about": "Half of a surrogate pair is no letter of UTF-16, so the rest is no text.",
+  "bytes": [{"hex": "fffe"}, {"text": "%PDF-1"}, {"hex": "00d86100"}],
+  "original_filename": "강의.pdf",
+  "declared_mime": null,
+  "detected_mime": "application/pdf"
+}

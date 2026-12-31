@@ -1,0 +1,12 @@
+{
+  "about": "A sector of four bytes that lists allocation tables has room for the next such sector alone: it cannot be read.",
+  "bytes": [
+    {"hex": "d0cf11e0a1b11ae1"},
+    {"hex": "00", "times": 16},
+    {"hex": "3e000300feff020006000000000000000000000001000000010000000000000000100000feffffff00000000000000000100000000000000"},
+    {"hex": "ff", "times": 432}
+  ],
+  "original_filename": "보고서.doc",
+  "declared_mime": null,
+  "detected_mime": null
+}
