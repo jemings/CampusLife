@@ -55,7 +55,7 @@ class ReviewTest {
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
         val (create, relate) = db.applied()
         assertEquals(item, (create as CreateItem).id)
-        assertEquals(ItemData(kind = ItemKind.TASK, title = "학생회 공지", fields = TaskFields(Progress.PLANNED).toJson()), create.data)
+        assertEquals(ItemData(kind = ItemKind.TASK, title = "학생회 공지", body = "메모", fields = TaskFields(Progress.PLANNED).toJson()), create.data)
         assertEquals("item:$item|evidence|capture:$capture", (relate as CreateRelation).id)
         assertEquals(RelationData("item:$item", RelationType.EVIDENCE, "capture:$capture"), relate.data)
     }
