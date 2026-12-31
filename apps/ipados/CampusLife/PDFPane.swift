@@ -35,6 +35,18 @@ private final class PagesView: PDFView {
         didSet { if asked != nil { setNeedsLayout() } }
     }
 
+    /// PDFKit asks for the input as it goes to a page, and UIKit gives it to a view that asked before it was in a window once
+    /// it is: from under whoever types beside the document (#178 decision 9). So what was asked is taken back.
+    override func willMove(toWindow new: UIWindow?) {
+        super.willMove(toWindow: new)
+        if window == nil, new != nil { takeBack(self) }
+    }
+
+    private func takeBack(_ view: UIView) {
+        view.resignFirstResponder()
+        view.subviews.forEach(takeBack)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard window != nil, let page = asked else { return }
