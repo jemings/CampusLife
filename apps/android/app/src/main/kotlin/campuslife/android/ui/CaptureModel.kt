@@ -32,10 +32,11 @@ class CaptureModel(
     val recent: StateFlow<List<Captures.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
     /**
-     * How a photo or an import ended. [PHOTO_STAYS] is a photo that was taken and could not be stored: it stays, to be stored
-     * later.
+     * How a photo or an import ended. [NOT_WRITTEN] is a photo whose file could not be written, as on a full disk, and [PART_STAYS]
+     * one of which the camera left something, perhaps not all. [PHOTO_STAYS] was written and could not be stored. What stays is
+     * stored later.
      */
-    enum class End { KEPT, NO_PHOTO, PHOTO_STAYS, NOT_IMPORTED }
+    enum class End { KEPT, NO_CAMERA, NO_PHOTO, NOT_WRITTEN, PART_STAYS, PHOTO_STAYS, NOT_IMPORTED }
 
     private val ended = MutableStateFlow<End?>(null)
 
@@ -69,22 +70,26 @@ class CaptureModel(
                 End.KEPT
             } catch (failure: Exception) {
                 Log.w(TAG, "a photo was not stored", failure)
-                endOf(shot)
+                if (photos.missed(shot)) End.PHOTO_STAYS else End.NOT_WRITTEN
             }
         }
     }
 
     /** There is no camera to take a photo with. */
     fun noCamera() {
-        ended.value = End.NO_PHOTO
+        ended.value = End.NO_CAMERA
     }
 
-    /** CameraX failed the photo of [shot]. */
-    fun photoFailed(shot: Photos.Shot) {
-        scope.launch { ended.value = endOf(shot) }
+    /** CameraX failed the photo of [shot], and it was the file of it that failed when [fileFailed]. */
+    fun photoFailed(shot: Photos.Shot, fileFailed: Boolean = false) {
+        scope.launch {
+            ended.value = when {
+                photos.missed(shot) -> End.PART_STAYS
+                fileFailed -> End.NOT_WRITTEN
+                else -> End.NO_PHOTO
+            }
+        }
     }
-
-    private fun endOf(shot: Photos.Shot): End = if (photos.missed(shot)) End.PHOTO_STAYS else End.NO_PHOTO
 
     /** Copies the files the system file picker gave into one Capture. */
     fun import(uris: List<Uri>) {

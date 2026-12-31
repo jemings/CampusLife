@@ -130,6 +130,9 @@
     <string name="capture_kept">담았습니다.</string>
     <string name="capture_failed">담지 못했습니다. 저장 공간을 확인하세요.</string>
     <string name="capture_no_photo">사진을 찍지 못했습니다. 다시 찍어 주세요.</string>
+    <string name="capture_photo_not_written">사진을 저장하지 못했습니다. 저장 공간을 확인하고 다시 찍어 주세요.</string>
+    <string name="capture_no_camera">이 기기에서 뒤쪽 카메라를 찾지 못해 사진을 찍을 수 없습니다.</string>
+    <string name="capture_part_stays">사진을 끝까지 저장하지 못했을 수 있습니다. 남은 것은 지우지 않고 두었다가 나중에 담습니다. 저장 공간을 확인하고 다시 찍어 주세요.</string>
     <string name="capture_photo_stays">사진은 찍었지만 아직 담지 못했습니다. 지우지 않고 두었다가 나중에 다시 담습니다. 저장 공간을 확인하세요.</string>
     <string name="capture_not_imported">가져오지 못했습니다. 저장 공간을 확인하고 다시 가져와 주세요.</string>
     <string name="capture_recording_photo">녹음 중입니다. 찍은 사진은 이 녹음에 들어갑니다.</string>

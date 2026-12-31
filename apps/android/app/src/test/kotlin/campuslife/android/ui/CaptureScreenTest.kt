@@ -523,14 +523,21 @@ class CaptureScreenTest {
             capture.photoFailed(capture.shutter())
             says("사진을 찍지 못했습니다. 다시 찍어 주세요.")
 
-            // The disk filled as CameraX was to name the picture it had written.
+            // The disk was full, as CameraX says of the file, and left nothing or a part of the picture.
+            capture.photoFailed(capture.shutter(), fileFailed = true)
+            says("사진을 저장하지 못했습니다. 저장 공간을 확인하고 다시 찍어 주세요.")
             val written = capture.shutter()
             File(written.file.parentFile, "CameraX1.jpg").writeBytes(ONE_PICTURE)
-            capture.photoFailed(written)
-            says("사진은 찍었지만 아직 담지 못했습니다. 지우지 않고 두었다가 나중에 다시 담습니다.")
+            capture.photoFailed(written, fileFailed = true)
+            says("사진을 끝까지 저장하지 못했을 수 있습니다. 남은 것은 지우지 않고 두었다가 나중에 담습니다. 저장 공간을 확인하고 다시 찍어 주세요.")
+
+            // CameraX says that it wrote the photo, and its bytes did not reach the disk.
+            capture.keepPhoto(capture.shutter().also { it.file.writeBytes(byteArrayOf()) })
+            says("사진을 저장하지 못했습니다. 저장 공간을 확인하고")
 
             capture.noCamera()
-            says("사진을 찍지 못했습니다.")
+            says("이 기기에서 뒤쪽 카메라를 찾지 못해 사진을 찍을 수 없습니다.")
+            compose.onNodeWithText("다시 찍어", substring = true).assertDoesNotExist()
 
             val gone = Uri.parse("content://campuslife.test/picked/gone")
             shadowOf(context.contentResolver).registerInputStreamSupplier(gone) { throw IOException("unreadable") }

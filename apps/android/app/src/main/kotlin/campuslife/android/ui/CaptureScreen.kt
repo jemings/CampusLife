@@ -244,7 +244,8 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
                         object : ImageCapture.OnImageSavedCallback {
                             override fun onImageSaved(output: ImageCapture.OutputFileResults) = model.keepPhoto(shot)
 
-                            override fun onError(exception: ImageCaptureException) = model.photoFailed(shot)
+                            override fun onError(exception: ImageCaptureException) =
+                                model.photoFailed(shot, fileFailed = exception.imageCaptureError == ImageCapture.ERROR_FILE_IO)
                         },
                     )
                 },
@@ -256,7 +257,10 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 
 private fun wordsOf(end: CaptureModel.End): Int = when (end) {
     CaptureModel.End.KEPT -> R.string.capture_kept
+    CaptureModel.End.NO_CAMERA -> R.string.capture_no_camera
     CaptureModel.End.NO_PHOTO -> R.string.capture_no_photo
+    CaptureModel.End.NOT_WRITTEN -> R.string.capture_photo_not_written
+    CaptureModel.End.PART_STAYS -> R.string.capture_part_stays
     CaptureModel.End.PHOTO_STAYS -> R.string.capture_photo_stays
     CaptureModel.End.NOT_IMPORTED -> R.string.capture_not_imported
 }
