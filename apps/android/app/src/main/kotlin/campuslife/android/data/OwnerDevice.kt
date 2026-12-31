@@ -53,7 +53,7 @@ class OwnerDevice(
     private val writing = Writing()
 
     /** Lets go for good of those of [itemIds] that are in the trash; returns the ids of those that went. */
-    fun letGo(itemIds: Set<String>): Set<String> = write { letGo(itemIds) }.also { emptyLog() }
+    fun letGo(itemIds: Set<String>): Set<String> = write { letGo(itemIds) }.also { afterCommit(::emptyLog) }
 
     /**
      * Runs [work] in one transaction: all it applied and wrote is stored, or, when it throws, none. No original goes meanwhile,
@@ -101,9 +101,10 @@ class OwnerDevice(
             } catch (refusal: Refusal) {
                 return@hold refusal.why
             }
-            finishPurges()
+            // Gone they are by now: what fails here is done by the next look, and is no failure of the purge.
+            afterCommit(::finishPurges)
             dropParts()
-            emptyLog()
+            afterCommit(::emptyLog)
             Purge.Purged(removed)
         }
     }
