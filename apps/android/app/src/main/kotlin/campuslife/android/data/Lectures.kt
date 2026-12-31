@@ -195,7 +195,7 @@ class Lectures(
 
     private fun photosOf(attachments: List<Attachment>, captures: Map<String, Capture>): List<LecturePhoto> =
         attachments.filter { it.role == AttachmentRole.PHOTO }
-            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256, it.captureId) }
+            .map { LecturePhoto(it.id, it.capturedAt ?: captures[it.captureId]?.createdAt, it.blobSha256, it.captureId, it.detectedMime) }
             .sortedWith(compareBy<LecturePhoto, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.id })
 
     /** The recordings that the audio among [attachments] is of, each with those of its parts that [held] has. */

@@ -224,9 +224,10 @@ class AppGraph(
 
     /** The originals no row names, on "설정". Nothing closes one but that a row names it again. */
     val unnamed: StockModel by lazy {
-        val originals = UnnamedOriginals(owner, files).observe()
-        val opener = materialsModel(originals.map { it.files }) { flowOf(true) }
-        StockModel(originals, Lectures(db, items), materials::open, MaterialShelf(db)::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        val originals = UnnamedOriginals(owner, files)
+        val stock = originals.observe()
+        val opener = materialsModel(stock.map { it.files }, originals::named) { flowOf(true) }
+        StockModel(stock, Lectures(db, items), materials::open, originals::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
@@ -270,16 +271,19 @@ class AppGraph(
     }
 
     /** What opens the originals of [files], as long as each is [held]; an export writes one where the user chose, through the system's picker. */
-    private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>, held: (sha256: String) -> Flow<Boolean> = MaterialShelf(db)::observeNamed): MaterialsModel {
+    private fun materialsModel(
+        files: Flow<List<MaterialShelf.Entry>>,
+        named: (sha256: String) -> MaterialShelf.Named = MaterialShelf(db)::named,
+        held: (sha256: String) -> Flow<Boolean> = MaterialShelf(db)::observeNamed,
+    ): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
-        val shelf = MaterialShelf(db)
         return MaterialsModel(
             files,
             materials::open,
             documents::write,
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            shelf::named,
+            named,
             held,
         )
     }

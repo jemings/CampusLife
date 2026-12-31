@@ -31,6 +31,8 @@ import campuslife.android.data.listed
 import campuslife.android.play.Sounds
 import campuslife.android.record.RecordingService
 import campuslife.android.record.Recordings
+import campuslife.android.record.mpeg4
+import campuslife.android.record.unfinished
 import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_TITLE
@@ -100,7 +102,7 @@ class AloneTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { screen ->
             store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
-            record("앞 강의", photo = board)
+            record("앞 강의".toByteArray(), photo = board)
             photograph(notice)
             press(hasText(app.getString(R.string.home_note)))
             compose.onNode(hasTestTag(QUICK_NOTE_TEXT)).performTextInput("내일 휴강")
@@ -112,7 +114,7 @@ class AloneTest {
             review()
             share("동아리 모집, 3월 9일까지")
             import("강의계획서.pdf", SYLLABUS, screen)
-            record("뒤 강의", stopped = false)
+            record("뒤 강의".toByteArray(), stopped = false)
         }
         startProcessAgain()
 
@@ -162,6 +164,55 @@ class AloneTest {
         assertArrayEquals(bytes, original.readBytes())
     }
 
+    /**
+     * One of each original the app itself makes: a recording, one the process died in, the photo in it, one alone, and a text
+     * shared. A note is no file: it goes with the database, which is kept aside.
+     */
+    @Test
+    fun `what was recorded, photographed and shared is played, seen and read in the settings once its records are lost`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        awaitUpkeep()
+        val sound = mpeg4("soun", recorded = "앞 강의".toByteArray())
+        val cut = unfinished("뒤 강의".toByteArray())
+        ActivityScenario.launch(MainActivity::class.java).use {
+            store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
+            record(sound, photo = board)
+            photograph(notice)
+            share("동아리 모집, 3월 9일까지")
+            record(cut, stopped = false)
+        }
+        startProcessAgain()
+        app.graph.db.close()
+        assertTrue(File(app.filesDir, AppGraph.STORE).deleteRecursively())
+        startProcessAgain()
+
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            waitFor(hasText(app.getString(R.string.settings_unnamed), substring = true))
+            compose.goTo(Destination.SETTINGS)
+            waitFor(hasText("원본 5개", substring = true))
+            press(hasText(app.getString(R.string.settings_unnamed_open)))
+
+            val listen = hasText(app.getString(R.string.lectures_listen)) and hasContentDescription(".m4a", substring = true)
+            assertEquals(listOf(sound.toList()), each(listen) { press ->
+                press()
+                compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+                sounds.made.last().file.readBytes().toList()
+            })
+            val open = hasText(app.getString(R.string.materials_open))
+            val photos = each(open and hasContentDescription(".jpg", substring = true)) { press ->
+                press()
+                waitFor(hasTestTag(PHOTO_TAG))
+                (app.graph.unnamed.evidence.material.value?.step as MaterialsModel.Step.Showing).file.readBytes().toList()
+            }
+            assertEquals(setOf(board.toList(), notice.toList()), photos.toSet())
+            press(open and hasContentDescription(".txt", substring = true))
+            waitFor(hasText("동아리 모집, 3월 9일까지"))
+            press(hasText(app.getString(R.string.materials_close)))
+            // No player plays it, with its records or without: what tells where its sounds are was never written.
+            assertArrayEquals(cut, written(hasContentDescription(".mp4", substring = true) and hasText(app.getString(R.string.materials_save)), screen))
+        }
+    }
+
     /** The photo taken outside a recording opens among the materials, and is bound to the lecture there is on the tab. */
     private fun bindNotice() {
         val inList = hasAnyAncestor(hasTestTag(THINGS_LIST))
@@ -184,7 +235,7 @@ class AloneTest {
      * Records from home while the microphone gives [sound], with a photo of [photo] taken meanwhile. Unless it is [stopped] it goes
      * on, and the process dies in it.
      */
-    private fun record(sound: String, photo: ByteArray? = null, stopped: Boolean = true) {
+    private fun record(sound: ByteArray, photo: ByteArray? = null, stopped: Boolean = true) {
         compose.goTo(Destination.HOME)
         press(hasTestTag(HOME_RECORD))
         val start = generateSequence { shadowOf(app).nextStartedService }.last { it.action == RecordingService.ACTION_START }
@@ -193,7 +244,7 @@ class AloneTest {
         val recordings = app.graph.recordings
         compose.waitUntil(TIMEOUT) { recordings.state.value is Recordings.State.Recording }
         val id = (recordings.state.value as Recordings.State.Recording).captureId
-        File(app.filesDir, "${AppGraph.RECORDINGS}/$id/seg-00000.m4a").writeText(sound)
+        File(app.filesDir, "${AppGraph.RECORDINGS}/$id/seg-00000.m4a").writeBytes(sound)
         photo?.let(::photograph)
         if (!stopped) return
         service.get().onStartCommand(Intent(app, RecordingService::class.java).setAction(RecordingService.ACTION_STOP), 0, 2)

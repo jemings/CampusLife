@@ -4,6 +4,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Thing
+import campuslife.android.record.mpeg4
+import campuslife.android.record.unfinished
+import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.Original
+import campuslife.android.ui.saveRequestOf
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.flow.first
@@ -45,5 +50,33 @@ class UnnamedOriginalsTest {
         assertEquals(listOf(text to OpensAs.TEXT, pdf to OpensAs.PAGES, unknown to null), listed.map { it.entry.attachment.blobSha256 to it.opens })
         assertEquals("2026-03-02 10.00 11111111", listed[1].entry.attachment.originalFilename!!.substringBefore(".pdf"))
         assertEquals("application/octet-stream", listed[2].entry.attachment.detectedMime)
+    }
+
+    private fun only(bytes: ByteArray): Thing.File {
+        File(folder.root, SOUND).writeBytes(bytes)
+        val files = BlobFiles(folder.root)
+        return runBlocking { withTimeout(10_000) { UnnamedOriginals(ownerOf(db, files), files).observe().first() } }.listed.single() as Thing.File
+    }
+
+    /** The Hub's rule calls it application/mp4, as it has no name to tell by; its tracks do. */
+    @Test
+    fun `a recording of the app's own is a sound, and leaves as one`() {
+        val recording = only(mpeg4("soun"))
+
+        assertEquals(OpensAs.SOUND, recording.opens)
+        assertEquals("audio/mp4", saveRequestOf(MaterialsModel.Subject.Shelved(recording.entry), "").mime)
+        assertEquals(".m4a", saveRequestOf(MaterialsModel.Subject.Shelved(recording.entry), "").name.takeLast(4))
+        assertEquals(listOf("audio/mp4"), Original.of(recording.entry).types)
+    }
+
+    @Test
+    fun `an MPEG-4 file with pictures, or whose tracks were never written, plays as no sound`() {
+        for (bytes in listOf(mpeg4("vide", "soun"), mpeg4("vide"), unfinished())) {
+            assertEquals(null to listOf("application/mp4"), only(bytes).let { it.opens to Original.of(it.entry).types })
+        }
+    }
+
+    private companion object {
+        val SOUND = "77".repeat(32)
     }
 }

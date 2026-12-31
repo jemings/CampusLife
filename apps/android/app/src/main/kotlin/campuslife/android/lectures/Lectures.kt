@@ -30,7 +30,7 @@ data class LectureList(val courses: List<CourseLectures>, val read: FeedRead) {
 }
 
 /** A photo, taken at [at] and kept in the Capture [capture]; [blob] is its bytes. */
-data class LecturePhoto(val id: String, val at: Instant?, val blob: String, val capture: String)
+data class LecturePhoto(val id: String, val at: Instant?, val blob: String, val capture: String, val type: String? = null)
 
 /** A recording about a session: the Capture's audio, however many files it is kept in, begun at [at]. */
 data class LectureRecording(val capture: String, val at: Instant?, val recording: Recording)

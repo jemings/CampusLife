@@ -117,8 +117,8 @@
     <string name="settings_unnamed_open">원본 보기</string>
     <string name="settings_unnamed_what">기록이 없어 이름과 찍거나 녹음한 때를 알 수 없습니다. 저장된 시각을 이름으로 보여 줍니다. 여기서 열거나 저장할 수 있고, 지우지는 않습니다.</string>
     <string name="settings_back">설정으로</string>
-    <string name="damaged_kept">기록을 담은 데이터베이스가 손상되어 빈 기록으로 다시 시작했습니다. 손상된 기록과 녹음·사진 원본은 지우지 않고 이 휴대폰에 두었지만, 지금 앱에서는 다시 열 수 없습니다. 앱을 삭제하거나 앱 데이터를 지우지 마세요.</string>
-    <string name="damaged_gone">기록을 담은 데이터베이스가 없어져 빈 기록으로 다시 시작했습니다. 없어진 기록은 이 휴대폰에 남아 있지 않습니다. 남아 있는 녹음·사진 원본은 지우지 않지만, 지금 앱에서는 열 수 없습니다. 앱을 삭제하거나 앱 데이터를 지우지 마세요.</string>
+    <string name="damaged_kept">기록을 담은 데이터베이스가 손상되어 빈 기록으로 다시 시작했습니다. 손상된 기록은 지우지 않고 이 휴대폰에 따로 두었지만, 지금 앱에서는 다시 열 수 없습니다. 남아 있는 녹음·사진·파일 원본은 설정의 ‘기록이 없는 원본’에서 열거나 저장할 수 있습니다. 앱을 삭제하거나 앱 데이터를 지우지 마세요.</string>
+    <string name="damaged_gone">기록을 담은 데이터베이스가 없어져 빈 기록으로 다시 시작했습니다. 없어진 기록은 이 휴대폰에 남아 있지 않습니다. 남아 있는 녹음·사진·파일 원본은 지우지 않으며, 설정의 ‘기록이 없는 원본’에서 열거나 저장할 수 있습니다. 앱을 삭제하거나 앱 데이터를 지우지 마세요.</string>
     <string name="damaged_read">확인</string>
     <string name="tab_capture">수집</string>
     <string name="tab_settings">설정</string>

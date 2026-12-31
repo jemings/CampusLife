@@ -245,7 +245,7 @@ class EvidenceModel(
     }
 
     override fun see(photo: LecturePhoto) {
-        view(Subject.Cited(photo.blob, null), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, taken = Taken(photo.at)))
+        view(Subject.Cited(photo.blob, null, photo.type), OpenMaterial(Subject.Cited.keyOf(photo.blob), null, Place.Whole, taken = Taken(photo.at)))
     }
 
     /** Plays the part [blob] of [of] from [ms]: at once when it is the one open, and else once its file is here. */

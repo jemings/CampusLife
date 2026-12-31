@@ -4,6 +4,7 @@ import android.webkit.MimeTypeMap
 import campuslife.android.campus.Campus
 import campuslife.android.lectures.Stock
 import campuslife.android.lectures.Thing
+import campuslife.android.record.isSoundAlone
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
@@ -21,7 +22,8 @@ import kotlinx.coroutines.flow.map
 
 /**
  * The originals no row names (#311, [OwnerDevice.unnamed]), as files to open and to save. Of each only its bytes are left: they
- * give its type, and its name is when it was stored and how its hash begins.
+ * give its type, and its name is when it was stored and how its hash begins. A recording of the app's own is an MPEG-4 file, which
+ * without a name to tell by has the type of a film too: of these alone the tracks are read.
  */
 class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFiles) {
     private val types = ConcurrentHashMap<String, String>()
@@ -30,8 +32,13 @@ class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFi
 
     private fun stock() = Stock(owner.unnamed().map(::fileOf).sortedWith(compareByDescending<Thing.File> { it.at }.thenBy { it.id }))
 
+    /** What the original [sha256] is called and typed here; for one that a process before had open, too. */
+    fun named(sha256: String): MaterialShelf.Named = fileOf(sha256).entry.attachment.run { MaterialShelf.Named(originalFilename, detectedMime) }
+
+    private fun typeOf(sha256: String): String? = files.typeOf(sha256)?.let { if (it == MPEG4 && isSoundAlone(files.file(sha256))) SOUND else it }
+
     private fun fileOf(sha256: String): Thing.File {
-        val type = types[sha256] ?: files.typeOf(sha256)?.also { types[sha256] = it }
+        val type = types[sha256] ?: typeOf(sha256)?.also { types[sha256] = it }
         val at = Instant.ofEpochMilli(files.file(sha256).lastModified())
         val ending = type?.let { ENDINGS[it] ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         val attachment = Attachment(
@@ -47,9 +54,12 @@ class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFi
     }
 
     private companion object {
+        const val MPEG4 = "application/mp4"
+        const val SOUND = "audio/mp4"
+
         val STORED: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm").withZone(ZoneId.of(Campus.DISPLAY_ZONE))
 
         /** Of the types the phone knows no ending of, or another than files have. */
-        val ENDINGS = mapOf("application/x-hwp" to "hwp", "application/hwp+zip" to "hwpx", "audio/mp4" to "m4a", "audio/aac" to "aac", "image/jpeg" to "jpg")
+        val ENDINGS = mapOf("application/x-hwp" to "hwp", "application/hwp+zip" to "hwpx", MPEG4 to "mp4", SOUND to "m4a", "audio/aac" to "aac", "image/jpeg" to "jpg")
     }
 }
