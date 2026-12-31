@@ -35,14 +35,15 @@ def of(*operations):
 
 
 KEY_1, KEY_2, SET, MAY_BE_NULL = "key 1", "key 2", "set", "may be null"
+TEXT, INTEGER = "TEXT", "INTEGER"
 
 
 def described(db, table):
-    """What each column of a table is: its place in the primary key, or whether it is always set."""
+    """What each column of a table is: its type, and its place in the primary key or whether it is always set."""
     described = {}
-    for _, name, _, not_null, _, key in db.execute(f"PRAGMA table_info({table})"):
+    for _, name, type_, not_null, _, key in db.execute(f"PRAGMA table_info({table})"):
         assert not_null or not key, "a key is never null"
-        described[name] = f"key {key}" if key else SET if not_null else MAY_BE_NULL
+        described[name] = type_, f"key {key}" if key else SET if not_null else MAY_BE_NULL
     return described
 
 
@@ -64,9 +65,9 @@ def test_the_owner_has_three_tables_beside_a_clients(db):
 
     assert tables(db) - of_a_client == {"owner", "tombstone", "created_content"}
     assert {table: described(db, table) for table in ("owner", "tombstone", "created_content")} == {
-        "owner": {"id": KEY_1, "hub_id": SET, "epoch": SET, "device_id": SET, "change_seq": SET},
-        "tombstone": {"entity": KEY_1, "id": KEY_2, "rev": SET, "purged_at": MAY_BE_NULL},
-        "created_content": {"entity": KEY_1, "id": KEY_2, "content_sha256": SET},
+        "owner": {"id": (INTEGER, KEY_1), "hub_id": (TEXT, SET), "epoch": (TEXT, SET), "device_id": (TEXT, SET), "change_seq": (INTEGER, SET)},
+        "tombstone": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "rev": (INTEGER, SET), "purged_at": (TEXT, MAY_BE_NULL)},
+        "created_content": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "content_sha256": (TEXT, SET)},
     }
 
 

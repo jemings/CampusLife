@@ -162,6 +162,21 @@ PHOTO_CAPTURE = commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),))
 CITES_THE_PHOTO = cites({"kind": "image_region", "blob": PHOTO, "box": [0.1, 0.2, 0.5, 0.4]})
 BOARD_NOTE = item(2, NOTE, "note", "칠판 정리", fields=CITES_THE_PHOTO)
 
+PDF_CAPTURE = commit(1, CAPTURE, (photo(FIRST_FILE, PDF, role="file", declared_mime="application/pdf"),))
+RECORDING = commit(
+    1, CAPTURE,
+    (
+        {**segment(FIRST_FILE, AUDIO, 0), "captured_at": GIVEN_AT, "captured_at_precision": "exact", "captured_mono_ns": 9007199254740993},
+        {**segment(SECOND_FILE, OTHER_AUDIO, 1), "captured_mono_ns": 9007799254740993},
+    ),
+    origin={"type": "record", "app": "campuslife.android"}, category_hint="lecture",
+    timeline={
+        "boot_id": "boot-1", "anchors": [{"wall_ms": 1772409600000, "mono_ns": 9007199254740993}], "start_uncertainty_ms": 40,
+        "events": [{"type": "start", "mono_ns": 9007199254740993, "media_pos_ms": 0}],
+    },
+)
+"""A recording in two parts, with every member a recorder sends. 9007199254740993 is 2^53 + 1, which no double holds."""
+
 LOST_BODY = patch(3, "item", NOTE, {"body": text("전위 순회\n중위 순회", "후위 순회")})
 CONFLICTED_NOTE = (NOTE_ITEM, patch(2, "item", NOTE, {"body": text("전위 순회\n중위 순회", "레벨 순회")}), LOST_BODY)
 """A note whose body changed first to one text, then, by a patch made before that, to another: m(3) names the record."""
@@ -197,6 +212,15 @@ APPLY: dict[str, Apply] = {
     "create_item": Apply(
         "The row is the data with id, schema_version and rev; the first content of the id is remembered by the sha256 of its canonical JSON.",
         (item(1, TASK, "task", "복습하기", due_at="2026-03-05T14:59:00.000Z", all_day=False, fields={"progress": "planned"}),),
+    ),
+    "create_items_with_fields_of_their_kind": Apply(
+        "Every field the kind has is stored as it was sent, one with a list or an object in it as well.",
+        (
+            item(1, CARD, "flashcard", "나중에 넣은 것이 먼저 나오는 것은?", body="스택", fields={"mcq": {"choices": ["큐", "스택"], "answer": 1}}),
+            item(2, COURSE, "course", "자료구조", fields={
+                "credits": 3, "instructor": "담당 교수", "schedule_slots": [{"weekdays": [1, 3], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}],
+            }),
+        ),
     ),
     "create_item_again": Apply(
         "The same content under another mutation_id, its members in another order, after the row was changed: applied, and nothing is written.",
@@ -248,6 +272,11 @@ APPLY: dict[str, Apply] = {
             relation(4, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(5, f"item:{TASK}", "tagged", f"tag:{OTHER_TAG}"),
             delete(8, "relation", f"item:{TASK}|tagged|tag:{OTHER_TAG}"),
         ),
+    ),
+    "create_relation_from_a_file_and_a_capture": Apply(
+        "What came in is tied to a course afterwards: a file by its Attachment, and a Capture without a file by itself.",
+        (relation(4, f"attachment:{FIRST_FILE}", "about", f"item:{COURSE}"), relation(5, f"capture:{OTHER_CAPTURE}", "about", f"item:{COURSE}")),
+        given=(PHOTO_CAPTURE, commit(2, OTHER_CAPTURE, user_note="강의실이 바뀜"), COURSE_ITEM | {"mutation_id": m(3)}),
     ),
     "create_relation_to_bytes": Apply(
         "A Blob is there when its file is, whether or not an Attachment holds it. The photo's file is lost: its Attachment does not make up for it, nor does it that the Relation is there.",
@@ -321,6 +350,15 @@ APPLY: dict[str, Apply] = {
         "A key whose to is already there wins whatever its from says, and a patch that changes nothing writes nothing.",
         (patch(2, "item", TASK, {"title": change("다른 제목", "복습하기")}),), given=(TASK_ITEM,),
     ),
+    "patch_body_to_what_it_is": Apply(
+        "The body is what the patch would write, so it wins though its from_hash is of another text, and nothing is written.",
+        (patch(2, "item", NOTE, {"body": text("후위 순회", "전위 순회\n중위 순회")}),), given=(NOTE_ITEM,),
+    ),
+    "patch_fields_that_changed_since": Apply(
+        "A field is compared as a column is: a room thought to be absent is there, and an instructor thought to be there was taken away.",
+        (patch(3, "item", COURSE, {"fields.room": change(None, "공학관 302"), "fields.instructor": change("담당 교수", "다른 교수")}),),
+        given=(item(1, COURSE, "course", "자료구조", fields={"room": "공학관 301", "instructor": "담당 교수"}), patch(2, "item", COURSE, {"fields.instructor": change("담당 교수", None)})),
+    ),
     "patch_item_with_one_key_lost": Apply(
         "The title still held its from and is written; the body changed since and stays, and what was sent for it is kept in a ConflictRecord named by the mutation_id.",
         (patch(3, "item", NOTE, {"title": change("트리 순회", "트리 순회 정리"), "body": text("전위 순회\n중위 순회", "후위 순회")}),),
@@ -352,6 +390,22 @@ APPLY: dict[str, Apply] = {
         ),
         given=(DATED_TASK,),
     ),
+    "patch_takes_away_what_the_kind_needs": Apply(
+        "Every task has a progress and every lecture a course; no patch takes them away.",
+        (patch(3, "item", TASK, {"fields.progress": change("planned", None)}), patch(4, "item", SESSION, {"fields.course_id": change(COURSE, None)})),
+        given=(TASK_ITEM, item(2, SESSION, "lecture_session", "3주차", fields={"course_id": COURSE, "date": day("2026-03-02")})),
+    ),
+    "patch_dates_that_do_not_fit": Apply(
+        "An end left without its start, a whole day in an Item that does not say all_day, one in an Item with times, and whole days that end before they start.",
+        (
+            patch(5, "item", TASK, {"starts_at": change("2026-03-05T01:00:00.000Z", None)}), patch(6, "item", NOTE, {"due_at": change(None, day("2026-03-05"))}),
+            patch(7, "item", OTHER_NOTE, {"starts_at": change(None, day("2026-03-05"))}),
+            patch(8, "item", THIRD_NOTE, {"starts_at": change(None, day("2026-03-06")), "ends_at": change(None, day("2026-03-05"))}),
+        ),
+        given=(
+            DATED_TASK, item(2, NOTE, "note", "날짜 없음"), item(3, OTHER_NOTE, "note", "시각이 있음", all_day=False), item(4, THIRD_NOTE, "note", "종일", all_day=True),
+        ),
+    ),
     "patch_item_to_all_day": Apply(
         "The dates go over to whole days together.",
         (patch(2, "item", TASK, {
@@ -380,7 +434,8 @@ APPLY: dict[str, Apply] = {
         "to null removes a column: the row has no body, not a null one.", (patch(2, "item", NOTE, {"body": text("전위 순회\n중위 순회", None)}),), given=(NOTE_ITEM,),
     ),
     "patch_number_by_its_value": Apply(
-        "3.0 is the 3 the row holds.", (patch(2, "item", COURSE, {"fields.credits": change(3.0, 2)}),), given=(item(1, COURSE, "course", "자료구조", fields={"credits": 3}),),
+        "3.0 is the 3 the row holds, in from and in to: the first patch writes 2, and the second finds 2.0 there already.",
+        (patch(2, "item", COURSE, {"fields.credits": change(3.0, 2)}), patch(3, "item", COURSE, {"fields.credits": change(1, 2.0)})), given=(item(1, COURSE, "course", "자료구조", fields={"credits": 3}),),
     ),
     "patch_item_marked_by_a_purge": Apply(
         "A patch, the trash and the way back keep the time its evidence was purged at.",
@@ -412,6 +467,10 @@ APPLY: dict[str, Apply] = {
     "patch_file_column_the_owner_fills": Apply(
         "detected_mime is not the user's to write.", (patch(2, "attachment", FIRST_FILE, {"detected_mime": change(None, "image/png")}),),
         given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "patch_capture_of_a_recording": Apply(
+        "Only the cloud_policy changes: the timeline and all else that came with the recording stay as they are.", (patch(2, "capture", CAPTURE, {"cloud_policy": change(None, "blocked")}),),
+        given=(RECORDING,),
     ),
     "patch_refused_for_two_reasons": Apply(
         "rev is not the user's to write and the title is in decomposed letters (NFD): owner is said before not_canonical.",
@@ -453,7 +512,7 @@ APPLY: dict[str, Apply] = {
     ),
     # delete and restore
     "delete_item": Apply(
-        "An Item goes to the trash: its row stays, with the time, and so do its Relations.", (delete(4, "item", TASK),), given=(TASK_ITEM, EXAM_TAG, relation(3, f"item:{TASK}", "tagged", f"tag:{TAG}")),
+        "An Item goes to the trash: its row stays, with the time, and so do its Relations.", (delete(4, "item", NOTE),), given=(NOTE_ITEM, EXAM_TAG, relation(3, f"item:{NOTE}", "tagged", f"tag:{TAG}")),
     ),
     "delete_item_not_there": Apply(
         "Applied without a write: in the trash, where it keeps its first time, or never there.", (delete(3, "item", TASK), delete(4, "item", UNKNOWN)), given=(TASK_ITEM, delete(2, "item", TASK)),
@@ -483,7 +542,7 @@ APPLY: dict[str, Apply] = {
     "delete_file": Apply(
         "Attachments and Captures go by a purge alone.", (delete(2, "attachment", FIRST_FILE), delete(3, "capture", CAPTURE)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
     ),
-    "restore_item": Apply("Out of the trash; restored again, it writes nothing.", (restore(3, "item", TASK), restore(4, "item", TASK)), given=(TASK_ITEM, delete(2, "item", TASK))),
+    "restore_item": Apply("Out of the trash as it went in; restored again, it writes nothing.", (restore(3, "item", NOTE), restore(4, "item", NOTE)), given=(NOTE_ITEM, delete(2, "item", NOTE))),
     "restore_item_not_there": Apply("There is nothing to bring back, and nothing to keep.", (restore(1, "item", UNKNOWN),)),
     "restore_tag": Apply("Only Items have a trash.", (restore(2, "tag", TAG),), given=(create(1, "tag", TAG, {"name": "시험", "color": "#ff8800"}),)),
     # capture.commit
@@ -494,6 +553,18 @@ APPLY: dict[str, Apply] = {
     ),
     "commit_note_with_a_carriage_return": Apply("The note of a Capture is taken as it was typed: only an Item's body has LF line ends alone.", (commit(1, CAPTURE, user_note="강의실이 바뀜\r\n301호"),)),
     "commit_about_a_course_in_the_trash": Apply("A link to an Item in the trash holds, as it may come back.", (commit(3, CAPTURE, about=(COURSE,), url="https://example.edu/notice/42"),), given=(COURSE_ITEM, delete(2, "item", COURSE))),
+    "commit_recording": Apply("All that comes with a recording is stored as it came: its timeline, and each part with its number and its time on the phone's clock, to the nanosecond.", (RECORDING,)),
+    "commit_shared_file": Apply(
+        "A file another app shared keeps where it came from and its name twice: in composed letters (NFC), and raw as it was (NFD).",
+        (commit(1, CAPTURE, (photo(
+            FIRST_FILE, PDF, role="file", declared_mime="application/pdf", original_filename="3주차.pdf", original_filename_raw=unicodedata.normalize("NFD", "3주차.pdf"),
+        ),), origin={"type": "share", "uri": "content://com.example.files/3", "app": "com.example.files"}),),
+    ),
+    "commit_with_a_link_said_twice": Apply("One Relation is written for a link said twice.", (commit(2, CAPTURE, about=(COURSE, COURSE), url="https://example.edu/notice/42"),), given=(COURSE_ITEM,)),
+    "commit_again_after_its_link_was_purged": Apply(
+        "The same Capture again is applied and writes nothing, though the note it links to is gone.", (commit(5, OTHER_CAPTURE, about=(NOTE,), url="https://example.edu/notice/42"),),
+        given=(PHOTO_CAPTURE, BOARD_NOTE, commit(3, OTHER_CAPTURE, about=(NOTE,), url="https://example.edu/notice/42"), Purge(PHOTO, (NOTE,))),
+    ),
     "commit_link": Apply("Without a file, the Relations go from the Capture.", (commit(2, CAPTURE, about=(COURSE,), url="https://example.edu/notice/42"),), given=(COURSE_ITEM,)),
     "commit_again": Apply(
         "The same Capture under another mutation_id, after its file was changed, writes nothing; another Capture under its id is refused.",
@@ -546,6 +617,15 @@ APPLY: dict[str, Apply] = {
         "The record of a Tag, resolved with the name it kept.", (resolve(5, m(4), "tag", {"name": change("기말", "중간")}),),
         given=(EXAM_TAG, patch(3, "tag", TAG, {"name": change("시험", "기말")}), patch(4, "tag", TAG, {"name": change("시험", "중간")})),
     ),
+    "resolve_for_a_deleted_tag": Apply(
+        "The Tag has no row: a set is refused and keeps nothing, and without set its record is resolved.",
+        (resolve(6, m(4), "tag", {"name": change("기말", "중간")}), resolve(7, m(4), "tag")),
+        given=(EXAM_TAG, patch(3, "tag", TAG, {"name": change("시험", "기말")}), patch(4, "tag", TAG, {"name": change("시험", "중간")}), delete(5, "tag", TAG)),
+    ),
+    "resolve_with_more_than_the_record_has": Apply(
+        "set may have keys the record has not: the record is of the body, and the title is written with it.",
+        (resolve(4, m(3), "item", {"title": change("트리 순회", "트리"), "body": text("레벨 순회", "후위 순회")}),), given=CONFLICTED_NOTE,
+    ),
     "resolve_with_a_value_that_loses": Apply(
         "The body changed since: what set sent is kept in a record of this Mutation's own, and the first record is resolved.", (resolve(4, m(3), "item", {"body": text("전위 순회\n중위 순회", "후위 순회")}),), given=CONFLICTED_NOTE,
     ),
@@ -569,6 +649,9 @@ APPLY: dict[str, Apply] = {
     # what the applier answers by itself
     "resend_of_each_op": Apply(
         "Each of these was answered before: duplicate says the first answer again, and nothing is written.", ONE_OF_EACH_OP, given=ONE_OF_EACH_OP,
+    ),
+    "answered_mutation_after_a_retry": Apply(
+        "After a retry nothing is looked at, not even whether it was answered before.", (commit(2, CAPTURE, (photo(FIRST_FILE, PHOTO),)), TASK_ITEM), given=(TASK_ITEM,), lost=(PHOTO,),
     ),
     "same_mutation_twice_in_a_batch": Apply(
         "An answer is remembered at once, a refusal as well: the second time each is a duplicate.",
@@ -653,6 +736,18 @@ PURGE: dict[str, PurgeOf] = {
             item(2, NOTE, "note", "3주차 정리", body="삽입[^1]", fields=cites({"kind": "media_time", "capture": CAPTURE, "start_ms": 6200, "end_ms": 14800})),
         ),
     ),
+    "part_of_a_recording_cited_by_its_bytes": PurgeOf(
+        "A note cites a time of one file, named by its Blob.", Purge(AUDIO),
+        given=(RECORDING, item(2, NOTE, "note", "3주차 정리", fields=cites({"kind": "media_time", "blob": AUDIO, "start_ms": 6200, "end_ms": 14800}))),
+    ),
+    "pdf_cited_by_a_page_and_by_handwriting": PurgeOf(
+        "Every Locator that names the PDF counts: a page of it, and handwriting on it.", Purge(PDF),
+        given=(
+            PDF_CAPTURE, item(2, NOTE, "note", "2쪽", fields=cites({"kind": "pdf_page", "blob": PDF, "page": 2})),
+            item(3, OTHER_NOTE, "note", "필기 정리", fields=cites({"kind": "annotation", "blob": PDF, "page": 1, "layer": LAYER, "strokes": STROKES})),
+        ),
+    ),
+    "an_item_that_is_not_there": PurgeOf("A chosen Item the owner has no row of was not written from what goes either: refused whole.", Purge(PHOTO, (UNKNOWN,)), given=(PHOTO_CAPTURE,)),
     "nothing_held": PurgeOf("The owner has neither the bytes nor a file of them: refused.", Purge(PDF), given=(TASK_ITEM,)),
     "an_item_not_written_from_it": PurgeOf(
         "An Item goes only when it was written from what goes: refused whole, and the photo stays.", Purge(PHOTO, (TASK,)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), TASK_ITEM | {"mutation_id": m(2)}),
@@ -695,13 +790,16 @@ def _zip(members: Mapping[str, str]) -> tuple[dict, ...]:
     return _spelled(held.getvalue())
 
 
-def _compound(*roots: str) -> tuple[dict, ...]:
-    """An OLE compound file with these streams under its root."""
+def _compound(*streams: str, **storages: tuple[str, ...]) -> tuple[dict, ...]:
+    """An OLE compound file with these streams under its root, and these storages with their streams."""
+    tree = {stream: b"" for stream in streams} | {storage: {stream: b"" for stream in within} for storage, within in storages.items()}
     with tempfile.TemporaryDirectory() as directory:
-        return _spelled(cfb_writer.write(Path(directory) / "file", {root: b"" for root in roots}).read_bytes())
+        return _spelled(cfb_writer.write(Path(directory) / "file", tree).read_bytes())
 
 
 CONTENT_TYPES = "[Content_Types].xml"
+BRANDS = {".mp4": "isom", ".m4a": "M4A ", ".mov": "qt  "}
+"""The brand a file of each name usually has."""
 
 MEDIA_TYPE: dict[str, File] = {
     "pdf": File("The bytes say a PDF.", (_text("%PDF-1.7\n"),), "강의 3주차.pdf", "application/pdf"),
@@ -717,13 +815,14 @@ MEDIA_TYPE: dict[str, File] = {
     "wav": File("A RIFF file that says WAVE.", (_text("RIFF"), _hex("00000000"), _text("WAVEfmt ")), "메모.wav"),
     "heic": File("An ISO media file whose brand is a picture's.", (_hex("00000018"), _text("ftypheic")), "IMG_0001.HEIC", "image/heic"),
     "mp4_declared": File("The declared type comes before the name.", (_hex("00000018"), _text("ftypisom")), "녹음.m4a", "video/mp4"),
+    "recording_without_a_name": File("The declared type is enough.", (_hex("00000018"), _text("ftypmp42")), None, "audio/mp4"),
     "iso_media_without_a_name": File("With nothing to tell video from audio it stays an ISO media file.", (_hex("00000018"), _text("ftypmp42"))),
     "mp3_with_a_tag": File("An ID3 tag comes before the sound.", (_text("ID3"), _hex("04")), "강의.mp3"),
     "mp3_frame": File("The sync bits of an MPEG audio frame.", (_hex("fffb9064"),), "강의.mp3"),
     "mp3_of_another_layer": File("The first eleven bits say MPEG audio, whatever its version and layer.", (_hex("fff39064"),), "강의.mp3"),
     "aac_with_a_checksum": File("Raw AAC of MPEG-2 with a CRC; the first twelve bits and the layer 00 count.", (_hex("fff85080"),), "강의.aac"),
     "aac": File("The sync bits of raw AAC, which no MPEG audio frame has.", (_hex("fff15080"),), "강의.aac"),
-    "docx": File("A ZIP with the parts of a Word document.", _zip({CONTENT_TYPES: "", "word/document.xml": ""}), "보고서.docx"),
+    "docx": File("A ZIP with the parts of a Word document.", _zip({CONTENT_TYPES: "<Types/>", "word/document.xml": "<w:document/>"}), "보고서.docx"),
     "pptx": File("A ZIP with the parts of a PowerPoint presentation.", _zip({CONTENT_TYPES: "", "ppt/presentation.xml": ""}), "3주차.pptx"),
     "xlsx": File("A ZIP with the parts of an Excel workbook.", _zip({CONTENT_TYPES: "", "xl/workbook.xml": ""}), "성적.xlsx"),
     "hwpx": File("A ZIP whose mimetype member says HWPX, blanks around it aside.", _zip({"mimetype": "application/hwp+zip\n", "Contents/section0.xml": ""}), "공지.hwpx"),
@@ -733,10 +832,14 @@ MEDIA_TYPE: dict[str, File] = {
     "zip_cut_short": File("One that cannot be read is refused.", (_hex("504b0304"), _hex("00", 26)), "과제.zip"),
     "zip_named_docx": File("A ZIP without the parts of a Word document is a ZIP.", _zip({"word/document.xml": ""}), "보고서.docx"),
     "zip_with_a_path_that_leaves_it": File("An archive with a member that would be written outside it is refused, and the file has no detected_mime.", _zip({"../main.py": ""}), "과제.zip"),
-    "hwp": File("An OLE compound file with a FileHeader entry in its root.", _compound("FileHeader"), "공지.hwp"),
+    "hwp": File(
+        "An OLE compound file with a FileHeader entry in its root, among the others Hangul writes.",
+        _compound("DocInfo", "PrvText", "PrvImage", "FileHeader", BodyText=("Section0",), DocOptions=("_LinkDoc",)), "공지.hwp",
+    ),
     "doc": File("The names of root entries are compared whatever their case.", _compound("WORDDOCUMENT"), "보고서.doc"),
     "ppt": File("An OLE compound file with a PowerPoint Document entry in its root.", _compound("PowerPoint Document"), "3주차.ppt"),
     "xls": File("An OLE compound file with a Workbook entry in its root.", _compound("Workbook"), "성적.xls"),
+    "xls_with_a_word_document_in_it": File("Only the entries of the root count, not those of a document inside.", _compound("Workbook", MBD0001=("WordDocument",)), "성적.xls"),
     "xls_of_an_old_excel": File("Excel 95 named the entry Book.", _compound("Book"), "성적.xls"),
     "compound_file_of_something_else": File("An OLE compound file with none of the root entries the owner knows.", _compound("__substg1.0_0037001F"), "메일.msg"),
     "docx_with_a_password": File("An encrypted Office file is refused.", _compound("EncryptedPackage"), "보고서.docx"),
@@ -744,7 +847,7 @@ MEDIA_TYPE: dict[str, File] = {
     "docx_with_rights": File("The other entry an encrypted Office file is known by.", _compound("\x06DataSpaces"), "보고서.docx"),
     "compound_file_cut_short": File("One that cannot be read is refused.", (_hex("d0cf11e0a1b11ae1"), _hex("00", 600)), "공지.hwp"),
     "text": File("Bytes without a signature that decode as UTF-8 and hold no NUL.", (_text("강의실이 바뀜\n"),), "메모.txt", "text/plain"),
-    "text_in_cp949": File("Text that is no UTF-8 is read as CP949 (한글 문서).", (_hex("c7d1b1db20b9aebcad"),), "메모.txt"),
+    "text_in_cp949": File("Text that is no UTF-8 is read as CP949, which has letters EUC-KR has not (한글 문서 똠).", (_hex("c7d1b1db20b9aebcad208c63"),), "메모.txt"),
     "text_in_utf_16": File("UTF-16 is known by its byte order mark alone (본문).", (_hex("fffef8bc38bb"),), "메모.txt"),
     "text_in_utf_16_big_endian": File("The other byte order mark of UTF-16 (본문).", (_hex("feffbcf8bb38"),), "메모.txt"),
     "text_after_a_mark_with_a_nul": File("After a byte order mark nothing else is asked, not even whether there is a NUL.", (_hex("efbbbf"), _text("가"), _hex("00")), "메모.txt"),
@@ -768,9 +871,15 @@ MEDIA_TYPE: dict[str, File] = {
         for brand in sorted(sniff.HEIF_BRANDS - {b"heic"})
     },
     **{
-        f"named{extension.replace('.', '_')}": File(f"{what} whose name ends in {extension}.", parts, f"3주차{extension}")
-        for family, what, parts in ((formats.TEXT, "A text file", (_text("a\n"),)), (formats.ISO_MEDIA, "An ISO media file", (_hex("00000018"), _text("ftypisom"))))
-        for each in formats.FORMATS if each.family == family
+        f"named{extension.replace('.', '_')}": File(f"A text file whose name ends in {extension}.", (_text("a\n"),), f"3주차{extension}")
+        for each in formats.FORMATS if each.family == formats.TEXT
+        for extension in each.extensions
+    },
+    **{
+        f"named{extension.replace('.', '_')}": File(
+            f"An ISO media file of the brand {BRANDS[extension]!r} whose name ends in {extension}.", (_hex("00000018"), _text(f"ftyp{BRANDS[extension]}")), f"3주차{extension}"
+        )
+        for each in formats.FORMATS if each.family == formats.ISO_MEDIA
         for extension in each.extensions
     },
 }

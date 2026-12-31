@@ -32,7 +32,7 @@ ANSWERS = {
     ("restore", "tag"): {"duplicate", "unsupported_entity"},
     ("conflict.resolve", "item"): {"applied", "duplicate", "not_attempted", "conflict", "deleted", "not_canonical", "owner", "schema"},
     ("conflict.resolve", "attachment"): {"applied"},
-    ("conflict.resolve", "tag"): {"applied", "schema"},
+    ("conflict.resolve", "tag"): {"applied", "deleted", "schema"},
 }
 """The answers the vectors show, by op and entity, a rejection by its reason. Every answer an op can give is there, on one entity
 at least; not every entity an answer can come for, as a duplicate of each."""
