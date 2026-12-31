@@ -111,6 +111,25 @@ final class UserDataScreensTests {
         #expect(!window.leave(by: .close) && window.state.asking == .close)
     }
 
+    /// The window goes there itself: the editor that asked is gone.
+    @Test func theWayAskedForDuringASaveIsToldOnceItIsStored() throws {
+        try pullNote("트리")
+        let held = Held()
+        let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: StoreWork(gate: gate, run: { held.jobs.append($0) }))
+        screen.reload()
+        held.jobs.removeFirst()()
+        let window = screen.window()
+        window.open(try #require(screen.notes.first))
+        window.type(body: "고친 본문")
+        var ways: [NotesWindow.Exit] = []
+        window.save { ways.append($0) }
+        #expect(!window.leave(by: .lecture("session")) && ways.isEmpty)
+
+        held.jobs.removeFirst()()
+
+        #expect(ways == [.lecture("session")] && window.state.editor == nil && window.state.asking == nil)
+    }
+
     @Test func whatIsTypedInOneWindowIsNotInAnother() throws {
         try pullNote("트리")
         let screen = NotesScreen(notes: Notes(data: UserData(db: db)), work: work)

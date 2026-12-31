@@ -93,9 +93,12 @@ final class NotesWindowScreen: ObservableObject {
 
     func type(body: String) { update { $0.type(body: body) } }
 
-    func save() {
+    /// went hears by which way the editor was left once the text is stored.
+    func save(went: @escaping @MainActor (NotesWindow.Exit) -> Void = { _ in }) {
         guard let asked = update({ $0.save() }) else { return }
-        notes.store(asked) { [weak self] stored in self?.update { $0.ended(asked, stored: stored) } }
+        notes.store(asked) { [weak self] stored in
+            if let way = self?.update({ $0.ended(asked, stored: stored) }) { went(way) }
+        }
     }
 
     /// The user is back at "노트".

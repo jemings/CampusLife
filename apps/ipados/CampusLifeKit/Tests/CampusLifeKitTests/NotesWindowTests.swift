@@ -141,6 +141,28 @@ final class NotesWindowTests {
         #expect(window.editor?.body == "다른 글" && window.editor?.canSave == true)
     }
 
+    /// The text is stored, so nothing is left to ask.
+    @Test func theWayAskedForDuringASaveIsTakenOnceItIsStored() throws {
+        let (tree, graph) = (try note("트리"), try note("그래프"))
+        var window = window(on: tree, typing: "고친 본문")
+        let saving = window.save(), asked = try #require(saving)
+        window.open(graph)
+
+        let way = window.ended(asked, stored: true)
+
+        #expect(way == .open(graph) && window.editor?.note == graph && window.asking == nil)
+    }
+
+    @Test func theWayAskedForDuringASaveThatFailedIsStillAskedAbout() throws {
+        var window = window(on: try note("트리"), typing: "고친 본문")
+        let saving = window.save(), asked = try #require(saving)
+        window.leave(by: .conflict("record"))
+
+        let way = window.ended(asked, stored: false)
+
+        #expect(way == nil && window.asking == .conflict("record") && window.editor?.body == "고친 본문")
+    }
+
     // MARK: another device's edit
 
     /// The save goes out over what the editor opened with (D18), however long the window was elsewhere.

@@ -142,10 +142,13 @@ public struct NotesWindow: Sendable, Hashable {
         return editor
     }
 
-    /// The save of asked ended. It closes the editor it was asked in, and no other the user opened since.
-    public mutating func ended(_ asked: Editor, stored: Bool) {
-        guard editor?.id == asked.id else { return }
-        if stored { _ = go(.close) } else { editor?.isSaving = false }
+    /// The save of asked ended. It closes the editor it was asked in, and no other the user opened since: by the way out
+    /// that waited for the user, as nothing is left to lose. Which way it left; nil when it stays.
+    @discardableResult public mutating func ended(_ asked: Editor, stored: Bool) -> Exit? {
+        guard editor?.id == asked.id else { return nil }
+        if stored { return go(asking ?? .close) }
+        editor?.isSaving = false
+        return nil
     }
 
     /// The user is back at "노트", which lists notes. An editor in which nothing is changed shows its note as it is now, or

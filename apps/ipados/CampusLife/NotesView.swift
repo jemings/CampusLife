@@ -99,7 +99,7 @@ struct NoteEditorView: View {
     /// Opens what the note cites beside the editor, which stays.
     let jump: (Locator) -> Void
     /// The editor was left by that way.
-    let went: (NotesWindow.Exit) -> Void
+    let went: @MainActor (NotesWindow.Exit) -> Void
 
     var body: some View {
         form
@@ -111,7 +111,7 @@ struct NoteEditorView: View {
                         .accessibilityIdentifier("note.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") { window.save() }
+                    Button("저장") { window.save(went: went) }
                         .disabled(!editor.canSave)
                         .accessibilityIdentifier("note.save")
                 }
