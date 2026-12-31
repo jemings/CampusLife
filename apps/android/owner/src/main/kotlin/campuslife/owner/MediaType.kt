@@ -6,9 +6,13 @@ import java.text.Normalizer
 interface FileBytes {
     val size: Long
 
-    /** The bytes from [at] on, [count] of them, or as many as there are to the end. */
+    /** The bytes from [at] on, [count] of them. [mediaType] asks for none that are not in the file, wherever a header points. */
     fun read(at: Long, count: Int): ByteArray
 }
+
+/** [count] bytes from [at] on, or as many of them as the file has. */
+internal fun FileBytes.readWithin(at: Long, count: Int): ByteArray =
+    if (at in 0 until size && count > 0) read(at, minOf(count.toLong(), size - at).toInt()) else ByteArray(0)
 
 /** The file is damaged, or not one to open: encrypted, or an archive whose names could reach outside it. */
 internal class NotReadable(why: String) : Exception(why)
@@ -84,7 +88,7 @@ private const val PDF_HEADER_WITHIN = 1024
 private val HEIF_BRANDS = setOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1")
 
 private fun familyOf(file: FileBytes): String {
-    val sample = file.read(0, TEXT_SAMPLE_BYTES)
+    val sample = file.readWithin(0, TEXT_SAMPLE_BYTES)
     val isWhole = file.size <= sample.size
     byteOrderMarkOf(sample)?.let { mark ->
         // A mark comes before every signature: FF FE would otherwise read as an MP3 frame.
@@ -135,6 +139,7 @@ private val COMPOUND_ROOTS = listOf("WordDocument" to DOC, "Workbook" to XLS, "B
 
 private fun compoundFamily(file: FileBytes): String {
     val roots = CompoundFile(file).rootEntries()
+    // The Hub folds the case of letters the two alphabets of English do not have too: to it "F\u0131leHeader" is no FileHeader.
     fun has(name: String) = roots.any { it.equals(name, ignoreCase = true) }
     if (ENCRYPTED_ROOTS.any(::has)) throw NotReadable("an encrypted Office document")
     return COMPOUND_ROOTS.firstOrNull { (name, _) -> has(name) }?.second ?: CFB

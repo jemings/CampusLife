@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream
  * list the tables, and a directory of at most [MAX_DIRECTORY_BYTES]. The tables are never in memory whole.
  */
 internal class CompoundFile(private val file: FileBytes) {
-    private val header = file.read(0, HEADER_BYTES).also { if (it.size < HEADER_BYTES) throw NotReadable("a header cut short") }
+    private val header = file.readWithin(0, HEADER_BYTES).also { if (it.size < HEADER_BYTES) throw NotReadable("a header cut short") }
     private val sectorBytes = header.short(30).let { shift -> if (shift in MIN_SHIFT..MAX_SHIFT) 1 shl shift else throw NotReadable("sectors of 2^$shift bytes") }
     private val sectorsInFile = (file.size + sectorBytes - 1) / sectorBytes - 1
     private val sectorsInTable = sectorBytes / NUMBER_BYTES
@@ -35,10 +35,23 @@ internal class CompoundFile(private val file: FileBytes) {
         val entries = directory.size / ENTRY_BYTES
         if (entries == 0) throw NotReadable("no root entry")
         val used = BooleanArray(entries)
-        val children = mutableListOf<Int>()
-        walk(entryAt(0).child, children, used, depth = 0)
-        return children.map(::entryAt).filter { it.type == STORAGE || it.type == STREAM }.map { it.name }
+        val children = mutableListOf<Entry>()
+        // An entry belongs to who names it first, in the order of the Hub: itself, what is left of it, right of it and under it.
+        val next = ArrayDeque(listOf(Named(entryAt(0).child, isInRoot = true)))
+        while (next.isNotEmpty()) {
+            val (index, isInRoot) = next.removeLast()
+            if (index >= entries || used[index.toInt()]) continue
+            used[index.toInt()] = true
+            val entry = entryAt(index.toInt())
+            if (isInRoot) children += entry
+            next += Named(entry.child, isInRoot = false)
+            next += Named(entry.right, isInRoot)
+            next += Named(entry.left, isInRoot)
+        }
+        return children.filter { it.type == STORAGE || it.type == STREAM }.map { it.name }
     }
+
+    private data class Named(val index: Long, val isInRoot: Boolean)
 
     private class Entry(val name: String, val type: Int, val left: Long, val right: Long, val child: Long)
 
@@ -47,18 +60,6 @@ internal class CompoundFile(private val file: FileBytes) {
         val nameBytes = minOf(directory.short(at + 64), NAME_BYTES) - 2
         val name = String(directory, at, if (nameBytes < 0) NAME_BYTES + nameBytes else nameBytes, Charsets.UTF_16LE)
         return Entry(name, directory.unsigned(at + 66), directory.int(at + 68), directory.int(at + 72), directory.int(at + 76))
-    }
-
-    /** Adds the entry [index], and those left and right of it, to [siblings], and walks what is under each. An entry belongs to who names it first. */
-    private fun walk(index: Long, siblings: MutableList<Int>, used: BooleanArray, depth: Int) {
-        if (index >= used.size || used[index.toInt()]) return
-        if (depth > MAX_DEPTH) throw NotReadable("a directory $MAX_DEPTH entries deep")
-        used[index.toInt()] = true
-        val entry = entryAt(index.toInt())
-        walk(entry.left, siblings, used, depth + 1)
-        siblings += index.toInt()
-        walk(entry.right, siblings, used, depth + 1)
-        walk(entry.child, mutableListOf(), used, depth + 1)
     }
 
     /**
@@ -94,7 +95,7 @@ internal class CompoundFile(private val file: FileBytes) {
     }
 
     private fun sector(index: Long): ByteArray =
-        file.read((index + 1) * sectorBytes, sectorBytes).also { if (it.size < sectorBytes) throw NotReadable("a sector past the end") }
+        file.readWithin((index + 1) * sectorBytes, sectorBytes).also { if (it.size < sectorBytes) throw NotReadable("a sector past the end") }
 
     private fun after(sector: Long): Long {
         val at = tables[(sector / sectorsInTable).toInt()]
@@ -115,7 +116,7 @@ internal class CompoundFile(private val file: FileBytes) {
         var read = 0L
         while (read < sectors && at < sectors) {
             if (bytes.size() + sectorBytes > MAX_DIRECTORY_BYTES) throw NotReadable("a directory of more than $MAX_DIRECTORY_BYTES bytes")
-            bytes.write(file.read((at + 1) * sectorBytes, sectorBytes))
+            bytes.write(file.readWithin((at + 1) * sectorBytes, sectorBytes))
             at = after(at)
             read++
         }
@@ -143,7 +144,6 @@ internal class CompoundFile(private val file: FileBytes) {
          * has a longer directory, mostly one whose chain turns back on itself.
          */
         const val MAX_DIRECTORY_BYTES = 4 * 1024 * 1024
-        const val MAX_DEPTH = 900
         const val STORAGE = 1
         const val STREAM = 2
         const val END_OF_CHAIN = 0xFFFFFFFEL

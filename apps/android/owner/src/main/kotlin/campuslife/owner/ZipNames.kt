@@ -35,7 +35,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
         if (member.size > member.compressedSize.coerceIn(1, MAX_COMPRESSED) * MAX_RATIO) throw NotReadable("a member that inflates more than $MAX_RATIO times")
         if (member.method != STORED && member.method != DEFLATED || member.flags and (PATCHED or STRONGLY_ENCRYPTED) != 0) return null
         val at = contentStart(member) ?: return null
-        val compressed = file.read(at, minOf(member.compressedSize, MAX_COMPRESSED).toInt())
+        val compressed = file.readWithin(at, minOf(member.compressedSize, MAX_COMPRESSED).toInt())
         val bytes = when {
             member.method == DEFLATED -> inflated(compressed, member.size.toInt())
             compressed.size >= minOf(member.compressedSize, member.size) -> compressed.copyOf(minOf(compressed.size, member.size.toInt()))
@@ -46,9 +46,9 @@ internal class ZipNames private constructor(private val file: FileBytes, private
 
     private fun contentStart(member: Member): Long? {
         if (member.headerAt < 0) return null
-        val header = file.read(member.headerAt, HEADER_BYTES)
+        val header = file.readWithin(member.headerAt, HEADER_BYTES)
         if (header.size < HEADER_BYTES || !header.startsWith("PK\u0003\u0004")) return null
-        val nameBytes = file.read(member.headerAt + HEADER_BYTES, header.short(26))
+        val nameBytes = file.readWithin(member.headerAt + HEADER_BYTES, header.short(26))
         val name = if (header.short(6) and UTF_8_NAME != 0) nameBytes.utf8OrNull() else nameBytes.toString(Charsets.ISO_8859_1)
         if (name != member.listedName) return null
         val start = member.headerAt + HEADER_BYTES + header.short(26) + header.short(28)
@@ -119,7 +119,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
             val directoryAt = end.at - end.listBytes
             if (directoryAt < 0 || end.listBytes < 0) throw NotReadable("a list of members outside the file")
             if (end.listBytes > MAX_LIST_BYTES) throw NotReadable("a list of members of ${end.listBytes} bytes")
-            val list = file.read(directoryAt, end.listBytes.toInt())
+            val list = file.readWithin(directoryAt, end.listBytes.toInt())
             val before = directoryAt - end.listAt
             val members = mutableListOf<Member>()
             val shown = mutableSetOf<String>()
@@ -140,7 +140,7 @@ internal class ZipNames private constructor(private val file: FileBytes, private
 
         private fun endOfList(file: FileBytes): End {
             val tailAt = maxOf(file.size - MAX_COMMENT - END_BYTES, 0)
-            val tail = file.read(tailAt, MAX_COMMENT + END_BYTES)
+            val tail = file.readWithin(tailAt, MAX_COMMENT + END_BYTES)
             val last = tail.size - END_BYTES
             if (last < 0) throw NotReadable("no end record")
             fun isEnd(at: Int) = tail.startsWith("PK\u0005\u0006", at)
@@ -153,13 +153,13 @@ internal class ZipNames private constructor(private val file: FileBytes, private
         private fun end64(file: FileBytes, usualAt: Long): End? {
             val locatorAt = usualAt - LOCATOR_64_BYTES
             if (locatorAt < 0) return null
-            val locator = file.read(locatorAt, LOCATOR_64_BYTES)
+            val locator = file.readWithin(locatorAt, LOCATOR_64_BYTES)
             if (!locator.startsWith("PK\u0006\u0007")) return null
             val saidAt = locator.long(8)
             val rightBefore = locatorAt - END_64_BYTES
             if (locator.int(4) != 0L || locator.int(16) > 1 || saidAt < 0 || saidAt > rightBefore) throw NotReadable("a damaged ZIP64 locator")
-            val atSaid = file.read(saidAt, END_64_BYTES)
-            val (at, record) = if (atSaid.startsWith("PK\u0006\u0006")) saidAt to atSaid else rightBefore to file.read(rightBefore, END_64_BYTES)
+            val atSaid = file.readWithin(saidAt, END_64_BYTES)
+            val (at, record) = if (atSaid.startsWith("PK\u0006\u0006")) saidAt to atSaid else rightBefore to file.readWithin(rightBefore, END_64_BYTES)
             if (!record.startsWith("PK\u0006\u0006")) throw NotReadable("no ZIP64 end record")
             val listBytes = record.long(40)
             val listAt = record.long(48)
@@ -229,7 +229,9 @@ internal class ZipNames private constructor(private val file: FileBytes, private
             /**
              * The name a person sees, by which two members are the same. One without the UTF-8 flag is UTF-8 when it reads as
              * that, else CP949, whose letters stand here as their bytes, as only whether two names are the same is asked.
-             * The Hub takes two Hanja of KS X 1001 for one where Unicode unites them; such a pair of names is two here.
+             * So a name in CP949 is another one here than the same name in UTF-8, and two in CP949 are different though Unicode
+             * unites their letters (some Hanja of KS X 1001, and the ohm sign with omega). The Hub refuses such an archive for a
+             * member listed twice; it is a ZIP here.
              */
             fun shownName(): String {
                 val name = when {
