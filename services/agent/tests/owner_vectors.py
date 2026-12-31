@@ -80,7 +80,7 @@ def _purge_vector(hub: Hub, asked: scenarios.PurgeOf) -> dict:
 
 def _expire_vector(hub: Hub, asked: scenarios.Expire) -> dict:
     rows, _, _ = _after(hub, asked.given, _blobs_in(asked.given))
-    return {"about": asked.about, "now": asked.now, "before": rows}
+    return {"about": asked.about, "now": asked.now, "before": rows} | ({} if asked.items is None else {"item_ids": list(asked.items)})
 
 
 def _asked(hub: Hub) -> Iterator[tuple[str, str, dict]]:

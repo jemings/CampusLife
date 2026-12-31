@@ -559,7 +559,8 @@ def expire_case(rng: random.Random) -> dict:
         if entity == "conflict_record" and case.chance(0.5) and row.pop("set", None):
             row["resolved"] = {"at": scenarios.GIVEN_AT, "mutation_id": scenarios.m(90)}
     before = case.before()
-    return {"now": rng.choice(OVER), "applied_at": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch()}
+    asked = {"now": rng.choice(OVER), "applied_at": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch()}
+    return asked | ({"item_ids": case.some(IDS["item"])} if case.chance(0.3) else {})
 
 
 HEADS = (
@@ -808,7 +809,7 @@ def answers_of(operation: str, vector: dict) -> Iterator[tuple[str, ...]]:
     elif operation == "purge":
         yield operation, vector["result"], vector["why"] or ""
     elif operation == "expire":
-        yield operation, str(min(len(vector["expired"]), 3))
+        yield operation, "chosen" if "item_ids" in vector else "over", str(min(len(vector["expired"]), 3))
     elif operation == "media_type":
         yield operation, str(vector["detected_mime"])
     else:

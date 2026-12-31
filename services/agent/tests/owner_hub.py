@@ -16,7 +16,7 @@ import json
 import shutil
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -42,6 +42,9 @@ JOURNAL_MEMBERS = {
     "attachment": "attachments", "artifact": "artifacts", "suggestion": "suggestions", "relation": "relations", "item": "items", "recall": "recalls",
 }
 """The member of the Hub's purge_journal that names a purged row; it names no ConflictRecord."""
+
+END_OF_TIME = datetime.max.replace(microsecond=999_000, tzinfo=UTC)
+"""When every day in the trash is over."""
 
 NOBODY = "00000000-0000-4000-8000-000000000000"
 """The device of a vector that names none, as no Mutation comes with it."""
@@ -206,8 +209,9 @@ class Hub:
             return self._with_database(use)
 
     def expire(self, vector: dict) -> dict:
-        """expired and after of an expire vector: the ids of the Items that left the trash for good, in order. One with a batch
-        (owner_cases.py) has it applied first, at applied_at: then also results, and the answers beside the rows of after."""
+        """expired and after of an expire vector: the ids of the Items that left the trash for good, in order. One with item_ids has
+        the user let those go, by id, whatever the time is. One with a batch (owner_cases.py) has it applied first, at applied_at:
+        then also results, and the answers beside the rows of after."""
         if "batch" not in vector:
             return self._expire(vector)
         applied = self.apply({**vector, "now": vector["applied_at"]})
@@ -218,7 +222,11 @@ class Hub:
     def _expire(self, vector: dict) -> dict:
         async def use(db: Database, blobs: BlobStore) -> dict:
             await db.write(lambda tx: _seed(tx, {"stored_blobs": [], **vector}, NOBODY))
-            expired = await trash.expire(db, now=datetime.fromisoformat(vector["now"]))
+            if "item_ids" in vector:
+                gone = await db.write(lambda tx: [trash._expire(tx, item, END_OF_TIME, timedelta()) for item in sorted(vector["item_ids"])])
+                expired = [each for each in gone if each is not None]
+            else:
+                expired = await trash.expire(db, now=datetime.fromisoformat(vector["now"]))
             return {"expired": [each.item for each in expired], "after": await db.read(lambda snap: _rows(snap, _purged_at(vector["before"])))}
 
         return self._with_database(use)
