@@ -508,6 +508,35 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - `set`의 키는 같은 계약의 열 이름이라 Suggestion `patch_item`의 `set`처럼 열려 있지 않습니다(`tests/test_open_closed.py`의 `FREE_FORM_IN_FEED`). 각 change 객체와 `resolved`는 열려 있습니다.
 - 기록의 tombstone(`deleted: true`)은 기록이 대상 엔터티와 함께 지워졌다는 뜻이고, 해소할 것이 남지 않습니다.
 
+## 주인 기기 vector (#311)
+
+데이터의 주인 기기(D50)가 지켜야 할 규칙입니다. 표는 `owner/owner.sql`(`ddl/client.sql`과 함께 씀), 규칙은 `owner/vectors/<operation>/<이름>.json`입니다. 답은 Windows Hub 프로그램이 적었습니다. `fixtures/`에 두지 않는 것은 Kotlin과 Swift의 하네스가 그 파일 수를 세기 때문입니다.
+
+**입력은 모두 파일 안에 있습니다.** 구현은 시계, 기기, 저장소를 스스로 읽지 않고 vector가 준 것을 씁니다. `about`은 그 vector가 보이는 것을 한 문장으로 말합니다.
+
+| operation | 입력 | 답 |
+|---|---|---|
+| `apply` | `now`, `device_id`(보낸 기기), `stored_blobs`, `answered`, `before`, `batch` | `results`, `after` |
+| `purge` | `now`, `stored_blobs`, `before`, `purge {blob_sha256, item_ids}`(`item_ids`는 사용자가 함께 지우기로 고른 Item) | `result`(`purged`·`refused`), `removed_blobs`, `after` |
+| `media_type` | `bytes`, `original_filename`, `declared_mime` | `detected_mime`(열 수 없거나 받지 않는 파일이면 `null`) |
+| `canonical_json` | `json`(글로 된 JSON) | `canonical`, `sha256` |
+
+- `before`와 `after`의 멤버는 표의 이름이고 그 안의 멤버는 열의 이름입니다. `data`는 행의 JSON입니다. `entity_cache`와 `tombstone`은 rev 순서, `created_content`는 (entity, id) 순서로 적었고, **순서가 아니라 행의 집합으로 견줍니다**. `data`도 JSON 값으로 견줍니다. 쓰는 순서는 rev에 보입니다.
+- `stored_blobs`는 **파일이 있는** Blob입니다. 표에 이름만 있는 것은 넣지 않습니다.
+- `answered`는 batch에 다시 온 Mutation에 전에 준 결과입니다. `duplicate`의 `original`이 됩니다. `retry`와 `not_attempted`는 답으로 기억하지 않습니다.
+- `batch`는 순서대로 처리하고 Mutation마다 transaction이 하나입니다.
+- `bytes`는 조각의 목록입니다: `text`는 UTF-8, `hex`는 16진수이고, `times`가 있으면 그만큼 되풀이합니다.
+- `canonical_json`의 `json`은 요청 본문처럼 읽습니다: 정수는 정확히, 소수는 double로.
+- Hub는 commit을 받은 뒤 `capture.ingest` job이 Capture를 새 rev로 한 번 더 보냅니다. 적용기의 규칙이 아니므로 vector에는 없습니다.
+
+**만들기:** `services/agent`에서 `uv run python tests/owner_vectors.py`. 묻는 것은 `tests/owner_scenarios.py`에 있고, vector 파일은 손으로 고치지 않습니다. 실행할 때마다 같은 바이트입니다. `tests/test_owner_vectors.py`가 파일만 읽어 Hub에 다시 묻고, 만든 것과 견주고, 여섯 op의 답(op, entity, 결과나 이유)이 모두 있는지 봅니다. `tests/test_owner.py`(이 패키지)는 행이 표와 스키마에 맞는지 봅니다.
+
+**덮지 않는 것**
+- `suggestion.accept`, `suggestion.dismiss`(#315). `layer.save`, `layer.adopt`, `layer.resolve`(필기, #316).
+- 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 봅니다. 저장된 행을 봐야 아는 `schema`는 여기 있습니다.
+- purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처.
+- 휴지통 30일이 지난 Item의 삭제와 이름 없는 파일의 정리.
+
 ## HTTP 표면 (OpenAPI)
 
 `openapi/sync.yaml`(OpenAPI 3.1)이 sync 포트의 경로, 상태 코드, 미디어 타입, 인증(Bearer), 헤더를 적습니다. 본문·쿼리·경로 파라미터·헤더의 모양은 모두 `schemas/`의 JSON Schema를 `$ref`하며 이 문서에 따로 정의하지 않습니다(D17). 검사는 `uv run openapi-spec-validator openapi/sync.yaml`과 pytest(`tests/test_openapi.py`)입니다.
