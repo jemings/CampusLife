@@ -12,7 +12,7 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담고, �
   - 그 버전의 Gradle을 설치하고, 이 디렉터리에서 `gradle wrapper --gradle-version <libs.versions.toml의 gradle>`를 실행합니다.
   - 만든 `gradlew`·`gradlew.bat`·`gradle/wrapper/`는 커밋하지 않습니다.
   - Android SDK 위치는 `local.properties`의 `sdk.dir`에 둡니다(Git이 무시함).
-- CI(`.github/workflows/android.yml`)는 이 디렉터리에서 `gradle --continue --warning-mode all --no-build-cache test lint lintRelease assembleDebug assembleRelease :wire:contractHarness`를 돌립니다. 이어서 Room이 내보낸 schema가 커밋된 것과 같은지, release APK의 버전·아이콘·무서명·라이선스 글이 맞는지(`tools/apk_check.py`), 하네스 출력이 계약 fixture와 같은지 봅니다. 그리고 Hub가 답한 무작위 6000건을 `:owner`의 시험용 저장소와 앱의 Room 저장소로 풀어 보고, Gradle과 Hub의 빌드가 `VERSION`을 똑같이 읽고 거부하는지 비교합니다(`services/agent/tests/test_version.py`).
+- CI(`.github/workflows/android.yml`)는 이 디렉터리에서 `gradle --continue --warning-mode all --no-build-cache test lint lintRelease assembleDebug assembleRelease :wire:contractHarness`를 돌립니다. 이어서 Room이 내보낸 schema가 커밋된 것과 같은지, release APK의 버전·아이콘·무서명·라이선스 글이 맞는지(`tools/apk_check.py`), 하네스 출력이 계약 fixture와 같은지 봅니다. 그리고 Hub가 답한 무작위 6900건을 `:owner`의 시험용 저장소와 앱의 Room 저장소로 풀어 보고, Gradle과 Hub의 빌드가 `VERSION`을 똑같이 읽고 거부하는지 비교합니다(`services/agent/tests/test_version.py`).
 - 버전은 저장소 루트의 `VERSION`에 있고 Hub와 함께 씁니다. `versionName`과 `versionCode`는 `app/build.gradle.kts`가 거기서 만듭니다. 올리는 방법은 [루트 README의 "버전"](../../README.md#버전)에 있습니다.
 - `assembleRelease`는 **서명하지 않은** `app/build/outputs/apk/release/app-release-unsigned.apk`를 만듭니다. 이대로는 휴대폰에 설치되지 않습니다. 서명 키는 저장소에 두지 않고 Gradle도 키를 모릅니다(#286 결정 11). 서명은 릴리스 실행의 한 job이 `tools/apk_sign.py`로 합니다([릴리스 내기](../../docs/RELEASE.md)). 코드 축소(minify)는 하지 않습니다.
 - 라이브러리를 더하거나 올릴 때 그 안에 든 제3자의 코드나 자료와 그 저장소의 NOTICE를 봅니다. 라이브러리의 패키지가 고지를 넣어 주지 않으면 원문을 `app/src/main/resources/META-INF/licenses`에 두고 `tools/apk_check.py`의 `LICENCES`에 적습니다(D47).
@@ -26,8 +26,8 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담고, �
 - 들어가는 곳은 `Owner`의 `apply`, `purge`, `expireTrash`와 `mediaType`입니다. 시계와 파일이 있는지는 부르는 쪽이 줍니다.
 - 저장은 `OwnerStore`가 합니다. 저장소가 지킬 것은 `OwnerStore.kt`의 KDoc에 있습니다. 새 저장소는 test fixtures의 `SeededStore`로 만들어 `OwnerVector`를 그대로 다시 풀어 봅니다.
 - 검증은 계약의 schema 파일을 읽어서 합니다. 빌드가 `packages/api-contracts/schemas`를 모듈의 resource로 넣습니다. Mutation이 닿는 schema에 모듈이 모르는 keyword가 하나라도 있으면 `ContractTest`가 실패합니다(schema를 따라가며 모두 봅니다). 기기에서는 그 keyword를 만난 Mutation에서 예외가 나므로, 이 시험이 먼저 알려야 합니다.
-- 시험은 계약의 vector 전부와, CI에서는 Hub가 답한 무작위 6000건입니다([HARNESS.md](../../packages/api-contracts/HARNESS.md)).
-  - PR과 main은 `owner_cases.py`의 `SEED` 하나로 만든 같은 6000건을 풉니다. 그래서 실패는 그 변경 때문이고, 다시 돌려도 같습니다. 규칙을 바꾸면 `SEED`도 바꿉니다.
+- 시험은 계약의 vector 전부와, CI에서는 Hub가 답한 무작위 6900건입니다([HARNESS.md](../../packages/api-contracts/HARNESS.md)).
+  - PR과 main은 `owner_cases.py`의 `SEED` 하나로 만든 같은 6900건을 풉니다. 그래서 실패는 그 변경 때문이고, 다시 돌려도 같습니다. 규칙을 바꾸면 `SEED`도 바꿉니다.
   - 새 씨앗은 손으로 물어봅니다: `android` workflow를 `owner_seed`에 숫자를 적어 실행합니다.
   - 무작위 비교를 손으로 돌리려면 `services/agent/tests/owner_cases.py`가 만든 디렉터리를 `CAMPUSLIFE_OWNER_CASES`에 적고 `gradle :owner:test`를 실행합니다. 한 건만 만들어(`--only`) 풀면 그 건의 차이가 먼저 나오고, 차이가 없으면 건수가 모자란다는 실패로 끝납니다.
 - **`mediaType`은 어떤 파일에도 예외를 내지 않습니다.** 읽을 수 없으면 종류를 모르는 것(null)입니다. 메모리와 시간을 지키려고 Hub보다 먼저 멈추는 곳이 있습니다. 그런 파일은 Hub가 종류를 말해도 여기서는 null입니다.
