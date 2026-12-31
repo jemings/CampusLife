@@ -1,49 +1,57 @@
 package campuslife.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity.Destination
 import campuslife.android.campus.Campus
-import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.listed
 import campuslife.android.play.Sounds
 import campuslife.android.record.RecordingService
 import campuslife.android.record.Recordings
 import campuslife.android.ui.AGENDA_CREATE
-import campuslife.android.ui.AGENDA_CREATE
 import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.HOME_RECORD
+import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.PHOTO_TAG
+import campuslife.android.ui.Photo
 import campuslife.android.ui.QUICK_NOTE_TEXT
+import campuslife.android.ui.ShareActivity
+import campuslife.android.ui.photoOf
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalTimeRule
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,14 +60,25 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.fakes.RoboCursor
+import org.robolectric.shadows.ShadowActivity
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 
 /**
- * The app on a new phone with nothing else: no computer, no account, no connection (#311). What a user does on the first day is
- * done on the screens, the process dies in the middle of a recording, and the app opened again has all of it.
+ * The app on a new phone with nothing else: no computer, no account, no connection (#311). On the first day a lecture is recorded
+ * with a photo in it, a note and a task are written, a card is reviewed, a text is shared by another app and a file is imported.
+ * The process dies in the middle of a second recording, and the app opened again has all of it: both recordings play, the photo
+ * of the lecture shows, the text is read, and the file is saved out as it came.
+ *
+ * All of this is pressed on the screens, except for what this runtime lacks or no screen offers yet. The test writes the sounds
+ * of the microphone and the pictures of the camera, and puts the course and the card in the store. No screen opens a photo taken
+ * outside a recording, so its original is looked for.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = AppShellTest.FOLDED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AloneTest {
     @get:Rule
     val compose = createEmptyComposeRule()
@@ -67,16 +86,20 @@ class AloneTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private val sounds = Sounds()
 
+    /** A picture of the board, 40 px wide and 30 high, and one of a notice on a wall, 20 px each way. */
+    private val board = picture(40, 30)
+    private val notice = picture(20, 20)
+
     @Test
-    fun `the first day stays through the death of the process, and plays`() {
+    fun `the first day stays through the death of the process, and is played, seen and read`() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         awaitUpkeep()
         val before = whose()
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
             store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
-            record("앞 강의", photo = "칠판")
-            photograph("공지")
+            record("앞 강의", photo = board)
+            photograph(notice)
             press(hasText(app.getString(R.string.home_note)))
             compose.onNode(hasTestTag(QUICK_NOTE_TEXT)).performTextInput("내일 휴강")
             press(hasText(app.getString(R.string.item_save)))
@@ -85,26 +108,33 @@ class AloneTest {
             // No screen makes a card of nothing: they are made of a note.
             store { app.graph.items.create(ItemData(ItemKind.FLASHCARD, title = "스택은?", body = "나중에 넣은 것이 먼저 나옵니다.", fields = JsonObject(emptyMap()))) }
             review()
+            share("동아리 모집, 3월 9일까지")
+            import("강의계획서.pdf", SYLLABUS, screen)
             record("뒤 강의", stopped = false)
         }
         startProcessAgain()
 
         assertEquals("another owner began", before, whose())
         val captures = store { app.graph.captures.listed() }
-        assertEquals("$captures", 4, captures.size)
+        assertEquals("$captures", 6, captures.size)
         assertTrue("a Capture is still open: $captures", captures.none { it.open })
         assertEquals(1, store { app.graph.db.cache().rowsOf("recall") }.size)
-        ActivityScenario.launch(MainActivity::class.java).use {
+        assertTrue("the notice is gone", File(app.filesDir, AppGraph.BLOBS).listFiles().orEmpty().any { it.readBytes().contentEquals(notice) })
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
             compose.goTo(Destination.AGENDA)
             waitFor(hasText("보고서"))
             compose.goTo(Destination.CARDS)
             waitFor(hasText("오늘 복습할 카드가 없습니다.", substring = true))
             compose.goTo(Destination.INBOX)
             waitFor(hasText("내일 휴강"))
+            compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText("동아리 모집, 3월 9일까지"))
             compose.goTo(Destination.LECTURES)
+            press(hasText("자료구조", substring = true))
+            press(hasText(app.getString(R.string.lectures_to_materials)))
             assertEquals(setOf("앞 강의", "뒤 강의"), heard())
+            assertEquals(listOf(40 to 30), seen())
+            assertArrayEquals(SYLLABUS, saved("강의계획서.pdf", screen))
         }
-        assertEquals(setOf("칠판", "공지"), photos())
     }
 
     private fun whose() = store { app.graph.owner.identity() }.let { listOf(it.hubId, it.epoch, it.deviceId) }
@@ -113,7 +143,7 @@ class AloneTest {
      * Records from home while the microphone gives [sound], with a photo of [photo] taken meanwhile. Unless it is [stopped] it goes
      * on, and the process dies in it.
      */
-    private fun record(sound: String, photo: String? = null, stopped: Boolean = true) {
+    private fun record(sound: String, photo: ByteArray? = null, stopped: Boolean = true) {
         compose.goTo(Destination.HOME)
         press(hasTestTag(HOME_RECORD))
         val start = generateSequence { shadowOf(app).nextStartedService }.last { it.action == RecordingService.ACTION_START }
@@ -132,12 +162,56 @@ class AloneTest {
     }
 
     /** The camera, which this runtime lacks, writes [picture] between the shutter and the keeping of it. */
-    private fun photograph(picture: String) {
+    private fun photograph(picture: ByteArray) {
         store {
             val shot = app.graph.photos.shutter()
-            shot.file.writeText(picture)
+            shot.file.writeBytes(picture)
             app.graph.photos.keep(shot)
         }
+    }
+
+    private fun picture(width: Int, height: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
+
+    /** Another app shares [text], and the user picks this one in the share sheet. */
+    private fun share(text: String) {
+        val sent = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        val screen = Robolectric.buildActivity(ShareActivity::class.java, sent).setup()
+        compose.waitUntil(TIMEOUT) { screen.get().isFinishing }
+        assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
+        screen.pause().stop().destroy()
+    }
+
+    /** Presses the import and picks a document of [bytes] that its provider calls [name]. */
+    private fun import(name: String, bytes: ByteArray, screen: ActivityScenario<MainActivity>) {
+        val picked = Uri.parse("content://campuslife.test/documents/1")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(picked) { bytes.inputStream() }
+        val row = RoboCursor().apply {
+            setColumnNames(listOf(OpenableColumns.DISPLAY_NAME))
+            setResults(arrayOf(arrayOf<Any>(name)))
+        }
+        shadowOf(app.contentResolver).setCursor(picked, row)
+        compose.goTo(Destination.CAPTURE)
+        press(hasText(app.getString(R.string.capture_import)))
+        answer(screen, picked)
+        waitFor(hasText(app.getString(R.string.capture_kept)))
+        waitFor(hasText(name))
+    }
+
+    /** The other app that [screen] asked for a document gives [document]. */
+    private fun answer(screen: ActivityScenario<MainActivity>, document: Uri) {
+        compose.waitUntil(TIMEOUT) {
+            var asked: ShadowActivity.IntentForResult? = null
+            screen.onActivity { activity ->
+                asked = shadowOf(activity).nextStartedActivityForResult?.also {
+                    shadowOf(activity).receiveResult(it.intent, Activity.RESULT_OK, Intent().setData(document))
+                }
+            }
+            asked != null
+        }
+        compose.waitForIdle()
     }
 
     private fun add(task: String) {
@@ -157,29 +231,46 @@ class AloneTest {
         waitFor(hasText(app.getString(R.string.cards_rated, 1)))
     }
 
-    /** What each recording of the course plays. */
-    private fun heard(): Set<String> {
-        val lectures = app.graph.lectures
-        val all = runBlocking { withTimeout(TIMEOUT) { lectures.list.first { it?.courses?.isNotEmpty() == true } } }!!.courses.single().lectures
-        return all.flatMap { lecture ->
-            lectures.open(lecture)
-            runBlocking { withTimeout(TIMEOUT) { lectures.detail.first { it?.id == lecture.id && it.recordings.isNotEmpty() } } }!!.recordings
-        }.map { recording ->
-            val before = sounds.made.size
-            lectures.listen(recording)
-            compose.waitUntil(TIMEOUT) { sounds.made.size > before && sounds.sounding() == sounds.made.last() }
-            sounds.made.last().file.readText()
-        }.toSet()
+    /** What each recording of the lecture open plays once it is pressed. */
+    private fun heard(): Set<String> = each(hasContentDescription(app.getString(R.string.lectures_listen_named, app.getString(R.string.lectures_recording, "")).trim(), substring = true)) {
+        val before = sounds.made.size
+        it()
+        compose.waitUntil(TIMEOUT) { sounds.made.size > before && sounds.sounding() == sounds.made.last() }
+        sounds.made.last().file.readText()
+    }.toSet()
+
+    /** The width and height of what shows as each photo of the lecture open is pressed. */
+    private fun seen(): List<Pair<Int, Int>> = each(hasContentDescription(app.getString(R.string.materials_open_named, app.getString(R.string.lectures_photo, "")).trim(), substring = true)) {
+        it()
+        waitFor(hasTestTag(PHOTO_TAG))
+        val open = app.graph.lectures.material.value?.step as MaterialsModel.Step.Showing
+        (photoOf(open.file) as Photo.Shown).bitmap.let { shown -> shown.width to shown.height }
     }
 
-    /** What the photos kept show, each opened as a screen opens it. */
-    private fun photos(): Set<String> {
-        val kept = store { app.graph.db.cache().rowsOf("attachment") }.map { Json.parseToJsonElement(it.data).jsonObject }
-            .filter { it.getValue("role").jsonPrimitive.content == "photo" }
-        return kept.map { photo ->
-            val opened = app.graph.materials.open(photo.getValue("blob_sha256").jsonPrimitive.content)
-            runBlocking { withTimeout(TIMEOUT) { opened.filterIsInstance<Opened.Ready>().first() } }.file.readText()
-        }.toSet()
+    /** What [look] says as each of the [buttons] is pressed in turn, each closed after. */
+    private fun <T> each(buttons: SemanticsMatcher, look: (press: () -> Unit) -> T): List<T> {
+        waitFor(buttons)
+        return compose.onAllNodes(buttons).fetchSemanticsNodes().indices.map { at ->
+            val said = look {
+                compose.onAllNodes(buttons)[at].performScrollTo().performClick()
+                compose.waitForIdle()
+            }
+            press(hasText(app.getString(R.string.materials_close)))
+            waitFor(buttons)
+            said
+        }
+    }
+
+    /** What a document gets that the user saves the material called [name] to. */
+    private fun saved(name: String, screen: ActivityScenario<MainActivity>): ByteArray {
+        val chosen = Uri.parse("content://campuslife.test/documents/saved")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(chosen, written)
+        compose.goTo(Destination.CAPTURE)
+        press(hasContentDescription(app.getString(R.string.materials_save_named, name)))
+        answer(screen, chosen)
+        waitFor(hasText(app.getString(R.string.materials_saved)))
+        return written.toByteArray()
     }
 
     /** What the process held goes without a word, and its files stay; the next one begins as the app does. */
@@ -206,6 +297,8 @@ class AloneTest {
 
     private companion object {
         const val TIMEOUT = 10_000L
+
+        val SYLLABUS = "%PDF-1.7 강의계획서".toByteArray()
 
         /** A class all day of every day, so that home offers to record it now. */
         val ALWAYS = LocalTimeRule(
