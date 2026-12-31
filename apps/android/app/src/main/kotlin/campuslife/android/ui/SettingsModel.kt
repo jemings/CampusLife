@@ -29,8 +29,8 @@ class SettingsModel(
         /** The originals here that no row names: they stay, and no screen shows them yet. */
         val unnamed: Int = 0,
     ) {
-        /** Whether a database was moved aside that the user was not told of yet. */
-        val damagedIsNews: Boolean get() = damaged.any { !it.read }
+        /** The databases moved aside that the user was not told of yet. */
+        val news: List<StoreFolder.Damaged> get() = damaged.filterNot { it.read }
     }
 
     private val current = MutableStateFlow(State())

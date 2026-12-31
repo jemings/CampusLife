@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.data.StoreFolder
 import campuslife.android.record.Recordings
 import campuslife.wire.DISPLAY_ZONE
 import java.time.ZoneId
@@ -62,8 +63,8 @@ data class HomeShown(
     val recording: Boolean = false,
     /** Whether the user last refused the microphone "녹음 시작" asks for. */
     val microphoneRefused: Boolean = false,
-    /** Whether a damaged database was moved aside that the user was not told of yet. */
-    val damaged: Boolean = false,
+    /** The damaged databases that the user was not told of yet. */
+    val damaged: List<StoreFolder.Damaged> = emptyList(),
     val awaiting: Int = 0,
     /** Cards to review today (#66). */
     val cardsDue: Int = 0,
@@ -102,7 +103,7 @@ fun HomeScreen(
     onGo: (Destination) -> Unit,
     modifier: Modifier = Modifier,
     cardsDue: Int = 0,
-    damaged: Boolean = false,
+    damaged: List<StoreFolder.Damaged> = emptyList(),
     onDamagedRead: () -> Unit = {},
 ) {
     val board by model.board.collectAsStateWithLifecycle()
@@ -206,9 +207,9 @@ private fun BelowIfRoom(modifier: Modifier, below: @Composable () -> Unit, conte
 @Composable
 private fun First(shown: HomeShown, actions: HomeActions) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (shown.damaged) {
+        if (shown.damaged.isNotEmpty()) {
             HomeCard {
-                Text(stringResource(R.string.damaged_kept), color = MaterialTheme.colorScheme.error)
+                for (words in damagedWords(shown.damaged)) Text(stringResource(words), color = MaterialTheme.colorScheme.error)
                 Button(onClick = actions.onDamagedRead) { Text(stringResource(R.string.damaged_read)) }
             }
         }

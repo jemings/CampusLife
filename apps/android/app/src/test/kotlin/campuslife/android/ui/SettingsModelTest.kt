@@ -29,7 +29,7 @@ class SettingsModelTest {
         model.load()
 
         assertEquals(SettingsModel.State(deviceSecure = false, damaged = listOf(FOUND)), model.state.value)
-        assertTrue(model.state.value.damagedIsNews)
+        assertEquals(listOf(damaged.first()), model.state.value.news)
     }
 
     @Test
@@ -40,7 +40,7 @@ class SettingsModelTest {
         model.dismissDamaged()
 
         assertEquals(1, read)
-        assertFalse(model.state.value.damagedIsNews)
+        assertEquals(emptyList<Damaged>(), model.state.value.news)
         assertEquals(listOf(FOUND.copy(read = true)), model.state.value.damaged)
     }
 
@@ -48,12 +48,12 @@ class SettingsModelTest {
     fun `one that is found after the user read of another is news again`() {
         damaged = listOf(FOUND.copy(read = true))
         val model = model().also { it.load() }
-        assertFalse(model.state.value.damagedIsNews)
+        assertEquals(emptyList<Damaged>(), model.state.value.news)
 
         damaged = listOf(FOUND.copy(at = LATER), FOUND.copy(read = true))
         model.load()
 
-        assertTrue(model.state.value.damagedIsNews)
+        assertEquals(listOf(damaged.first()), model.state.value.news)
     }
 
     @Test

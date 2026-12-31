@@ -19,12 +19,13 @@ import java.time.Instant
  * whole into [aside], which nothing deletes, and the app begins a new database. The originals stay whatever becomes of it
  * ([OwnerDevice.purge]).
  *
- * SQLite takes an empty file, or none, for a database to be made, deletes the -wal beside it and raises nothing. So [made]
- * says that there was one, and such a file is damage too.
+ * SQLite takes an empty file, or none, for a database to be made, and so it does a young one whose tables are all in a -wal that is
+ * gone or that it cannot read: it makes the tables anew, deletes the -wal and raises nothing. So [made] says that there was one,
+ * and a database without tables is damage then.
  */
 class StoreFolder(private val current: File, private val aside: File, private val clock: Clock) {
-    /** A database moved aside [at], and whether the user [read] of it. */
-    data class Damaged(val at: Instant, val read: Boolean)
+    /** A database moved aside [at], whether the user [read] of it, and whether anything of its rows was [left] to be kept. */
+    data class Damaged(val at: Instant, val read: Boolean, val left: Boolean = true)
 
     val database = File(current, "owner.db")
 
@@ -43,7 +44,9 @@ class StoreFolder(private val current: File, private val aside: File, private va
 
     /** What was moved aside, the latest first. */
     fun damaged(): List<Damaged> = aside.listFiles().orEmpty()
-        .mapNotNull { folder -> folder.name.toLongOrNull()?.let { Damaged(Instant.ofEpochMilli(it), File(folder, READ).exists()) } }
+        .mapNotNull { folder ->
+            folder.name.toLongOrNull()?.let { Damaged(Instant.ofEpochMilli(it), File(folder, READ).exists(), left = !File(folder, GONE).exists()) }
+        }
         .sortedByDescending { it.at }
 
     /** The user read of all that was moved aside. */
@@ -61,14 +64,17 @@ class StoreFolder(private val current: File, private val aside: File, private va
     }
 
     /**
-     * Before the database first opens: one that was made and is empty or gone is moved aside, and so is one that was in use when
+     * Before the database first opens: one that was made and has no tables now is moved aside, and so is one that was in use when
      * damage was met, unless it is whole after all.
      */
     @Synchronized
     private fun settle() {
         when {
             opened -> return
-            wasMade() && database.length() == 0L -> moveAside()
+            wasMade() && !hasTables() -> {
+                if (File(database.path + "-wal").length() == 0L) File(current.apply { mkdirs() }, GONE).createNewFile()
+                moveAside()
+            }
             suspect.exists() -> if (isWhole()) Files.delete(suspect.toPath()) else moveAside()
         }
     }
@@ -93,12 +99,19 @@ class StoreFolder(private val current: File, private val aside: File, private va
     /** The name of the last folder moved aside, 0 for none. */
     private fun lastAside(): Long = damaged().firstOrNull()?.at?.toEpochMilli() ?: 0
 
-    /** One that cannot be opened for another reason, as with no file handle left, is not said to be damaged: that throws. */
-    private fun isWhole(): Boolean = try {
+    private fun hasTables(): Boolean = database.length() > 0 && reads { it.version > 0 }
+
+    private fun isWhole(): Boolean = reads { found ->
+        found.rawQuery("PRAGMA integrity_check", null).use { it.moveToFirst() && it.getString(0) == "ok" }
+    }
+
+    /**
+     * What [ask] says of the database, which is opened to be read alone, so that its -wal stays; false for one found damaged. One
+     * that cannot be opened for another reason, as with no file handle left, is not said to be damaged: that throws.
+     */
+    private fun reads(ask: (SQLiteDatabase) -> Boolean): Boolean = try {
         // The handler does nothing where the platform's would delete the files.
-        SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY) {}.use { found ->
-            found.rawQuery("PRAGMA integrity_check", null).use { it.moveToFirst() && it.getString(0) == "ok" }
-        }
+        SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY) {}.use(ask)
     } catch (damaged: SQLiteDatabaseCorruptException) {
         Log.w(TAG, "the database cannot be read", damaged)
         false
@@ -130,7 +143,11 @@ class StoreFolder(private val current: File, private val aside: File, private va
     }
 
     private inner class Keeping(private val of: SupportSQLiteOpenHelper.Callback) : SupportSQLiteOpenHelper.Callback(of.version) {
-        override fun onConfigure(db: SupportSQLiteDatabase) = of.onConfigure(db)
+        /** The transaction that makes the tables is on disk too before it is noted that they are made. */
+        override fun onConfigure(db: SupportSQLiteDatabase) {
+            of.onConfigure(db)
+            db.execSQL("PRAGMA synchronous = FULL")
+        }
 
         override fun onCreate(db: SupportSQLiteDatabase) = of.onCreate(db)
 
@@ -159,5 +176,8 @@ class StoreFolder(private val current: File, private val aside: File, private va
     private companion object {
         const val TAG = "StoreFolder"
         const val READ = "read"
+
+        /** Beside a database moved aside of which nothing was left: no tables, and no -wal they may be in. */
+        const val GONE = "gone"
     }
 }

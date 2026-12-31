@@ -41,6 +41,7 @@ import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
 import campuslife.android.campus.Campus
+import campuslife.android.data.StoreFolder
 import campuslife.android.isPlace
 import campuslife.android.record.Recordings
 import campuslife.android.ui.HomeFixtures.board
@@ -50,6 +51,7 @@ import campuslife.android.ui.HomeFixtures.slot
 import campuslife.wire.CloudPolicy
 import campuslife.wire.ItemKind
 import campuslife.wire.Progress
+import java.time.Instant
 import kotlin.math.roundToInt
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,7 +88,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
             course("선형대수", slot(listOf(3), "13:00", "14:15")),
             agenda = agenda,
         ),
-        damaged = true,
+        damaged = listOf(StoreFolder.Damaged(Instant.parse("2026-03-02T01:00:00Z"), read = false)),
         awaiting = 34,
         cardsDue = 56,
     )
@@ -252,7 +254,7 @@ class HomeWindowsTest(private val window: String, private val twoPanes: Boolean)
 
     @Test
     fun `two panes have today's classes on the left and the list on the right, one column has no second list`() {
-        show(full.copy(damaged = false))
+        show(full.copy(damaged = emptyList()))
 
         compose.onAllNodes(hasScrollToNodeAction()).assertCountEquals(if (twoPanes) 2 else 1)
         if (!twoPanes) return

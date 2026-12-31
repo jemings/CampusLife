@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.campus.Campus
+import campuslife.android.data.StoreFolder
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -41,8 +42,10 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
         Text(stringResource(R.string.settings_only_here))
         if (state.damaged.isNotEmpty()) {
             Heading(R.string.settings_damaged)
-            Text(stringResource(R.string.damaged_kept))
-            for (each in state.damaged) Text(stringResource(R.string.settings_damaged_at, FOUND_AT.format(each.at)))
+            for (words in damagedWords(state.damaged)) Text(stringResource(words))
+            for (each in state.damaged) {
+                Text(stringResource(if (each.left) R.string.settings_damaged_at else R.string.settings_gone_at, FOUND_AT.format(each.at)))
+            }
         }
         if (state.unnamed > 0) {
             Heading(R.string.settings_unnamed)
@@ -50,6 +53,12 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** What became of the databases [found] damaged: those that are kept, and those of which nothing was left to keep. */
+internal fun damagedWords(found: List<StoreFolder.Damaged>): List<Int> = listOfNotNull(
+    R.string.damaged_kept.takeIf { found.any { it.left } },
+    R.string.damaged_gone.takeIf { found.any { !it.left } },
+)
 
 @Composable
 private fun Heading(text: Int) = Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)

@@ -17,12 +17,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.data.StoreFolder
 import campuslife.android.ui.HomeFixtures.board
 import campuslife.android.ui.HomeFixtures.course
 import campuslife.android.ui.HomeFixtures.row
 import campuslife.android.ui.HomeFixtures.slot
 import campuslife.wire.ItemKind
 import campuslife.wire.Progress
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -88,14 +90,19 @@ class HomeContentTest {
 
     @Test
     fun `that a damaged database was moved aside is said above all else, until the user read it`() {
-        show(HomeShown(board("2026-03-04T08:59", wednesday), damaged = true))
+        val kept = StoreFolder.Damaged(Instant.parse("2026-03-02T01:00:00Z"), read = false)
+        show(HomeShown(board("2026-03-04T08:59", wednesday), damaged = listOf(kept)))
 
         sees(text(R.string.damaged_kept))
         press(text(R.string.damaged_read))
         assertEquals(listOf("damaged read"), pressed)
 
-        shown = shown.copy(damaged = false)
+        shown = shown.copy(damaged = listOf(kept.copy(left = false)))
+        sees(text(R.string.damaged_gone))
         compose.onNodeWithText(text(R.string.damaged_kept)).assertDoesNotExist()
+
+        shown = shown.copy(damaged = emptyList())
+        for (words in listOf(R.string.damaged_kept, R.string.damaged_gone)) compose.onNodeWithText(text(words)).assertDoesNotExist()
     }
 
     @Test

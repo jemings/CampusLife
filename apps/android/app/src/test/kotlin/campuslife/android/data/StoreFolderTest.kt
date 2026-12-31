@@ -1,6 +1,10 @@
 package campuslife.android.data
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteException
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.AppGraph
 import campuslife.wire.CourseFields
@@ -8,6 +12,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import java.io.File
 import java.io.IOException
+import java.time.Clock
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,17 +50,22 @@ class StoreFolderTest {
 
     private fun folders(): List<File> = aside.listFiles().orEmpty().sortedBy { it.name }
 
-    /** A database with 50 courses whose -wal is still beside it, as a process that dies leaves it; returns the rows in that. */
-    private fun leaveDying(): List<String> {
-        val dying = start()
-        repeat(50) { dying.course("과목 $it") }
+    /** Leaves the files of [dying] as its process does that dies, the -wal beside the database. */
+    private fun leave(dying: Phone) {
         val files = current.listFiles().orEmpty().filterNot { it.name.endsWith("-shm") }.associate { it.name to it.readBytes() }
         dying.close()
         phone = null
         assertTrue("$files", files.keys.containsAll(setOf("owner.db", "owner.db-wal")))
         for (file in current.listFiles().orEmpty()) file.delete()
         for ((name, bytes) in files) File(current, name).writeBytes(bytes)
-        val wal = String(files.getValue("owner.db-wal"))
+    }
+
+    /** A database with 50 courses left by a process that died; returns the rows its -wal holds. */
+    private fun leaveDying(): List<String> {
+        val dying = start()
+        repeat(50) { dying.course("과목 $it") }
+        leave(dying)
+        val wal = File(current, "owner.db-wal").readText()
         return (0 until 50).map { "\"title\":\"과목 $it\"" }.filter { it in wal }.also { assertTrue("no row is in the -wal alone", it.isNotEmpty()) }
     }
 
@@ -90,9 +100,46 @@ class StoreFolderTest {
             assertEquals(emptyList<UserData.ItemView>(), next.items.items())
 
             assertEquals(n + 1, next.store.damaged().size)
-            assertEquals(StoreFolder.Damaged(time.now, read = false), next.store.damaged().first())
+            assertEquals("the -wal is kept", StoreFolder.Damaged(time.now, read = false, left = true), next.store.damaged().first())
             val held = File(folders().last(), "owner.db-wal").readText()
             assertEquals("of the rows in the -wal", emptyList<String>(), rows.filter { it !in held })
+        }
+    }
+
+    /** Until SQLite first brings the -wal into the file, the tables too are in it alone, and what is left passes for a new database. */
+    @Test
+    fun `a young database whose -wal is gone or cannot be read is put aside and told of, and so is the next`() {
+        val gone = { wal: File -> assertTrue(wal.delete()) }
+        val wrong = { wal: File -> wal.writeBytes(wal.readBytes().also { it[17] = (it[17].toInt() xor 1).toByte() }) }
+        var young = start()
+        for ((n, damage) in listOf(gone, wrong, gone).withIndex()) {
+            young.course("과목 $n")
+            leave(young)
+            damage(File(current, "owner.db-wal"))
+            val left = current.listFiles().orEmpty().associate { it.name to it.readBytes().toList() }
+            time.pass(Duration.ofDays(1))
+
+            young = start()
+            assertEquals(emptyList<UserData.ItemView>(), young.items.items())
+
+            assertEquals("damage $n", n + 1, young.store.damaged().size)
+            assertEquals("damage $n", damage === wrong, young.store.damaged().first().left)
+            val kept = folders().last().listFiles().orEmpty().associate { it.name to it.readBytes().toList() }
+            assertEquals("damage $n", left, kept.filterKeys(left::containsKey))
+        }
+    }
+
+    /** A note cut short, or one of no process that wrote it. */
+    @Test
+    fun `a note of the database that cannot be read still says that there was one`() {
+        for ((n, note) in listOf("", "x").withIndex()) {
+            start().owner.identity()
+            phone!!.close()
+            made.writeText(note)
+            for (file in current.listFiles().orEmpty()) assertTrue(file.delete())
+            time.pass(Duration.ofDays(1))
+
+            assertEquals(n + 1, start().also { it.owner.identity() }.store.damaged().size)
         }
     }
 
@@ -101,12 +148,12 @@ class StoreFolderTest {
         start().course("과목")
         phone!!.close()
         for (file in current.listFiles().orEmpty()) assertTrue(file.delete())
-        assertEquals(1, start().also { it.owner.identity() }.store.damaged().size)
+        assertEquals(listOf(false), start().also { it.owner.identity() }.store.damaged().map { it.left })
 
         phone!!.close()
         time.pass(Duration.ofDays(1))
         assertTrue(current.deleteRecursively())
-        assertEquals(2, start().also { it.owner.identity() }.store.damaged().size)
+        assertEquals(listOf(false, false), start().also { it.owner.identity() }.store.damaged().map { it.left })
     }
 
     @Test
@@ -218,6 +265,8 @@ class StoreFolderTest {
     /** The disk as each step of the first start leaves it: the folder, the empty file SQLite makes, the tables, the note of it. */
     @Test
     fun `a first start is no damage, wherever it died`() {
+        leave(start().also { it.owner.identity() })
+        val young = current.listFiles().orEmpty().associate { it.name to it.readBytes() }
         start().owner.identity()
         phone!!.close()
         val whole = File(current, "owner.db").readBytes()
@@ -225,6 +274,9 @@ class StoreFolderTest {
             {},
             { current.mkdirs() },
             { current.mkdirs(); File(current, "owner.db").createNewFile() },
+            { current.mkdirs(); File(current, "owner.db").writeBytes(young.getValue("owner.db")) },
+            { current.mkdirs(); for ((name, bytes) in young) File(current, name).writeBytes(bytes) },
+            { current.mkdirs(); for ((name, bytes) in young) File(current, name).writeBytes(bytes); made.writeText("0") },
             { current.mkdirs(); File(current, "owner.db").writeBytes(whole) },
             { current.mkdirs(); File(current, "owner.db").writeBytes(whole); File(made.path + ".partial").writeText("") },
         )
@@ -232,10 +284,10 @@ class StoreFolderTest {
             assertTrue(current.deleteRecursively() && made.delete())
             left()
 
-            start().course("과목")
+            leave(start().also { it.course("과목") })
 
-            assertEquals("died after step $n", emptyList<StoreFolder.Damaged>(), phone!!.store.damaged())
             assertEquals("died after step $n", 1, start().items.items().size)
+            assertEquals("died after step $n", emptyList<StoreFolder.Damaged>(), phone!!.store.damaged())
             phone!!.close()
         }
     }
@@ -251,6 +303,7 @@ class StoreFolderTest {
         val steps = listOf<() -> Unit>(
             { File(current, "owner.db").createNewFile() },
             { File(current, "owner.db").createNewFile(); aside.mkdirs() },
+            { File(current, "gone").createNewFile() },
             { putAside(); current.delete() },
             { putAside() },
             { putAside(); File(current, "owner.db").createNewFile() },
@@ -274,6 +327,28 @@ class StoreFolderTest {
             assertEquals("the next loss, after step $n", 2, phone!!.store.damaged().size)
             phone!!.close()
         }
+    }
+
+    /** The platform's WAL syncs no commit, and what the note says must be on disk before the note is. */
+    @Test
+    fun `the transaction that makes the tables is synced as every other is`() {
+        val said = mutableListOf<List<String?>>()
+        val asked = object : SupportSQLiteOpenHelper.Callback(1) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                for (pragma in listOf("synchronous", "journal_mode")) said += db.query("PRAGMA $pragma").use(Cursor::rows)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val store = StoreFolder(File(folder.root, "young"), aside, Clock.systemUTC()).also { it.database.parentFile!!.mkdirs() }
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(ApplicationProvider.getApplicationContext()).name(store.database.path).callback(asked).build()
+
+        store.openHelperFactory().create(configuration).use { helper ->
+            helper.setWriteAheadLoggingEnabled(true)
+            helper.writableDatabase
+        }
+
+        assertEquals("FULL, in WAL", listOf(listOf("2"), listOf("wal")), said)
     }
 
     /** Were a row written without it, the loss of the database would later pass for a first start. */

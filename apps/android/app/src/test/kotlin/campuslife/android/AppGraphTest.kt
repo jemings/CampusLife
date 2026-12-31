@@ -206,18 +206,18 @@ class AppGraphTest {
         val aside = File(app.filesDir, AppGraph.DAMAGED_STORES).listFiles().orEmpty().single()
         assertTrue("what was damaged is not kept as it was", File(aside, "owner.db").readBytes().contentEquals(damaged))
         graph.settingsModel.load()
-        waitFor { graph.settingsModel.state.value.damagedIsNews }
+        waitFor { graph.settingsModel.state.value.news.isNotEmpty() }
 
         offMain { photographed("새 칠판") }
         assertTrue(offMain { graph.upkeep.run() })
         assertTrue("the original went once a capture was made", blob(original).isFile)
 
         graph.settingsModel.dismissDamaged()
-        waitFor { !graph.settingsModel.state.value.damagedIsNews }
+        waitFor { graph.settingsModel.state.value.news.isEmpty() }
         graph = AppGraph(app)
         graph.settingsModel.load()
         waitFor { graph.settingsModel.state.value.damaged.size == 1 }
-        assertFalse("the user is told again of what they read", graph.settingsModel.state.value.damagedIsNews)
+        assertTrue("the user is told again of what they read", graph.settingsModel.state.value.news.isEmpty())
     }
 
     /** #215: the recording's Capture went with the database, and its folder may hold the only copy of its sound. */

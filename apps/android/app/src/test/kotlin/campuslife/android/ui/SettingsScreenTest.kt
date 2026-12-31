@@ -58,6 +58,15 @@ class SettingsScreenTest {
         for (at in listOf("2026-03-05 00:30", "2026-03-02 10:00")) compose.onNodeWithText(at, substring = true).performScrollTo().assertIsDisplayed()
     }
 
+    @Test
+    fun `a database of which nothing was left is not said to be kept`() {
+        show(damaged = listOf(Damaged(Instant.parse("2026-03-04T15:30:00Z"), read = false, left = false)))
+
+        compose.onNodeWithText(text(R.string.damaged_gone)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2026-03-05 00:30에 기록이 없어진 것을 발견했습니다.").performScrollTo().assertIsDisplayed()
+        for (kept in listOf("두었지만", "따로 두었")) compose.onNodeWithText(kept, substring = true).assertDoesNotExist()
+    }
+
     private fun show(secure: Boolean = true, damaged: List<Damaged> = emptyList(), unnamed: Int = 0) {
         val model = SettingsModel({ secure }, { damaged }, {}, { unnamed }, CoroutineScope(Dispatchers.Unconfined)).also { it.load() }
         compose.setContent { SettingsScreen(model) }

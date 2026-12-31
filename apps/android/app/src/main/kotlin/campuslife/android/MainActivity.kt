@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenItem = ::openItem,
                                 onGo = { tab = it },
                                 cardsDue = cards?.dueInAll ?: 0,
-                                damaged = settings.damagedIsNews,
+                                damaged = settings.news,
                                 onDamagedRead = graph.settingsModel::dismissDamaged,
                             )
                         }
