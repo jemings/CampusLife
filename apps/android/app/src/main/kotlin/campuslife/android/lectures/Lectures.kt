@@ -103,6 +103,8 @@ data class LectureDetail(
     override val files: List<MaterialShelf.Entry> = emptyList(),
     override val photos: List<LecturePhoto> = emptyList(),
     override val recordings: List<LectureRecording> = emptyList(),
+    /** The quick notes and the addresses about it. */
+    val words: List<Thing.Words> = emptyList(),
     /** Whether a recording of the session is not finished yet: it goes on, or could not be stored. */
     val unfinished: Boolean = false,
     override val read: FeedRead,

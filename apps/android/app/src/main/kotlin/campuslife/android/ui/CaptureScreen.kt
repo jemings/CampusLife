@@ -86,6 +86,7 @@ fun CaptureScreen(
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     camera: CameraView? = null,
+    binding: BindingModel? = null,
 ) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
@@ -130,7 +131,7 @@ fun CaptureScreen(
     val captured = rememberLazyListState()
     val shelved = rememberLazyListState()
     val shown = session
-    val on = remember(evidence) { evidence.onThing() }
+    val on = remember(evidence, binding) { evidence.onThing(binding) }
     Panes(
         layout,
         detailOpen = shown != null || open != null,
@@ -144,6 +145,7 @@ fun CaptureScreen(
                     Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
                     if (refused) Text(stringResource(R.string.capture_camera_needed))
                     OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
+                    if (binding != null) boundLine(binding)?.content?.invoke()
                     lastEnd?.let { Text(stringResource(wordsOf(it))) }
                     refusal?.let { ToldLine(stringResource(whyOf(it, onLecture = false)), stringResource(R.string.materials_title), evidence::dismissRefused) }
                 },
@@ -281,7 +283,7 @@ const val THINGS_LIST = "things-list"
 internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier, state: LazyListState = rememberLazyListState(), open: Session? = null) {
     val things = stock?.listed ?: return Text(stringResource(R.string.agenda_loading), modifier)
     if (things.isEmpty()) return Text(stringResource(R.string.materials_none), modifier)
-    LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(things, key = { it.id }) { ThingRow(it, on, open) } }
+    LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(things, key = { it.id }) { ThingRow(it, on, open, of = stock.lecturesOf(it), tells = true) } }
 }
 
 /**

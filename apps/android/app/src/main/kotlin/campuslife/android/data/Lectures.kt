@@ -84,17 +84,23 @@ class Lectures(
     private fun stockOf(rows: List<CachedRow>): Stock {
         val attachments = rows.filter { it.entity == EntityName.ATTACHMENT.value }.mapNotNull { read(it, Attachment.serializer()) }
         val captures = capturesIn(rows.filter { it.entity == EntityName.CAPTURE.value })
-        val sessions = items.items().filter { it.kind == ItemKind.LECTURE_SESSION }.mapTo(HashSet()) { "$ITEM${it.id}" }
-        val tied = db.cache().abouts().map { it.split('|') }.filter { it.last() in sessions }.mapTo(HashSet()) { it.first() }
+        val sessions = items.items().filter { it.kind == ItemKind.LECTURE_SESSION }.associate { "$ITEM${it.id}" to lectureOf(it) }
+        val tied = db.cache().abouts().map { it.split('|') }.filter { it.last() in sessions }.groupBy({ it.first() }) { sessions.getValue(it.last()) }
         val filled = attachments.mapTo(HashSet()) { it.captureId }
         val things = shelf.shelfOf(rows).map(Thing::File) +
             photosOf(attachments, captures).map(Thing::Photo) +
             recordingsOf(attachments, attachments, captures).map(Thing::Sound) +
-            captures.values.filter { it.id !in filled && (it.userNote != null || it.url != null) }.map(Thing::Words)
-        val inLecture = attachments.filter { "$ATTACHMENT${it.id}" in tied || "$CAPTURE${it.captureId}" in tied }
-            .flatMapTo(HashSet()) { if (it.role == AttachmentRole.AUDIO_SEGMENT) listOf(it.captureId) else listOf(it.id) }
-        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), inLecture)
+            captures.values.filter { it.id !in filled }.mapNotNull(::wordsOf)
+        val parts = attachments.groupBy { if (it.role == AttachmentRole.AUDIO_SEGMENT) it.captureId else it.id }
+        val shownIn = things.associate { thing ->
+            val refs = parts[thing.id].orEmpty().map { "$ATTACHMENT${it.id}" } + "$CAPTURE${thing.capture}"
+            thing.id to refs.flatMap { tied[it].orEmpty() }.distinct()
+        }.filterValues { it.isNotEmpty() }
+        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), shownIn)
     }
+
+    /** What [capture], which has no file, says; null when it says nothing. */
+    private fun wordsOf(capture: Capture): Thing.Words? = Thing.Words(capture).takeIf { it.text.isNotEmpty() }
 
     private fun citedOf(locators: Set<Locator>, rows: List<CachedRow>, read: FeedRead): CitedRows {
         val cited = rows.mapNotNull { read(it, Attachment.serializer()) }
@@ -138,6 +144,7 @@ class Lectures(
         val files: List<MaterialShelf.Entry>,
         val photos: List<LecturePhoto>,
         val recordings: List<LectureRecording>,
+        val words: List<Thing.Words>,
     )
 
     /**
@@ -154,7 +161,7 @@ class Lectures(
         val held = db.cache().attachmentsOf(ends(ATTACHMENT), ends(CAPTURE), ends(BLOB))
         val attachments = held.mapNotNull { read(it, Attachment.serializer()) }
             .filter { listOf("$ATTACHMENT${it.id}", "$CAPTURE${it.captureId}", "$BLOB${it.blobSha256}").any(tied::contains) }
-        val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, attachments.map { it.captureId }.distinct())
+        val captureRows = db.cache().rowsIn(EntityName.CAPTURE.value, (attachments.map { it.captureId } + ends(CAPTURE)).distinct())
         val captures = capturesIn(captureRows)
         val artifactRows = artifactsOnFiles(attachments, ref)
         val artifacts = artifacts(artifactRows)
@@ -169,6 +176,8 @@ class Lectures(
             files = filesOf(held.filter { it.id in kept }, captureRows, artifactRows),
             photos = photosOf(inputs, captures),
             recordings = recordingsOf(inputs, attachments, captures),
+            words = (captures.values - attachments.mapNotNullTo(HashSet()) { captures[it.captureId] }).filter { "$CAPTURE${it.id}" in about }
+                .mapNotNull(::wordsOf).sortedWith(compareBy({ it.at }, { it.id })),
         )
     }
 
@@ -212,6 +221,7 @@ class Lectures(
             files = rows.files,
             photos = rows.photos,
             recordings = rows.recordings,
+            words = rows.words,
             unfinished = unfinished,
             read = read,
         )

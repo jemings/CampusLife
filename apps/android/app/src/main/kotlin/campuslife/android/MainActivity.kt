@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
                             graph.lectures.hush()
                             graph.lectures.making.forgetUndo()
                         }
+                        if (tab != Destination.CAPTURE && tab != Destination.LECTURES) graph.binding.forgetUndo()
                     }
                     // Evidence stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
@@ -125,7 +126,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
-                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable)
+                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
                         Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
                         Destination.INBOX -> InboxScreen(
                             layout,
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             list = inboxList,
                         )
                         Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
-                        Destination.LECTURES -> LecturesScreen(layout, graph.lectures, list = lecturesList, page = lecturePage)
+                        Destination.LECTURES -> LecturesScreen(layout, graph.lectures, list = lecturesList, page = lecturePage, binding = graph.binding)
                         Destination.CARDS -> CardsScreen(
                             layout,
                             graph.cards,

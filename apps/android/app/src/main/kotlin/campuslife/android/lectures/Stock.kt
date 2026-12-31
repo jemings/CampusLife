@@ -65,17 +65,20 @@ sealed interface Thing {
     }
 }
 
-/** All that was taken in and is on this phone, the last first; [inLecture] are the ids of those a lecture there is shows. */
-data class Stock(val things: List<Thing>, private val inLecture: Set<String> = emptySet()) : Citable {
+/** All that was taken in and is on this phone, the last first; [lectures] are those there are that show a thing, by its id. */
+data class Stock(val things: List<Thing>, private val lectures: Map<String, List<Lecture>> = emptyMap()) : Citable {
     override val files: List<MaterialShelf.Entry> = things.filterIsInstance<Thing.File>().map { it.entry }
     override val photos: List<LecturePhoto> = things.filterIsInstance<Thing.Photo>().map { it.photo }
     override val recordings: List<LectureRecording> = things.filterIsInstance<Thing.Sound>().map { it.recording }
     override val read: FeedRead get() = FeedRead.WHOLE
 
     /** What "자료" lists: the photos and the recordings of a lecture are many, and are found there. */
-    val listed: List<Thing> = things.filter { it !is Thing.Photo && it !is Thing.Sound || it.id !in inLecture }
+    val listed: List<Thing> = things.filter { it !is Thing.Photo && it !is Thing.Sound || it.id !in lectures }
 
     private val byCapture = things.groupBy { it.capture }
+
+    /** The lectures [thing] is of. */
+    fun lecturesOf(thing: Thing): List<Lecture> = lectures[thing.id].orEmpty()
 
     /** What came with the Capture [id]. */
     fun of(id: String): List<Thing> = byCapture[id].orEmpty()

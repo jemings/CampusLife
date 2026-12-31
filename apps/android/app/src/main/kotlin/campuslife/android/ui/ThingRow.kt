@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.beginningOf
+import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Thing
 import campuslife.android.lectures.holds
@@ -33,11 +34,11 @@ import campuslife.android.lectures.isSharedText
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Subject
 
-/** What a list does with what it shows. */
-class OnThing(val open: (Thing) -> Unit, val save: (MaterialShelf.Entry) -> Unit)
+/** What a list does with what it shows; [binding] is null in one that binds nothing to a lecture. */
+class OnThing(val open: (Thing) -> Unit, val save: (MaterialShelf.Entry) -> Unit, val binding: BindingModel? = null)
 
 /** [OnThing] of a list whose things open beside it. */
-internal fun EvidenceActions.onThing() = OnThing(
+internal fun EvidenceActions.onThing(binding: BindingModel? = null) = OnThing(
     open = { thing ->
         when (thing) {
             is Thing.File -> view(thing.entry)
@@ -47,6 +48,7 @@ internal fun EvidenceActions.onThing() = OnThing(
         }
     },
     save = { export(it) },
+    binding = binding,
 )
 
 /** What [thing] is called: a file by its name, and what has none by what it is and when it was taken in. */
@@ -61,11 +63,11 @@ internal fun titleOf(thing: Thing): String = when (thing) {
 
 /**
  * [thing] in a list, with what can be done with it there. The one [open] shows as selected, and while an original is being saved
- * nothing takes its place.
+ * nothing takes its place. [of] are the lectures it is of, which it says when it [tells].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modifier = Modifier) {
+internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modifier = Modifier, of: List<Lecture> = emptyList(), tells: Boolean = false) {
     val free = open?.exporting != true
     val name = titleOf(thing)
     val shown = if (open != null && thing.isOpen(open.subject.key)) {
@@ -79,12 +81,14 @@ internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modif
         if (thing is Thing.File && thing.opens == null) {
             Text(stringResource(if (thing.entry.attachment.detectedMime in UNKNOWN) R.string.materials_unknown else R.string.materials_unsupported))
         }
+        if (tells && of.isNotEmpty()) Text(stringResource(R.string.bind_of, of.joinToString { it.title }), style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (thing.opens != null) OpensThing(thing, free, on.open) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), free)
             if (thing is Thing.File) {
                 val save = stringResource(R.string.materials_save_named, name)
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }
             }
+            if (on.binding != null) BindsThing(thing, of, on.binding)
         }
     }
 }

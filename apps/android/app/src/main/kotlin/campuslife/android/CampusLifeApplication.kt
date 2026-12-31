@@ -22,6 +22,7 @@ import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.capture.ShareCopies
 import campuslife.android.capture.Shares
+import campuslife.android.data.Binding
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Captures
@@ -47,6 +48,7 @@ import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.ui.AgendaModel
+import campuslife.android.ui.BindingModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
@@ -217,6 +219,11 @@ class AppGraph(
 
     /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) }
+
+    /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
+    val binding: BindingModel by lazy {
+        BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */
     val lectures: LecturesModel by lazy {
