@@ -606,25 +606,35 @@ def ui_test_classes(root: Path = UI_TESTS) -> dict[str, int]:
 
 
 class SimulatorHalvesTest(unittest.TestCase):
-    """The simulator job runs in two halves (#178): one UI test class in one, everything else in the other."""
+    """The simulator job runs in two halves (#178): the UI test classes one names, everything else in the other."""
 
     def setUp(self):
         self.job = simulator_job()
         self.halves = halves()
         self.assertEqual(len(self.halves), 2, "the simulator job is not split in two")
-        by_flag = {half["tests"].split(":")[0]: half for half in self.halves}
+        by_flag = {flag: half for half in self.halves for flag, _ in self.named(half)}
         self.assertEqual(sorted(by_flag), ["-only-testing", "-skip-testing"])
+        self.assertEqual([len({flag for flag, _ in self.named(half)}) for half in self.halves], [1, 1])
         self.only, self.rest = by_flag["-only-testing"], by_flag["-skip-testing"]
 
+    @staticmethod
+    def named(half: dict[str, str]) -> list[tuple[str, str]]:
+        """The flag and the bundle/class of each argument of the half."""
+        return [tuple(argument.split(":")) for argument in half["tests"].split()]
+
     def test_one_half_skips_exactly_what_the_other_runs(self):
-        self.assertEqual(self.only["tests"].split(":")[1], self.rest["tests"].split(":")[1])
+        only, rest = ([name for _, name in self.named(half)] for half in (self.only, self.rest))
+        self.assertEqual(sorted(only), sorted(rest))
+        self.assertEqual(len(set(only)), len(only))
 
     def test_each_half_has_ui_tests_of_its_own(self):
-        bundle, name = self.only["tests"].split(":")[1].split("/")
-        self.assertEqual(bundle, "CampusLifeUITests")
-        classes = ui_test_classes()
-        self.assertGreater(classes.get(name, 0), 0, f"{name} holds no test")
-        self.assertGreater(sum(classes.values()) - classes[name], 0, "no UI test is left for the other half")
+        classes, left = ui_test_classes(), sum(ui_test_classes().values())
+        for _, named in self.named(self.only):
+            bundle, name = named.split("/")
+            self.assertEqual(bundle, "CampusLifeUITests")
+            self.assertGreater(classes.get(name, 0), 0, f"{name} holds no test")
+            left -= classes[name]
+        self.assertGreater(left, 0, "no UI test is left for the other half")
 
     def test_a_half_that_gets_no_runner_does_not_cancel_the_other(self):
         self.assertRegex(self.job, r"(?m)^      fail-fast: false$")

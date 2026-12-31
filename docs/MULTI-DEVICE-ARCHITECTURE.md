@@ -227,7 +227,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 - PDFKit: PDF와 PDF 렌디션 표시. AVPlayer: 녹음 재생
 - 수집: `fileImporter`, document types("다음으로 열기"), `PasteButton`. Share Extension(App Group)은 #167입니다.
 - PencilKit: Apple Pencil 필기(#17)
-- CI는 두 job입니다. Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. macOS job은 앱을 빌드해 iPad 시뮬레이터(iOS 26.5 런타임)에서 단위·UI 시험을 돌리고, 계약 하네스를 Apple Foundation 위에서 한 번 더 돌립니다. macOS job은 matrix의 두 절반으로 나뉘어 따로 돕니다(#178). 한 절반은 UI 시험 클래스 `StudyUITests`만, 다른 절반은 그 클래스를 뺀 시험 전부(단위 시험과 나머지 UI 시험)와 계약 하네스를 돌립니다. 서명은 시뮬레이터용 ad-hoc뿐입니다.
+- CI는 두 job입니다. Linux job은 kit 시험, 계약 하네스, Hub e2e를 돌립니다. macOS job은 앱을 빌드해 iPad 시뮬레이터(iOS 26.5 런타임)에서 단위·UI 시험을 돌리고, 계약 하네스를 Apple Foundation 위에서 한 번 더 돌립니다. macOS job은 matrix의 두 절반으로 나뉘어 따로 돕니다(#178). 한 절반은 UI 시험 클래스 `StudyUITests`와 `PanesUITests`만, 다른 절반은 그 두 클래스를 뺀 시험 전부(단위 시험과 나머지 UI 시험)와 계약 하네스를 돌립니다. 서명은 시뮬레이터용 ad-hoc뿐입니다.
 
 주요 화면:
 - #16이 만든 것:
@@ -235,8 +235,9 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
   - 강의 상세: AI 노트, 이전 노트, 이 세션의 자료와 녹음. 근거를 누르면 PDF 쪽, 녹음 시각, 사진이 그 화면 옆에 열립니다. 녹음 재생 옆이나 아래에 그 세그먼트의 전사가 있습니다.
 - #178이 더한 것:
   - detail 안의 두 칸: 왼쪽에 연 문서·사진·녹음, 오른쪽에 사이드바에서 고른 화면. 좁으면 하나씩 앞에 옵니다(D37 "화면 배치").
+  - 노트 편집기는 오른쪽 칸의 페이지입니다. 문서를 넘기고 필기하면서 적고, 적던 글은 창마다 따로 남습니다.
 - 이어서 할 것:
-  - 노트 편집기를 오른쪽 칸으로, 복원, 키보드, 포인터, 접근성: #178
+  - 복원, 키보드, 포인터, 접근성: #178
   - Pencil toolbar와 필기 레이어: #17
 
 iPadOS 앱은 실제 창 크기, orientation, Split View, Stage Manager에 반응해야 합니다. 칸 수는 size class가 아니라 detail의 폭으로 정합니다(#178). 4:3 화면을 하드코딩하지 않습니다. 배포·서명 방식은 [사내] #115가 정합니다. #16은 그것 없이 시뮬레이터로 마쳤습니다(DECISIONS O7, D37).

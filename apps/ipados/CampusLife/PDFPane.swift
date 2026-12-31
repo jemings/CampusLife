@@ -35,11 +35,41 @@ private final class PagesView: PDFView {
         didSet { if asked != nil { setNeedsLayout() } }
     }
 
+    /// PDFKit asks for the input as it is made, and UIKit gives it to a view that asked before it was in a window once it is:
+    /// from under whoever types beside the document (#178 decision 9). So what was asked is taken back then, and only then.
+    override func willMove(toWindow new: UIWindow?) {
+        super.willMove(toWindow: new)
+        if window == nil, new?.hasInput() == true { takeBack(self) }
+    }
+
+    private func takeBack(_ view: UIView) {
+        view.resignFirstResponder()
+        view.subviews.forEach(takeBack)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard window != nil, let page = asked else { return }
         asked = nil
         go(to: page)
+    }
+}
+
+extension PDFView {
+    /// Has the input and the focus from now on, unless something else in its window has the input.
+    func takeFreeInput() {
+        guard let window, !window.hasInput(besides: self), let documentView, documentView.becomeFirstResponder(),
+              let focus = UIFocusSystem.focusSystem(for: documentView)
+        else { return }
+        focus.requestFocusUpdate(to: documentView)
+        focus.updateFocusIfNeeded()
+    }
+}
+
+extension UIView {
+    /// Whether this view or anything in it, but for other, has the input.
+    func hasInput(besides other: UIView? = nil) -> Bool {
+        self !== other && (isFirstResponder || subviews.contains { $0.hasInput(besides: other) })
     }
 }
 

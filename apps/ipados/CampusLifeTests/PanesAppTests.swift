@@ -492,6 +492,35 @@ final class PanesAppTests {
         #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(pdf, in: window) && frame(pdf).minX == 0 && frame(pdf).width == 420 }, "\(frame(pdf))")
     }
 
+    /// What the list of "할 일" says while the user is at the sidebar of a compact window, nobody saw.
+    @Test func whatFailsWhileTheUserIsAtTheSidebarOfACompactWindowIsToldOnceTheyAreBack() async throws {
+        let window = try await viewers.window(at: .agenda, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let split = try #require(splitView(in: window.rootViewController))
+        window.traitOverrides.horizontalSizeClass = .compact
+        try await resize(window, to: CGSize(width: 420, height: 900))
+        split.children.lazy.compactMap { $0 as? UINavigationController }.first?.popViewController(animated: true)
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return lists(in: window).contains { Self.isSidebar($0) && isBeforeTheUser($0, in: window) }
+        }, "nothing leads to the sidebar")
+        try app.parts.link.betweenPasses { try UITestHub.fillTheDisk(in: app.directory) }
+        let elsewhere = app.services.agenda.window(), release = await app.holdTheStore()
+        elsewhere.startNew()
+        elsewhere.fill { $0.title = "보고서" }
+        elsewhere.saveNew()
+        elsewhere.closeNew()
+        release.signal()
+
+        #expect(try await app.eventually { !app.services.agenda.state.lost.isEmpty })
+        #expect(try await !app.eventually(times: 20) { !app.told.texts.isEmpty }, "told while the sidebar is before the list: \(app.told.texts)")
+
+        window.traitOverrides.horizontalSizeClass = .regular
+        try await resize(window, to: Self.wide)
+        #expect(try await app.eventually { app.told.texts.count == 1 }, "never told: \(app.told.texts)")
+    }
+
     private static func isSidebar(_ list: UICollectionView) -> Bool {
         list.numberOfSections == 1 && list.numberOfItems(inSection: 0) == SidebarSection.allCases.count
     }
@@ -572,19 +601,38 @@ final class PanesAppTests {
 
     // MARK: the input
 
-    private func field(in view: UIView) -> UITextField? {
-        (view as? UITextField) ?? view.subviews.lazy.compactMap { self.field(in: $0) }.first
+    private func field(in view: UIView) -> UITextField? { first(UITextField.self, in: view) }
+
+    private func first<V: UIView>(_ kind: V.Type, in view: UIView) -> V? {
+        (view as? V) ?? view.subviews.lazy.compactMap { self.first(kind, in: $0) }.first
+    }
+
+    /// The first row of the screen pressed.
+    private func pressFirstRow(in window: UIWindow, of count: Int) async throws {
+        #expect(try await app.eventually { window.layoutIfNeeded(); return list(in: window)?.numberOfItems(inSection: 0) == count })
+        let rows = try #require(list(in: window)), first = IndexPath(item: 0, section: 0)
+        rows.delegate?.collectionView?(rows, performPrimaryActionForItemAt: first)
+        rows.delegate?.collectionView?(rows, didSelectItemAt: first)
+    }
+
+    /// The first note opened in its editor, which is a page of "노트", and the text of its body.
+    private func openNote(in window: UIWindow) async throws -> UITextView {
+        try await pressFirstRow(in: window, of: 3)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return first(UITextView.self, in: window) != nil }, "no editor opened")
+        #expect(window.rootViewController?.presentedViewController == nil, "the editor is a sheet")
+        return try #require(first(UITextView.self, in: window))
     }
 
     /// What is typed keeps the input as the window changes, and the pen takes it as it comes down (decision 8).
-    @Test func thePenTakesTheInputBackFromTheOtherPane() async throws {
-        let window = try await viewers.window(at: .link, size: Self.wide)
+    @Test(arguments: [SidebarSection.link, .notes]) func thePenTakesTheInputBackFromTheOtherPane(section: SidebarSection) async throws {
+        let window = try await viewers.window(at: section, size: Self.wide)
         defer { window.isHidden = true }
         window.makeKeyAndVisible()
+        let note = section == .notes ? try await openNote(in: window) : nil
         _ = try await openTree(in: window)
         let canvas = try await write(in: window)
         #expect(try await app.eventually { canvas.view.isFirstResponder })
-        let address = try #require(field(in: window))
+        let address: UIView = try note ?? #require(field(in: window))
         #expect(address.becomeFirstResponder() && !canvas.view.isFirstResponder)
 
         for size in [CGSize(width: 1376, height: 700), CGSize(width: 1250, height: 820), Self.wide] {
@@ -600,24 +648,25 @@ final class PanesAppTests {
 
     /// What is typed in a sheet of the screen goes on as the document comes before that screen.
     @Test func aSheetOfTheScreenIsUsedOnAsTheWindowBecomesNarrow() async throws {
-        let window = try await viewers.window(at: .notes, size: Self.wide)
+        let window = try await viewers.window(at: .conflicts, size: Self.wide)
         defer { window.isHidden = true }
         window.makeKeyAndVisible()
         _ = try await openTree(in: window)
-        #expect(try await app.eventually { window.layoutIfNeeded(); return list(in: window).map { $0.numberOfItems(inSection: 0) > 1 } == true })
-        let notes = try #require(list(in: window))
-        notes.delegate?.collectionView?(notes, performPrimaryActionForItemAt: IndexPath(item: 0, section: 0))
-        notes.delegate?.collectionView?(notes, didSelectItemAt: IndexPath(item: 0, section: 0))
+        app.services.conflicts.reload()
+        #expect(try await app.eventually { app.services.conflicts.records.count == 1 })
+        try await pressFirstRow(in: window, of: 1)
         let root = try #require(window.rootViewController)
-        #expect(try await app.eventually { root.presentedViewController.map { self.field(in: $0.view) != nil } == true })
+        #expect(try await app.eventually { root.presentedViewController.map { first(UISegmentedControl.self, in: $0.view) != nil } == true })
         let sheet = try #require(root.presentedViewController)
-        #expect(try #require(field(in: sheet.view)).isEnabled)
+        #expect(try #require(first(UISegmentedControl.self, in: sheet.view)).isEnabled)
 
         try await resize(window, to: Self.narrow)
 
         #expect(root.presentedViewController === sheet)
-        let title = try #require(field(in: sheet.view))
-        #expect(title.isEnabled && title.becomeFirstResponder(), "the editor over the hidden screen takes no text")
+        let choice = try #require(first(UISegmentedControl.self, in: sheet.view))
+        choice.selectedSegmentIndex = 2
+        choice.sendActions(for: .valueChanged)
+        #expect(try await app.eventually { first(UITextView.self, in: sheet.view)?.becomeFirstResponder() == true }, "the sheet over the hidden screen takes no text")
     }
 
     /// Behind the document a field has no input, as nobody sees it, and keeps what was typed in it.
@@ -638,6 +687,199 @@ final class PanesAppTests {
         try await resize(window, to: Self.wide)
 
         #expect(field(in: window) === address && address.text == "https://hub")
+    }
+
+    // MARK: the note editor
+
+    /// Its text, its field and the input stay as what it cites opens beside it, and the text as the document comes before it
+    /// and goes (#178 decision 9).
+    @Test func aNoteIsTypedInBesideTheDocumentItsEvidenceOpens() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let body = try await openNote(in: window)
+        #expect(body.becomeFirstResponder())
+        body.insertText("고친 글")
+        let typed = try #require(body.text)
+        #expect(typed.contains("고친 글"))
+
+        let pdf = try await openTree(in: window, page: 1)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return frame(body).minX >= frame(pdf).maxX }, "\(frame(body)) \(frame(pdf))")
+        #expect(first(UITextView.self, in: window) === body && body.isFirstResponder && body.text == typed)
+        for size in [CGSize(width: 1032, height: 1376), Self.narrow, Self.wide] {
+            try await resize(window, to: size)
+            #expect(body.window === window && body.text == typed && page(of: pdf) == 1, "\(size)")
+        }
+        #expect(isBeforeTheUser(pdf, in: window) && isBeforeTheUser(body, in: window))
+    }
+
+    @Test func aPDFOpenedWhileNobodyTypesHasTheInput() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+
+        let pdf = try await openTree(in: window)
+
+        #expect(try await app.eventually { pdf.hasInput() })
+    }
+
+    /// How the typing of a note ended before "이 쪽의 필기" of the document was opened.
+    enum TypingEnd: CaseIterable {
+        case besideTheDocument
+        /// The document came before the note, in a window with room for one.
+        case underTheDocument
+        /// The document was behind the note then.
+        case overTheDocument
+    }
+
+    /// The canvas may lose the input once that sheet is gone otherwise (#280). That the focus goes there too shows in no test here:
+    /// the focus system of the test host focuses nothing.
+    @Test(arguments: TypingEnd.allCases) func thePDFHasTheInputUnderItsHandwritingAfterANoteWasTyped(end: TypingEnd) async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        if end != .besideTheDocument { try await resize(window, to: Self.narrow) }
+        let body = try await openNote(in: window)
+        #expect(body.becomeFirstResponder())
+        let pdf = try await openTree(in: window)
+        let viewer = try viewers.viewer(0), ink = try #require(viewer.ink)
+        if end == .overTheDocument {
+            viewer.showScreen()
+            #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(body, in: window) && !isBeforeTheUser(pdf, in: window) })
+            #expect(body.becomeFirstResponder())
+        }
+        if end != .underTheDocument { body.resignFirstResponder() }
+        viewer.showDocument()
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return isBeforeTheUser(pdf, in: window) && !body.isFirstResponder && ink.views[1] != nil
+        })
+
+        ink.openMatters(on: nil)
+
+        #expect(ink.matters != nil && pdf.hasInput())
+        ink.leaveMatters()
+    }
+
+    @Test func theHandwritingOfAPageLeavesTheInputWithWhoeverTypes() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let body = try await openNote(in: window)
+        _ = try await openTree(in: window)
+        let ink = try #require(try viewers.viewer(0).ink)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return ink.views[1] != nil })
+        #expect(body.becomeFirstResponder())
+
+        ink.openMatters(on: nil)
+
+        #expect(ink.matters != nil && body.isFirstResponder)
+        ink.leaveMatters()
+    }
+
+    @Test func theHandwritingOfAPageLeavesTheKeyboardOfAnotherWindow() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
+        defer { [window, other].forEach { $0.isHidden = true } }
+        let pdf = try await openTree(in: window)
+        let ink = try #require(try viewers.viewer(0).ink)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return ink.views[1] != nil })
+        other.makeKeyAndVisible()
+        let body = try await openNote(in: other)
+        #expect(body.becomeFirstResponder())
+        Self.letGo(pdf)
+        #expect(!window.hasInput())
+
+        ink.openMatters(on: nil)
+
+        #expect(pdf.hasInput())
+        #expect(try await app.eventually { window.rootViewController?.presentedViewController?.isBeingPresented == false })
+        #expect(body.isFirstResponder && other.isKeyWindow)
+        ink.leaveMatters()
+    }
+
+    private static func letGo(_ view: UIView) {
+        view.subviews.forEach(letGo)
+        view.resignFirstResponder()
+    }
+
+    @Test func theNextDocumentLeavesTheInputWithWhoeverTypes() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let body = try await openNote(in: window)
+        #expect(body.becomeFirstResponder())
+        let first = try await openTree(in: window).document
+        #expect(body.isFirstResponder)
+
+        let next = try await openTree(in: window, page: 1)
+
+        #expect(try await app.eventually { window.layoutIfNeeded(); return Viewers.pdf(in: window)?.document !== first })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(body.isFirstResponder, "the next document took the input: \(next.hasInput())")
+    }
+
+    /// The note is the page it was before the user went to the sidebar of a compact window (#176 decision 3).
+    @Test func aNoteTypedInHoldsACompactWindowAgainOnceTheUserIsBack() async throws {
+        let text = WindowText(routes: app.services.routes, announcer: app.services.announcer)
+        let window = try await viewers.window(at: .notes, size: Self.wide, text: text)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let split = try #require(splitView(in: window.rootViewController))
+        window.traitOverrides.horizontalSizeClass = .compact
+        try await resize(window, to: CGSize(width: 420, height: 900))
+        try await openNote(in: window).insertText("고친 글")
+        #expect(try await app.eventually { !text.unsaved.isEmpty })
+
+        split.children.lazy.compactMap { $0 as? UINavigationController }.first?.popViewController(animated: true)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return lists(in: window).contains { Self.isSidebar($0) && isBeforeTheUser($0, in: window) } })
+        #expect(try await app.eventually { text.unsaved.isEmpty })
+        let sidebar = try #require(lists(in: window).first(where: Self.isSidebar))
+        let row = IndexPath(item: try #require(SidebarSection.allCases.firstIndex(of: .notes)), section: 0)
+        sidebar.selectItem(at: row, animated: false, scrollPosition: [])
+        sidebar.delegate?.collectionView?(sidebar, performPrimaryActionForItemAt: row)
+        sidebar.delegate?.collectionView?(sidebar, didSelectItemAt: row)
+
+        #expect(try await app.eventually { window.layoutIfNeeded(); return first(UITextView.self, in: window).map { isBeforeTheUser($0, in: window) } == true })
+        #expect(try await app.eventually { !text.unsaved.isEmpty }, "the typed note no longer holds the window")
+    }
+
+    @Test func whatIsTypedInANoteOfOneWindowIsNotInTheOther() async throws {
+        let one = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
+        defer { [one, other].forEach { $0.isHidden = true } }
+        let (body, same) = (try await openNote(in: one), try await openNote(in: other))
+        let before = same.text
+        #expect(body.text == before)
+
+        body.insertText("고친 글")
+
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(body.text != before && same.text == before)
+    }
+
+    /// The list goes on where the note was opened from.
+    @Test func theListIsWhereItWasOnceTheEditorCloses() async throws {
+        try app.parts.link.betweenPasses {
+            for number in 1...60 { _ = try app.parts.items.create(ItemData(kind: .note, title: "노트 \(number)", fields: [:])) }
+        }
+        app.services.notes.reload()
+        try turnAccessibilityOn()
+        let window = try await viewers.window(at: .notes)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        #expect(try await app.eventually { window.layoutIfNeeded(); return list(in: window)?.numberOfItems(inSection: 0) == 63 })
+        let rows = try #require(list(in: window)), row = IndexPath(item: 50, section: 0)
+        rows.scrollToItem(at: row, at: .centeredVertically, animated: false)
+        rows.layoutIfNeeded()
+        rows.delegate?.collectionView?(rows, performPrimaryActionForItemAt: row)
+        rows.delegate?.collectionView?(rows, didSelectItemAt: row)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return first(UITextView.self, in: window) != nil })
+
+        try await press("닫기", in: window)
+
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return list(in: window)?.indexPathsForVisibleItems.contains(row) == true
+        }, "\(list(in: window)?.indexPathsForVisibleItems.count ?? 0) rows from the top")
     }
 
     // MARK: what the viewer asks and says
@@ -662,7 +904,7 @@ final class PanesAppTests {
         #expect(viewer.ink?.canvas === canvas && viewer.ink?.mode == .writing)
     }
 
-    /// A screen with a sheet of its own under the viewer's dialogs, as the note editor over "노트".
+    /// A screen with a sheet of its own under the viewer's dialogs, as a record over "충돌".
     private struct WithSheet: View {
         final class Asked: ObservableObject { @Published var isOpen = true }
 
