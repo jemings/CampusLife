@@ -1,0 +1,98 @@
+package campuslife.android.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import campuslife.android.R
+import campuslife.android.data.Deleting
+import campuslife.android.lectures.Citable
+import campuslife.android.lectures.Thing
+
+/** What asks to delete a thing for good, by the name it is shown under; null where nothing is deleted. The question shows over any screen. */
+val LocalDeletion = staticCompositionLocalOf<((Thing, String) -> Unit)?> { null }
+
+/** The button that asks to delete [thing], called [name] there. Words in no file have none: no purge is of them. */
+@Composable
+internal fun DeletesThing(thing: Thing, name: String, enabled: Boolean = true) {
+    val ask = LocalDeletion.current ?: return
+    if (thing is Thing.Words) return
+    val named = stringResource(R.string.for_good_named, name)
+    TextButton(
+        { ask(thing, name) },
+        Modifier.semantics { contentDescription = named },
+        enabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+    ) { Text(stringResource(R.string.for_good)) }
+}
+
+/** The original open under [key] as these rows have it; null when none of them is of it. */
+internal fun Citable.thingOpen(key: String): Thing? =
+    (files.map(Thing::File) + photos.map(Thing::Photo) + recordings.map(Thing::Sound)).firstOrNull { it.isOpen(key) }
+
+/** The question [model] asks, over whatever screen shows. [damagedKept] when copies of an older database are kept, which nothing deletes from. */
+@Composable
+internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val asked = state.asked ?: return
+    val plan = asked.plan
+    ForGood(stringResource(R.string.deleting_ask, asked.name), onClose = model::close, onConfirm = model::confirm) {
+        if (asked.again) Text(stringResource(R.string.deleting_again), color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.deleting_goes))
+        if (plan.recordings.isNotEmpty()) Text(stringResource(R.string.deleting_whole_recording))
+        if (plan.alsoIn > 0) Text(stringResource(R.string.deleting_also_in, plan.alsoIn))
+        val (held, made) = plan.made.partition { it.isHeld }
+        if (made.isNotEmpty()) {
+            Text(stringResource(R.string.deleting_made))
+            for (item in made) Together(item, item.id in asked.together) { model.choose(item.id, it) }
+        }
+        for (item in held) Text(stringResource(R.string.deleting_held, item.title))
+        if (plan.photosStay > 0) Text(stringResource(R.string.deleting_photos_stay, plan.photosStay))
+        if (plan.captures > 0) Text(stringResource(if (plan.wordsStay) R.string.deleting_words_stay else R.string.deleting_record_stays))
+        Text(stringResource(R.string.deleting_copies_stay))
+        if (damagedKept) Text(stringResource(R.string.for_good_damaged))
+    }
+}
+
+/** An Item made of the original, checked while it [goes] with it. */
+@Composable
+private fun Together(item: Deleting.Made, goes: Boolean, onChoose: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(goes, role = Role.Checkbox, onValueChange = onChoose), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Checkbox(goes, onCheckedChange = null)
+        val kind = kindName(item.kind)
+        Text("${item.title} (${if (item.isTrashed) stringResource(R.string.deleting_in_trash, kind) else kind})")
+    }
+
+/** Why the original last asked about was not deleted, or not whole; null while there is nothing to say. */
+@Composable
+internal fun deletingLine(model: DeletingModel): StatusLine? {
+    val state by model.state.collectAsStateWithLifecycle()
+    val told = state.told ?: return null
+    return StatusLine("deleting:$told") {
+        val text = when (told.why) {
+            DeletingModel.Why.UNFINISHED -> R.string.deleting_unfinished
+            DeletingModel.Why.GONE -> R.string.deleting_gone
+            DeletingModel.Why.FILES_LEFT -> R.string.deleting_files_left
+            DeletingModel.Why.FAILED -> R.string.deleting_failed
+        }
+        ToldLine(stringResource(text, told.name), stringResource(R.string.for_good), model::dismissTold, Modifier.padding(horizontal = 16.dp))
+    }
+}

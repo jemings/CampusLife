@@ -115,6 +115,7 @@ internal fun ThingRow(
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }
             }
             if (on.binding != null) BindsThing(thing, name, of, on.binding)
+            DeletesThing(thing, name, free)
         }
     }
 }
@@ -141,7 +142,7 @@ private fun OpensThing(thing: Thing, name: String, enabled: Boolean, onOpen: (Th
 }
 
 /** Whether it is what is open under [key] ([Subject.key]). */
-private fun Thing.isOpen(key: String): Boolean {
+internal fun Thing.isOpen(key: String): Boolean {
     val blob = Subject.Cited.blobOf(key)
     return when (this) {
         is Thing.File -> entry.attachment.id == key || entry.attachment.blobSha256 == blob

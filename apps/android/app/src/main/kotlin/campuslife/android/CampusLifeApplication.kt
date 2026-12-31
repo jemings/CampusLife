@@ -27,18 +27,18 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Captures
 import campuslife.android.data.CardMaker
+import campuslife.android.data.Deleting
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.EveryCommitSynced
-import campuslife.android.data.Deleting
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OwnerDevice
-import campuslife.android.data.Place
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
+import campuslife.android.data.Trace
 import campuslife.android.data.Trash
 import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
@@ -57,6 +57,7 @@ import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.CitedEvidence
+import campuslife.android.ui.DeletingModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.LecturesModel
@@ -79,7 +80,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -226,11 +226,11 @@ class AppGraph(
     /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) }
 
-    /** The originals no row names, on "설정". Nothing closes one but that a row names it again. */
+    /** The originals no row names, on "설정". One closes as a row names it again, or as it is deleted. */
     val unnamed: StockModel by lazy {
         val originals = UnnamedOriginals(owner, files)
         val stock = originals.observe()
-        val opener = materialsModel(stock.map { it.files }, originals::named) { flowOf(true) }
+        val opener = materialsModel(stock.map { it.files }, originals::named, originals::observeHeld)
         StockModel(stock, Lectures(db, items), materials::open, originals::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
@@ -244,15 +244,18 @@ class AppGraph(
         TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
-    val deleting: Deleting by lazy { Deleting(owner, ::clear) }
+    /** One for all screens that show an original. "설정" counts those no row names. */
+    val deleting: DeletingModel by lazy {
+        DeletingModel(Deleting(owner, ::clear), CoroutineScope(SupervisorJob() + Dispatchers.IO), deleted = settingsModel::load)
+    }
 
-    /** Empties [place] of what is [gone]; those of the store the owner has emptied. */
-    private fun clear(place: Place, gone: Deleting.Gone): Unit = when (place) {
-        Place.RECORDING_FOLDER -> recordings.forget(gone.recordings)
-        Place.PHOTO_FOLDER -> photos.forget(gone.originals)
-        Place.ROWS, Place.OUTBOX, Place.FILE, Place.DATABASE_FILE -> Unit
-        Place.EXCERPTS -> excerpts.clear()
-        Place.NOTIFICATIONS -> alarms.replan()
+    /** Empties [trace] of what is [gone]; those of the store the owner has emptied. */
+    private fun clear(trace: Trace, gone: Deleting.Gone): Unit = when (trace) {
+        Trace.RECORDING_FOLDER -> recordings.forget(gone.recordings)
+        Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
+        Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
+        Trace.EXCERPTS -> excerpts.clear()
+        Trace.NOTIFICATIONS -> alarms.replan()
     }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */

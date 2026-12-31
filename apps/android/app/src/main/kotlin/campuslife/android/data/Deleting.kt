@@ -22,10 +22,10 @@ import java.util.UUID
 
 /**
  * Every place the app puts the bytes of an original or words read from it in, one to each entry, in the order a purge empties them.
- * Its test (EveryPlaceTest) goes through the same list: a place added here has to be emptied by the one and looked into by the
+ * Its test (EveryTraceTest) goes through the same list: a place added here has to be emptied by the one and looked into by the
  * other, or neither compiles.
  */
-enum class Place {
+enum class Trace {
     /** The folder a recording is written in, when it could not be deleted as the recording was sealed. */
     RECORDING_FOLDER,
 
@@ -56,7 +56,7 @@ enum class Place {
  * shows the [Plan] and gives back the one the user said yes to, and what the rows say otherwise by then is asked about again.
  * [clear] empties a place that is not the [owner]'s.
  */
-class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) -> Unit = { _, _ -> }) {
+class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) -> Unit = { _, _ -> }) {
     private val db = owner.db
 
     /** What a purge takes: the [originals] by their sha256, and the Captures whose sound it is. */
@@ -69,6 +69,8 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) 
     data class Plan(
         val originals: Set<String>,
         val recordings: Set<String> = emptySet(),
+        /** The Captures it was taken in with, whose rows stay. */
+        val captures: Int = 0,
         /** The other places the same bytes were taken in, which lose them too. */
         val alsoIn: Int = 0,
         val made: List<Made> = emptyList(),
@@ -109,6 +111,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) 
             Plan(
                 originals,
                 recordings = all.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.mapTo(HashSet()) { it.captureId },
+                captures = captures.size,
                 alsoIn = (all.map { it.id } - own.map { it.id }.toSet()).size,
                 made = madeOf(all, originals),
                 photosStay = if (thing is Thing.Sound) inThese.count { it.role == AttachmentRole.PHOTO && it.blobSha256 !in originals } else 0,
@@ -121,7 +124,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) 
     fun delete(thing: Thing, plan: Plan, together: Set<String>): Outcome {
         val gone = Gone(plan.originals, plan.recordings)
         // The bytes are stored: what is left of them where they came from goes first, or a start after a death would take it in anew.
-        for (place in Place.entries.filter { it < Place.ROWS }) clear(place, gone)
+        for (place in Trace.entries.filter { it < Trace.ROWS }) clear(place, gone)
         val purge = try {
             owner.purge(plan.originals) {
                 val now = plan(thing)
@@ -135,7 +138,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) 
             return Outcome.Changed(changed.answer)
         }
         check(purge is Purge.Purged) { "the owner refused to delete ${plan.originals}: $purge" }
-        for (place in Place.entries.filter { it > Place.DATABASE_FILE }) afterCommit { clear(place, gone) }
+        for (place in Trace.entries.filter { it > Trace.DATABASE_FILE }) afterCommit { clear(place, gone) }
         return Outcome.Deleted(filesLeft = owner.holdsAny(plan.originals))
     }
 

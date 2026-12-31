@@ -394,6 +394,10 @@ interface OwnerDao {
     @Upsert
     fun put(purged: PurgedBlob)
 
+    /** Again as an original goes, one no row names too. */
+    @Query("SELECT count(*) FROM purged_blob")
+    fun observePurges(): Flow<Int>
+
     @Query("SELECT * FROM purged_blob")
     fun purgedBlobs(): List<PurgedBlob>
 

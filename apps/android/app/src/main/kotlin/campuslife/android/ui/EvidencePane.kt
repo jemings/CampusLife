@@ -129,7 +129,7 @@ internal fun EvidencePane(
         // Said beside the file being fetched, or that did not come, as beside one that plays.
         val said = saidOf(heard?.playing, recordingNow)
         Column(line.semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
-        MaterialOpen(session, evidence, Modifier.weight(1f), title = title, viewer = { viewing, room ->
+        MaterialOpen(session, evidence, Modifier.weight(1f), title = title, beside = { found?.thingOpen(session.subject.key)?.let { DeletesThing(it, title) } }, viewer = { viewing, room ->
             when (val place = open?.place) {
                 null -> Unit
                 is Place.InPages -> Placed(place, viewing.drawn(open.drawing, evidence, session), evidence, room, viewer)
