@@ -174,6 +174,35 @@ final class NotesWindowTests {
         #expect(way == nil && window.asking == .conflict("record") && window.editor?.body == "고친 본문")
     }
 
+    /// Asked for from another screen meanwhile, it is not closed: it is there as it was stored, for the next edit to go on from.
+    @Test func theNoteBeingSavedAskedForAgainIsOpenAsItWasStored() throws {
+        let tree = try note("트리")
+        var window = window(on: tree, typing: "고친\r\n본문")
+        let saving = window.save(), asked = try #require(saving)
+        window.open(tree)
+        #expect(window.asking == nil && window.editor?.id == asked.id)
+
+        window.ended(asked, stored: true)
+
+        let editor = try #require(window.editor)
+        #expect(editor.note?.id == tree.id && editor.title == "트리" && !editor.isSaving && !editor.isChanged)
+        #expect(editor.note?.body == "고친\n본문", "a save of the next edit would conflict with this one")
+    }
+
+    @Test func theNoteAskedForAgainStaysAsItsSaveFailsAndTheNextSaveClosesIt() throws {
+        let tree = try note("트리")
+        var window = window(on: tree, typing: "고친 본문")
+        let first = window.save(), failed = try #require(first)
+        window.open(tree)
+        window.ended(failed, stored: false)
+        #expect(window.editor?.body == "고친 본문" && window.editor?.canSave == true)
+
+        let second = window.save(), stored = try #require(second)
+        window.ended(stored, stored: true)
+
+        #expect(window.editor == nil)
+    }
+
     // MARK: another device's edit
 
     /// The save goes out over what the editor opened with (D18), however long the window was elsewhere.

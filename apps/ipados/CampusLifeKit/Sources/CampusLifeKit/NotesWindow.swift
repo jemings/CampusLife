@@ -31,6 +31,8 @@ public struct NotesWindow: Sendable, Hashable {
         private var draft: Draft
         /// The text is on its way to the store: until that ends it takes no typing and no second save.
         public fileprivate(set) var isSaving = false
+        /// Its note was asked for again during the save.
+        fileprivate var isWanted = false
 
         fileprivate init(_ note: Notes.Note?, id: UUID = UUID()) {
             self.id = id
@@ -68,6 +70,18 @@ public struct NotesWindow: Sendable, Hashable {
         /// A note keeps a title.
         public var canSave: Bool { !isSaving && isChanged && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+        /// The note as a save of what is typed leaves it, for the next edit to go on from.
+        fileprivate var stored: Notes.Note? {
+            guard let note, case .edit(let edit) = draft else { return nil }
+            func text(_ key: String, _ old: String?) -> String? {
+                if case .string(let new)? = edit.changes[key] { new } else { old }
+            }
+            return Notes.Note(
+                id: note.id, title: text("title", note.title) ?? note.title, body: text("body", note.body), rev: note.rev, refs: note.refs,
+                pending: true
+            )
+        }
+
         private mutating func change(_ new: (inout NewNote) -> Void, _ edit: (inout NoteDraft) -> Void) {
             switch draft {
             case .new(var draft):
@@ -94,10 +108,14 @@ public struct NotesWindow: Sendable, Hashable {
 
     public init() {}
 
-    /// Opens the editor on note, over another as its other ways out. The note open already stays with its text.
+    /// Opens the editor on note, over another as its other ways out. The note open already stays with its text, also once a
+    /// save of it that is on its way ends.
     public mutating func open(_ note: Notes.Note) {
-        if editor?.note?.id == note.id, editor?.isChanged == true { return }
-        leave(by: .open(note))
+        guard let editor, editor.note?.id == note.id, editor.isChanged else {
+            leave(by: .open(note))
+            return
+        }
+        self.editor?.isWanted = editor.isSaving
     }
 
     public mutating func startNew() { leave(by: .new) }
@@ -145,9 +163,10 @@ public struct NotesWindow: Sendable, Hashable {
     /// The save of asked ended. It closes the editor it was asked in, and no other the user opened since: by the way out
     /// that waited for the user, as nothing is left to lose. Which way it left; nil when it stays.
     @discardableResult public mutating func ended(_ asked: Editor, stored: Bool) -> Exit? {
-        guard editor?.id == asked.id else { return nil }
-        if stored { return go(asking ?? .close) }
-        editor?.isSaving = false
+        guard let editor, editor.id == asked.id else { return nil }
+        if stored { return go(asking ?? (editor.isWanted ? editor.stored.map(Exit.open) : nil) ?? .close) }
+        self.editor?.isSaving = false
+        self.editor?.isWanted = false
         return nil
     }
 
