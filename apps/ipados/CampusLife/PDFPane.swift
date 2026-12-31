@@ -35,42 +35,16 @@ private final class PagesView: PDFView {
         didSet { if asked != nil { setNeedsLayout() } }
     }
 
-    // The PDF has the input whenever nobody types (#178 decision 9). PDFKit asks for it as it is made, and UIKit gives it to a
-    // view that asked before it was in a window once it is, from under whoever types beside the document: that is taken back,
-    // and given once the typing ends. Where nobody had the input as "이 쪽의 필기" came up, UIKit took it from the canvas once
-    // that sheet was gone (#280).
-
+    /// PDFKit asks for the input as it is made, and UIKit gives it to a view that asked before it was in a window once it is:
+    /// from under whoever types beside the document (#178 decision 9). So what was asked is taken back then, and only then.
     override func willMove(toWindow new: UIWindow?) {
         super.willMove(toWindow: new)
         if window == nil, new?.hasInput() == true { takeBack(self) }
     }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(typingEnded), name: name, object: nil)
-        }
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
-
     private func takeBack(_ view: UIView) {
         view.resignFirstResponder()
         view.subviews.forEach(takeBack)
-    }
-
-    /// Not at once: another field may take over.
-    @objc private func typingEnded() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let window, !window.hasInput(), isBeforeTheUser(in: window) else { return }
-            documentView?.becomeFirstResponder()
-        }
-    }
-
-    /// Neither behind the screen nor under a sheet.
-    private func isBeforeTheUser(in window: UIWindow) -> Bool {
-        window.rootViewController?.presentedViewController == nil
-            && sequence(first: self as UIView, next: \.superview).allSatisfy(\.isUserInteractionEnabled)
     }
 
     override func layoutSubviews() {
@@ -78,6 +52,17 @@ private final class PagesView: PDFView {
         guard window != nil, let page = asked else { return }
         asked = nil
         go(to: page)
+    }
+}
+
+extension PDFView {
+    /// Has the input and the focus from now on, unless something else in its window has the input.
+    func takeFreeInput() {
+        guard let window, !window.hasInput(besides: self), let documentView, documentView.becomeFirstResponder(),
+              let focus = UIFocusSystem.focusSystem(for: documentView)
+        else { return }
+        focus.requestFocusUpdate(to: documentView)
+        focus.updateFocusIfNeeded()
     }
 }
 
@@ -94,7 +79,7 @@ struct PDFPaneView: UIViewRepresentable {
 
     let document: PDFDocument
     let page: Ask
-    /// Where the reader is, from 0: a pane made anew opens there, as it is for each PDF.
+    /// Where the reader is, from 0: a pane made anew, or of another PDF, opens there.
     let current: Int
     var ink: (any PDFPageOverlayViewProvider)? = nil
     /// Whether the page is written on: it is alone on the screen then, and the touches are its canvas's.
@@ -114,6 +99,12 @@ struct PDFPaneView: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.turned = turned
+        if view.document !== document {
+            view.pageOverlayViewProvider = ink
+            view.document = document
+            context.coordinator.asked = page
+            PDFPane.go(view, to: current)
+        }
         if context.coordinator.asked != page {
             context.coordinator.asked = page
             PDFPane.go(view, to: page.page)

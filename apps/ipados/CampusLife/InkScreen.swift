@@ -176,9 +176,12 @@ final class InkScreen: NSObject, ObservableObject {
 
     /// paper: a picture of the page, to draw its handwriting on.
     func openMatters(on paper: UIImage?) {
-        guard matters == nil, let box = views[number]?.space.pageBox else { return }
-        let page = InkPage(target: target, number: number)
+        guard matters == nil, let view = views[number] else { return }
+        let (page, box) = (InkPage(target: target, number: number), view.space.pageBox)
         worked()
+        // As typing ends, or a row is tapped, the focus is on a row of a list. UIKit gives it back to what had it as the sheet
+        // came up once the sheet is gone, and the input with it, which the canvas may have by then (#280).
+        if canvas?.view.isFirstResponder != true { view.pdf?.takeFreeInput() }
         isUnderSheet = true
         matters = MattersScreen(page: page, box: box, paper: paper, works: works) { [weak self] hasLeft in
             self?.goOn(on: page.number, hasLeft: hasLeft)

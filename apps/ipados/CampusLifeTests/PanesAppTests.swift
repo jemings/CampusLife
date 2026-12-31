@@ -713,7 +713,6 @@ final class PanesAppTests {
         #expect(isBeforeTheUser(pdf, in: window) && isBeforeTheUser(body, in: window))
     }
 
-    /// While nobody types PDFKit has it, as UIKit takes it from the canvas otherwise where a sheet is gone (#280).
     @Test func aPDFOpenedWhileNobodyTypesHasTheInput() async throws {
         let window = try await viewers.window(at: .notes, size: Self.wide)
         defer { window.isHidden = true }
@@ -724,22 +723,83 @@ final class PanesAppTests {
         #expect(try await app.eventually { pdf.hasInput() })
     }
 
-    /// So also once the typing beside it ends: put away, or as the document comes before the note in a narrow window.
-    @Test(arguments: [true, false]) func aPDFOpenedWhileANoteIsTypedHasTheInputOnceNobodyTypes(isWide: Bool) async throws {
+    /// How the typing of a note ended before "이 쪽의 필기" of the document was opened.
+    enum TypingEnd: CaseIterable {
+        case besideTheDocument
+        /// The document came before the note, in a window with room for one.
+        case underTheDocument
+        /// The document was behind the note then.
+        case overTheDocument
+    }
+
+    /// The canvas may lose the input once that sheet is gone otherwise (#280). That the focus goes there too shows in no test here:
+    /// the focus system of the test host focuses nothing.
+    @Test(arguments: TypingEnd.allCases) func thePDFHasTheInputUnderItsHandwritingAfterANoteWasTyped(end: TypingEnd) async throws {
         let window = try await viewers.window(at: .notes, size: Self.wide)
         defer { window.isHidden = true }
         window.makeKeyAndVisible()
-        if !isWide { try await resize(window, to: Self.narrow) }
+        if end != .besideTheDocument { try await resize(window, to: Self.narrow) }
         let body = try await openNote(in: window)
         #expect(body.becomeFirstResponder())
         let pdf = try await openTree(in: window)
-
-        if isWide {
-            #expect(body.isFirstResponder && !pdf.hasInput())
-            body.resignFirstResponder()
+        let viewer = try viewers.viewer(0), ink = try #require(viewer.ink)
+        if end == .overTheDocument {
+            viewer.showScreen()
+            #expect(try await app.eventually { window.layoutIfNeeded(); return isBeforeTheUser(body, in: window) && !isBeforeTheUser(pdf, in: window) })
+            #expect(body.becomeFirstResponder())
         }
+        if end != .underTheDocument { body.resignFirstResponder() }
+        viewer.showDocument()
+        #expect(try await app.eventually {
+            window.layoutIfNeeded()
+            return isBeforeTheUser(pdf, in: window) && !body.isFirstResponder && ink.views[1] != nil
+        })
 
-        #expect(try await app.eventually { pdf.hasInput() }, "nobody has the input as \"이 쪽의 필기\" comes up (#280)")
+        ink.openMatters(on: nil)
+
+        #expect(ink.matters != nil && pdf.hasInput())
+        ink.leaveMatters()
+    }
+
+    @Test func theHandwritingOfAPageLeavesTheInputWithWhoeverTypes() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let body = try await openNote(in: window)
+        _ = try await openTree(in: window)
+        let ink = try #require(try viewers.viewer(0).ink)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return ink.views[1] != nil })
+        #expect(body.becomeFirstResponder())
+
+        ink.openMatters(on: nil)
+
+        #expect(ink.matters != nil && body.isFirstResponder)
+        ink.leaveMatters()
+    }
+
+    @Test func theHandwritingOfAPageLeavesTheKeyboardOfAnotherWindow() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
+        defer { [window, other].forEach { $0.isHidden = true } }
+        let pdf = try await openTree(in: window)
+        let ink = try #require(try viewers.viewer(0).ink)
+        #expect(try await app.eventually { window.layoutIfNeeded(); return ink.views[1] != nil })
+        other.makeKeyAndVisible()
+        let body = try await openNote(in: other)
+        #expect(body.becomeFirstResponder())
+        Self.letGo(pdf)
+        #expect(!window.hasInput())
+
+        ink.openMatters(on: nil)
+
+        #expect(pdf.hasInput())
+        #expect(try await app.eventually { window.rootViewController?.presentedViewController?.isBeingPresented == false })
+        #expect(body.isFirstResponder && other.isKeyWindow)
+        ink.leaveMatters()
+    }
+
+    private static func letGo(_ view: UIView) {
+        view.subviews.forEach(letGo)
+        view.resignFirstResponder()
     }
 
     @Test func theNextDocumentLeavesTheInputWithWhoeverTypes() async throws {
