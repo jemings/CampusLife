@@ -61,14 +61,22 @@ internal fun titleOf(thing: Thing): String = when (thing) {
     is Thing.Words -> stringResource(R.string.things_text, takenAt(thing.at))
 }
 
-/** What each of [things], those of one Capture, is called there, by its id: two of the same name each have their number after it. */
+/** What each of [things], those of one Capture, is called there, by its id, and no two the same: of one name each has a number after it that makes a name none has. */
 @Composable
 internal fun titlesOf(things: List<Thing>): Map<String, String> {
     val titles = things.map { it.id to titleOf(it) }
-    val same = titles.groupBy({ it.second }, { it.first })
+    val times = titles.groupingBy { it.second }.eachCount()
+    val taken = times.keys.toHashSet()
+    val last = HashMap<String, Int>()
     return titles.associate { (id, title) ->
-        val alike = same.getValue(title)
-        id to if (alike.size > 1) stringResource(R.string.things_same, title, alike.indexOf(id) + 1) else title
+        if (times.getValue(title) == 1) return@associate id to title
+        var name: String
+        do {
+            val number = last.getOrDefault(title, 0) + 1
+            last[title] = number
+            name = stringResource(R.string.things_same, title, number)
+        } while (!taken.add(name))
+        id to name
     }
 }
 
@@ -106,7 +114,7 @@ internal fun ThingRow(
                 val save = stringResource(R.string.materials_save_named, name)
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }
             }
-            if (on.binding != null) BindsThing(thing, of, on.binding)
+            if (on.binding != null) BindsThing(thing, name, of, on.binding)
         }
     }
 }

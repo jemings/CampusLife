@@ -160,20 +160,10 @@ class CaptureScreenTest {
     @Test
     fun `of one capture with several files each button says which it opens`() {
         val at = Instant.parse("2026-03-02T01:00:00Z")
-        fun file(id: String, name: String, type: String) = Thing.File(
-            MaterialShelf.Entry(
-                Attachment(
-                    id = id, captureId = "several", blobSha256 = id.repeat(32), role = AttachmentRole.FILE, cloudPolicy = CloudPolicy.LOCAL_ONLY,
-                    originalFilename = name, detectedMime = type,
-                ),
-                at,
-                if (type == Material.PDF) Material.Original("several") else Material.Unsupported,
-            ),
-        )
         val things = listOf(
-            file("a1", "1주차.pdf", Material.PDF),
-            file("a2", "발표.pptx", "application/zip"),
-            file("a3", "발표.pptx", "application/zip"),
+            shared("a1", "1주차.pdf", Material.PDF),
+            shared("a2", "발표.pptx", "application/zip"),
+            shared("a3", "발표.pptx", "application/zip"),
             Thing.Photo(LecturePhoto("p1", at, "b1".repeat(32), "several")),
             Thing.Photo(LecturePhoto("p2", at, "b2".repeat(32), "several")),
         )
@@ -186,7 +176,47 @@ class CaptureScreenTest {
             compose.onNodeWithContentDescription(button).performClick()
         }
         assertEquals(listOf(things[0], things[4], things[3]), opened)
+
+        // The number is this list's: the app that takes the file tells by the ending what it is.
+        for (at in 1..2) {
+            compose.onNodeWithContentDescription("발표.pptx ($at) 다른 앱으로 열기").performClick()
+            val sent = shadowOf(context as Application).nextStartedActivity!!.let { it.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: it }
+            assertEquals(listOf("a${at + 1}".repeat(32), "발표.pptx"), sent.data!!.pathSegments.let { listOf(it.first(), it.last()) })
+        }
     }
+
+    @Test
+    fun `no two things of one capture are called the same, whatever their files are`() {
+        fun titles(vararg names: String): List<String> {
+            var titles = emptyMap<String, String>()
+            val things = names.mapIndexed { at, name -> shared("f$at", name, "application/zip") }
+            compose.runOnIdle { shown.value = { titles = titlesOf(things) } }
+            compose.waitForIdle()
+            return things.map { titles.getValue(it.id) }
+        }
+        compose.setContent { shown.value() }
+
+        assertEquals(listOf("안.pdf (2)", "안.pdf (3)", "안.pdf (1)"), titles("안.pdf", "안.pdf", "안.pdf (1)"))
+        assertEquals(listOf("안.pdf (1)", "안.pdf (3)", "안.pdf (2)"), titles("안.pdf", "안.pdf", "안.pdf (2)"))
+        for (names in listOf(
+            arrayOf("안", "안", "안 (1)", "안 (1)"),
+            arrayOf("안 (1)", "안 (1)", "안", "안", "안 (1) (1)"),
+            arrayOf("안 (2)", "안", "안 (2)", "안", "안"),
+        )) assertEquals(names.size, titles(*names).toSet().size)
+    }
+
+    private val shown = mutableStateOf<@Composable () -> Unit>({})
+
+    private fun shared(id: String, name: String, type: String) = Thing.File(
+        MaterialShelf.Entry(
+            Attachment(
+                id = id, captureId = "several", blobSha256 = id.repeat(32), role = AttachmentRole.FILE, cloudPolicy = CloudPolicy.LOCAL_ONLY,
+                originalFilename = name, detectedMime = type,
+            ),
+            Instant.parse("2026-03-02T01:00:00Z"),
+            if (type == Material.PDF) Material.Original("several") else Material.Unsupported,
+        ),
+    )
 
     @Test
     fun `the capture tab lists what the store holds, through the model the app makes`() {

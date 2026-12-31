@@ -29,12 +29,12 @@ import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureList
 import campuslife.android.lectures.Thing
 
-/** The button that binds [thing], now of the lectures [of], to another, or to none. */
+/** The button that binds [thing], which the list calls [name], now of the lectures [of], to another, or to none. */
 @Composable
-internal fun BindsThing(thing: Thing, of: List<Lecture>, model: BindingModel) {
+internal fun BindsThing(thing: Thing, name: String, of: List<Lecture>, model: BindingModel) {
     val state by model.state.collectAsStateWithLifecycle()
     var choosing by rememberSaveable(thing.id) { mutableStateOf(false) }
-    val named = stringResource(if (of.isEmpty()) R.string.bind_named else R.string.bind_change_named, titleOf(thing))
+    val named = stringResource(if (of.isEmpty()) R.string.bind_named else R.string.bind_change_named, name)
     OutlinedButton({ choosing = true }, Modifier.semantics { contentDescription = named }, !state.writing) {
         Text(stringResource(if (of.isEmpty()) R.string.bind else R.string.bind_change))
     }

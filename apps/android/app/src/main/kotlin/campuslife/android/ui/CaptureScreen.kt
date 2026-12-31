@@ -283,7 +283,11 @@ const val THINGS_LIST = "things-list"
 internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier, state: LazyListState = rememberLazyListState(), open: Session? = null) {
     val things = stock?.listed ?: return Text(stringResource(R.string.agenda_loading), modifier)
     if (things.isEmpty()) return Text(stringResource(R.string.materials_none), modifier)
-    LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) { items(things, key = { it.id }) { ThingRow(it, on, open, of = stock.lecturesOf(it), tells = true) } }
+    LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(things, key = { it.id }) {
+            ThingRow(it, on, open, of = stock.lecturesOf(it), tells = true, name = titlesOf(stock.of(it.capture)).getValue(it.id))
+        }
+    }
 }
 
 /**
