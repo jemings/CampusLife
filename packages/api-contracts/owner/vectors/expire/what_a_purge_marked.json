@@ -1,0 +1,57 @@
+{
+  "about": "A note in the trash lost its photo to a purge later. It goes with the time the others go, and its tombstone is of no purge.",
+  "now": "2026-04-01T00:00:00.001Z",
+  "before": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 6,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "evidence_purged_at": "2026-03-02T00:00:00.000Z",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"}
+    ]
+  },
+  "expired": ["10000000-0000-4000-8000-000000000004"],
+  "after": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      }
+    ],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "rev": 7, "purged_at": null}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"}
+    ]
+  }
+}

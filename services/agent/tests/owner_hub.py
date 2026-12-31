@@ -24,7 +24,7 @@ from unittest.mock import patch
 from campuslife_contracts import canonical_json
 from campuslife_contracts.jsonio import loads_strict
 
-from campuslife_hub import capture_commit, clock, conflict_records, mutations, purge, store
+from campuslife_hub import capture_commit, clock, conflict_records, mutations, purge, store, trash
 from campuslife_hub.blobs import BlobStore
 from campuslife_hub.data_root import Layout
 from campuslife_hub.db import Database, Snapshot, Tx
@@ -42,6 +42,9 @@ JOURNAL_MEMBERS = {
     "attachment": "attachments", "artifact": "artifacts", "suggestion": "suggestions", "relation": "relations", "item": "items", "recall": "recalls",
 }
 """The member of the Hub's purge_journal that names a purged row; it names no ConflictRecord."""
+
+NOBODY = "00000000-0000-4000-8000-000000000000"
+"""The device of a vector that names none, as no Mutation comes with it."""
 
 
 @contextmanager
@@ -189,7 +192,7 @@ class Hub:
         before, chosen = vector["before"], vector["purge"]
 
         async def use(db: Database, blobs: BlobStore) -> tuple[dict, str | None]:
-            await db.write(lambda tx: _seed(tx, vector, "00000000-0000-4000-8000-000000000000"))
+            await db.write(lambda tx: _seed(tx, vector, NOBODY))
             try:
                 purged = await purge.purge_blob(db, blobs, chosen["blob_sha256"], delete_items=chosen["item_ids"], hooks=purge.PurgeHooks())
             except purge.PurgeRefused as refused:
@@ -201,6 +204,24 @@ class Hub:
 
         with _clock_at(vector["now"]):
             return self._with_database(use)
+
+    def expire(self, vector: dict) -> dict:
+        """expired and after of an expire vector: the ids of the Items that left the trash for good, in order. One with a batch
+        (owner_cases.py) has it applied first, at applied_at: then also results, and the answers beside the rows of after."""
+        if "batch" not in vector:
+            return self._expire(vector)
+        applied = self.apply({**vector, "now": vector["applied_at"]})
+        answered = applied["after"].pop("answered")
+        expired = self._expire({**vector, "before": applied["after"]})
+        return {**expired, "results": applied["results"], "after": {**expired["after"], "answered": answered}}
+
+    def _expire(self, vector: dict) -> dict:
+        async def use(db: Database, blobs: BlobStore) -> dict:
+            await db.write(lambda tx: _seed(tx, {"stored_blobs": [], **vector}, NOBODY))
+            expired = await trash.expire(db, now=datetime.fromisoformat(vector["now"]))
+            return {"expired": [each.item for each in expired], "after": await db.read(lambda snap: _rows(snap, _purged_at(vector["before"])))}
+
+        return self._with_database(use)
 
     def media_type(self, vector: dict) -> dict:
         """detected_mime of a media_type vector: null when identify refuses the file, or runs out of memory on it, which ends the

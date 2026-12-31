@@ -44,11 +44,11 @@ from campuslife_hub.extract import formats
 from campuslife_hub.lock import HubLock
 
 SCHEMAS = contract_root() / "schemas"
-SEED = 311_003
+SEED = 311_004
 """Of the cases a pull request and main are held to. Take another when the rules change, after trying some hundred."""
 
-SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05}
-"""How the cases are divided."""
+SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05, "expire": 0.15}
+"""How many of each operation there are to every one of --cases."""
 
 NOW = scenarios.NOW
 INSTANTS = (NOW, scenarios.GIVEN_AT, scenarios.LATER, "2026-03-03T01:00:00.000Z", "2026-03-03T01:00:00.001Z", "0001-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z",
@@ -542,6 +542,26 @@ def purge_case(rng: random.Random) -> dict:
     return {"now": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch(), "purge": {"blob_sha256": blob, "item_ids": sorted(set(items))}}
 
 
+OVER = (
+    scenarios.THIRTY_DAYS, scenarios.OVER_THIRTY_DAYS, "2026-04-01T00:30:00.000Z", "2026-04-01T00:30:00.001Z", "2026-04-01T01:00:00.000Z", "2026-04-01T01:00:00.001Z",
+    "2026-04-02T00:00:00.000Z", NOW,
+)
+"""When the trash is looked at: about thirty days after each of the times something was deleted at."""
+
+
+def expire_case(rng: random.Random) -> dict:
+    case = Case(rng)
+    case.seed()
+    for (entity, _), row in case.rows.items():
+        if entity == "item" and case.chance(0.6):
+            row["deleted_at"] = rng.choice((scenarios.GIVEN_AT, scenarios.LATER, NOW, "2025-12-31T23:59:59.999Z", "2027-01-01T00:00:00.000Z"))
+    for (entity, _), row in case.rows.items():  # an open record keeps its Item: some are resolved
+        if entity == "conflict_record" and case.chance(0.5) and row.pop("set", None):
+            row["resolved"] = {"at": scenarios.GIVEN_AT, "mutation_id": scenarios.m(90)}
+    before = case.before()
+    return {"now": rng.choice(OVER), "applied_at": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch()}
+
+
 HEADS = (
     b"%PDF-", b"%PDF-1.7\n", b"PK\x03\x04", b"PK\x05\x06", cfb_writer.MAGIC, b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF\0\0\0\0WEBP", b"RIFF\0\0\0\0WAVE", b"RIFF",
     b"\0\0\0\x18ftypheic", b"\0\0\0\x18ftypmp42", b"\0\0\0\x18ftypmsf1", b"\0\0\0\x18ftyp", b"\xff\xf1", b"\xff\xf1\x50\x80", b"\xff\xf9", b"\xff\xf0", b"\xff\xfb", b"\xff\xe0", b"\xff", b"ID3",
@@ -740,7 +760,7 @@ def canonical_json_case(rng: random.Random) -> dict:
 
 
 CASES: dict[str, Callable[[random.Random], dict]] = {
-    "apply": apply_case, "purge": purge_case, "media_type": media_type_case, "canonical_json": canonical_json_case,
+    "apply": apply_case, "purge": purge_case, "media_type": media_type_case, "canonical_json": canonical_json_case, "expire": expire_case,
 }
 
 
@@ -787,6 +807,8 @@ def answers_of(operation: str, vector: dict) -> Iterator[tuple[str, ...]]:
             yield operation, mutation["op"], entity if entity in list(store.Entity) else "-", result["result"], result.get("reason", "")
     elif operation == "purge":
         yield operation, vector["result"], vector["why"] or ""
+    elif operation == "expire":
+        yield operation, str(min(len(vector["expired"]), 3))
     elif operation == "media_type":
         yield operation, str(vector["detected_mime"])
     else:

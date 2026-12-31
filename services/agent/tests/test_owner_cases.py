@@ -17,17 +17,17 @@ SEED = 1
 @pytest.mark.filterwarnings("ignore:Empty unicode path extra field")
 def test_a_case_is_the_same_each_time_and_answered_as_by_a_database_of_its_own(tmp_path):
     asked = [(operation, number) for operation in owner_cases.CASES for number in range(12)]
-    lines, _ = owner_cases.written(SEED, asked)
+    lines, _ = owner_cases.written(owner_cases.SEED, asked)
     hub = Hub(tmp_path)
 
     for operation, line in lines:
         assert owner_vectors.answered(hub, operation, json.loads(line)) == json.loads(line)
-    assert owner_cases.written(SEED, asked[::-1])[0] == lines[::-1]
+    assert owner_cases.written(owner_cases.SEED, asked[::-1])[0] == lines[::-1]
 
 
 def test_the_cases_reach_every_answer():
     """An answer never reached would mean that the comparison says nothing of its rule."""
-    _, counts = owner_cases.written(SEED, [("apply", number) for number in range(120)] + [("purge", number) for number in range(40)])
+    _, counts = owner_cases.written(owner_cases.SEED, [("apply", number) for number in range(120)] + [("purge", number) for number in range(40)])
     reached = {(op, reason or result) for operation, op, _, result, reason in (key for key in counts if key[0] == "apply")}
 
     assert {op for op, _ in reached} >= {op for op, _ in ANSWERS}
@@ -68,14 +68,20 @@ def test_a_file_the_hub_has_no_memory_for_is_refused(tmp_path, monkeypatch):
     assert Hub(tmp_path).media_type({"bytes": [{"text": "a"}], "original_filename": None, "declared_mime": None}) == {"detected_mime": None}
 
 
+def test_the_trash_lets_none_go_and_some_and_more_than_one():
+    _, counts = owner_cases.written(owner_cases.SEED, [("expire", number) for number in range(60)])
+
+    assert {("expire", "0"), ("expire", "1"), ("expire", "2")} <= counts.keys()
+
+
 def test_every_operation_has_its_share():
     asked = Counter(operation for operation, _ in owner_cases.numbers(6000))
 
-    assert asked == {"apply": 3000, "purge": 900, "media_type": 1800, "canonical_json": 300}
+    assert asked == {"apply": 3000, "purge": 900, "media_type": 1800, "canonical_json": 300, "expire": 900}
 
 
 def test_the_files_are_of_every_family_and_some_are_refused():
-    _, counts = owner_cases.written(SEED, [("media_type", number) for number in range(900)])
+    _, counts = owner_cases.written(owner_cases.SEED, [("media_type", number) for number in range(900)])
 
     assert {answer for _, answer in counts} >= {"None", *(each.family for each in formats.FORMATS)}
 

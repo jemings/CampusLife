@@ -21,6 +21,7 @@ ROWS = {"change_seq", "entity_cache", "tombstone", "created_content"}
 MEMBERS = {
     "apply": {"about", "now", "device_id", "stored_blobs", "answered", "before", "batch", "results", "after"},
     "purge": {"about", "now", "stored_blobs", "before", "purge", "result", "removed_blobs", "after"},
+    "expire": {"about", "now", "before", "expired", "after"},
     "media_type": {"about", "bytes", "original_filename", "declared_mime", "detected_mime"},
     "canonical_json": {"about", "json", "canonical", "sha256"},
 }
@@ -89,7 +90,7 @@ def test_a_vector_has_the_members_of_its_operation_and_says_what_it_shows(name):
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
-@pytest.mark.parametrize("name", of("apply", "purge"))
+@pytest.mark.parametrize("name", of("apply", "purge", "expire"))
 def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
     rows = read(name)[moment]
 
@@ -107,7 +108,7 @@ def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
     assert rows["change_seq"] == max(revs, default=0), "every write gives a row or a tombstone the next change_seq"
 
 
-@pytest.mark.parametrize("name", of("apply", "purge"))
+@pytest.mark.parametrize("name", of("apply", "purge", "expire"))
 def test_the_rows_of_a_vector_are_those_of_the_changes_feed(name):
     vector = read(name)
 
