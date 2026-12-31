@@ -18,6 +18,12 @@ on:
       - "packages/api-contracts/**"
       - "services/agent/**"
       - ".github/workflows/android.yml"
+  workflow_dispatch:
+    inputs:
+      owner_seed:
+        description: Seed of the random cases for the owner's rules (empty takes the one in owner_cases.py)
+        type: string
+        default: ""
   workflow_call: # by release.yml
     inputs:
       whole:
@@ -94,13 +100,15 @@ jobs:
           name: unsigned-apk
           path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
-      # Another seed each run, which the first step prints: `--seed` and `--only` make a case again. A release is not to stop
-      # at a case nobody saw before, so it has none.
+      # The seed is the one in owner_cases.py, so what turns red is the change and not the draw. New seeds are tried by hand, with
+      # owner_seed. A release has none: main ran the same cases.
       - name: Random cases for the owner's rules, answered by the Hub (#311, D50)
         id: cases
         if: ${{ !cancelled() && !inputs.whole }}
         working-directory: services/agent
-        run: uv run --frozen python tests/owner_cases.py "$RUNNER_TEMP/owner-cases"
+        env:
+          OWNER_SEED: ${{ inputs.owner_seed }}
+        run: uv run --frozen python tests/owner_cases.py "$RUNNER_TEMP/owner-cases" ${OWNER_SEED:+"--seed=$OWNER_SEED"}
       - name: The owner's rules answer them as the Hub did
         if: ${{ !cancelled() && steps.cases.outcome == 'success' }}
         env:
