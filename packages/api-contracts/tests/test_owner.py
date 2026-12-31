@@ -25,6 +25,8 @@ MEMBERS = {
     "media_type": {"about", "bytes", "original_filename", "declared_mime", "detected_mime"},
     "canonical_json": {"about", "json", "canonical", "sha256"},
 }
+# The Items the user lets go of now; without them, those whose thirty days are over.
+MAY_HAVE = {"expire": {"item_ids"}}
 ROW_SCHEMAS = {
     "capture": "capture/capture", "attachment": "capture/attachment", "item": "item/item", "relation": "relation/relation", "tag": "tag/tag",
     "recall": "recall/recall", "conflict_record": "conflict_record/conflict_record",
@@ -88,7 +90,8 @@ def test_every_file_is_a_vector_of_a_known_operation():
 def test_a_vector_has_the_members_of_its_operation_and_says_what_it_shows(name):
     vector = read(name)
 
-    assert set(vector) == MEMBERS[name.split("/")[0]]
+    operation = name.split("/")[0]
+    assert set(vector) - MAY_HAVE.get(operation, set()) == MEMBERS[operation]
     assert vector["about"].endswith(".")
 
 
