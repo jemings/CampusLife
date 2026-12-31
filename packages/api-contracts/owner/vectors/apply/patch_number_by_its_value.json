@@ -1,5 +1,5 @@
 {
-  "about": "3.0 is the 3 the row holds.",
+  "about": "3.0 is the 3 the row holds, in from and in to: the first patch writes 2, and the second finds 2.0 there already.",
   "now": "2026-03-02T01:00:00.000Z",
   "device_id": "d0000000-0000-4000-8000-000000000001",
   "stored_blobs": [],
@@ -24,9 +24,19 @@
       "entity": "item",
       "id": "10000000-0000-4000-8000-000000000001",
       "set": {"fields.credits": {"from": 3.0, "to": 2}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "set": {"fields.credits": {"from": 1, "to": 2.0}}
     }
   ],
-  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["fields.credits"]}],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["fields.credits"]},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied", "applied_fields": ["fields.credits"]}
+  ],
   "after": {
     "change_seq": 2,
     "entity_cache": [
@@ -39,6 +49,9 @@
     ],
     "tombstone": [],
     "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "6f4322aeea9af6f17a84a459b9634e89c25c5c91f92ddc41bc1988c8390de18b"}],
-    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["fields.credits"]}]
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["fields.credits"]},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied", "applied_fields": ["fields.credits"]}
+    ]
   }
 }

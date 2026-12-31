@@ -1,0 +1,141 @@
+{
+  "about": "Every Locator that names the PDF counts: a page of it, and handwriting on it.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "application/pdf",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "file"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 3,
+        "data": {
+          "fields": {"refs": [{"key": "1", "locators": [{"blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "pdf_page", "page": 2, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 3,
+          "schema_version": 1,
+          "title": "2쪽"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 4,
+        "data": {
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {
+                    "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+                    "kind": "annotation",
+                    "layer": "90000000-0000-4000-8000-000000000001",
+                    "page": 1,
+                    "strokes": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+                    "v": 1
+                  }
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "필기 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "40144b1107d9da35aef394085c99c1574005e039e8edd8ae23594159a92bd1ed"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "de212ebce33af26863369724f0d8e8ba99ac2e4d308558eed5f782b4988a577f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "ce4b59a9a4b670bbd2e7b44a673c08133cd379ef906d7e8f186b3deb3dbdb077"}
+    ]
+  },
+  "purge": {"blob_sha256": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "after": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 6,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {"refs": [{"key": "1", "locators": [{"blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "pdf_page", "page": 2, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "2쪽"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 7,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {
+                    "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+                    "kind": "annotation",
+                    "layer": "90000000-0000-4000-8000-000000000001",
+                    "page": 1,
+                    "strokes": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+                    "v": 1
+                  }
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 7,
+          "schema_version": 1,
+          "title": "필기 정리"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T01:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "40144b1107d9da35aef394085c99c1574005e039e8edd8ae23594159a92bd1ed"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "de212ebce33af26863369724f0d8e8ba99ac2e4d308558eed5f782b4988a577f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "ce4b59a9a4b670bbd2e7b44a673c08133cd379ef906d7e8f186b3deb3dbdb077"}
+    ]
+  }
+}

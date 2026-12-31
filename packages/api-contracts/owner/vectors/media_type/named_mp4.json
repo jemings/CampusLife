@@ -1,5 +1,5 @@
 {
-  "about": "An ISO media file whose name ends in .mp4.",
+  "about": "An ISO media file of the brand 'isom' whose name ends in .mp4.",
   "bytes": [{"hex": "00000018"}, {"text": "ftypisom"}],
   "original_filename": "3주차.mp4",
   "declared_mime": null,

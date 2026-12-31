@@ -1,6 +1,6 @@
 {
-  "about": "An ISO media file whose name ends in .mov.",
-  "bytes": [{"hex": "00000018"}, {"text": "ftypisom"}],
+  "about": "An ISO media file of the brand 'qt  ' whose name ends in .mov.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypqt  "}],
   "original_filename": "3주차.mov",
   "declared_mime": null,
   "detected_mime": "video/quicktime"

@@ -2,16 +2,23 @@
 -- phone. The owner alone writes these tables and gives out change_seq, in the transaction of the write they belong to;
 -- a device that is not the owner has none of them, and a backup only reads them.
 --
--- On the owner, three tables of client.sql mean this:
+-- On the owner, these tables of client.sql mean this:
 --   entity_cache     every row there is, not a copy of a Hub's: data is the row as the changes feed has it, without a
 --                    processing_summary, and rev the change_seq of its last write (repeated in data where the entity's
 --                    schema has a rev). A row in the trash is here, with its deleted_at.
 --   mutation_outbox  the owner's own Mutations, each with its result. A mutation_id that has a result here is answered
---                    duplicate; a retry is no result. When a purge takes a row, and when a row leaves the trash after its
---                    thirty days, the body of every answered Mutation that names it loses its content in the same
---                    transaction and keeps mutation_id, op, entity and id: what was purged is in no body either, and the
---                    result still answers. A conflict.resolve names a row through its ConflictRecord, so it is found
---                    before that record goes; a capture.commit names its Attachments (D50).
+--                    duplicate; a retry is no result. What always holds: no answered Mutation here has content for an Item, a
+--                    Capture or an Attachment that is in tombstone, nor has a conflict.resolve whose ConflictRecord, or
+--                    whose record's row, is gone. The content of a body is its data, set or capture; a capture.commit has
+--                    it for its Capture and for every Attachment in it, and loses it whole. So the content goes in the
+--                    transaction in which the row goes (a purge, the end of the thirty days in the trash), and a Mutation
+--                    answered after that is stored without it from the start. mutation_id, op, entity, entity_id and
+--                    result always stay. A ConflictRecord the Hub's rule keeps for a row that was not purged stays as it
+--                    is, where the user sees it (D50).
+--   blob_transfer, local_attachment
+--                    a purge deletes the rows that name the Blob, in its own transaction, and the file after it. If the
+--                    process dies in between, no row names the file and the daily sweep takes it. What else the owner
+--                    uses these two and local_capture for is decided with the app that writes them (PR3 of #311).
 --   meta             empty. It says where a device stands against an owner that is another device.
 -- An (entity, id) is in entity_cache or in tombstone, never in both. Every write gives one of the two the next
 -- change_seq, so no two of them have the same rev and the largest rev is the change_seq.

@@ -1,0 +1,7 @@
+{
+  "about": "The declared type is enough.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypmp42"}],
+  "original_filename": null,
+  "declared_mime": "audio/mp4",
+  "detected_mime": "audio/mp4"
+}

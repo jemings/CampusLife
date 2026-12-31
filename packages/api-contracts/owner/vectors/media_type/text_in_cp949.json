@@ -1,6 +1,6 @@
 {
-  "about": "Text that is no UTF-8 is read as CP949 (한글 문서).",
-  "bytes": [{"hex": "c7d1b1db20b9aebcad"}],
+  "about": "Text that is no UTF-8 is read as CP949, which has letters EUC-KR has not (한글 문서 똠).",
+  "bytes": [{"hex": "c7d1b1db20b9aebcad208c63"}],
   "original_filename": "메모.txt",
   "declared_mime": null,
   "detected_mime": "text/plain"

@@ -1,0 +1,32 @@
+{
+  "about": "Only the entries of the root count, not those of a document inside.",
+  "bytes": [
+    {"hex": "d0cf11e0a1b11ae1"},
+    {"hex": "00", "times": 16},
+    {"hex": "3e000300feff090006000000000000000000000001000000010000000000000000100000feffffff00000000feffffff0000000000000000"},
+    {"hex": "ff", "times": 432},
+    {"hex": "fdfffffffeffffff03000000040000000500000006000000070000000800000009000000feffffff0b0000000c0000000d0000000e0000000f0000001000000011000000fe"},
+    {"hex": "ff", "times": 443},
+    {"hex": "52006f006f007400200045006e007400720079"},
+    {"hex": "00", "times": 45},
+    {"hex": "16000501ffffffffffffffff01"},
+    {"hex": "00", "times": 39},
+    {"hex": "feffffff000000000000000057006f0072006b0062006f006f006b"},
+    {"hex": "00", "times": 49},
+    {"hex": "1200020102000000ffffffffffffffff"},
+    {"hex": "00", "times": 36},
+    {"hex": "0200000000100000000000004d004200440030003000300031"},
+    {"hex": "00", "times": 51},
+    {"hex": "10000100ffffffffffffffff03"},
+    {"hex": "00", "times": 51},
+    {"hex": "57006f007200640044006f00630075006d0065006e0074"},
+    {"hex": "00", "times": 41},
+    {"hex": "1a000201ffffffffffffffffffffffff"},
+    {"hex": "00", "times": 36},
+    {"hex": "0a0000000010"},
+    {"hex": "00", "times": 8198}
+  ],
+  "original_filename": "성적.xls",
+  "declared_mime": null,
+  "detected_mime": "application/vnd.ms-excel"
+}
