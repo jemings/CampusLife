@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Clock
@@ -15,7 +16,11 @@ import java.time.Instant
 /**
  * The folder [current] of the database, with its -wal and -shm, and what becomes of a damaged one. The platform deletes the
  * files of a database it finds damaged, and they may be all there is of the user's data (D50). Here the folder is renamed as a
- * whole into [aside], which nothing deletes, and the app begins a new database; [OriginalsGuard] then has the originals kept.
+ * whole into [aside], which nothing deletes, and the app begins a new database. The originals stay whatever becomes of it
+ * ([OwnerDevice.purge]).
+ *
+ * SQLite takes an empty file, or none, for a database to be made, deletes the -wal beside it and raises nothing. So [made]
+ * says that there was one, and such a file is damage too.
  */
 class StoreFolder(private val current: File, private val aside: File, private val clock: Clock) {
     /** A database moved aside [at], and whether the user [read] of it. */
@@ -25,6 +30,12 @@ class StoreFolder(private val current: File, private val aside: File, private va
 
     /** Written when damage is met while the database is in use, when its files cannot be moved from under it. */
     private val suspect = File(current, "suspect")
+
+    /**
+     * On disk before the database first takes a row, and beside the folder, which may be what is lost. It holds the name of the
+     * last folder moved aside by then: once another was moved, it is of that one and says nothing of a database to come.
+     */
+    private val made = File(current.path + "-made")
 
     /** Whether this process has the database open. */
     @Volatile
@@ -49,12 +60,38 @@ class StoreFolder(private val current: File, private val aside: File, private va
         Settling(FrameworkSQLiteOpenHelperFactory().create(configuration))
     }
 
-    /** Before the database first opens: one that was in use when damage was met is moved aside now, unless it is whole after all. */
+    /**
+     * Before the database first opens: one that was made and is empty or gone is moved aside, and so is one that was in use when
+     * damage was met, unless it is whole after all.
+     */
     @Synchronized
     private fun settle() {
-        if (opened || !suspect.exists()) return
-        if (isWhole()) Files.delete(suspect.toPath()) else moveAside()
+        when {
+            opened -> return
+            wasMade() && database.length() == 0L -> moveAside()
+            suspect.exists() -> if (isWhole()) Files.delete(suspect.toPath()) else moveAside()
+        }
     }
+
+    private fun wasMade(): Boolean = madeAfter()?.let { it >= lastAside() } ?: false
+
+    /** What [made] holds, null when there is none; one that cannot be read still says that there was a database. */
+    private fun madeAfter(): Long? {
+        if (!made.exists()) return null
+        return try {
+            made.readText().toLongOrNull()
+        } catch (failure: IOException) {
+            Log.w(TAG, "$made cannot be read", failure)
+            null
+        } ?: Long.MAX_VALUE
+    }
+
+    private fun noteMade() {
+        if (madeAfter() != lastAside()) writeWhole(made, "${lastAside()}")
+    }
+
+    /** The name of the last folder moved aside, 0 for none. */
+    private fun lastAside(): Long = damaged().firstOrNull()?.at?.toEpochMilli() ?: 0
 
     /** One that cannot be opened for another reason, as with no file handle left, is not said to be damaged: that throws. */
     private fun isWhole(): Boolean = try {
@@ -69,9 +106,11 @@ class StoreFolder(private val current: File, private val aside: File, private va
 
     private fun moveAside() {
         Files.createDirectories(aside.toPath())
-        val taken = damaged().firstOrNull()?.at?.toEpochMilli() ?: Long.MIN_VALUE
-        val name = maxOf(clock.millis(), taken + 1).toString()
+        // The folder may be what is lost: then an empty one says that it was.
+        Files.createDirectories(current.toPath())
+        val name = maxOf(clock.millis(), lastAside() + 1).toString()
         Files.move(current.toPath(), File(aside, name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        syncDirectory(aside)
         Files.createDirectory(current.toPath())
         Log.e(TAG, "the database is damaged; it is kept as $aside/$name")
     }
@@ -101,6 +140,7 @@ class StoreFolder(private val current: File, private val aside: File, private va
 
         override fun onOpen(db: SupportSQLiteDatabase) {
             of.onOpen(db)
+            noteMade()
             opened = true
         }
 

@@ -7,6 +7,7 @@ import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,6 +29,7 @@ class StoreFolderTest {
     private var phone: Phone? = null
     private val current get() = File(folder.root, AppGraph.STORE)
     private val aside get() = File(folder.root, AppGraph.DAMAGED_STORES)
+    private val made get() = File(folder.root, "${AppGraph.STORE}-made")
 
     private fun start(): Phone {
         phone?.close()
@@ -73,6 +75,38 @@ class StoreFolderTest {
         assertEquals("of the rows in the -wal, in ${kept.list().orEmpty().toList()}", emptyList<String>(), rows.filter { it !in held })
         assertEquals(1, next.items.items().size)
         assertEquals(listOf(StoreFolder.Damaged(time.now, read = false)), next.store.damaged())
+    }
+
+    /** SQLite makes a new database of an empty file, or of none, and deletes the -wal beside it, with no error. */
+    @Test
+    fun `a database that is empty or gone is put aside with its -wal, and told of`() {
+        for ((n, database) in listOf(ByteArray(0), null).withIndex()) {
+            val rows = leaveDying()
+            val file = File(current, "owner.db")
+            if (database == null) assertTrue(file.delete()) else file.writeBytes(database)
+            time.pass(Duration.ofDays(1))
+
+            val next = start()
+            assertEquals(emptyList<UserData.ItemView>(), next.items.items())
+
+            assertEquals(n + 1, next.store.damaged().size)
+            assertEquals(StoreFolder.Damaged(time.now, read = false), next.store.damaged().first())
+            val held = File(folders().last(), "owner.db-wal").readText()
+            assertEquals("of the rows in the -wal", emptyList<String>(), rows.filter { it !in held })
+        }
+    }
+
+    @Test
+    fun `a database that is gone with all its files, its folder too, is told of`() {
+        start().course("과목")
+        phone!!.close()
+        for (file in current.listFiles().orEmpty()) assertTrue(file.delete())
+        assertEquals(1, start().also { it.owner.identity() }.store.damaged().size)
+
+        phone!!.close()
+        time.pass(Duration.ofDays(1))
+        assertTrue(current.deleteRecursively())
+        assertEquals(2, start().also { it.owner.identity() }.store.damaged().size)
     }
 
     @Test
@@ -179,6 +213,79 @@ class StoreFolderTest {
 
         assertEquals(emptyList<File>(), folders())
         assertTrue(File(current, "owner.db/in the way").isDirectory)
+    }
+
+    /** The disk as each step of the first start leaves it: the folder, the empty file SQLite makes, the tables, the note of it. */
+    @Test
+    fun `a first start is no damage, wherever it died`() {
+        start().owner.identity()
+        phone!!.close()
+        val whole = File(current, "owner.db").readBytes()
+        val steps = listOf<() -> Unit>(
+            {},
+            { current.mkdirs() },
+            { current.mkdirs(); File(current, "owner.db").createNewFile() },
+            { current.mkdirs(); File(current, "owner.db").writeBytes(whole) },
+            { current.mkdirs(); File(current, "owner.db").writeBytes(whole); File(made.path + ".partial").writeText("") },
+        )
+        for ((n, left) in steps.withIndex()) {
+            assertTrue(current.deleteRecursively() && made.delete())
+            left()
+
+            start().course("과목")
+
+            assertEquals("died after step $n", emptyList<StoreFolder.Damaged>(), phone!!.store.damaged())
+            assertEquals("died after step $n", 1, start().items.items().size)
+            phone!!.close()
+        }
+    }
+
+    /** The disk as each step of putting a database aside leaves it, up to the note of the new one. */
+    @Test
+    fun `a damaged database is told of once, wherever its putting aside died, and so is the next`() {
+        start().owner.identity()
+        phone!!.close()
+        val whole = File(current, "owner.db").readBytes()
+        val note = made.readText()
+        val putAside = { assertTrue(File(aside, "1").mkdirs() && File(File(aside, "1"), "owner.db").createNewFile()) }
+        val steps = listOf<() -> Unit>(
+            { File(current, "owner.db").createNewFile() },
+            { File(current, "owner.db").createNewFile(); aside.mkdirs() },
+            { putAside(); current.delete() },
+            { putAside() },
+            { putAside(); File(current, "owner.db").createNewFile() },
+            { putAside(); File(current, "owner.db").writeBytes(whole) },
+            { putAside(); File(current, "owner.db").writeBytes(whole); File(made.path + ".partial").writeText("1") },
+        )
+        for ((n, left) in steps.withIndex()) {
+            aside.deleteRecursively()
+            assertTrue(current.deleteRecursively() && current.mkdirs())
+            made.writeText(note)
+            left()
+
+            start().course("과목")
+            assertEquals("died after step $n", 1, phone!!.store.damaged().size)
+            assertEquals("died after step $n", 1, start().items.items().size)
+            assertEquals("died after step $n", 1, phone!!.store.damaged().size)
+
+            phone!!.close()
+            assertTrue(File(current, "owner.db").delete())
+            start().owner.identity()
+            assertEquals("the next loss, after step $n", 2, phone!!.store.damaged().size)
+            phone!!.close()
+        }
+    }
+
+    /** Were a row written without it, the loss of the database would later pass for a first start. */
+    @Test
+    fun `a database that cannot be noted as made does not open`() {
+        val inTheWay = File(made.path + ".partial").apply { mkdirs() }
+
+        assertThrows(IOException::class.java) { start().owner.identity() }
+
+        assertTrue(inTheWay.delete())
+        start().owner.identity()
+        assertEquals(emptyList<StoreFolder.Damaged>(), phone!!.store.damaged())
     }
 
     /** The process dies between the folder being put aside and a new one being made. */
