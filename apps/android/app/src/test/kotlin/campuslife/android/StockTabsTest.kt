@@ -160,7 +160,8 @@ class StockTabsTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.goTo(Destination.INBOX)
             press(named(R.string.materials_open_named, "2026-03-02 10:00 사진 (1)"))
-            press(text(R.string.other_app))
+            // The files in the cards have such a button too.
+            press(named(R.string.other_app_named, app.getString(R.string.materials_unnamed)))
 
             val sent = shadowOf(app).nextStartedActivity!!.let { chooser -> chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: chooser }
             assertEquals(PHOTO to "image/jpeg", sent.data!!.pathSegments.first() to sent.type)

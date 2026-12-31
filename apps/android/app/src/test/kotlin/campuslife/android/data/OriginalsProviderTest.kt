@@ -72,6 +72,7 @@ class OriginalsProviderTest {
             "강의\u202Efdp.apk" to "강의_fdp.apk",
             "\u2066안\u2069\u200F.pdf" to "_안__.pdf",
             "안\u200B\uFEFF\u2060\u00AD.pdf" to "안____.pdf",
+            "안\uFFF9녕\uFFFB.pdf" to "안_녕_.pdf",
             "첫\u2028둘\u2029.txt" to "첫_둘_.txt",
             // Letters by their class, and nothing to the eye.
             "안\u3164\u115F\uFFA0.pdf" to "안___.pdf",
