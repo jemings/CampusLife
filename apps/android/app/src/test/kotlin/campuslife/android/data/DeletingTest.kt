@@ -80,10 +80,10 @@ class DeletingTest {
     private fun task(capture: String, title: String): String = review.makeItem(capture, title, ItemKind.TASK)!!
 
     /** An Item made of [capture] as well, which is out of the Inbox by then. */
-    private fun alsoMade(capture: String, title: String, body: String): String = phone.owner.write {
+    private fun alsoMade(capture: String, title: String, body: String, type: RelationType = RelationType.EVIDENCE): String = phone.owner.write {
         val id = createItem(ItemData(ItemKind.NOTE, title, body = body, fields = JsonObject(emptyMap())))
-        val relation = RelationData("item:$id", RelationType.EVIDENCE, "capture:$capture")
-        apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|evidence|${relation.to}", relation))
+        val relation = RelationData("item:$id", type, "capture:$capture")
+        apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|${type.value}|${relation.to}", relation))
         id
     }
 
@@ -105,6 +105,7 @@ class DeletingTest {
         val capture = text("비밀 하나를 적은 글", note = "남는 메모")
         val goes = task(capture, "함께 지울 일")
         val stays = alsoMade(capture, "남길 메모", "비밀 아닌 말")
+        alsoMade(capture, "만든 것이 아닌 항목", "이 글에 대한 내 생각", RelationType.ABOUT)
         val other = photo("다른 사진")
 
         val plan = asked(thing(capture))
@@ -115,7 +116,7 @@ class DeletingTest {
         assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), plan, setOf(goes)))
 
         assertNothingLeftOf("비밀 하나")
-        assertEquals(listOf(stays), phone.items.items().map { it.id })
+        assertEquals(setOf("남길 메모", "만든 것이 아닌 항목"), phone.items.items().map { it.title }.toSet())
         assertEquals("비밀 아닌 말", body(stays))
         assertTrue("the Capture stays", "남는 메모" in phone.db.everything().toString())
         assertEquals(setOf(original("다른 사진")), phone.files.all())
@@ -307,6 +308,10 @@ class DeletingTest {
 
         assertEquals(setOf(stays), phone.files.all())
         assertEquals(listOf(stays), phone.owner.unnamed())
+        assertEquals("gone already", Deleting.Answer.Gone, deleting.plan(unnamed.single { it.id == gone }))
+        // The same file is taken in again, and is no longer one without a record.
+        photo("이름 없는 둘")
+        assertEquals(Deleting.Answer.Gone, deleting.plan(unnamed.single { it.id == stays }))
     }
 
     private companion object {

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.R
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
@@ -27,8 +28,11 @@ import campuslife.android.data.EntityRef
 import campuslife.android.data.Lectures
 import campuslife.android.data.Phone
 import campuslife.android.data.Review
+import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.data.everything
+import campuslife.android.data.hold
+import campuslife.android.data.lose
 import campuslife.android.lectures.Stock
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
@@ -36,6 +40,7 @@ import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.JsonPrimitive
@@ -78,11 +83,11 @@ class DeletingScreenTest {
 
     private fun task(capture: String, title: String): String = Review(phone.owner, phone.files).makeItem(capture, title, ItemKind.TASK)!!
 
-    private fun show(damagedKept: Boolean = false, asks: Boolean = true) {
-        val stock = Lectures(phone.db, phone.items).observeStock().stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
+    private fun show(things: Flow<Stock> = Lectures(phone.db, phone.items).observeStock(), damagedKept: Boolean = false) {
+        val stock = things.stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
         compose.setContent {
             val shown by stock.collectAsState()
-            CompositionLocalProvider(LocalDeletion provides if (asks) model::ask else null) {
+            CompositionLocalProvider(LocalDeletion provides model::ask) {
                 Column {
                     deletingLine(model)?.content?.invoke()
                     DeletingDialog(model, damagedKept)
@@ -174,6 +179,37 @@ class DeletingScreenTest {
             text(R.string.deleting_goes), text(R.string.deleting_whole_recording), text(R.string.deleting_photos_stay, 1),
             text(R.string.deleting_record_stays), text(R.string.deleting_copies_stay),
         )
+    }
+
+    @Test
+    fun `an Item a conflict keeps is said to stay, with nothing to choose`() {
+        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        val held = task(capture, "두 값이 있는 일")
+        phone.db.hold(
+            """{"id":"${HubRows.id(2)}","rev":1,"entity_ref":"item:$held","mutation_id":"${HubRows.id(3)}",
+                "set":{"title":{"from":"가","to":"나"}},"created_at":"2026-03-02T00:00:00.000Z"}""",
+            "conflict_record",
+        )
+        show()
+
+        ask("공지.txt")
+
+        waitFor(hasText(text(R.string.deleting_held, "두 값이 있는 일")))
+        assertSays(text(R.string.deleting_goes), text(R.string.deleting_record_stays), text(R.string.deleting_copies_stay))
+    }
+
+    /** There is no record of it that would stay. */
+    @Test
+    fun `an original no row names is not said to leave a record`() {
+        capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        phone.db.lose()
+        show(UnnamedOriginals(phone.owner, phone.files).observe())
+
+        val button = hasContentDescription(phone.files.all().single().take(8), substring = true) and hasText(text(R.string.for_good))
+        waitFor(button)
+        compose.onNode(button).performScrollTo().performClick()
+
+        assertSays(text(R.string.deleting_goes), text(R.string.deleting_copies_stay))
     }
 
     /** As one made on the Inbox of another window, between the question and the answer. */

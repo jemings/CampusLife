@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,11 +15,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.R
 import campuslife.android.data.EntityRef
 import campuslife.android.data.PhoneTime
 import campuslife.android.data.Trash
 import campuslife.android.data.UserData
+import campuslife.android.data.hold
 import campuslife.android.data.memoryDatabase
 import campuslife.android.data.ownerOf
 import campuslife.wire.ItemData
@@ -24,12 +29,12 @@ import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import campuslife.wire.TaskFields
+import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.time.Duration
 
 /** "휴지통" over the store: what was thrown away comes back, or goes for good after one question. */
 @RunWith(AndroidJUnit4::class)
@@ -109,6 +114,26 @@ class TrashScreenTest {
         show()
 
         waitForText("할 일 · 휴대폰이 켜져 있던 시간이 30일이 되면 영구 삭제")
+    }
+
+    /** No screen of this phone settles a conflict yet (#316). */
+    @Test
+    fun `one that a conflict keeps says so, has no button, and is not among those the trash is emptied of`() {
+        val held = task("두 값이 있는 일")
+        task("지울 일")
+        store.db.hold(
+            """{"id":"${HubRows.id(2)}","rev":1,"entity_ref":"item:$held","mutation_id":"${HubRows.id(3)}",
+                "set":{"title":{"from":"가","to":"나"}},"created_at":"2026-03-02T00:00:00.000Z"}""",
+            "conflict_record",
+        )
+        show()
+
+        waitForText("할 일 · " + text(R.string.trash_held))
+        compose.onNodeWithContentDescription(text(R.string.for_good_named, "두 값이 있는 일")).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.trash_empty_out)).performClick()
+        compose.onNodeWithText(text(R.string.trash_empty_ask, 1)).assertIsDisplayed()
+        compose.onNode(hasText(text(R.string.for_good)) and hasAnyAncestor(isDialog())).performClick()
+        waitForTrash("두 값이 있는 일")
     }
 
     @Test

@@ -277,6 +277,20 @@ class ExcerptsTest {
     }
 
     @Test
+    fun `what is being read as all is forgotten is not kept after`() {
+        val sha256 = extracted(body(block("본문", listOf(), 0)))
+        lateinit var of: Excerpts
+        of = Excerpts { _, _ ->
+            of.clear()
+            flowOf(Opened.Ready(blobs.file(sha256)))
+        }
+
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+
+        assertNull(of.kept(head))
+    }
+
+    @Test
     fun `an excerpt that did not come is asked again, and comes once its body is there`() {
         val body = body(block("본문", listOf(), 0))
         blobs.file(extracted(body)).delete()
