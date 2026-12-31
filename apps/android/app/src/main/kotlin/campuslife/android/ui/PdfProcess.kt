@@ -19,10 +19,8 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -218,14 +216,12 @@ internal class RemotePdf(private val file: ParcelFileDescriptor, private val con
             }
             val service = Intent(context, PdfService::class.java)
             try {
-                if (!context.bindIsolatedService(service, Context.BIND_AUTO_CREATE, "pdf-${made.incrementAndGet()}", Runnable::run, connection)) throw RendererDied()
+                if (!context.bindIsolatedService(service, Context.BIND_AUTO_CREATE, "pdf_${made.incrementAndGet()}", Runnable::run, connection)) throw RendererDied()
                 return Link(came.get(CONNECT_MS, TimeUnit.MILLISECONDS), connection::end)
             } catch (failure: Exception) {
                 connection.end()
-                throw when (failure) {
-                    is TimeoutException, is ExecutionException -> RendererDied(failure)
-                    else -> failure
-                }
+                // A SecurityException of the system's would read as a password.
+                throw failure as? RendererDied ?: RendererDied(failure)
             }
         }
     }

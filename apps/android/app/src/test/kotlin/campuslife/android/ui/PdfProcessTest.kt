@@ -2,6 +2,9 @@ package campuslife.android.ui
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
@@ -14,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +134,45 @@ class PdfProcessTest {
         pdf.render(0, Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888))
 
         assertEquals(0, ended.count)
+    }
+
+    /** What the system does with a binding, for a process that has [document]. */
+    private inner class System(private val document: PdfDocument? = null) : ContextWrapper(context) {
+        val names = mutableListOf<String>()
+        val bound = mutableListOf<ServiceConnection>()
+
+        override fun bindIsolatedService(service: Intent, flags: Int, instanceName: String, executor: Executor, conn: ServiceConnection): Boolean {
+            bound += conn
+            require(instanceName.matches(Regex("[A-Za-z0-9_.]+"))) { "Illegal instanceName" }
+            names += instanceName
+            if (document == null) throw SecurityException("not now")
+            conn.onServiceConnected(ComponentName(context, PdfService::class.java), PdfBinder({ document }, end = {}))
+            return true
+        }
+
+        override fun unbindService(conn: ServiceConnection) {
+            check(bound.remove(conn)) { "it is not bound" }
+        }
+    }
+
+    @Test
+    fun `each document has a process of its own, and one that ended is not kept bound, or the system would begin it over and over`() {
+        val system = System(Pages())
+        val file = folder.newFile()
+        val (first, second) = List(2) { RemotePdf.open(system, file) }
+        val (_, left) = system.bound.toList()
+        assertEquals(2, system.names.toSet().size)
+        first.close()
+
+        left.onServiceDisconnected(ComponentName(context, PdfService::class.java))
+
+        assertEquals(emptyList<ServiceConnection>(), system.bound)
+        second.close()
+    }
+
+    @Test
+    fun `without a process to draw in, the PDF is not said to be locked`() {
+        assertThrows(RendererDied::class.java) { RemotePdf.open(System(), folder.newFile()) }
     }
 
     /** The process may read nothing of the app's, and no other app may ask it. */
