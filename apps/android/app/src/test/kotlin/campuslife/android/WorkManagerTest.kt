@@ -21,6 +21,7 @@ class WorkManagerTest {
 
     @Test
     fun `an enqueued worker runs to success`() {
+        awaitUpkeep()
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),

@@ -55,6 +55,7 @@ class UpkeepTest {
         var ran = 0
         val upkeep = Upkeep(listOf("하나" to { ran += 1 }))
         val configuration = Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(UpkeepWorkerFactory { upkeep }).build()
+        awaitUpkeep()
         WorkManagerTestInitHelper.initializeTestWorkManager(app, configuration)
         val work = WorkManager.getInstance(app)
 
@@ -71,6 +72,7 @@ class UpkeepTest {
 
     @Test
     fun `the worker the system starts by itself is the app's own`() {
+        awaitUpkeep()
         WorkManagerTestInitHelper.initializeTestWorkManager(app, app.workManagerConfiguration)
         val worker = TestListenableWorkerBuilder<UpkeepWorker>(app).setWorkerFactory(app.workManagerConfiguration.workerFactory).build()
 
