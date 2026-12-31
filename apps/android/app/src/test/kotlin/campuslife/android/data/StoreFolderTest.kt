@@ -143,6 +143,19 @@ class StoreFolderTest {
         assertEquals(1, next.store.damaged().size)
     }
 
+    /** What a process wrote last may be in the -wal alone, and the check of a suspected database leaves it there. */
+    @Test
+    fun `a suspected database is put aside with the rows only its -wal holds`() {
+        val rows = leaveDying()
+        File(current, "owner.db").writeBytes("이것은 데이터베이스가 아닙니다".repeat(200).toByteArray())
+        File(current, "suspect").createNewFile()
+
+        start().owner.identity()
+
+        val held = folders().single().listFiles().orEmpty().joinToString { it.readText() }
+        assertEquals("in ${folders().single().list().orEmpty().toList()}", emptyList<String>(), rows.filter { it !in held })
+    }
+
     /** A suspicion alone puts nothing aside: a database that reads whole after all goes on. */
     @Test
     fun `a database suspected and whole goes on with its rows`() {

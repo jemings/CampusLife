@@ -122,11 +122,14 @@ class OriginalsTest {
 
     @Test
     fun `an original that could not be deleted keeps no other, and goes with the next look`() {
-        unnamed(ABC)
-        unnamed(OTHER)
-        phone.files.failing = ABC_SHA
-        phone.owner.look()
-        assertEquals(setOf(ABC_SHA), phone.stored())
+        // Each in turn, as either may be the first the folder lists.
+        for (failing in listOf(ABC_SHA, OTHER_SHA)) {
+            unnamed(ABC)
+            unnamed(OTHER)
+            phone.files.failing = failing
+            phone.owner.look()
+            assertEquals(setOf(failing), phone.stored())
+        }
 
         phone.files.failing = null
         phone.owner.look()
@@ -183,6 +186,18 @@ class OriginalsTest {
 
         assertEquals(setOf(ABC_SHA, OTHER_SHA), phone.stored())
         assertEquals(2, attachmentsOf(id).size)
+    }
+
+    /** Between the two a look would find an original that no row names. */
+    @Test
+    fun `a look waits from when an original is in its place until its rows are written`() {
+        lateinit var looking: Writer
+        phone.files.put(listOf({ ABC.byteInputStream() })) {
+            assertEquals(setOf(ABC_SHA), phone.stored())
+            looking = Writer { phone.owner.look() }
+            looking.waits()
+        }
+        looking.ends()
     }
 
     /** The same bytes come again as the look is deleting their old copy: the Capture waits, and its copy is the one that stays. */

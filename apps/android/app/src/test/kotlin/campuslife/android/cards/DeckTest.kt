@@ -62,6 +62,23 @@ class DeckTest {
         assertEquals(3, deck.dueInAll)
     }
 
+    /** The clock was ahead as the card was reviewed, and is right again on 3/4: from 3/6 in Seoul on, a recall is of a day to come. */
+    @Test
+    fun `a review dated ahead leaves its card due until that day comes, and counts from then on`() {
+        val cards = Cards(listOf(card("a", good("2026-03-01T01:00:00Z"), good("2026-03-05T15:00:00Z"))))
+
+        assertEquals(LocalDate.of(2026, 3, 2), Deck(cards, LocalDate.of(2026, 3, 4)).due.single().schedule?.nextOn)
+        assertEquals(emptyList<StudyCard>(), Deck(cards, LocalDate.of(2026, 3, 6)).due)
+    }
+
+    /** Midnight may pass between a review and the look at it, and a clock is a little off. */
+    @Test
+    fun `a review dated tomorrow counts`() {
+        val cards = Cards(listOf(card("a", good("2026-03-01T01:00:00Z"), good("2026-03-05T14:59:59Z"))))
+
+        assertEquals(emptyList<StudyCard>(), Deck(cards, LocalDate.of(2026, 3, 4)).due)
+    }
+
     @Test
     fun `a review goes by id, over the due or over every card, of a course or of all`() {
         val cards = listOf(card("a", course = DS), card("b", good("2026-03-04T00:00:00Z"), course = DS), card("c", course = LA), card("d", course = DS))

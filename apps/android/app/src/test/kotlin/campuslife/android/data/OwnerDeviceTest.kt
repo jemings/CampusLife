@@ -147,6 +147,21 @@ class OwnerDeviceTest {
         assertEquals(emptySet<String>(), itemRows())
     }
 
+    /** What a phone in use for months knows to be thirty days old is not what was deleted yesterday. */
+    @Test
+    fun `a clock set months ahead lets nothing go on a phone that has long been in use`() {
+        daily(40)
+        val deleted = course("어제 지운 과목").also { phone.items.delete(EntityRef(MutableEntity.ITEM, it)) }
+        daily(1)
+
+        time.now += Duration.ofDays(200)
+        daily(28)
+        assertEquals(setOf(deleted), itemRows())
+
+        daily(3)
+        assertEquals(emptySet<String>(), itemRows())
+    }
+
     @Test
     fun `an Item deleted while the clock was behind stays for thirty days that passed`() {
         time.now -= Duration.ofDays(365)
