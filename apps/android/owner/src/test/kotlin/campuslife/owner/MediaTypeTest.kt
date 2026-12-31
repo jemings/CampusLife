@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
@@ -120,12 +121,42 @@ class MediaTypeTest {
         }
     }
 
+    /** A file of 1.2 GB of zeros after its header, of which nothing is in memory: it has [lists] sectors of tables, each of them the first one. */
+    private class Vast(shift: Int, tables: Long, lists: Int) : FileBytes {
+        private val header = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN).also { header ->
+            for ((at, byte) in intArrayOf(0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1).withIndex()) header.put(at, byte.toByte())
+            header.putShort(30, shift.toShort()).putShort(32, 6).putInt(44, tables.toInt()).putInt(68, 0).putInt(72, lists).putInt(76, -1)
+        }.array()
+        var read = 0L
+
+        override val size = 1_200L * 1024 * 1024
+
+        override fun read(at: Long, count: Int): ByteArray =
+            ByteArray(minOf(count.toLong(), size - at).toInt()).also { if (at == 0L) header.copyInto(it, endIndex = minOf(it.size, 512)) }.also { read += it.size }
+    }
+
+    @Test
+    fun `more lists of tables than any file needs are refused before they are read`() {
+        val lists = 1025
+        val file = Vast(shift = 9, tables = 109 + lists * 127L, lists = lists)
+
+        assertNull(mediaType(file, "보고서.doc", null))
+        assertTrue("${file.read} bytes read", file.read < 256 * 1024)
+    }
+
+    /** Each list here names 262,143 tables. */
+    @Test
+    fun `tables past those a file has sectors for are not kept`() {
+        val lists = 1024
+        assertNull(mediaType(Vast(shift = 20, tables = 109 + lists * 262_143L, lists = lists), "보고서.doc", null))
+    }
+
     /** An archive that lists one empty member, and holds no more of it than the start. */
-    private fun listing(name: ByteArray): ByteArray {
-        val entry = ByteBuffer.allocate(4 + 46 + name.size + 22).order(ByteOrder.LITTLE_ENDIAN)
+    private fun listing(name: ByteArray, extra: ByteArray = ByteArray(0)): ByteArray {
+        val entry = ByteBuffer.allocate(4 + 46 + name.size + extra.size + 22).order(ByteOrder.LITTLE_ENDIAN)
         entry.putInt(0x04034B50).putInt(0x02014B50).putShort(20).putShort(20).putShort(0x800).putShort(0).putInt(0).putInt(0).putInt(0).putInt(0)
-        entry.putShort(name.size.toShort()).putShort(0).putShort(0).putShort(0).putShort(0).putInt(0).putInt(0).put(name)
-        entry.putInt(0x06054B50).putShort(0).putShort(0).putShort(1).putShort(1).putInt(46 + name.size).putInt(4).putShort(0)
+        entry.putShort(name.size.toShort()).putShort(extra.size.toShort()).putShort(0).putShort(0).putShort(0).putInt(0).putInt(0).put(name).put(extra)
+        entry.putInt(0x06054B50).putShort(0).putShort(0).putShort(1).putShort(1).putInt(46 + name.size + extra.size).putInt(4).putShort(0)
         return entry.array()
     }
 
@@ -133,6 +164,34 @@ class MediaTypeTest {
     fun `a member with a name longer than any path is refused`() {
         assertEquals("application/zip", mediaType(Counted(listing(ByteArray(2048) { 'a'.code.toByte() })), null, null))
         assertNull(mediaType(Counted(listing(ByteArray(2049) { 'a'.code.toByte() })), null, null))
+    }
+
+    @Test
+    fun `a longer name in the extra field is refused too`() {
+        fun named(count: Int): ByteArray {
+            val field = ByteBuffer.allocate(9 + count).order(ByteOrder.LITTLE_ENDIAN).putShort(0x7075).putShort((5 + count).toShort()).put(1)
+            return field.putInt(CRC32().apply { update('a'.code) }.value.toInt()).put(ByteArray(count) { 'b'.code.toByte() }).array()
+        }
+
+        assertEquals("application/zip", mediaType(Counted(listing(byteArrayOf('a'.code.toByte()), named(2048))), null, null))
+        assertNull(mediaType(Counted(listing(byteArrayOf('a'.code.toByte()), named(2049))), null, null))
+    }
+
+    @Test
+    fun `a mimetype that says to be millions of bytes long is read at its start`() {
+        val name = "mimetype".toByteArray()
+        val content = 8 * 1024 * 1024
+        val file = ByteBuffer.allocate(30 + name.size + content + 46 + name.size + 22).order(ByteOrder.LITTLE_ENDIAN)
+        file.putInt(0x04034B50).position(26)
+        file.putShort(name.size.toShort()).putShort(0).put(name).position(30 + name.size + content)
+        val list = file.position()
+        file.putInt(0x02014B50).putShort(20).putShort(20).putShort(0).putShort(8).putInt(0).putInt(0).putInt(content).putInt(100)
+        file.putShort(name.size.toShort()).position(list + 46)
+        file.put(name).putInt(0x06054B50).putInt(0).putShort(1).putShort(1).putInt(46 + name.size).putInt(list).putShort(0)
+        val counted = Counted(file.array())
+
+        assertEquals("application/zip", mediaType(counted, null, null))
+        assertTrue("${counted.read} bytes read", counted.read < 256 * 1024)
     }
 
     @Test
