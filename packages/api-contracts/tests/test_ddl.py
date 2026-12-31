@@ -58,6 +58,10 @@ def test_meta_keeps_why_a_sync_stopped_until_the_user_acts(db):
 
 
 def test_ddl_uses_only_what_room_can_declare(db):
+    assert_only_what_room_can_declare(db)
+
+
+def assert_only_what_room_can_declare(db):
     kinds = {kind for (kind,) in db.execute("SELECT type FROM sqlite_master")}
     assert kinds <= {"table", "index"}
     for table in tables(db):

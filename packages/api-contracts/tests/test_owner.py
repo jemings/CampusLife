@@ -1,0 +1,119 @@
+"""The contract of the device that owns the data (D50): owner/owner.sql, and that owner/vectors are what it can hold.
+
+The Hub answers the vectors in its own tests (services/agent/tests/test_owner_vectors.py). Here each is held to the
+schemas and to the tables, so a reader of either can take the other as it is.
+"""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+from test_ddl import DDL, assert_only_what_room_can_declare, columns, tables
+
+from campuslife_contracts import canonical_json, validate
+from campuslife_contracts.jsonio import loads_strict, read_strict
+
+OWNER = Path(__file__).resolve().parents[1] / "owner"
+VECTORS = {path.relative_to(OWNER / "vectors").as_posix(): path for path in sorted((OWNER / "vectors").rglob("*")) if path.is_file()}
+
+ROWS = {"change_seq", "entity_cache", "tombstone", "created_content"}
+MEMBERS = {
+    "apply": {"about", "now", "device_id", "stored_blobs", "answered", "before", "batch", "results", "after"},
+    "purge": {"about", "now", "stored_blobs", "before", "purge", "result", "removed_blobs", "after"},
+    "media_type": {"about", "bytes", "original_filename", "declared_mime", "detected_mime"},
+    "canonical_json": {"about", "json", "canonical", "sha256"},
+}
+ROW_SCHEMAS = {
+    "capture": "capture/capture", "attachment": "capture/attachment", "item": "item/item", "relation": "relation/relation", "tag": "tag/tag",
+    "recall": "recall/recall", "conflict_record": "conflict_record/conflict_record",
+}
+
+
+def of(*operations):
+    return [name for name in VECTORS if name.split("/")[0] in operations]
+
+
+def read(name):
+    return read_strict(VECTORS[name])
+
+
+@pytest.fixture
+def db():
+    connection = sqlite3.connect(":memory:")
+    for ddl in (DDL, OWNER / "owner.sql"):
+        connection.executescript(ddl.read_text(encoding="utf-8"))
+    yield connection
+    connection.close()
+
+
+def test_the_owner_has_three_tables_beside_a_clients(db):
+    of_a_client = {"meta", "entity_cache", "mutation_outbox", "blob_transfer", "local_capture", "local_attachment"}
+
+    assert tables(db) - of_a_client == {"owner", "tombstone", "created_content"}
+    assert columns(db, "owner") == ["id", "hub_id", "epoch", "device_id", "change_seq"]
+
+
+def test_the_owners_ddl_uses_only_what_room_can_declare(db):
+    assert_only_what_room_can_declare(db)
+
+
+def test_every_file_is_a_vector_of_a_known_operation():
+    assert {name.split("/")[0] for name in VECTORS} == set(MEMBERS)
+    assert [name for name in VECTORS if name.count("/") != 1 or not name.endswith(".json")] == []
+
+
+@pytest.mark.parametrize("name", VECTORS)
+def test_a_vector_has_the_members_of_its_operation_and_says_what_it_shows(name):
+    vector = read(name)
+
+    assert set(vector) == MEMBERS[name.split("/")[0]]
+    assert vector["about"].endswith(".")
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+@pytest.mark.parametrize("name", of("apply", "purge"))
+def test_the_tables_hold_the_rows_of_a_vector_as_they_are(db, name, moment):
+    rows = read(name)[moment]
+
+    assert set(rows) == ROWS
+    for table in ("entity_cache", "tombstone", "created_content"):
+        for row in rows[table]:
+            assert set(row) == set(columns(db, table))
+            values = [json.dumps(value, ensure_ascii=False) if name == "data" else value for name, value in row.items()]
+            db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", values)
+
+    here = [(row["entity"], row["id"]) for table in ("entity_cache", "tombstone") for row in rows[table]]
+    revs = [row["rev"] for table in ("entity_cache", "tombstone") for row in rows[table]]
+    assert len(set(here)) == len(here), "a row is there or it is deleted"
+    assert len(set(revs)) == len(revs)
+    assert rows["change_seq"] == max(revs, default=0), "every write gives a row or a tombstone the next change_seq"
+
+
+@pytest.mark.parametrize("name", of("apply", "purge"))
+def test_the_rows_of_a_vector_are_those_of_the_changes_feed(name):
+    vector = read(name)
+
+    for row in [*vector["before"]["entity_cache"], *vector["after"]["entity_cache"]]:
+        assert validate(ROW_SCHEMAS[row["entity"]], row["data"]) == []
+        assert row["data"]["id"] == row["id"]
+        assert row["data"].get("rev") == (row["rev"] if row["entity"] == "item" else None)
+
+
+@pytest.mark.parametrize("name", of("apply"))
+def test_a_mutation_breaks_the_contract_only_where_its_vector_says_so(name):
+    """What the contract's validator refuses by itself is schema in fixtures/invalid; a vector shows what needs the rows."""
+    vector = read(name)
+
+    for mutation, result in zip(vector["batch"], vector["results"], strict=True):
+        assert validate("mutation/result", result) == []
+        assert result["mutation_id"] == mutation["mutation_id"]
+        broken = [getattr(violation, "rule", None) for violation in validate("mutation/mutation", mutation)]
+        assert broken == [] or {str(rule) for rule in broken} == {{"owner": "owner", "not_canonical": "nfc"}[result["reason"]]}
+
+
+@pytest.mark.parametrize("name", of("canonical_json"))
+def test_the_reference_gives_the_canonical_form_of_a_vector(name):
+    vector = read(name)
+
+    assert canonical_json(loads_strict(vector["json"])).decode("utf-8") == vector["canonical"]

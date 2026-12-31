@@ -1,0 +1,577 @@
+"""What the owner vectors ask (D50): the inputs alone. owner_vectors.py has the Hub answer them and writes the files.
+
+given is what the owner did before, in order, an hour earlier; the Hub's answer to it is the vector's before. Every row,
+name and file here is made up.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import tempfile
+import unicodedata
+import zipfile
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cfb_writer
+from campuslife_contracts import text_hash
+
+GIVEN_AT = "2026-03-02T00:00:00.000Z"
+NOW = "2026-03-02T01:00:00.000Z"
+PHONE = "d0000000-0000-4000-8000-000000000001"
+
+
+def _id(prefix: str, number: int) -> str:
+    return f"{prefix}000000-0000-4000-8000-{number:012d}"
+
+
+COURSE, SESSION, TASK, NOTE, CARD, OTHER_NOTE = (_id("10", number) for number in range(1, 7))
+UNKNOWN = _id("10", 99)
+CAPTURE, OTHER_CAPTURE = _id("c0", 1), _id("c0", 2)
+FIRST_FILE, SECOND_FILE, THIRD_FILE = (_id("a0", number) for number in (1, 2, 3))
+TAG, OTHER_TAG = _id("70", 1), _id("70", 2)
+RECALL, OTHER_RECALL = _id("e0", 1), _id("e0", 2)
+ARTIFACT = _id("b0", 1)
+PHOTO, OTHER_PHOTO, AUDIO, OTHER_AUDIO, PDF = (pair * 32 for pair in ("a1", "a2", "b1", "b2", "c1"))
+BLOBS = (PHOTO, OTHER_PHOTO, AUDIO, OTHER_AUDIO, PDF)
+
+
+@dataclass(frozen=True)
+class Purge:
+    blob: str
+    items: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Apply:
+    """A batch for the applier. lost: the Blobs named in it or given that the owner has no file of. forgotten: the
+    answers to what was given are remembered no more. rows: a before no Mutation makes, in place of given."""
+
+    about: str
+    batch: tuple[dict, ...]
+    given: tuple[dict | Purge, ...] = ()
+    lost: tuple[str, ...] = ()
+    forgotten: bool = False
+    rows: Mapping | None = None
+
+
+@dataclass(frozen=True)
+class PurgeOf:
+    about: str
+    purge: Purge
+    given: tuple[dict | Purge, ...]
+
+
+@dataclass(frozen=True)
+class File:
+    about: str
+    parts: tuple[dict, ...]
+    name: str | None = None
+    declared: str | None = None
+
+
+@dataclass(frozen=True)
+class Json:
+    about: str
+    text: str = field(kw_only=True)
+
+
+def m(number: int) -> str:
+    """The mutation_id of the number-th Mutation of a vector."""
+    return _id("f0", number)
+
+
+def create(number: int, entity: str, id: str, data: dict) -> dict:
+    return {"mutation_id": m(number), "op": "create", "entity": entity, "id": id, "data": data}
+
+
+def item(number: int, id: str, kind: str, title: str, *, fields: dict | None = None, **columns: object) -> dict:
+    return create(number, "item", id, {"kind": kind, "title": title, **columns, "fields": fields or {}})
+
+
+def relation(number: int, from_: str, type: str, to: str) -> dict:
+    return create(number, "relation", f"{from_}|{type}|{to}", {"from": from_, "type": type, "to": to})
+
+
+def patch(number: int, entity: str, id: str, changes: dict[str, dict]) -> dict:
+    return {"mutation_id": m(number), "op": "patch", "entity": entity, "id": id, "set": changes}
+
+
+def delete(number: int, entity: str, id: str) -> dict:
+    return {"mutation_id": m(number), "op": "delete", "entity": entity, "id": id}
+
+
+def restore(number: int, entity: str, id: str) -> dict:
+    return {"mutation_id": m(number), "op": "restore", "entity": entity, "id": id}
+
+
+def resolve(number: int, record: str, entity: str, changes: dict[str, dict] | None = None) -> dict:
+    said = {"mutation_id": m(number), "op": "conflict.resolve", "conflict_record_id": record, "entity": entity}
+    return said if changes is None else {**said, "set": changes}
+
+
+def commit(number: int, id: str, attachments: tuple[dict, ...] = (), about: tuple[str, ...] = (), **members: object) -> dict:
+    capture = {
+        "id": id, "created_at": GIVEN_AT, "origin": {"type": "share"}, **members,
+        "links": [{"type": "about", "to": f"item:{target}"} for target in about], "attachments": list(attachments),
+    }
+    return {"mutation_id": m(number), "op": "capture.commit", "capture": capture}
+
+
+def photo(id: str, blob: str, **members: object) -> dict:
+    return {"id": id, "blob_sha256": blob, "role": "photo", "declared_mime": "image/jpeg", "cloud_policy": "local_only", **members}
+
+
+def segment(id: str, blob: str, seq: int) -> dict:
+    return {"id": id, "blob_sha256": blob, "role": "audio_segment", "seq": seq, "declared_mime": "audio/mp4", "cloud_policy": "local_only"}
+
+
+def change(from_: object, to: object) -> dict:
+    return {"from": from_, "to": to}
+
+
+def text(before: str | None, to: str | None) -> dict:
+    return {"from_hash": None if before is None else text_hash(before), "to": to}
+
+
+def cites(*locators: dict) -> dict:
+    return {"refs": [{"key": str(number), "locators": [{"v": 1, **locator}]} for number, locator in enumerate(locators, 1)]}
+
+
+def day(date: str) -> dict:
+    return {"date": date, "tz": "Asia/Seoul"}
+
+
+COURSE_ITEM = item(1, COURSE, "course", "자료구조", fields={"room": "공학관 301"})
+TASK_ITEM = item(1, TASK, "task", "복습하기", fields={"progress": "planned"})
+NOTE_ITEM = item(1, NOTE, "note", "트리 순회", body="전위 순회\n중위 순회")
+CARD_ITEM = item(1, CARD, "flashcard", "스택은 무엇인가?")
+LINK_CAPTURE = commit(1, CAPTURE, url="https://example.edu/notice/42")
+
+LOST_BODY = patch(3, "item", NOTE, {"body": text("전위 순회\n중위 순회", "후위 순회")})
+CONFLICTED_NOTE = (NOTE_ITEM, patch(2, "item", NOTE, {"body": text("전위 순회\n중위 순회", "레벨 순회")}), LOST_BODY)
+"""A note whose body changed first to one text, then, by a patch made before that, to another: m(3) names the record."""
+
+DATED_TASK = item(1, TASK, "task", "보고서 쓰기", all_day=False, starts_at="2026-03-05T01:00:00.000Z", ends_at="2026-03-05T03:00:00.000Z", fields={"progress": "planned"})
+
+ONE_OF_EACH_OP = (
+    commit(1, CAPTURE, user_note="강의실이 바뀜"),
+    TASK_ITEM | {"mutation_id": m(2)},
+    patch(3, "item", TASK, {"title": change("복습", "예습하기")}),
+    resolve(4, m(3), "item"),
+    delete(5, "item", TASK),
+    restore(6, "item", TASK),
+)
+
+PURGED_ARTIFACT = {
+    "change_seq": 7,
+    "entity_cache": [],
+    "tombstone": [{"entity": "artifact", "id": ARTIFACT, "rev": 7, "purged_at": GIVEN_AT}],
+    "created_content": [],
+}
+
+APPLY: dict[str, Apply] = {
+    # create
+    "create_item": Apply(
+        "The row is the data with id, schema_version and rev; the first content of the id is remembered by the sha256 of its canonical JSON.",
+        (item(1, TASK, "task", "복습하기", due_at="2026-03-05T14:59:00.000Z", all_day=False, fields={"progress": "planned"}),),
+    ),
+    "create_item_again": Apply(
+        "The same content under another mutation_id, its members in another order, after the row was changed: applied, and nothing is written.",
+        (create(3, "item", TASK, {"fields": {"progress": "planned"}, "title": "복습하기", "kind": "task"}),),
+        given=(TASK_ITEM, patch(2, "item", TASK, {"title": change("복습하기", "예습하기")})),
+    ),
+    "create_item_with_an_id_in_use": Apply(
+        "Other content under an id that was created: refused, and the row stays.",
+        (item(2, TASK, "task", "빨래하기", fields={"progress": "planned"}),), given=(TASK_ITEM,),
+    ),
+    "create_item_of_an_unknown_kind": Apply(
+        "The contract lets any kind name through and defines no fields for this one, so the owner refuses to create it.", (item(1, NOTE, "document", "수강 확인서"),),
+    ),
+    "create_item_with_a_carriage_return": Apply("A long text has LF line ends alone.", (item(1, NOTE, "note", "트리 순회", body="전위\r\n중위"),)),
+    "create_item_with_text_not_nfc": Apply("The title is the same word in decomposed letters (NFD).", (item(1, NOTE, "note", unicodedata.normalize("NFD", "순회")),)),
+    "create_note_of_a_purged_artifact": Apply(
+        "A note written from an Artifact that was purged arrives marked with the time of that purge, as the purge would have marked it.",
+        (item(1, NOTE, "note", "트리 순회", fields={"forked_from_artifact": ARTIFACT}),), rows=PURGED_ARTIFACT,
+    ),
+    "create_relation": Apply(
+        "Both ends have to be there: an Item in the trash is, and so is a Blob the owner has the file of.",
+        (relation(6, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(7, f"item:{NOTE}", "evidence", f"blob:{PHOTO}")),
+        given=(TASK_ITEM, NOTE_ITEM | {"mutation_id": m(2)}, create(3, "tag", TAG, {"name": "시험", "color": "#ff8800"}), delete(4, "item", TASK), commit(5, CAPTURE, (photo(FIRST_FILE, PHOTO),))),
+    ),
+    "create_relation_again": Apply(
+        "A Relation that is there is not written again; one that was deleted comes back, and its tombstone goes.",
+        (relation(6, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(7, f"item:{TASK}", "tagged", f"tag:{OTHER_TAG}")),
+        given=(
+            TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), create(3, "tag", OTHER_TAG, {"name": "과제", "color": "#0088ff"}),
+            relation(4, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(5, f"item:{TASK}", "tagged", f"tag:{OTHER_TAG}"),
+            delete(8, "relation", f"item:{TASK}|tagged|tag:{OTHER_TAG}"),
+        ),
+    ),
+    "create_relation_to_nothing": Apply(
+        "An end the owner has no row of, one it deleted, and a Blob it has no file of.",
+        (relation(5, f"item:{UNKNOWN}", "tagged", f"tag:{OTHER_TAG}"), relation(6, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(7, f"item:{TASK}", "evidence", f"blob:{PDF}")),
+        given=(TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), create(3, "tag", OTHER_TAG, {"name": "과제", "color": "#0088ff"}), delete(4, "tag", TAG)),
+        lost=(PDF,),
+    ),
+    "create_tag": Apply(
+        "A new Tag; the same content again, which writes nothing; and other content under its id.",
+        (
+            create(1, "tag", TAG, {"name": "시험", "color": "#ff8800"}), create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}),
+            create(3, "tag", TAG, {"name": "과제", "color": "#ff8800"}),
+        ),
+    ),
+    "create_recall": Apply(
+        "A recall of a card, which may be in the trash; the same again, which writes nothing; and another rating under its id.",
+        (
+            create(3, "recall", RECALL, {"item_id": CARD, "rating": "good", "at": "2026-03-02T00:59:00.000Z"}),
+            create(4, "recall", RECALL, {"item_id": CARD, "rating": "good", "at": "2026-03-02T00:59:00.000Z"}),
+            create(5, "recall", RECALL, {"item_id": CARD, "rating": "again", "at": "2026-03-02T00:59:00.000Z"}),
+        ),
+        given=(CARD_ITEM, delete(2, "item", CARD)),
+    ),
+    "create_recall_a_day_ahead": Apply(
+        "A recall is taken up to 24 hours past the owner's clock, and refused a millisecond later.",
+        (
+            create(2, "recall", RECALL, {"item_id": CARD, "rating": "good", "at": "2026-03-03T01:00:00.000Z"}),
+            create(3, "recall", OTHER_RECALL, {"item_id": CARD, "rating": "good", "at": "2026-03-03T01:00:00.001Z"}),
+        ),
+        given=(CARD_ITEM,),
+    ),
+    "create_recall_of_no_card": Apply(
+        "A recall names a flashcard: not a note, nor an Item the owner has no row of.",
+        (
+            create(2, "recall", RECALL, {"item_id": NOTE, "rating": "good", "at": NOW}),
+            create(3, "recall", OTHER_RECALL, {"item_id": UNKNOWN, "rating": "good", "at": NOW}),
+        ),
+        given=(NOTE_ITEM,),
+    ),
+    # patch
+    "patch_item": Apply(
+        "Each key wins when the row holds its from: a column, a field that is not there yet (from null), a field taken away (to null), and a long text by the hash of what it was.",
+        (patch(2, "item", COURSE, {
+            "title": change("자료구조", "자료구조론"), "fields.instructor": change(None, "담당 교수"), "fields.room": change("공학관 301", None), "body": text(None, "퀴즈는 매주"),
+        }),),
+        given=(COURSE_ITEM,),
+    ),
+    "patch_item_to_what_it_is": Apply(
+        "A key whose to is already there wins whatever its from says, and a patch that changes nothing writes nothing.",
+        (patch(2, "item", TASK, {"title": change("다른 제목", "복습하기")}),), given=(TASK_ITEM,),
+    ),
+    "patch_item_with_one_key_lost": Apply(
+        "The title still held its from and is written; the body changed since and stays, and what was sent for it is kept in a ConflictRecord named by the mutation_id.",
+        (patch(3, "item", NOTE, {"title": change("트리 순회", "트리 순회 정리"), "body": text("전위 순회\n중위 순회", "후위 순회")}),),
+        given=CONFLICTED_NOTE[:2],
+    ),
+    "patch_item_with_every_key_lost": Apply(
+        "Nothing is written to the Item.", (patch(3, "item", TASK, {"title": change("복습하기", "정리하기")}),),
+        given=(TASK_ITEM, patch(2, "item", TASK, {"title": change("복습하기", "예습하기")})),
+    ),
+    "patch_item_dates_are_one": Apply(
+        "all_day, starts_at, due_at and ends_at are written or held back together: starts_at lost, so ends_at stays as well, and the title is written.",
+        (patch(3, "item", TASK, {
+            "starts_at": change("2026-03-05T01:00:00.000Z", "2026-03-06T01:00:00.000Z"), "ends_at": change("2026-03-05T03:00:00.000Z", "2026-03-06T03:00:00.000Z"),
+            "title": change("보고서 쓰기", "보고서 내기"),
+        }),),
+        given=(DATED_TASK, patch(2, "item", TASK, {"starts_at": change("2026-03-05T01:00:00.000Z", "2026-03-05T02:00:00.000Z")})),
+    ),
+    "patch_item_held_back_by_its_shape": Apply(
+        "Beside a title that lost, a key that alone would leave a row nobody could create (an instant in an all-day Item) counts as lost too.",
+        (patch(3, "item", TASK, {"title": change("복습하기", "정리하기"), "due_at": change(None, "2026-03-06T01:00:00.000Z"), "fields.priority": change(None, "high")}),),
+        given=(item(1, TASK, "task", "복습하기", all_day=True, fields={"progress": "planned"}), patch(2, "item", TASK, {"title": change("복습하기", "예습하기")})),
+    ),
+    "patch_item_into_a_row_nobody_could_create": Apply(
+        "Every from held, but the row would break the contract: an instant in an all-day Item, an end before its start, and a field the kind does not have.",
+        (
+            patch(2, "item", TASK, {"all_day": change(False, True)}),
+            patch(3, "item", TASK, {"ends_at": change("2026-03-05T03:00:00.000Z", "2026-03-05T00:00:00.000Z")}),
+            patch(4, "item", TASK, {"fields.room": change(None, "공학관 301")}),
+        ),
+        given=(DATED_TASK,),
+    ),
+    "patch_item_to_all_day": Apply(
+        "The dates go over to whole days together.",
+        (patch(2, "item", TASK, {
+            "all_day": change(False, True), "starts_at": change("2026-03-05T01:00:00.000Z", day("2026-03-05")), "ends_at": change("2026-03-05T03:00:00.000Z", day("2026-03-05")),
+        }),),
+        given=(DATED_TASK,),
+    ),
+    "patch_item_with_a_carriage_return": Apply("The text a patch writes has LF line ends alone too, whatever its from_hash says.", (patch(2, "item", NOTE, {"body": text("전위 순회\n중위 순회", "후위\r\n")}),), given=(NOTE_ITEM,)),
+    "patch_what_is_not_there": Apply(
+        "An Item in the trash, a deleted Tag, and an Item that was never there: refused, and every key sent is kept in a ConflictRecord.",
+        (
+            patch(5, "item", TASK, {"title": change("복습하기", "예습하기"), "fields.priority": change(None, "high")}),
+            patch(6, "tag", TAG, {"name": change("시험", "기말")}), patch(7, "item", UNKNOWN, {"title": change("복습하기", "예습하기")}),
+        ),
+        given=(TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), delete(3, "item", TASK), delete(4, "tag", TAG)),
+    ),
+    "patch_file_that_was_purged": Apply(
+        "What a purge took, the user destroyed: refused, and nothing of it is kept.",
+        (patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")}),),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), Purge(PHOTO)),
+    ),
+    "patch_file": Apply(
+        "The cloud_policy of an Attachment changes, and then a patch made before that loses.",
+        (patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "cloud_allowed")}), patch(3, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")})),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "patch_file_column_the_owner_fills": Apply(
+        "detected_mime is not the user's to write.", (patch(2, "attachment", FIRST_FILE, {"detected_mime": change(None, "image/png")}),),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "patch_capture": Apply(
+        "The cloud_policy of a Capture, which has none until the user gives it one.",
+        (patch(2, "capture", CAPTURE, {"cloud_policy": change(None, "blocked")}), patch(3, "capture", CAPTURE, {"cloud_policy": change(None, "local_only")})), given=(LINK_CAPTURE,),
+    ),
+    "patch_tag": Apply(
+        "A new name, then one from a patch made before it.",
+        (patch(2, "tag", TAG, {"name": change("시험", "기말")}), patch(3, "tag", TAG, {"name": change("시험", "중간")})),
+        given=(create(1, "tag", TAG, {"name": "시험", "color": "#ff8800"}),),
+    ),
+    "patch_relation": Apply(
+        "No column of a Relation is the user's to change.", (patch(4, "relation", f"item:{TASK}|tagged|tag:{TAG}", {"type": change("tagged", "about")}),),
+        given=(TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), relation(3, f"item:{TASK}", "tagged", f"tag:{TAG}")),
+    ),
+    "patch_judged_again": Apply(
+        "The answers were forgotten and two patches that lost come again: the first names the record it made, which stays open, and the second, whose record was resolved, names it as it stands.",
+        (patch(3, "item", TASK, {"title": change("복습하기", "정리하기")}), patch(4, "item", TASK, {"title": change("복습하기", "외우기")})),
+        given=(
+            TASK_ITEM, patch(2, "item", TASK, {"title": change("복습하기", "예습하기")}), patch(3, "item", TASK, {"title": change("복습하기", "정리하기")}),
+            patch(4, "item", TASK, {"title": change("복습하기", "외우기")}), resolve(5, m(4), "item"),
+        ),
+        forgotten=True,
+    ),
+    # delete and restore
+    "delete_item": Apply("An Item goes to the trash: its row stays, with the time.", (delete(2, "item", TASK),), given=(TASK_ITEM,)),
+    "delete_item_not_there": Apply(
+        "Applied without a write: in the trash, where it keeps its first time, or never there.", (delete(3, "item", TASK), delete(4, "item", UNKNOWN)), given=(TASK_ITEM, delete(2, "item", TASK)),
+    ),
+    "delete_relation": Apply(
+        "A Relation leaves a tombstone; deleted again, it writes nothing.",
+        (delete(4, "relation", f"item:{TASK}|tagged|tag:{TAG}"), delete(5, "relation", f"item:{TASK}|tagged|tag:{TAG}")),
+        given=(TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), relation(3, f"item:{TASK}", "tagged", f"tag:{TAG}")),
+    ),
+    "delete_tag": Apply(
+        "Every Relation to the Tag goes with it, in the order of their ids, and the other Tag's stay; deleted again, it writes nothing.",
+        (delete(7, "tag", TAG), delete(8, "tag", TAG)),
+        given=(
+            TASK_ITEM | {"mutation_id": m(1)}, NOTE_ITEM | {"mutation_id": m(2)}, create(3, "tag", TAG, {"name": "시험", "color": "#ff8800"}),
+            create(4, "tag", OTHER_TAG, {"name": "과제", "color": "#0088ff"}), relation(5, f"item:{NOTE}", "tagged", f"tag:{TAG}"),
+            relation(6, f"item:{TASK}", "tagged", f"tag:{TAG}"), relation(9, f"item:{TASK}", "tagged", f"tag:{OTHER_TAG}"),
+        ),
+    ),
+    "delete_file": Apply(
+        "Attachments and Captures go by a purge alone.", (delete(2, "attachment", FIRST_FILE), delete(3, "capture", CAPTURE)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "restore_item": Apply("Out of the trash; restored again, it writes nothing.", (restore(3, "item", TASK), restore(4, "item", TASK)), given=(TASK_ITEM, delete(2, "item", TASK))),
+    "restore_item_not_there": Apply("There is nothing to bring back, and nothing to keep.", (restore(1, "item", UNKNOWN),)),
+    "restore_tag": Apply("Only Items have a trash.", (restore(2, "tag", TAG),), given=(create(1, "tag", TAG, {"name": "시험", "color": "#ff8800"}),)),
+    # capture.commit
+    "commit_photos": Apply(
+        "The Capture with the device that made it, its files in order, then a Relation from each file to each link.",
+        (commit(3, CAPTURE, (photo(FIRST_FILE, PHOTO, captured_at=GIVEN_AT, captured_at_precision="exact"), photo(SECOND_FILE, OTHER_PHOTO)), about=(COURSE, SESSION), origin={"type": "camera"}),),
+        given=(COURSE_ITEM, item(2, SESSION, "lecture_session", "3주차", fields={"course_id": COURSE, "date": day("2026-03-02")})),
+    ),
+    "commit_link": Apply("Without a file, the Relations go from the Capture.", (commit(2, CAPTURE, about=(COURSE,), url="https://example.edu/notice/42"),), given=(COURSE_ITEM,)),
+    "commit_again": Apply(
+        "The same Capture under another mutation_id, after its file was changed, writes nothing; another Capture under its id is refused.",
+        (commit(3, CAPTURE, (photo(FIRST_FILE, PHOTO),)), commit(4, CAPTURE, (photo(SECOND_FILE, PHOTO),))),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")})),
+    ),
+    "commit_with_a_file_id_in_use": Apply(
+        "A file of another Capture has the id.", (commit(2, OTHER_CAPTURE, (photo(FIRST_FILE, OTHER_PHOTO),)),), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "commit_with_one_id_for_two_files": Apply("No id names two files, and neither the Capture nor a file is written.", (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO), photo(FIRST_FILE, OTHER_PHOTO))),)),
+    "commit_about_nothing": Apply("The course has no row, so neither the Capture nor its file is written.", (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),), about=(UNKNOWN,)),)),
+    "commit_with_text_not_nfc": Apply("The note is the same word in decomposed letters (NFD).", (commit(1, CAPTURE, user_note=unicodedata.normalize("NFD", "순회")),)),
+    "commit_without_its_files": Apply(
+        "The owner has no file of two Blobs: retry names them in order and writes nothing, and what comes after waits. None of these answers is remembered.",
+        (
+            commit(2, CAPTURE, (photo(FIRST_FILE, OTHER_PHOTO), photo(SECOND_FILE, PHOTO), photo(THIRD_FILE, PDF))),
+            item(3, NOTE, "note", "트리 순회"), patch(4, "item", TASK, {"title": change("복습하기", "예습하기")}), delete(5, "item", TASK), restore(6, "item", TASK),
+            commit(7, OTHER_CAPTURE, user_note="강의실이 바뀜"), resolve(8, m(1), "item"),
+        ),
+        given=(TASK_ITEM,), lost=(PHOTO, OTHER_PHOTO),
+    ),
+    # conflict.resolve
+    "resolve_keeping_what_is_there": Apply("Without set only the record changes: resolved, and what it kept is gone.", (resolve(4, m(3), "item"),), given=CONFLICTED_NOTE),
+    "resolve_with_a_new_value": Apply("set is a patch of the record's entity, written with the record in one transaction.", (resolve(4, m(3), "item", {"body": text("레벨 순회", "레벨 순회\n후위 순회")}),), given=CONFLICTED_NOTE),
+    "resolve_with_a_files_new_policy": Apply(
+        "Any entity a patch may change has records: here a file whose cloud_policy was changed twice.",
+        (resolve(4, m(3), "attachment", {"cloud_policy": change("cloud_allowed", "blocked")}),),
+        given=(
+            commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "cloud_allowed")}),
+            patch(3, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")}),
+        ),
+    ),
+    "resolve_with_a_value_that_loses": Apply(
+        "The body changed since: what set sent is kept in a record of this Mutation's own, and the first record is resolved.", (resolve(4, m(3), "item", {"body": text("전위 순회\n중위 순회", "후위 순회")}),), given=CONFLICTED_NOTE,
+    ),
+    "resolve_again": Apply(
+        "A resolved record keeps its first resolution, and set is still a patch.", (resolve(5, m(3), "item", {"title": change("트리 순회", "트리")}),), given=(*CONFLICTED_NOTE, resolve(4, m(3), "item")),
+    ),
+    "resolve_no_record": Apply("No ConflictRecord has the id.", (resolve(2, m(9), "item"),), given=(TASK_ITEM,)),
+    "resolve_naming_another_entity": Apply("The record is a note's.", (resolve(4, m(3), "tag"),), given=CONFLICTED_NOTE),
+    "resolve_an_item_in_the_trash": Apply(
+        "A set for an Item in the trash is refused, keeps nothing and leaves the record open; without set the record is resolved.",
+        (resolve(5, m(3), "item", {"body": text("레벨 순회", "후위 순회")}), resolve(6, m(3), "item")), given=(*CONFLICTED_NOTE, delete(4, "item", NOTE)),
+    ),
+    "resolve_with_a_set_that_is_refused": Apply(
+        "A refused set leaves the record open: a field the kind does not have, a carriage return, and a column that is not the user's.",
+        (
+            resolve(4, m(3), "item", {"fields.room": change(None, "공학관 301")}), resolve(5, m(3), "item", {"body": text("레벨 순회", "후위\r\n")}),
+            resolve(6, m(3), "item", {"rev": change(1, 2)}),
+        ),
+        given=CONFLICTED_NOTE,
+    ),
+    # what the applier answers by itself
+    "resend_of_each_op": Apply(
+        "Each of these was answered before: duplicate says the first answer again, and nothing is written.", ONE_OF_EACH_OP, given=ONE_OF_EACH_OP,
+    ),
+}
+
+CITES_THE_PHOTO = cites({"kind": "image_region", "blob": PHOTO, "box": [0.1, 0.2, 0.5, 0.4]})
+
+PURGE: dict[str, PurgeOf] = {
+    "photo": PurgeOf(
+        "The file, its Relations and the bytes go. The Capture and its other photo stay, and so does the note that cites the photo, marked.",
+        Purge(PHOTO),
+        given=(
+            COURSE_ITEM, commit(2, CAPTURE, (photo(FIRST_FILE, PHOTO), photo(SECOND_FILE, OTHER_PHOTO)), about=(COURSE,)),
+            item(3, NOTE, "note", "칠판 정리", body="그림[^1]", fields=CITES_THE_PHOTO), item(4, OTHER_NOTE, "note", "다른 노트"),
+        ),
+    ),
+    "photo_with_what_was_written_from_it": PurgeOf(
+        "The user chose the card and the note written from the photo: they go with their Relations, recalls and ConflictRecords, the file's own among them.",
+        Purge(PHOTO, (CARD, NOTE)),
+        given=(
+            commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), item(2, CARD, "flashcard", "이 그림은?", fields=CITES_THE_PHOTO), item(3, NOTE, "note", "칠판 정리", fields=CITES_THE_PHOTO),
+            create(4, "tag", TAG, {"name": "시험", "color": "#ff8800"}), relation(5, f"item:{CARD}", "tagged", f"tag:{TAG}"),
+            create(6, "recall", RECALL, {"item_id": CARD, "rating": "good", "at": GIVEN_AT}),
+            patch(7, "item", NOTE, {"title": change("다른 제목", "칠판")}), patch(8, "attachment", FIRST_FILE, {"cloud_policy": change("blocked", "cloud_allowed")}),
+        ),
+    ),
+    "photo_two_captures_share": PurgeOf(
+        "The bytes are one Blob, so the files of both Captures go, and so does a Relation that ends at the Blob.",
+        Purge(PHOTO),
+        given=(
+            commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), commit(2, OTHER_CAPTURE, (photo(SECOND_FILE, PHOTO),)), NOTE_ITEM | {"mutation_id": m(3)},
+            relation(4, f"item:{NOTE}", "evidence", f"blob:{PHOTO}"),
+        ),
+    ),
+    "part_of_a_recording": PurgeOf(
+        "A note cites a time of the recording, which is named by its Capture: losing one part marks it.",
+        Purge(AUDIO),
+        given=(
+            commit(1, CAPTURE, (segment(FIRST_FILE, AUDIO, 0), segment(SECOND_FILE, OTHER_AUDIO, 1)), origin={"type": "record"}),
+            item(2, NOTE, "note", "3주차 정리", body="삽입[^1]", fields=cites({"kind": "media_time", "capture": CAPTURE, "start_ms": 6200, "end_ms": 14800})),
+        ),
+    ),
+    "nothing_held": PurgeOf("The owner has neither the bytes nor a file of them: refused.", Purge(PDF), given=(TASK_ITEM,)),
+    "an_item_not_written_from_it": PurgeOf(
+        "An Item goes only when it was written from what goes: refused whole, and the photo stays.", Purge(PHOTO, (TASK,)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), TASK_ITEM | {"mutation_id": m(2)}),
+    ),
+}
+
+
+def _text(value: str, times: int = 1) -> dict:
+    return {"text": value} if times == 1 else {"text": value, "times": times}
+
+
+def _hex(value: str, times: int = 1) -> dict:
+    return {"hex": value} if times == 1 else {"hex": value, "times": times}
+
+
+SPELLING = re.compile(rb"(?P<run>(?s:(.)\2{15,}))|(?P<word>[ -~]{6,})|(?P<rest>(?s:(?!(.)\5{15}|[ -~]{6}).)+)")
+
+
+def _spelled(data: bytes) -> tuple[dict, ...]:
+    """data as the parts of a media_type vector: long runs of one byte, words of ASCII as text, the rest in hex."""
+    parts = []
+    for part in SPELLING.finditer(data):
+        if part["run"]:
+            parts.append(_hex(part["run"][:1].hex(), len(part["run"])))
+        elif part["word"]:
+            parts.append(_text(part["word"].decode("ascii")))
+        else:
+            parts.append(_hex(part["rest"].hex()))
+    return tuple(parts)
+
+
+def _zip(members: Mapping[str, str]) -> tuple[dict, ...]:
+    """A ZIP of members, stored as they are, whose bytes depend on nothing but them."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_STORED) as archive:
+        for name, content in members.items():
+            entry = zipfile.ZipInfo(name, (2026, 3, 2, 0, 0, 0))
+            entry.create_system = 3
+            archive.writestr(entry, content)
+    return _spelled(held.getvalue())
+
+
+def _compound(*roots: str) -> tuple[dict, ...]:
+    """An OLE compound file with these streams under its root."""
+    with tempfile.TemporaryDirectory() as directory:
+        return _spelled(cfb_writer.write(Path(directory) / "file", {root: b"" for root in roots}).read_bytes())
+
+
+CONTENT_TYPES = "[Content_Types].xml"
+
+MEDIA_TYPE: dict[str, File] = {
+    "pdf": File("The bytes say a PDF.", (_text("%PDF-1.7\n"),), "강의 3주차.pdf", "application/pdf"),
+    "pdf_named_txt": File("The bytes outrank the name and the declared type.", (_text("%PDF-1.7\n"),), "3주차.txt", "text/plain"),
+    "pdf_after_other_bytes": File("A PDF header within the first 1024 bytes, after bytes that are no text.", (_hex("00", 1019), _text("%PDF-1.7\n")), "scan.pdf"),
+    "pdf_header_too_far_in": File("A PDF header that starts at byte 1020 does not end within the first 1024.", (_hex("00", 1020), _text("%PDF-1.7\n")), "scan.pdf"),
+    "text_about_pdf": File("Text that mentions a PDF header is text.", (_text("PDF 파일은 %PDF-1.7로 시작합니다.\n"),), "노트.txt"),
+    "png": File("The eight bytes every PNG starts with.", (_hex("89504e470d0a1a0a"),), "캡처.png", "image/png"),
+    "jpeg": File("Neither a name nor a declared type is needed.", (_hex("ffd8ffe0"),)),
+    "webp": File("A RIFF file that says WEBP.", (_text("RIFF"), _hex("00000000"), _text("WEBPVP8 ")), "사진.webp"),
+    "wav": File("A RIFF file that says WAVE.", (_text("RIFF"), _hex("00000000"), _text("WAVEfmt ")), "메모.wav"),
+    "heic": File("An ISO media file whose brand is a picture's.", (_hex("00000018"), _text("ftypheic")), "IMG_0001.HEIC", "image/heic"),
+    "m4a": File("An ISO media file says no more than that; its name says audio.", (_hex("00000018"), _text("ftypisom")), "녹음.m4a"),
+    "mp4_declared": File("The declared type comes before the name.", (_hex("00000018"), _text("ftypisom")), "녹음.m4a", "video/mp4"),
+    "iso_media_without_a_name": File("With nothing to tell video from audio it stays an ISO media file.", (_hex("00000018"), _text("ftypmp42"))),
+    "mp3_with_a_tag": File("An ID3 tag comes before the sound.", (_text("ID3"), _hex("04")), "강의.mp3"),
+    "mp3_frame": File("The sync bits of an MPEG audio frame.", (_hex("fffb9064"),), "강의.mp3"),
+    "aac": File("The sync bits of raw AAC, which no MPEG audio frame has.", (_hex("fff15080"),), "강의.aac"),
+    "docx": File("A ZIP with the parts of a Word document.", _zip({CONTENT_TYPES: "", "word/document.xml": ""}), "보고서.docx"),
+    "pptx": File("A ZIP with the parts of a PowerPoint presentation.", _zip({CONTENT_TYPES: "", "ppt/presentation.xml": ""}), "3주차.pptx"),
+    "xlsx": File("A ZIP with the parts of an Excel workbook.", _zip({CONTENT_TYPES: "", "xl/workbook.xml": ""}), "성적.xlsx"),
+    "hwpx": File("A ZIP whose mimetype member says HWPX, blanks around it aside.", _zip({"mimetype": "application/hwp+zip\n", "Contents/section0.xml": ""}), "공지.hwpx"),
+    "zip": File("A ZIP of anything else.", _zip({"src/main.py": ""}), "과제.zip"),
+    "zip_named_docx": File("A ZIP without the parts of a Word document is a ZIP.", _zip({"word/document.xml": ""}), "보고서.docx"),
+    "zip_with_a_path_that_leaves_it": File("An archive with a member that would be written outside it is refused, and the file has no detected_mime.", _zip({"../main.py": ""}), "과제.zip"),
+    "hwp": File("An OLE compound file with a FileHeader entry in its root.", _compound("FileHeader"), "공지.hwp"),
+    "doc": File("The names of root entries are compared whatever their case.", _compound("WORDDOCUMENT"), "보고서.doc"),
+    "ppt": File("An OLE compound file with a PowerPoint Document entry in its root.", _compound("PowerPoint Document"), "3주차.ppt"),
+    "xls": File("An OLE compound file with a Workbook entry in its root.", _compound("Workbook"), "성적.xls"),
+    "compound_file_of_something_else": File("An OLE compound file with none of the root entries the owner knows.", _compound("__substg1.0_0037001F"), "메일.msg"),
+    "docx_with_a_password": File("An encrypted Office file is refused.", _compound("EncryptedPackage"), "보고서.docx"),
+    "compound_file_cut_short": File("One that cannot be read is refused.", (_hex("d0cf11e0a1b11ae1"), _hex("00", 600)), "공지.hwp"),
+    "text": File("Bytes without a signature that decode as UTF-8 and hold no NUL.", (_text("강의실이 바뀜\n"),), "메모.txt", "text/plain"),
+    "text_in_cp949": File("Text that is no UTF-8 is read as CP949 (한글 문서).", (_hex("c7d1b1db20b9aebcad"),), "메모.txt"),
+    "text_in_utf_16": File("UTF-16 is known by its byte order mark alone (본문).", (_hex("fffef8bc38bb"),), "메모.txt"),
+    "text_in_utf_16_without_a_mark": File("UTF-16 without a byte order mark is not guessed.", (_hex("f8bc38bb2000"),), "메모.txt"),
+    "text_cut_inside_a_letter": File("The first 64 KiB are read; a letter they end inside does not make it other than text.", (_text("가", 30000),), "메모.txt"),
+    "empty": File("A file without a byte is text.", (), "메모.txt"),
+    "markdown": File("Text is told apart by its name.", (_text("# 트리\n"),), "정리.MD"),
+    "csv_declared_as_excel": File("Windows declares a .csv file as the program it opens with.", (_text("a,b\n"),), "성적.csv", "application/vnd.ms-excel"),
+    "unknown": File("A NUL and no signature.", (_hex("00010200"),), "data.bin"),
+}
+
+CANONICAL_JSON: dict[str, Json] = {
+    "members_in_order": Json("Members by code point, no blanks; a list keeps its order.", text='{ "b": [2, 1], "a": {"z": null, "Z": true}, "가": false }'),
+    "members_beyond_the_bmp": Json("Code points, not UTF-16 units: U+FF5E comes before U+1F600, whose first unit is D83D.", text='{"😀": 1, "～": 2}'),
+    "strings": Json(
+        "Quotes, backslashes and the control characters below U+0020 are escaped, the five short ones short and the others in lower case; / and every other character stand as they are.",
+        text=r'"\" \\ \/ \b\f\n\r\t \u0000\u001F \u007F \u2028 \uAC15 \uD83D\uDE00"',
+    ),
+    "letters_are_not_composed": Json("NFC and NFD of one letter stay two strings.", text=r'["\u00e9", "e\u0301"]'),
+    "whole_numbers": Json("A number by its value; whole ones are exact past 2^53.", text="[0, -0, -0.0, 1, 1.0, 10e1, 9007199254740993, -9223372036854775808]"),
+    "fractions": Json("The shortest digits that give the double back.", text="[0.1, 0.10, -1.50, 0.30000000000000004, 1e-7, 0.1000000000000000055]"),
+    "large_and_small_numbers": Json("Plain up to 20 places from the point, and with an exponent past them.", text="[1e20, 1e21, 1.5e300, 1e-20, 1e-21, 100000000000000000000, 1000000000000000000000, 2e23]"),
+    "empty": Json("An object, a list and a string with nothing in them.", text='[{}, [], ""]'),
+    "absent_is_not_null": Json("A null member stays.", text='{"title": null}'),
+}
