@@ -1,0 +1,7 @@
+{
+  "about": "Raw AAC of MPEG-2 with a CRC; the first twelve bits and the layer 00 count.",
+  "bytes": [{"hex": "fff85080"}],
+  "original_filename": "강의.aac",
+  "declared_mime": null,
+  "detected_mime": "audio/aac"
+}

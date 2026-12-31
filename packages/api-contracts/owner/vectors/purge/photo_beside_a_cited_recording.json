@@ -1,0 +1,107 @@
+{
+  "about": "A note cites a time of the recording. The photo is a file of the same Capture and no part of the recording, so the note is not marked.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "a67d635344c6f8e695b9750b25b75cdeff7244b81d21ad91591ad27b9bc179fe"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "cd05b90111edb0de5967d7366300f297862fb3e5d1b716f718fe062f2a1f4285"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 5,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T01:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "a67d635344c6f8e695b9750b25b75cdeff7244b81d21ad91591ad27b9bc179fe"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "cd05b90111edb0de5967d7366300f297862fb3e5d1b716f718fe062f2a1f4285"}
+    ]
+  }
+}

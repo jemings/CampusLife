@@ -1,0 +1,7 @@
+{
+  "about": "Three bytes say a JPEG.",
+  "bytes": [{"hex": "ffd8ffdb"}],
+  "original_filename": "칠판.jpeg",
+  "declared_mime": "image/jpeg",
+  "detected_mime": "image/jpeg"
+}

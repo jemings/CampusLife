@@ -1,0 +1,25 @@
+{
+  "about": "The title is the same word in decomposed letters (NFD).",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "data": {"kind": "note", "title": "\u1109\u116e\u11ab\u1112\u116c", "fields": {}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "not_canonical"}],
+  "after": {
+    "change_seq": 0,
+    "entity_cache": [],
+    "tombstone": [],
+    "created_content": [],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "not_canonical"}]
+  }
+}

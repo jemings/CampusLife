@@ -1,0 +1,7 @@
+{
+  "about": "A PDF header within the first 1024 bytes, after bytes that are no text.",
+  "bytes": [{"hex": "00", "times": 1019}, {"text": "%PDF-1.7\n"}],
+  "original_filename": "scan.pdf",
+  "declared_mime": null,
+  "detected_mime": "application/pdf"
+}

@@ -1,0 +1,152 @@
+{
+  "about": "A note cites a time of one file, named by its Blob.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "category_hint": "lecture",
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"app": "campuslife.android", "type": "record"},
+          "timeline": {
+            "anchors": [{"mono_ns": 9007199254740993, "wall_ms": 1772409600000}],
+            "boot_id": "boot-1",
+            "events": [{"media_pos_ms": 0, "mono_ns": 9007199254740993, "type": "start"}],
+            "start_uncertainty_ms": 40
+          }
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "captured_at": "2026-03-02T00:00:00.000Z",
+          "captured_at_precision": "exact",
+          "captured_mono_ns": 9007199254740993,
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "captured_mono_ns": 9007799254740993,
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 1
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [{"blob": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "4e36fb77a3aaf9491a73cc22e5adf6e4e40f443a617e697aea7e02d881d3eddd"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "629e3cf1303009c2d26c18b0e872d7424b69551e151ecdce640321c2bf73023f"}
+    ]
+  },
+  "purge": {"blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"],
+  "after": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "category_hint": "lecture",
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"app": "campuslife.android", "type": "record"},
+          "timeline": {
+            "anchors": [{"mono_ns": 9007199254740993, "wall_ms": 1772409600000}],
+            "boot_id": "boot-1",
+            "events": [{"media_pos_ms": 0, "mono_ns": 9007199254740993, "type": "start"}],
+            "start_uncertainty_ms": 40
+          }
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "captured_mono_ns": 9007799254740993,
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 1
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 6,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [{"blob": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T01:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "4e36fb77a3aaf9491a73cc22e5adf6e4e40f443a617e697aea7e02d881d3eddd"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "629e3cf1303009c2d26c18b0e872d7424b69551e151ecdce640321c2bf73023f"}
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "about": "What was sent for a Capture the owner has no row of is kept too.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "patch",
+      "entity": "capture",
+      "id": "c0000000-0000-4000-8000-000000000001",
+      "set": {"cloud_policy": {"from": null, "to": "blocked"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "deleted", "conflict_record_ids": ["f0000000-0000-4000-8000-000000000001"]}],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"entity_ref": "capture:c0000000-0000-4000-8000-000000000001", "id": "f0000000-0000-4000-8000-000000000001", "set": {"cloud_policy": {"from": null, "to": "blocked"}}}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "deleted", "conflict_record_ids": ["f0000000-0000-4000-8000-000000000001"]}]
+  }
+}

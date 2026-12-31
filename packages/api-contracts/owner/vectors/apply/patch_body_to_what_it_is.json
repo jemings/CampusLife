@@ -1,0 +1,44 @@
+{
+  "about": "The body is what the patch would write, so it wins though its from_hash is of another text, and nothing is written.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 1,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 1, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {"body": {"from_hash": "0870150b4677fd8fcef08f55fcf32cb5a9841a8e422d458a858a9dfcde0fb890", "to": "전위 순회\n중위 순회"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["body"]}],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 1,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 1, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["body"]}]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "Text that mentions a PDF header is text.",
+  "bytes": [{"text": "PDF 파일은 %PDF-1.7로 시작합니다.\n"}],
+  "original_filename": "노트.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

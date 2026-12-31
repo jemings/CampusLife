@@ -1,0 +1,7 @@
+{
+  "about": "A text file whose name ends in .tsv.",
+  "bytes": [{"text": "a\n"}],
+  "original_filename": "3주차.tsv",
+  "declared_mime": null,
+  "detected_mime": "text/tab-separated-values"
+}

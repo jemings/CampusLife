@@ -1,0 +1,6 @@
+{
+  "about": "NFC and NFD of one letter stay two strings.",
+  "json": "[\"\\u00e9\", \"e\\u0301\"]",
+  "canonical": "[\"\u00e9\",\"e\u0301\"]",
+  "sha256": "4f9aefe2a56dde33aa0522021cb5e8692f35b700043dbee664b3611e2b92f724"
+}

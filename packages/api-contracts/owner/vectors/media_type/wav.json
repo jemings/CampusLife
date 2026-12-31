@@ -1,0 +1,7 @@
+{
+  "about": "A RIFF file that says WAVE.",
+  "bytes": [{"text": "RIFF"}, {"hex": "00000000"}, {"text": "WAVEfmt "}],
+  "original_filename": "메모.wav",
+  "declared_mime": null,
+  "detected_mime": "audio/wav"
+}

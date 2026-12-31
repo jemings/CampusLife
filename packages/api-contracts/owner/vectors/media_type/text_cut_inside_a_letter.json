@@ -1,0 +1,7 @@
+{
+  "about": "The first 64 KiB are read; a letter they end inside does not make it other than text.",
+  "bytes": [{"text": "가", "times": 30000}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

@@ -1,0 +1,141 @@
+{
+  "about": "An end left without its start, a whole day in an Item that does not say all_day, one in an Item with times, and whole days that end before they start.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {
+          "all_day": false,
+          "ends_at": "2026-03-05T03:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 1,
+          "schema_version": 1,
+          "starts_at": "2026-03-05T01:00:00.000Z",
+          "title": "보고서 쓰기"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "날짜 없음"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 3,
+        "data": {"all_day": false, "fields": {}, "id": "10000000-0000-4000-8000-000000000006", "kind": "note", "rev": 3, "schema_version": 1, "title": "시각이 있음"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000007",
+        "rev": 4,
+        "data": {"all_day": true, "fields": {}, "id": "10000000-0000-4000-8000-000000000007", "kind": "note", "rev": 4, "schema_version": 1, "title": "종일"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "bd7ebd3e92bc58fde3e2562084afa96e588b94d91691fb9f224aa0e07d376eb8"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "20a882f928d909dcbe8515f34cb3918b32d990456d05ee0bc0ccf676a5fd355f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000007", "content_sha256": "1f6b6fe20b695a39cab9ee5a9a7c6fcaa77dd37460962a9ea9df10db7246d1ee"}
+    ]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {"starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": null}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000006",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {"due_at": {"from": null, "to": {"date": "2026-03-05", "tz": "Asia/Seoul"}}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000007",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000006",
+      "set": {"starts_at": {"from": null, "to": {"date": "2026-03-05", "tz": "Asia/Seoul"}}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000008",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000007",
+      "set": {"starts_at": {"from": null, "to": {"date": "2026-03-06", "tz": "Asia/Seoul"}}, "ends_at": {"from": null, "to": {"date": "2026-03-05", "tz": "Asia/Seoul"}}}
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000008", "result": "rejected", "reason": "schema"}
+  ],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {
+          "all_day": false,
+          "ends_at": "2026-03-05T03:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 1,
+          "schema_version": 1,
+          "starts_at": "2026-03-05T01:00:00.000Z",
+          "title": "보고서 쓰기"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "날짜 없음"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 3,
+        "data": {"all_day": false, "fields": {}, "id": "10000000-0000-4000-8000-000000000006", "kind": "note", "rev": 3, "schema_version": 1, "title": "시각이 있음"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000007",
+        "rev": 4,
+        "data": {"all_day": true, "fields": {}, "id": "10000000-0000-4000-8000-000000000007", "kind": "note", "rev": 4, "schema_version": 1, "title": "종일"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "bd7ebd3e92bc58fde3e2562084afa96e588b94d91691fb9f224aa0e07d376eb8"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "20a882f928d909dcbe8515f34cb3918b32d990456d05ee0bc0ccf676a5fd355f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000007", "content_sha256": "1f6b6fe20b695a39cab9ee5a9a7c6fcaa77dd37460962a9ea9df10db7246d1ee"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000008", "result": "rejected", "reason": "schema"}
+    ]
+  }
+}

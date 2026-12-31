@@ -5,11 +5,11 @@
 각 항목은 **문제 → 검토한 안 → 결정 → 결과** 순서로 적습니다.
 
 **불변식.** 아래 결정들은 모두 이 다섯 규칙을 지킵니다.
-1. Hub는 모든 공유 상태가 직렬화되는 유일한 지점입니다. 클라이언트가 Hub에 보내는 것은 Blob과 Mutation뿐입니다.
+1. Hub는 모든 공유 상태가 직렬화되는 유일한 지점입니다. 클라이언트가 Hub에 보내는 것은 Blob과 Mutation뿐입니다. *(D50으로 대체됨: 그 지점은 주인 기기 하나이고, 주인은 휴대폰입니다)*
 2. 모든 바이트는 sha256으로 식별되는 불변 Blob입니다. 파일명, 경로, "버전"은 Blob을 가리키는 메타데이터입니다.
 3. 모든 상태는 소유자가 정확히 하나입니다.
 4. AI 산출물은 불변이고, AI 제안은 엔터티가 아닙니다. 엔터티는 사용자의 확정으로만 생깁니다.
-5. 외부 AI 호출은 Hub의 단일 검사 지점을 통과해야만 나갑니다.
+5. 외부 AI 호출은 Hub의 단일 검사 지점을 통과해야만 나갑니다. *(D50으로 대체됨: 호출하는 기기의 단일 검사 지점입니다. 휴대폰의 것은 #315에서 만들고, 그 전에는 휴대폰이 외부 AI를 호출하지 않습니다)*
 
 ---
 
@@ -28,6 +28,8 @@
 | Hub (시스템) | Attachment 메타(blob, 감지 MIME), Artifact, Suggestion, ProcessingJob, `change_seq`, `backed_up_at`, 계산된 `processing_summary` | Hub 내부 코드만 씁니다. 클라이언트에는 변경 피드로 읽기 전용 전달합니다 |
 | 사용자 (어느 장치에서든) | Item, Relation, Tag, AnnotationLayer, `cloud_policy`, Suggestion 수락·기각, ConflictRecord 해소 | **오직 Mutation**으로만 씁니다. Windows 로컬 UI도 같은 Mutation 적용 함수를 호출합니다 |
 | 클라이언트 로컬 | Capture 봉인 상태(`open / sealed`), 전송 상태(`pending, uploading, committed, retry_wait, needs_attention`), sync cursor, 캐시 | 해당 클라이언트만 씁니다. Hub에는 진단용 heartbeat로만 보고합니다 |
+
+*(D50으로 대체됨: `change_seq`, Mutation의 적용, Attachment 메타는 주인 기기의 것이고, 사용자 데이터의 유일한 쓰기 경로는 주인의 적용기입니다. 주인에게는 sync cursor와 캐시가 없습니다. ProcessingJob, Artifact, Suggestion은 #315까지 Windows Hub 프로그램에만 있습니다)*
 
 - 처리 상태는 `ProcessingJob.state`(`pending, running, retry_wait, succeeded, failed, blocked, cancelled`)에만 저장합니다. 실패·부분 성공의 이유는 `outcome_code`(`unsupported, password_required, corrupt, needs_conversion, partial, policy_blocked, budget_blocked`)로 남깁니다. *(D20으로 대체됨: `unsafe_input`이 더해짐(U3))*
 - 화면의 "처리 중 / 일부 실패 / 완료"는 job을 집계한 계산값입니다. Hub가 이 값을 `processing_summary`로 피드에 실어 보냅니다.
@@ -89,7 +91,7 @@
 - `GET /v1/changes?since=<seq>&limit=500`은 다음을 돌려줍니다: `{hub_id, epoch, changes:[{type, id, rev, deleted, data}], next_since, has_more}`. 스트림은 하나입니다. *(D20으로 대체됨: 항목 구분 키는 `type`이 아니라 `entity`(E18))*
 - cursor는 클라이언트가 저장합니다. 같은 페이지를 다시 받아도 행을 덮어쓰기만 하므로 멱등입니다. full reconcile은 `since=0`과 같은 경로입니다.
 - tombstone은 휴지통 purge 후에도 `(id, deleted)` 행으로 남깁니다. 작아서 무기한 보존할 수 있으므로 "retention 초과" 상황이 없습니다.
-- **`hub_id`와 `epoch`:** 모든 응답에 싣습니다. `epoch`은 복원하거나 새 노트북으로 이전할 때 새로 발급합니다. 클라이언트는 epoch가 바뀐 것을 보면 다음을 합니다. *(D24로 대체됨: 클라이언트는 응답의 epoch을 비교하지 않습니다. `GET /v1/changes`·`POST /v1/mutations`에 기준 epoch(`CampusLife-Epoch`)을 싣고, Hub가 409 `epoch_changed`로 답하면 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 미전송 Mutation 앞에 처음 순서대로 다시 보냅니다. Hub에 없는 Capture는 그 재전송의 `retry{missing_blobs}`를 따라 다시 올립니다)*
+- **`hub_id`와 `epoch`:** 모든 응답에 싣습니다. `epoch`은 복원하거나 새 노트북으로 이전할 때 새로 발급합니다. *(D50으로 대체됨: 첫 실행에 주인 기기가 `hub_id`와 함께 발급하고, 되살리거나 주인을 다른 기기로 옮길 때만 새로 발급합니다)* 클라이언트는 epoch가 바뀐 것을 보면 다음을 합니다. *(D24로 대체됨: 클라이언트는 응답의 epoch을 비교하지 않습니다. `GET /v1/changes`·`POST /v1/mutations`에 기준 epoch(`CampusLife-Epoch`)을 싣고, Hub가 409 `epoch_changed`로 답하면 캐시를 비우고 `since=0`부터 받고 보관한 Mutation을 미전송 Mutation 앞에 처음 순서대로 다시 보냅니다. Hub에 없는 Capture는 그 재전송의 `retry{missing_blobs}`를 따라 다시 올립니다)*
   1. 로컬 캐시를 버리고 `since=0`부터 다시 받습니다.
   2. ACK를 받았지만 Hub에 없는 Capture를 다시 올립니다. D14의 보존 규칙 덕분에 원본이 아직 남아 있습니다.
   3. 미전송 Mutation을 다시 보냅니다.
@@ -509,7 +511,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **클라이언트 동작:** 로컬에 낙관적으로 먼저 반영합니다. conflict 응답을 받으면 Hub 상태로 덮어쓰고 ConflictRecord(동기화 대상)를 표시합니다.
 - last-write-wins는 어디에도 없습니다. 결과가 같은 값으로 모이는 경우는 충돌이 아닙니다.
 
-**결과:** 충돌 판정 코드는 Hub(Python) 한 곳에만 있고, Hub가 필드별 rev를 저장할 필요도 없습니다.
+**결과:** 충돌 판정 코드는 Hub(Python) 한 곳에만 있고, Hub가 필드별 rev를 저장할 필요도 없습니다. *(D50으로 대체됨: 판정하는 기기는 여전히 주인 하나이지만 코드는 Python과 Kotlin 두 벌이고, 같은 vector가 둘을 묶습니다)*
 
 ---
 
@@ -2743,6 +2745,41 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - 페이지는 main의 것이고 받는 파일은 latest 릴리스의 것입니다. 앱의 말을 바꾸면 시험이 안내도 같은 PR에서 고치게 하고, 병합하면 안내가 바로 나갑니다. 그래서 다음 릴리스를 게시할 때까지 안내의 말이 받은 앱과 다를 수 있습니다.
 - 옛 실행을 **Re-run**하면 그 커밋의 옛 페이지가 나갑니다. 그래서 언제나 **Run workflow**로 새로 실행합니다. GitHub는 기다리던 실행의 순서를 보장하지 않으므로, 잇달아 병합했으면 나간 페이지를 봅니다.
 - 릴리스를 거두어도 나가 있는 페이지는 저절로 바뀌지 않습니다. 할 일은 [RELEASE.md](RELEASE.md#안내-페이지)에 있습니다.
+
+## D50. 휴대폰이 데이터의 주인이고, 적용기의 규칙은 vector로 묶는다 (#311, 2026-12-31)
+
+**문제:** 지금 설계에서는 Windows 노트북이 유일한 원본 저장소입니다. PC가 없으면 휴대폰의 쓰기는 Outbox에 머물고, 정리와 되돌리기도 Hub를 기다립니다. 사용자는 Galaxy Z Fold8 하나로, PC 없이 쓸 수 있어야 한다고 정했습니다.
+
+**검토한 안**
+- A. Hub 전체(Python)를 앱에 넣는다. `pydantic-core`와 `regress`의 Android wheel이 없고, 앱은 하위 프로세스로 Python을 띄울 수 없습니다.
+- B. 기기마다 대등한 복제본을 둔다. D3이 버린 CRDT를 되살려야 하고 병합이 세 언어로 늘어납니다.
+- C. 혼자일 때만 휴대폰이 주인이고 PC를 붙이면 PC가 주인이 된다. 붙이는 순간 휴대폰의 쓰기가 다시 PC를 기다립니다.
+- D. 화면이 캐시와 Outbox를 겹쳐 보는 결과를 그대로 저장한다. Item만 다뤄 Relation, `capture.commit`, id 규칙이 빠집니다.
+- E. 휴대폰이 언제나 주인이고, Hub 적용기의 규칙을 Kotlin으로 옮긴다.
+
+**결정:** E (오케스트레이터 결정 2026-12-31, 위임. *구현자 판단*이라고 적은 것은 계약을 쓰며 정했습니다).
+- **`주인 기기`는 Mutation 적용기, `change_seq`, epoch을 가진 하나입니다.** `Windows Hub 프로그램`과 나눠 부릅니다. 앞의 결정에서 Hub가 이 셋의 자리를 뜻하면 주인 기기로 읽습니다. wire의 이름(`hub_id`, `CampusLife-Epoch`, `/v1/hub`)은 바꾸지 않습니다.
+- **첫 실행에 휴대폰이 `hub_id`, epoch, 자기 `device_id`를 만듭니다.** 연결도 로그인도 요구하지 않습니다. epoch은 되살리거나 주인을 다른 기기로 옮길 때만 바뀝니다.
+- **주인의 표는 `packages/api-contracts/owner/owner.sql`입니다.** 행은 `client.sql`의 `entity_cache`에 있고, 여기에 `owner`(신원과 `change_seq`), `tombstone`(삭제 기록), `created_content`(처음 만든 내용)를 더합니다. **이 표는 주인 기기만 씁니다.** 주인이 아닌 기기에는 이 표가 없고, 백업(#312)은 읽기만 합니다. `client.sql`은 iPad와 함께 쓰므로 바꾸지 않습니다.
+  - `tombstone.purged_at`은 purge로 지워진 때입니다(*구현자 판단*). 이것이 없으면 두 규칙을 지킬 수 없습니다: purge한 것에 온 patch는 기록을 남기지 않고(D24), purge한 Artifact로 쓴 글은 `evidence_purged_at`을 달고 들어옵니다(U2). Hub에서는 purge_journal이 답합니다.
+- **자기 쓰기는 같은 transaction에서 적용합니다.** Outbox의 행은 결과와 함께 `settled`로 남아, 같은 `mutation_id`의 재전송에 답하고 되돌리기가 씁니다.
+- **지운 것의 글은 Outbox에도 남지 않습니다.** `mutation_outbox.body`는 쓴 글을 모두 가지고 있습니다. 언제나 지켜야 할 것은 이것입니다: **답을 받은 Mutation은, 거절된 것까지, `tombstone`에 있는 Item, Capture, Attachment의 내용을 갖지 않습니다.** ConflictRecord나 그 기록의 행이 사라진 `conflict.resolve`도 같습니다. 그래서 내용은 행이 갈 때(purge, 휴지통 30일의 끝) 같은 transaction에서 가고, 그 뒤에 답을 받은 Mutation은 처음부터 내용 없이 저장합니다. id, op, entity, 결과는 늘 남아 `duplicate`로 답합니다. purge하지 않은 행에 Hub의 규칙이 남기는 ConflictRecord는 사용자가 보는 곳이므로 그대로 둡니다. 그래야 "지웠다"는 말이 휴대폰에서도 참이고, 백업(#312)이 그 글을 올리지 않습니다. 버린 안: Outbox의 행을 지우기(다시 온 Mutation이 또 적용됨), 행이 가는 때에만 비우기(그 뒤 오래된 화면이 보낸 글이 남음). Hub는 body를 보관하지 않아 vector로 답할 수 없으므로 PR2와 PR3이 시험합니다.
+  - 내용은 body의 `data`, `set`, `capture`입니다(*구현자 판단*). `capture.commit`은 Capture와 담은 Attachment 모두의 내용이라, 하나라도 `tombstone`에 있으면 `capture`를 통째로 잃습니다.
+- **purge는 그 Blob을 가리키는 `blob_transfer`와 `local_attachment`의 행도 같은 transaction에서 지웁니다.** 파일은 그 뒤에 지웁니다. 그 사이에 앱이 죽으면 파일을 가리키는 행이 없으므로 날마다 도는 정리가 지웁니다. 주인이 전송 표를 그 밖에 어떻게 쓰는지는 #311의 PR3이 정합니다.
+- **purge가 표시하는 Item은 id 순서로 rev를 받습니다.** Hub는 만든 순서로 주지만 주인의 표에는 그 순서가 없습니다.
+- **하나뿐인 사본을 저절로 지우지 않습니다.** 원본이 다른 기기에 있다고 믿고 지우는 곳(D14, D25)은 휴대폰이 주인이 되는 PR에서 막습니다.
+- **compare-and-set과 ConflictRecord는 그대로입니다.** 혼자 쓰면 충돌이 거의 없지만, 오래된 화면에서 온 쓰기는 남습니다.
+- **규칙은 `packages/api-contracts/owner/vectors`가 정합니다.** Windows Hub 프로그램이 답을 적었고, Hub의 시험과 Kotlin의 시험이 같은 파일을 다시 풉니다. 모양과 만드는 법, 덮지 않는 것은 [HARNESS.md](../packages/api-contracts/HARNESS.md#주인-기기-vector-311)에 있습니다. 버린 안: 시험이 부른 수천 번을 그대로 기록하기(사람이 읽을 수 없고, 무엇이 빠졌는지 보이지 않음).
+- **Windows Hub 프로그램의 코드는 얼립니다.** vector의 정답지이고 시험은 계속 돕니다. 첫 게시에는 넣지 않습니다. Tailscale과 QR 연결(D5, D6, D44~D46)은 휴대폰 혼자면 쓰지 않습니다.
+- **뒤로 미룬 것:** 백업은 #312, Google 계정 인증은 #309, 휴대폰의 AI와 글 뽑기는 #315, PC와 iPad를 더하는 일은 #316입니다. 휴대폰이 주인이 되는 PR(#311의 PR3)부터 #316까지 iPad 앱은 연결할 곳이 없고 빌드만 지킵니다.
+
+**대체한 것:** 불변식 1과 5, D1의 표, D3의 epoch 발급, D18의 결과 문장. D25의 "첫 릴리스"와 지우기 규칙은 #311의 PR3이 고칩니다.
+
+**결과와 남는 한계:**
+- 지금 정한 것은 계약입니다. **앱이 실제로 주인이 되는 것은 #311의 PR3이고, 그 전의 앱은 아직 Hub의 클라이언트입니다.**
+- 같은 규칙이 Python과 Kotlin 두 벌입니다. vector가 덮지 않는 규칙은 어긋나도 시험이 알지 못합니다.
+- #312 전까지 휴대폰의 자료에는 사본이 없습니다. 휴대폰을 잃으면 자료도 잃습니다.
+- 다시 볼 조건: PR2의 Kotlin 적용기가 vector를 통과하지 못할 때.
 
 ## 미결 결정
 

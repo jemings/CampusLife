@@ -1,0 +1,134 @@
+{
+  "about": "A Blob is there when its file is, whether or not an Attachment holds it. The photo's file is lost: its Attachment does not make up for it, nor does it that the Relation is there.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 3,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 3, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "rev": 4,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "to": "blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "type": "evidence"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}
+    ]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "create",
+      "entity": "relation",
+      "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "data": {"from": "item:10000000-0000-4000-8000-000000000004", "type": "evidence", "to": "blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "create",
+      "entity": "relation",
+      "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "data": {"from": "item:10000000-0000-4000-8000-000000000004", "type": "evidence", "to": "blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"}
+  ],
+  "after": {
+    "change_seq": 5,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 3,
+        "data": {"body": "전위 순회\n중위 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 3, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "rev": 4,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "to": "blob:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "type": "evidence"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+        "rev": 5,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|evidence|blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "to": "blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "type": "evidence"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"}
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "A text file whose name ends in .json.",
+  "bytes": [{"text": "a\n"}],
+  "original_filename": "3주차.json",
+  "declared_mime": null,
+  "detected_mime": "application/json"
+}

@@ -1,0 +1,7 @@
+{
+  "about": "A text file whose name ends in .srt.",
+  "bytes": [{"text": "a\n"}],
+  "original_filename": "3주차.srt",
+  "declared_mime": null,
+  "detected_mime": "application/x-subrip"
+}

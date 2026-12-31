@@ -1,0 +1,7 @@
+{
+  "about": "A RIFF file that says neither WEBP nor WAVE.",
+  "bytes": [{"text": "RIFF"}, {"hex": "00000000"}, {"text": "AVI LIST"}],
+  "original_filename": "영상.avi",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

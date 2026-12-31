@@ -1,0 +1,75 @@
+{
+  "about": "Every field the kind has is stored as it was sent, one with a list or an object in it as well.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000005",
+      "data": {"kind": "flashcard", "title": "나중에 넣은 것이 먼저 나오는 것은?", "body": "스택", "fields": {"mcq": {"choices": ["큐", "스택"], "answer": 1}}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "data": {
+        "kind": "course",
+        "title": "자료구조",
+        "fields": {
+          "credits": 3,
+          "instructor": "담당 교수",
+          "schedule_slots": [{"weekdays": [1, 3], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}]
+        }
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}, {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"}],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 1,
+        "data": {
+          "body": "스택",
+          "fields": {"mcq": {"answer": 1, "choices": ["큐", "스택"]}},
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 1,
+          "schema_version": 1,
+          "title": "나중에 넣은 것이 먼저 나오는 것은?"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "fields": {
+            "credits": 3,
+            "instructor": "담당 교수",
+            "schedule_slots": [{"end": "11:45", "from_date": "2026-03-02", "start": "10:30", "tz": "Asia/Seoul", "until_date": "2026-06-19", "weekdays": [1, 3]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000001",
+          "kind": "course",
+          "rev": 2,
+          "schema_version": 1,
+          "title": "자료구조"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "349528a1f21c2ea7d32681de3f05f4ffebb07728aae6be20a3b0eeb5394f5a8f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "5e690cda6c02d756027c9fae31aba073a23aea2a0ea3a7d5c60ff43520f54488"}
+    ],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}, {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"}]
+  }
+}

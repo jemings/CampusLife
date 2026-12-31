@@ -1,0 +1,78 @@
+{
+  "about": "Beside a title that lost, a key that alone would leave a row nobody could create (an instant in an all-day Item) counts as lost too.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {"all_day": true, "fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 2, "schema_version": 1, "title": "예습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "8fbd28e4cc3a49a864dbc862dfd9c633aa4f435afe081b8139a8e5a8335c5fe2"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {"title": {"from": "복습하기", "to": "정리하기"}, "due_at": {"from": null, "to": "2026-03-06T01:00:00.000Z"}, "fields.priority": {"from": null, "to": "high"}}
+    }
+  ],
+  "results": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "conflict",
+      "applied_fields": ["fields.priority"],
+      "conflicted_fields": ["title", "due_at"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+    }
+  ],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "all_day": true,
+          "fields": {"priority": "high", "progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 3,
+          "schema_version": 1,
+          "title": "예습하기"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000003",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"due_at": {"from": null, "to": "2026-03-06T01:00:00.000Z"}, "title": {"from": "복습하기", "to": "정리하기"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "8fbd28e4cc3a49a864dbc862dfd9c633aa4f435afe081b8139a8e5a8335c5fe2"}],
+    "answered": [
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": ["fields.priority"],
+        "conflicted_fields": ["title", "due_at"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
+  }
+}

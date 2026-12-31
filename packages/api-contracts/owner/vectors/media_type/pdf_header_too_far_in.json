@@ -1,0 +1,7 @@
+{
+  "about": "A PDF header that starts at byte 1020 does not end within the first 1024.",
+  "bytes": [{"hex": "00", "times": 1020}, {"text": "%PDF-1.7\n"}],
+  "original_filename": "scan.pdf",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

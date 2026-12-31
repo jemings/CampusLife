@@ -1,0 +1,247 @@
+{
+  "about": "Whatever was written from the photo is marked, in the order of the ids: a note in the trash, a card, a note that cites it second, and one that cites it beside another place. The card keeps its recall.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"],
+  "before": {
+    "change_seq": 9,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 5,
+        "data": {
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 5,
+          "schema_version": 1,
+          "title": "이 그림은?"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 6,
+        "data": {
+          "fields": {
+            "refs": [
+              {"key": "1", "locators": [{"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1}]},
+              {"key": "2", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}]}
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "두 그림"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000007",
+        "rev": 7,
+        "data": {
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1},
+                  {"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000007",
+          "kind": "note",
+          "rev": 7,
+          "schema_version": 1,
+          "title": "한 줄"
+        }
+      },
+      {
+        "entity": "recall",
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "rev": 8,
+        "data": {"at": "2026-03-02T00:00:00.000Z", "id": "e0000000-0000-4000-8000-000000000001", "item_id": "10000000-0000-4000-8000-000000000005", "rating": "good"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 9,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 9,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "70a1c7501b8c1f31e0ed1afd0977264b513942e6c2ebd32c34534fd49c1b7969"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "018ece4a0c2e83cc3af3139d201fe6df7edd516eb39978de4bed94fdd118d758"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000007", "content_sha256": "4b23f4e94c3734457cd889644af0606ce376202956939ef669882bfc517ac6f8"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 14,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "recall",
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "rev": 8,
+        "data": {"at": "2026-03-02T00:00:00.000Z", "id": "e0000000-0000-4000-8000-000000000001", "item_id": "10000000-0000-4000-8000-000000000005", "rating": "good"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 11,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 11,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 12,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 12,
+          "schema_version": 1,
+          "title": "이 그림은?"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 13,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {"key": "1", "locators": [{"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1}]},
+              {"key": "2", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}]}
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 13,
+          "schema_version": 1,
+          "title": "두 그림"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000007",
+        "rev": 14,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1},
+                  {"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000007",
+          "kind": "note",
+          "rev": 14,
+          "schema_version": 1,
+          "title": "한 줄"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 10, "purged_at": "2026-03-02T01:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "70a1c7501b8c1f31e0ed1afd0977264b513942e6c2ebd32c34534fd49c1b7969"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "018ece4a0c2e83cc3af3139d201fe6df7edd516eb39978de4bed94fdd118d758"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000007", "content_sha256": "4b23f4e94c3734457cd889644af0606ce376202956939ef669882bfc517ac6f8"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"}
+    ]
+  }
+}

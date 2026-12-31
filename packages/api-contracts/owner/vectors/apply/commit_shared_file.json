@@ -1,0 +1,66 @@
+{
+  "about": "A file another app shared keeps where it came from and its name twice: in composed letters (NFC), and raw as it was (NFD).",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "capture.commit",
+      "capture": {
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "created_at": "2026-03-02T00:00:00.000Z",
+        "origin": {"type": "share", "uri": "content://com.example.files/3", "app": "com.example.files"},
+        "links": [],
+        "attachments": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000001",
+            "blob_sha256": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+            "role": "file",
+            "declared_mime": "application/pdf",
+            "cloud_policy": "local_only",
+            "original_filename": "3주차.pdf",
+            "original_filename_raw": "3\u110c\u116e\u110e\u1161.pdf"
+          }
+        ]
+      }
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"app": "com.example.files", "type": "share", "uri": "content://com.example.files/3"}
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "application/pdf",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "original_filename": "3주차.pdf",
+          "original_filename_raw": "3\u110c\u116e\u110e\u1161.pdf",
+          "role": "file"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "20df7ecfa2bf8670deac926f69c122629b4a570e3b07da5842800467ad471454"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}]
+  }
+}

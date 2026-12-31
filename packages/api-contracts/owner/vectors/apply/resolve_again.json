@@ -1,0 +1,64 @@
+{
+  "about": "A resolved record keeps its first resolution, and set is still a patch.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"body": "레벨 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000004"}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "conflict.resolve",
+      "conflict_record_id": "f0000000-0000-4000-8000-000000000003",
+      "entity": "item",
+      "set": {"title": {"from": "트리 순회", "to": "트리"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied", "applied_fields": ["title"]}],
+  "after": {
+    "change_seq": 5,
+    "entity_cache": [
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000004"}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 5,
+        "data": {"body": "레벨 순회", "fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 5, "schema_version": 1, "title": "트리"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied", "applied_fields": ["title"]}]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "about": "Quotes, backslashes and the control characters below U+0020 are escaped, the five short ones short and the others in lower case; / and every other character stand as they are.",
+  "json": "\"\\\" \\\\ \\/ \\b\\f\\n\\r\\t \\u0000\\u001F \\u007F \\u2028 \\uAC15 \\uD83D\\uDE00\"",
+  "canonical": "\"\\\" \\\\ / \\b\\f\\n\\r\\t \\u0000\\u001f \u007f \u2028 \uac15 \ud83d\ude00\"",
+  "sha256": "911f9aa93910158287e154c51e6a52aa13eff8e7e6870df5906bc5b1206933aa"
+}

@@ -1,0 +1,2 @@
+# The vectors are compared byte for byte, on Windows too.
+vectors/** -text

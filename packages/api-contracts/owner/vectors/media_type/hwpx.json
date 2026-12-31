@@ -1,0 +1,17 @@
+{
+  "about": "A ZIP whose mimetype member says HWPX, blanks around it aside.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c6fa52631140000001400000008000000"},
+    {"text": "mimetypeapplication/hwp+zip"},
+    {"hex": "0a504b03041400000000000000625c00000000000000000000000015000000"},
+    {"text": "Contents/section0.xmlPK"},
+    {"hex": "010214031400000000000000625c6fa526311400000014000000080000000000000000000000800100000000"},
+    {"text": "mimetypePK"},
+    {"hex": "010214031400000000000000625c00000000000000000000000015000000000000000000000080013a000000"},
+    {"text": "Contents/section0.xmlPK"},
+    {"hex": "05060000000002000200790000006d0000000000"}
+  ],
+  "original_filename": "공지.hwpx",
+  "declared_mime": null,
+  "detected_mime": "application/hwp+zip"
+}

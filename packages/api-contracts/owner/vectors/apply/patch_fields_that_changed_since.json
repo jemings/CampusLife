@@ -1,0 +1,70 @@
+{
+  "about": "A field is compared as a column is: a room thought to be absent is there, and an instructor thought to be there was taken away.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 2, "schema_version": 1, "title": "자료구조"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "006e1474f9d8118420e5ca93f5c99f080014ee43b1455b0cebe3034ec214dd54"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "set": {"fields.room": {"from": null, "to": "공학관 302"}, "fields.instructor": {"from": "담당 교수", "to": "다른 교수"}}
+    }
+  ],
+  "results": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "conflict",
+      "applied_fields": [],
+      "conflicted_fields": ["fields.room", "fields.instructor"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+    }
+  ],
+  "after": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 2, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000001",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"fields.instructor": {"from": "담당 교수", "to": "다른 교수"}, "fields.room": {"from": null, "to": "공학관 302"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "006e1474f9d8118420e5ca93f5c99f080014ee43b1455b0cebe3034ec214dd54"}],
+    "answered": [
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["fields.room", "fields.instructor"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
+  }
+}

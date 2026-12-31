@@ -1,0 +1,152 @@
+{
+  "about": "Each of these was answered before: duplicate says the first answer again, and nothing is written.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"},
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "conflict",
+      "applied_fields": [],
+      "conflicted_fields": ["title"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}
+  ],
+  "before": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"type": "share"},
+          "user_note": "강의실이 바뀜"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000003",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000004"}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 6,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 6, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "bc592164017f8d5c3029232b27a0aea16d73ded96bcce19c7171c1b2d100ef24"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}
+    ]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "capture.commit",
+      "capture": {"id": "c0000000-0000-4000-8000-000000000001", "created_at": "2026-03-02T00:00:00.000Z", "origin": {"type": "share"}, "user_note": "강의실이 바뀜", "links": [], "attachments": []}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "data": {"kind": "task", "title": "복습하기", "fields": {"progress": "planned"}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {"title": {"from": "복습", "to": "예습하기"}}
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "op": "conflict.resolve", "conflict_record_id": "f0000000-0000-4000-8000-000000000003", "entity": "item"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "op": "delete", "entity": "item", "id": "10000000-0000-4000-8000-000000000003"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "op": "restore", "entity": "item", "id": "10000000-0000-4000-8000-000000000003"}
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "duplicate", "original": {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "duplicate", "original": {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"}},
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "duplicate",
+      "original": {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["title"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "duplicate", "original": {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"}},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "duplicate", "original": {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied"}},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "duplicate", "original": {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}}
+  ],
+  "after": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"type": "share"},
+          "user_note": "강의실이 바뀜"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000003",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000004"}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 6,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 6, "schema_version": 1, "title": "복습하기"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "bc592164017f8d5c3029232b27a0aea16d73ded96bcce19c7171c1b2d100ef24"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"},
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["title"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      },
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}
+    ]
+  }
+}

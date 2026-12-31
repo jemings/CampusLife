@@ -1,0 +1,90 @@
+{
+  "about": "Any entity a patch may change has records: here a file whose cloud_policy was changed twice.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "cloud_allowed",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"cloud_policy": {"from": "local_only", "to": "blocked"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "conflict.resolve",
+      "conflict_record_id": "f0000000-0000-4000-8000-000000000003",
+      "entity": "attachment",
+      "set": {"cloud_policy": {"from": "cloud_allowed", "to": "blocked"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied", "applied_fields": ["cloud_policy"]}],
+  "after": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 5,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "blocked",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 6,
+        "data": {
+          "entity_ref": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "resolved": {"at": "2026-03-02T01:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000004"}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied", "applied_fields": ["cloud_policy"]}]
+  }
+}

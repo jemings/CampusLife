@@ -1,0 +1,76 @@
+{
+  "about": "An end the owner has no row of, one it deleted, and a Blob it has no file of.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 1, "schema_version": 1, "title": "복습하기"}
+      },
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "rev": 3, "data": {"color": "#0088ff", "id": "70000000-0000-4000-8000-000000000002", "name": "과제"}}
+    ],
+    "tombstone": [{"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "rev": 4, "purged_at": null}],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "content_sha256": "d2af93b1ae456ac7e675d7b347297185ef94788faa7c0a7db613a7aad94c473b"}
+    ]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "create",
+      "entity": "relation",
+      "id": "item:10000000-0000-4000-8000-000000000099|tagged|tag:70000000-0000-4000-8000-000000000002",
+      "data": {"from": "item:10000000-0000-4000-8000-000000000099", "type": "tagged", "to": "tag:70000000-0000-4000-8000-000000000002"}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000006",
+      "op": "create",
+      "entity": "relation",
+      "id": "item:10000000-0000-4000-8000-000000000003|tagged|tag:70000000-0000-4000-8000-000000000001",
+      "data": {"from": "item:10000000-0000-4000-8000-000000000003", "type": "tagged", "to": "tag:70000000-0000-4000-8000-000000000001"}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000007",
+      "op": "create",
+      "entity": "relation",
+      "id": "item:10000000-0000-4000-8000-000000000003|evidence|blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "data": {"from": "item:10000000-0000-4000-8000-000000000003", "type": "evidence", "to": "blob:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "link_target_missing"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "link_target_missing"}
+  ],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 1,
+        "data": {"fields": {"progress": "planned"}, "id": "10000000-0000-4000-8000-000000000003", "kind": "task", "rev": 1, "schema_version": 1, "title": "복습하기"}
+      },
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "rev": 3, "data": {"color": "#0088ff", "id": "70000000-0000-4000-8000-000000000002", "name": "과제"}}
+    ],
+    "tombstone": [{"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "rev": 4, "purged_at": null}],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "content_sha256": "d2af93b1ae456ac7e675d7b347297185ef94788faa7c0a7db613a7aad94c473b"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "link_target_missing"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "link_target_missing"}
+    ]
+  }
+}

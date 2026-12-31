@@ -1,0 +1,106 @@
+{
+  "about": "The note lost its first photo already and has the time of that; losing the second gives it the new one. Its open record stays.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "before": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 5,
+        "data": {"entity_ref": "item:10000000-0000-4000-8000-000000000004", "id": "f0000000-0000-4000-8000-000000000003", "set": {"title": {"from": "다른 제목", "to": "그림"}}}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 7,
+        "data": {
+          "evidence_purged_at": "2026-03-02T00:00:00.000Z",
+          "fields": {
+            "refs": [
+              {"key": "1", "locators": [{"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1}]},
+              {"key": "2", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}]}
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 7,
+          "schema_version": 1,
+          "title": "두 그림"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000002", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "70a1c7501b8c1f31e0ed1afd0977264b513942e6c2ebd32c34534fd49c1b7969"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "018ece4a0c2e83cc3af3139d201fe6df7edd516eb39978de4bed94fdd118d758"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 9,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 5,
+        "data": {"entity_ref": "item:10000000-0000-4000-8000-000000000004", "id": "f0000000-0000-4000-8000-000000000003", "set": {"title": {"from": "다른 제목", "to": "그림"}}}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 9,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {"key": "1", "locators": [{"blob": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "kind": "document", "v": 1}]},
+              {"key": "2", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "kind": "document", "v": 1}]}
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 9,
+          "schema_version": 1,
+          "title": "두 그림"
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000002", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 8, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "70a1c7501b8c1f31e0ed1afd0977264b513942e6c2ebd32c34534fd49c1b7969"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "018ece4a0c2e83cc3af3139d201fe6df7edd516eb39978de4bed94fdd118d758"}
+    ]
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "about": "A note written from three Artifacts, two of them purged, is marked with the later purge; a card of the Artifact that was not purged is not marked.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 7,
+    "entity_cache": [],
+    "tombstone": [
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000002", "rev": 7, "purged_at": "2026-03-02T00:30:00.000Z"}
+    ],
+    "created_content": []
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {"input_artifacts": ["b0000000-0000-4000-8000-000000000002", "b0000000-0000-4000-8000-000000000003", "b0000000-0000-4000-8000-000000000001"]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000005",
+      "data": {"kind": "flashcard", "title": "스택은 무엇인가?", "fields": {"forked_from_artifact": "b0000000-0000-4000-8000-000000000003"}}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}, {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"}],
+  "after": {
+    "change_seq": 9,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 8,
+        "data": {
+          "evidence_purged_at": "2026-03-02T00:30:00.000Z",
+          "fields": {"input_artifacts": ["b0000000-0000-4000-8000-000000000002", "b0000000-0000-4000-8000-000000000003", "b0000000-0000-4000-8000-000000000001"]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 8,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 9,
+        "data": {
+          "fields": {"forked_from_artifact": "b0000000-0000-4000-8000-000000000003"},
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 9,
+          "schema_version": 1,
+          "title": "스택은 무엇인가?"
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000002", "rev": 7, "purged_at": "2026-03-02T00:30:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "8f7389f58a65ca0639e958fd672d17873b2fb344089fb793074fef0f902bfcbc"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "615feca929d198d2ac4292e17fc09afc9e803fa2b3978c196f657c84e17b4ba5"}
+    ],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}, {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"}]
+  }
+}

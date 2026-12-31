@@ -1,0 +1,7 @@
+{
+  "about": "The NUL comes after the 64 KiB that are read.",
+  "bytes": [{"text": "a", "times": 65536}, {"hex": "00"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

@@ -1,0 +1,7 @@
+{
+  "about": "The sync bits of raw AAC, which no MPEG audio frame has.",
+  "bytes": [{"hex": "fff15080"}],
+  "original_filename": "강의.aac",
+  "declared_mime": null,
+  "detected_mime": "audio/aac"
+}

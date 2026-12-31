@@ -1,0 +1,132 @@
+{
+  "about": "The user chose the card and the note written from the photo: they go with their Relations, recalls and ConflictRecords, the file's own among them.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "before": {
+    "change_seq": 9,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 3,
+        "data": {
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 3,
+          "schema_version": 1,
+          "title": "이 그림은?"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "box": [0.1, 0.2, 0.5, 0.4], "kind": "image_region", "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 4,
+          "schema_version": 1,
+          "title": "칠판 정리"
+        }
+      },
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "rev": 5, "data": {"color": "#ff8800", "id": "70000000-0000-4000-8000-000000000001", "name": "시험"}},
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000005|tagged|tag:70000000-0000-4000-8000-000000000001",
+        "rev": 6,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000005",
+          "id": "item:10000000-0000-4000-8000-000000000005|tagged|tag:70000000-0000-4000-8000-000000000001",
+          "to": "tag:70000000-0000-4000-8000-000000000001",
+          "type": "tagged"
+        }
+      },
+      {
+        "entity": "recall",
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "rev": 7,
+        "data": {"at": "2026-03-02T00:00:00.000Z", "id": "e0000000-0000-4000-8000-000000000001", "item_id": "10000000-0000-4000-8000-000000000005", "rating": "good"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000007",
+        "rev": 8,
+        "data": {"entity_ref": "item:10000000-0000-4000-8000-000000000004", "id": "f0000000-0000-4000-8000-000000000007", "set": {"title": {"from": "다른 제목", "to": "칠판"}}}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000008",
+        "rev": 9,
+        "data": {
+          "entity_ref": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "f0000000-0000-4000-8000-000000000008",
+          "set": {"cloud_policy": {"from": "blocked", "to": "cloud_allowed"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"}
+    ]
+  },
+  "purge": {"blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "item_ids": ["10000000-0000-4000-8000-000000000005", "10000000-0000-4000-8000-000000000004"]},
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 16,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "rev": 5, "data": {"color": "#ff8800", "id": "70000000-0000-4000-8000-000000000001", "name": "시험"}}
+    ],
+    "tombstone": [
+      {"entity": "relation", "id": "item:10000000-0000-4000-8000-000000000005|tagged|tag:70000000-0000-4000-8000-000000000001", "rev": 10, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 11, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "rev": 12, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "rev": 13, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "rev": 14, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "conflict_record", "id": "f0000000-0000-4000-8000-000000000007", "rev": 15, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "conflict_record", "id": "f0000000-0000-4000-8000-000000000008", "rev": 16, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "e63d0f6a75958fa9c7c9a1b988e01da752e96987c51da5b8ad31f9bc33ae22e3"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"}
+    ]
+  }
+}

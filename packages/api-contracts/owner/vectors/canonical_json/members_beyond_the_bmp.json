@@ -1,0 +1,6 @@
+{
+  "about": "Code points, not UTF-16 units: U+FF5E comes before U+1F600, whose first unit is D83D.",
+  "json": "{\"😀\": 1, \"～\": 2}",
+  "canonical": "{\"～\":2,\"😀\":1}",
+  "sha256": "676eced5da6311f3e768f35d0921b3e2759791654ea8e5adb3b281c6f405776d"
+}

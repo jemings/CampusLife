@@ -1,0 +1,7 @@
+{
+  "about": "An ISO media file of the brand 'M4A ' whose name ends in .m4a.",
+  "bytes": [{"hex": "00000018"}, {"text": "ftypM4A "}],
+  "original_filename": "3주차.m4a",
+  "declared_mime": null,
+  "detected_mime": "audio/mp4"
+}
