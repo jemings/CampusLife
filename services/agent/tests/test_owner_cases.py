@@ -9,7 +9,7 @@ import pytest
 from owner_hub import Hub
 from test_owner_vectors import ANSWERS
 
-from campuslife_hub.extract import formats
+from campuslife_hub.extract import formats, sniff
 
 SEED = 1
 
@@ -33,6 +33,39 @@ def test_the_cases_reach_every_answer():
     assert {op for op, _ in reached} >= {op for op, _ in ANSWERS}
     assert {answer for _, answer in reached} >= set().union(*ANSWERS.values())
     assert {("purge", "purged", ""), ("purge", "refused", "nothing_held"), ("purge", "refused", "item_not_reached")} <= counts.keys()
+
+
+def test_a_purge_takes_what_an_answered_mutation_wrote():
+    """Else nothing would ask whether the Outbox loses its content too (D50)."""
+    lines, _ = owner_cases.written(owner_cases.SEED, [("purge", number) for number in range(100)])
+    taken = 0
+    for _, line in lines:
+        case = json.loads(line)
+        applied = {result["mutation_id"] for result in case["results"] if result["result"] == "applied"}
+        created = {mutation.get("id") or mutation["capture"]["id"] for mutation in case["batch"] if mutation["mutation_id"] in applied and mutation["op"] in {"create", "capture.commit"}}
+        taken += any(gone["id"] in created and gone["purged_at"] == case["now"] for gone in case["after"]["tombstone"])
+
+    assert taken > 0
+
+
+def test_the_seed_is_the_same_unless_another_is_said(tmp_path, capsys):
+    said = []
+    for run in ("one", "two"):
+        owner_cases.main([str(tmp_path / run), "--only", "canonical_json/1"])
+        said.append((tmp_path / run / "canonical_json.jsonl").read_bytes())
+
+    assert said[0] == said[1]
+    assert f"seed {owner_cases.SEED}\n" in capsys.readouterr().out
+
+
+def test_a_file_the_hub_has_no_memory_for_is_refused(tmp_path, monkeypatch):
+    """In the Hub it ends the process the file has to itself, and the Attachment has no detected_mime (extract/cfb.py)."""
+    def run_out(*_):
+        raise MemoryError
+
+    monkeypatch.setattr(sniff, "identify", run_out)
+
+    assert Hub(tmp_path).media_type({"bytes": [{"text": "a"}], "original_filename": None, "declared_mime": None}) == {"detected_mime": None}
 
 
 def test_every_operation_has_its_share():

@@ -44,7 +44,7 @@ from campuslife_hub.extract import formats
 from campuslife_hub.lock import HubLock
 
 SCHEMAS = contract_root() / "schemas"
-SEED = 311_002
+SEED = 311_003
 """Of the cases a pull request and main are held to. Take another when the rules change, after trying some hundred."""
 
 SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05}
@@ -576,9 +576,57 @@ def _member(rng: random.Random, name: str, compression: int) -> tuple[zipfile.Zi
     return entry, "application/hwp+zip" + rng.choice(("", "", "\n", " ", "x", " " * 230, " " * 9000))
 
 
+IN_CP949 = {"name.txt": "과제.txt", "dir/one.txt": "과제/가.txt", "two.txt": "똠.txt"}
+"""Members named so are listed under these names in CP949, which zipfile does not write. None is among PARTS: there the Hub refuses
+what the phone takes (ZipNames.shownName)."""
+
+
+def _in_cp949(whole: bytes) -> bytes:
+    for name, korean in IN_CP949.items():
+        spelled = korean.encode("cp949")
+        whole = whole.replace(name.encode(), spelled + b"_" * (len(name) - len(spelled)))
+    return whole
+
+
+def _with_large_numbers(rng: random.Random, whole: bytes) -> bytes:
+    """The ZIP with numbers of its list in an extra field, or with the end record of a ZIP past 4 GiB: most of them right."""
+    end, at = whole.rfind(b"PK\x05\x06"), whole.find(b"PK\x01\x02")
+    if at < 0 or end < at or len(whole) != end + 22:  # an empty one, or one with a comment
+        return whole
+    listed_at, entries = at, []
+    while whole[at : at + 4] == b"PK\x01\x02":
+        name, extra, comment = struct.unpack_from("<HHH", whole, at + 28)
+        entry = bytearray(whole[at : at + 46 + name + extra + comment])
+        at += len(entry)
+        if rng.random() < 0.5:
+            left = [place for place in (24, 20, 42) if rng.random() < 0.6]  # size, compressed size, place: in this order in the field
+            numbers = [struct.unpack_from("<L", entry, place)[0] for place in left]
+            if numbers and rng.random() < 0.2:
+                numbers[rng.randrange(len(numbers))] = rng.choice((0, 1, 2**32, 2**63 - 1, 2**63, 2**64 - 1))
+            field = b"".join(struct.pack("<Q", number) for number in numbers)
+            field = rng.choice((field, field, field, field, field[:-8], field[:-1], field + bytes(4)))
+            for place in left:
+                entry[place : place + 4] = b"\xff" * 4
+            entry[46 + name : 46 + name] = struct.pack("<HH", 1, len(field)) + field
+            struct.pack_into("<H", entry, 30, extra + 4 + len(field))
+        entries.append(bytes(entry))
+    listed, count = b"".join(entries), len(entries)
+    if rng.random() < 0.5:
+        return whole[:listed_at] + listed + struct.pack("<4sHHHHLLH", b"PK\x05\x06", 0, 0, count, count, len(listed), listed_at, 0)
+    record = [b"PK\x06\x06", 44, 45, 45, 0, 0, count, count, len(listed), listed_at]
+    locator = [b"PK\x06\x07", 0, listed_at + len(listed), 1]
+    if rng.random() < 0.4:
+        said, place = rng.choice(((record, 1), (record, 8), (record, 9), (locator, 1), (locator, 2), (locator, 3)))
+        said[place] = rng.choice((0, 1, 2, said[place] + 1, max(said[place] - 1, 0), 2**32 - 1))
+    large = struct.pack("<4sQHHLLQQQQ", *record) + struct.pack("<4sLQL", *locator)
+    return whole[:listed_at] + listed + large + b"PK\x05\x06" + bytes(4) + b"\xff" * 12 + bytes(2)
+
+
 def _zip(rng: random.Random) -> bytes:
     held = io.BytesIO()
     names = rng.sample(PARTS, rng.randint(0, 5)) if rng.random() < 0.25 else rng.sample(PARTS[:9], rng.randint(1, 7))
+    if rng.random() < 0.2:
+        names += rng.sample(sorted(IN_CP949), rng.randint(1, 2))
     if names and rng.random() < 0.05:
         names.append(rng.choice(names))
     with warnings.catch_warnings(), zipfile.ZipFile(held, "w", rng.choice((zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED))) as archive:
@@ -587,7 +635,7 @@ def _zip(rng: random.Random) -> bytes:
             archive.writestr(*_member(rng, name, archive.compression), compresslevel=9)
         if rng.random() < 0.1:
             archive.comment = rng.choice((b"c", b"PK\x05\x06", b"c" * 300))
-    whole = bytearray(held.getvalue())
+    whole = bytearray(_in_cp949(held.getvalue()))
     way, listed = rng.random(), whole.find(b"PK\x01\x02")
     if listed >= 0 and way < 0.06:  # encrypted, or another flag
         whole[listed + 8] = rng.choice((1, 1, 1, 9, 0x20, 0x40))
@@ -600,6 +648,8 @@ def _zip(rng: random.Random) -> bytes:
         whole[at] = byte
         if byte == 1:
             whole[of_it + 24] = 250
+    if rng.random() < 0.2:
+        whole = bytearray(_with_large_numbers(rng, bytes(whole)))
     if rng.random() < 0.1:
         whole[:0] = rng.choice((b"MZ" * rng.randint(1, 40), b"PK\x03\x04"))
     return bytes(whole)
@@ -762,14 +812,14 @@ def written(seed: int, asked: Sequence[tuple[str, int]]) -> tuple[list[tuple[str
     return lines, counts
 
 
-def main() -> None:
+def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--cases", type=int, default=6000)
     parser.add_argument("--processes", type=int, default=4)
     parser.add_argument("--only", help="one case, as apply/123")
-    said = parser.parse_args()
+    said = parser.parse_args(arguments)
     seed = said.seed
     print(f"seed {seed}", flush=True)
     asked = numbers(said.cases)
