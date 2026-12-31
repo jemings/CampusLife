@@ -53,12 +53,7 @@ final class PageInkView: UIView {
         setNeedsLayout()
         // Its tools show for the canvas that takes the input. Someone typing in the other pane keeps it, as this page may
         // come again only since the window changed its size.
-        if let window, let canvas, !hasInput(in: window) { canvas.becomeFirstResponder() }
-    }
-
-    /// Whether anything in view but the PDF of this page has the input.
-    private func hasInput(in view: UIView) -> Bool {
-        view !== pdf && (view.isFirstResponder || view.subviews.contains(where: hasInput(in:)))
+        if let window, let canvas, !window.hasInput(besides: pdf) { canvas.becomeFirstResponder() }
     }
 
     /// Lays content over the page where PDFKit shows it: its three corners say how it is turned and scaled there.

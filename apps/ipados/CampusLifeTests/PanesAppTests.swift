@@ -713,6 +713,17 @@ final class PanesAppTests {
         #expect(isBeforeTheUser(pdf, in: window) && isBeforeTheUser(body, in: window))
     }
 
+    /// While nobody types PDFKit has it, as UIKit takes it from the canvas otherwise where a sheet is gone (#280).
+    @Test func aPDFOpenedWhileNobodyTypesHasTheInput() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+
+        let pdf = try await openTree(in: window)
+
+        #expect(try await app.eventually { pdf.hasInput() })
+    }
+
     @Test func whatIsTypedInANoteOfOneWindowIsNotInTheOther() async throws {
         let one = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
         defer { [one, other].forEach { $0.isHidden = true } }
