@@ -894,6 +894,14 @@ def _compound(*streams: str, **storages: tuple[str, ...]) -> tuple[dict, ...]:
     return _spelled(_compound_file(*streams, **storages))
 
 
+def _with_a_list_of_tables(tables: int, after: int) -> bytes:
+    """A .doc that says it has so many allocation tables, and one more sector to list those past the 109 of the header. after is what
+    that sector says comes after it."""
+    usual = _compound_file("WordDocument")
+    lists = struct.pack("<LL", len(usual) // 512 - 1, 1)
+    return _written_over(usual, cfb_writer.MAGIC, (44, struct.pack("<L", tables)), (68, lists)) + b"\xff" * 508 + struct.pack("<L", after)
+
+
 CONTENT_TYPES = "[Content_Types].xml"
 BRANDS = {".mp4": "isom", ".m4a": "M4A ", ".mov": "qt  "}
 """The brand a file of each name usually has."""
@@ -953,6 +961,14 @@ MEDIA_TYPE: dict[str, File] = {
     "hwpx_after_other_bytes": File(
         "Where a member begins is counted from where the archive does, which is after four other bytes here.", _spelled(b"PK\3\4" + _zip_file({"mimetype": "application/hwp+zip"})), "공지.hwpx",
     ),
+    "hwpx_with_a_mimetype_longer_than_the_file": File(
+        "A member that would end past where the next begins says nothing, however long it says to be.",
+        _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}, struct.pack("<HHQ", 1, 8, 2**63 - 1)), LISTED, (20, b"\xff" * 4))), "공지.hwpx",
+    ),
+    "zip_whose_list_begins_before_it": File(
+        "The end record of a large ZIP says where the list begins and how long it is, and the two have to end where it stands.",
+        _spelled(_written_over(_zip_64({"main.py": ""}), b"PK\x06\x07", (-8, struct.pack("<q", -10)), (8, struct.pack("<Q", 43)))), "과제.zip",
+    ),
     "hwpx_with_the_end_of_a_large_zip": File("The end record of a ZIP past 4 GiB (ZIP64) is read too.", _spelled(_zip_64({"mimetype": "application/hwp+zip"})), "공지.hwpx"),
     "hwp": File(
         "An OLE compound file with a FileHeader entry in its root, among the others Hangul writes.",
@@ -982,6 +998,15 @@ MEDIA_TYPE: dict[str, File] = {
     "doc_with_sectors_of_four_bytes": File(
         "A sector of four bytes that lists allocation tables has room for the next such sector alone: it cannot be read.",
         _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (30, b"\2\0"), (68, bytes(4)), (72, b"\1"))[:512]), "보고서.doc",
+    ),
+    "doc_with_a_list_of_tables": File(
+        "The allocation tables that do not fit in the header are listed in sectors of their own.", _spelled(_with_a_list_of_tables(110, 0xFFFFFFFE)), "보고서.doc",
+    ),
+    "doc_with_a_list_of_tables_that_does_not_add_up": File(
+        "One such sector lists 127 tables, so 237 of them need two.", _spelled(_with_a_list_of_tables(237, 0xFFFFFFFE)), "보고서.doc",
+    ),
+    "doc_with_a_list_of_tables_without_an_end": File(
+        "After the last such sector there is none.", _spelled(_with_a_list_of_tables(110, 0)), "보고서.doc",
     ),
     "doc_with_small_sectors_as_large_as_any": File(
         "The size of a small sector is never used, but past 2^14284 bytes the file cannot be read.",
