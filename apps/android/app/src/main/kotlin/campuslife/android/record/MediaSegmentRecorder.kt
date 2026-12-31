@@ -63,6 +63,7 @@ class MediaSegmentRecorder(
     override fun stop() {
         val media = recorder ?: return
         val last = current
+        val told = listener
         try {
             media.stop()
         } catch (_: RuntimeException) {
@@ -70,9 +71,9 @@ class MediaSegmentRecorder(
             // other reasons too, as when the disk is full, and then the file may be all there is of the last minutes: only one
             // that holds no sound goes.
             if (last != null && !holdsRecorded(last)) last.delete()
+        } finally {
+            release()
         }
-        val told = listener
-        release()
         last?.let { told?.onSegmentClosed(it) }
     }
 

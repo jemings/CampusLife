@@ -6,10 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import java.io.File
+import java.nio.ByteBuffer
 import java.time.Duration
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -117,6 +119,27 @@ class MediaSegmentRecorderTest {
         assertEquals(listOf("open seg-0", "close seg-0", "open seg-1", "close seg-1"), heard.said)
     }
 
+    @Test
+    fun `the microphone is let go though the file cannot be judged, and the file stays`() {
+        val recorder = MediaSegmentRecorder(app) { context ->
+            object : MediaRecorder(context) {
+                override fun stop() {
+                    throw RuntimeException("stop failed")
+                }
+            }.also(made::add)
+        }
+        val file = nextFile()
+        recorder.start(file, ::nextFile, heard)
+        // A file that opens and cannot be read any further.
+        file.writeBytes(UNREADABLE)
+
+        recorder.stop()
+
+        assertEquals(ShadowMediaRecorder.STATE_RELEASED, shadowOf(made.single()).state)
+        assertTrue(file.exists())
+        assertEquals(listOf("open seg-0", "close seg-0"), heard.said)
+    }
+
     private fun nextFile(): File = File(folder.root, "seg-${files++}")
 
     private class Heard : SegmentRecorder.Listener {
@@ -139,5 +162,9 @@ class MediaSegmentRecorderTest {
         /** What a recorder writes before any sound: whose file it is, and a box that will hold the sound, its size not known yet. */
         val HEADER = byteArrayOf(0, 0, 0, 12) + "ftypmp42".toByteArray() + "????mdat".toByteArray()
         val SOUND = byteArrayOf(1, 2, 3)
+
+        /** A box so long that the place after it is none a file has. */
+        val UNREADABLE = byteArrayOf(0, 0, 0, 12) + "ftypmp42".toByteArray() +
+            ByteBuffer.allocate(16).putInt(1).put("free".toByteArray()).putLong(Long.MAX_VALUE).array()
     }
 }

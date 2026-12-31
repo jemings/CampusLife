@@ -1,5 +1,6 @@
 package campuslife.android.record
 
+import java.io.File
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -30,11 +31,19 @@ class Mp4Test {
             "no MPEG-4 at all" to "OggS and more".toByteArray(),
             "fewer bytes than the head of a box" to byteArrayOf(0, 0, 0),
             "a box that says it is shorter than its head" to FTYP + ByteBuffer.allocate(8).putInt(4).put("free".toByteArray()).array(),
+            "a box so long that no place is after it" to FTYP + large("free", Long.MAX_VALUE),
             "a box that goes on past the end" to ByteBuffer.allocate(8).putInt(100).put("free".toByteArray()).array(),
         )
 
         for ((what, bytes) in none) assertEquals(what, false, holds(bytes))
         for ((what, bytes) in some) assertEquals(what, true, holds(bytes))
+    }
+
+    /** It may hold all there is of the last minutes. */
+    @Test
+    fun `a file that cannot be read is not said to hold nothing`() {
+        assertEquals(true, holdsRecorded(folder.newFolder("no file")))
+        assertEquals(true, holdsRecorded(File(folder.root, "not there")))
     }
 
     private fun holds(bytes: ByteArray): Boolean = holdsRecorded(folder.newFile().apply { writeBytes(bytes) })
