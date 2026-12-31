@@ -52,6 +52,9 @@ class OwnerDevice(
 
     private val writing = Writing()
 
+    /** Lets go for good of those of [itemIds] that are in the trash; returns the ids of those that went. */
+    fun letGo(itemIds: Set<String>): Set<String> = write { letGo(itemIds) }.also { emptyLog() }
+
     /**
      * Runs [work] in one transaction: all it applied and wrote is stored, or, when it throws, none. No original goes meanwhile,
      * as the owner takes a Capture only while its files are here. It may be called within another write.
@@ -75,28 +78,56 @@ class OwnerDevice(
     }
 
     /**
-     * Removes the Blob [sha256]: its rows in one transaction, which writes down that its file is to go, then the file. If the
-     * process dies between them, the next [look] goes on from what was written down. The Items written from it stay but for
-     * [itemIds] ([Owner.purge]), and so do the words [Review.makeItem] copied into an Item (PR5 of #311 decides on them).
+     * Removes the Blobs [sha256s]: their rows in one transaction, which writes down that their files are to go, then the files. If
+     * the process dies between them, the next [look] goes on from what was written down. What [first] writes is of the same
+     * transaction and before it. What the user is told and what else goes is of [Deleting], which asks for this.
      *
      * This is the only thing an original goes for. That no row names one is no reason: rows may be lost with nothing said, and
-     * the original is then all there is.
+     * the original is then all there is. It goes when the user names it.
      */
-    fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge {
+    fun purge(sha256s: Set<String>, first: Writing.() -> Unit = {}): Purge {
         check(!db.inTransaction()) { "a purge began within a transaction, whose failure would bring back its rows and not its file" }
         return files.hold {
-            // No screen shows an original no row names, to be purged.
-            if (!isNamed(sha256)) return@hold Purge.Refused(Purge.Why.NOTHING_HELD)
-            val purge = db.inTransaction {
-                owner.purge(sha256, itemIds).also { if (it is Purge.Purged) it.removedBlobs.forEach(::writeDown) }
+            val removed = try {
+                db.inTransaction {
+                    writing.first()
+                    sha256s.sorted().flatMap { sha256 ->
+                        when (val purge = owner.purge(sha256)) {
+                            is Purge.Purged -> purge.removedBlobs.onEach(::writeDown)
+                            is Purge.Refused -> throw Refusal(purge)
+                        }
+                    }
+                }
+            } catch (refusal: Refusal) {
+                return@hold refusal.why
             }
-            if (purge is Purge.Purged) finishPurges()
-            purge
+            finishPurges()
+            emptyLog()
+            Purge.Purged(removed)
         }
     }
 
+    /** Ends the transaction of a purge the owner refused. */
+    private class Refusal(val why: Purge.Refused) : RuntimeException()
+
+    /** Whether the file of one of [sha256s] is here. */
+    fun holdsAny(sha256s: Set<String>): Boolean = sha256s.any(files::has)
+
+    /** Whether [sha256] is an original here that no row names ([unnamed]). */
+    fun isUnnamed(sha256: String): Boolean = files.has(sha256) && !isNamed(sha256) && db.owner().purgedBlobs().none { it.sha256 == sha256 }
+
     private fun writeDown(removed: String) {
         files.writtenMs(removed)?.let { db.owner().put(PurgedBlob(removed, it)) }
+    }
+
+    /**
+     * Has the -wal, which holds rows as they were, emptied into the database's file, where what goes is written over
+     * ([EveryCommitSynced]). A long read of another thread keeps it: then the next look tries again, or what is written next goes
+     * over it.
+     */
+    private fun emptyLog() {
+        val busy = db.query("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() && it.getInt(0) != 0 }
+        if (busy) Log.w(TAG, "what was deleted is in the -wal still; it was being read")
     }
 
     /** Deletes the files the purges wrote down. What fails stays written down for the next time. */
@@ -120,6 +151,7 @@ class OwnerDevice(
      * and time the phone is off is not counted, so what goes may go later. The answers go by the time run alone.
      */
     fun look() {
+        val seen = db.owner().looks().firstOrNull()?.changeSeq ?: 0
         val marks = mark()
         val now = marks.first().steadyMs
         fun last(before: Duration): LookRow? = marks.firstOrNull { it.steadyMs <= now - before.toMillis() }
@@ -127,6 +159,8 @@ class OwnerDevice(
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
         finishPurges()
         for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
+        // Whatever went since the last look, here or in a process that died before it had emptied it.
+        if (db.owner().endedSince(seen)) emptyLog()
     }
 
     /**

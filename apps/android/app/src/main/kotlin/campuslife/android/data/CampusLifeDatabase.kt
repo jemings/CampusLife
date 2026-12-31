@@ -32,10 +32,21 @@ abstract class CampusLifeDatabase : RoomDatabase() {
 
 /**
  * Has every commit on disk before it returns, as the originals are ([BlobFiles.put]): the platform's WAL syncs none, so a power
- * cut could take back rows the user was told of.
+ * cut could take back rows the user was told of. And has what a row said written over as it goes, which a platform may leave in
+ * the pages the database keeps free (D53).
  */
 internal object EveryCommitSynced : RoomDatabase.Callback() {
-    override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA synchronous = FULL")
+    override fun onOpen(db: SupportSQLiteDatabase) {
+        db.execSQL("PRAGMA synchronous = FULL")
+        // It is of one connection, and the platform asks a reader what gives a row back, but in a transaction the one that writes.
+        db.beginTransactionNonExclusive()
+        try {
+            db.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
 }
 
 internal fun <T> CampusLifeDatabase.inTransaction(body: () -> T): T = runInTransaction(Callable { body() })

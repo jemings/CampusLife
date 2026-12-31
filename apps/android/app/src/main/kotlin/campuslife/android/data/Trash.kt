@@ -26,22 +26,27 @@ class Trash(private val owner: OwnerDevice, private val wrote: () -> Unit = {}) 
 
     /** Deletes for good those of [ids] that are in the trash, all in one step; returns those that went. */
     fun deleteForGood(ids: Set<String>): Set<String> {
-        val gone = owner.write { letGo(ids) }
+        val gone = owner.letGo(ids)
         if (gone.isNotEmpty()) afterCommit(wrote)
         return gone
     }
 
     private fun entriesOf(rows: List<CachedRow>): List<Entry> {
         val (items, records) = rows.partition { it.entity == EntityName.ITEM.value }
-        val held = records.map(::json).filter { "set" in it }.mapTo(HashSet()) { it.text("entity_ref") }
+        val held = heldItems(records)
         return items.map(::json).mapNotNull { item ->
             val at = item.text("deleted_at") ?: return@mapNotNull null
             val id = item.text("id")!!
-            Entry(id, ItemKind(item.text("kind")!!), item.text("title")!!, Instant.parse(at), isHeld = "item:$id" in held)
+            Entry(id, ItemKind(item.text("kind")!!), item.text("title")!!, Instant.parse(at), isHeld = id in held)
         }.sortedByDescending { it.deletedAt }
     }
 
-    private fun json(row: CachedRow): JsonObject = wireJson.parseToJsonElement(row.data).jsonObject
-
-    private fun JsonObject.text(member: String): String? = (get(member) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
+
+/** The ids of the Items a conflict the user has not settled keeps, by the conflict [records]. */
+internal fun heldItems(records: List<CachedRow>): Set<String> =
+    records.map(::json).filter { "set" in it }.mapNotNullTo(HashSet()) { it.text("entity_ref")?.takeIf { ref -> ref.startsWith("item:") }?.removePrefix("item:") }
+
+private fun json(row: CachedRow): JsonObject = wireJson.parseToJsonElement(row.data).jsonObject
+
+private fun JsonObject.text(member: String): String? = (get(member) as? JsonPrimitive)?.takeIf { it.isString }?.content

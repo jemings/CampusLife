@@ -66,5 +66,11 @@ private fun bytesOfChar(char: Char): Int = when {
     else -> 3
 }
 
+/** The shortened [body] as it is once the original with the whole is deleted; null when it does not say that there is one. */
+internal fun withoutOriginal(body: String): String? = if (body.endsWith(CUT)) body.removeSuffix(CUT) + CUT_ALONE else null
+
+/** No longer than [CUT], as a body may be as long as one may be. */
+private const val CUT_ALONE = "\n\n(글이 너무 길어 여기까지만 적었습니다. 전체가 든 원본은 영구 삭제했습니다.)"
+
 /** What a body that holds only the beginning ends with. */
 private const val CUT = "\n\n(글이 너무 길어 여기까지만 적었습니다. 전체는 담은 원본에 그대로 있습니다.)"

@@ -252,6 +252,10 @@ interface CacheDao {
     @Query("SELECT * FROM entity_cache WHERE (entity = 'item' AND instr(data, '\"deleted_at\":\"') > 0) OR entity = 'conflict_record' ORDER BY id")
     fun observeTrash(): Flow<List<CachedRow>>
 
+    /** The ids of the Relations that end at [end]. */
+    @Query("SELECT id FROM entity_cache WHERE entity = 'relation' AND substr(id, -length(:end) - 1) = '|' || :end ORDER BY id")
+    fun relationsTo(end: String): List<String>
+
     @Query(ALL_ITEMS)
     fun observeItems(): Flow<List<ItemRow>>
 
@@ -360,6 +364,10 @@ interface OwnerDao {
 
     @Query("SELECT * FROM tombstone")
     fun tombstones(): List<TombstoneRow>
+
+    /** Whether a row went for good after the change [seq]. */
+    @Query("SELECT EXISTS (SELECT 1 FROM tombstone WHERE rev > :seq)")
+    fun endedSince(seq: Long): Boolean
 
     @Query("DELETE FROM tombstone WHERE entity = :entity AND id = :id")
     fun removeTombstone(entity: String, id: String)
