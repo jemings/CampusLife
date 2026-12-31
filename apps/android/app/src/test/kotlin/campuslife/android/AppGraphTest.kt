@@ -351,7 +351,7 @@ class AppGraphTest {
         val open = graph.citations.evidence.material
         waitFor { open.value?.step is MaterialsModel.Step.Showing }
 
-        offMain { graph.owner.purge(sha) }
+        offMain { graph.owner.purge(setOf(sha)) }
 
         waitFor { open.value?.step !is MaterialsModel.Step.Showing }
         assertFalse(blob(sha).exists())

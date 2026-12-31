@@ -106,6 +106,9 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
     override fun close() = db.close()
 }
 
+/** A purge of one original with nothing asked first. */
+internal fun OwnerDevice.purge(sha256: String) = purge(setOf(sha256))
+
 /** Everything the rows of the owner say, table by table, but for the times of the answers and the looks. */
 internal fun CampusLifeDatabase.everything(): Map<String, List<List<String?>>> = mapOf(
     "entity_cache" to ask("SELECT entity, id, rev, data FROM entity_cache ORDER BY entity, id"),

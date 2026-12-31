@@ -362,14 +362,29 @@ class OriginalsTest {
         assertEquals(setOf(OTHER_SHA), phone.stored())
     }
 
-    /** Such an original is of rows that were lost, and a purge is of what a screen shows. */
+    /** Such an original is of rows that were lost: it goes as any other does, once the user names it. */
     @Test
-    fun `a purge of an original no row names is refused`() {
-        unnamed(ABC)
+    fun `a purge takes an original no row names, and no other such original`() {
+        listOf(ABC, OTHER).forEach(::unnamed)
 
-        assertEquals(Purge.Refused(Purge.Why.NOTHING_HELD), phone.owner.purge(ABC_SHA))
+        assertEquals(Purge.Purged(listOf(ABC_SHA)), phone.owner.purge(ABC_SHA))
 
-        assertEquals(setOf(ABC_SHA), phone.stored())
+        assertEquals(setOf(OTHER_SHA), phone.stored())
+        assertEquals(emptyList<List<String?>>(), phone.db.ask("SELECT * FROM purged_blob"))
+    }
+
+    /** One of several that is refused takes back the rows of all, and no file goes. */
+    @Test
+    fun `a purge of several takes all or none`() {
+        photo(ABC)
+        photo(OTHER)
+        phone.db.cache().put(CachedRow("artifact", "a", 100, """{"content_blob":"${maxOf(ABC_SHA, OTHER_SHA)}"}"""))
+        val rows = phone.db.everything()
+
+        assertEquals(Purge.Refused(Purge.Why.STILL_NAMED), phone.owner.purge(setOf(ABC_SHA, OTHER_SHA)))
+
+        assertEquals(rows, phone.db.everything())
+        assertEquals(setOf(ABC_SHA, OTHER_SHA), phone.stored())
     }
 
     /** Its file would go first, and only the rows would come back as the write around it fails. */
