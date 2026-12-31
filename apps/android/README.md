@@ -23,8 +23,14 @@ Galaxy Z Fold8에서 강의를 녹음하고, 사진·공유·파일을 담아 Wi
 
 - 들어가는 곳은 `Owner`의 `apply`와 `purge`, 그리고 `mediaType`입니다. 시계와 파일이 있는지는 부르는 쪽이 줍니다.
 - 저장은 `OwnerStore`가 합니다. 저장소가 지킬 것은 `OwnerStore.kt`의 KDoc에 있습니다. 새 저장소는 test fixtures의 `SeededStore`로 만들어 `OwnerVector`를 그대로 다시 풀어 봅니다.
-- 검증은 계약의 schema 파일을 읽어서 합니다. 빌드가 `packages/api-contracts/schemas`를 모듈의 resource로 넣습니다. 새 keyword가 schema에 들어오면 `Contract.kt`에 더할 때까지 시험이 멈춥니다.
-- 시험은 계약의 vector 전부와, CI에서는 Hub가 답한 무작위 6000건입니다([HARNESS.md](../../packages/api-contracts/HARNESS.md)). 무작위 비교를 손으로 돌리려면 `services/agent/tests/owner_cases.py`가 만든 디렉터리를 `CAMPUSLIFE_OWNER_CASES`에 적고 `gradle :owner:test`를 실행합니다.
+- 검증은 계약의 schema 파일을 읽어서 합니다. 빌드가 `packages/api-contracts/schemas`를 모듈의 resource로 넣습니다. Mutation이 닿는 schema에 모듈이 모르는 keyword가 하나라도 있으면 `ContractTest`가 실패합니다(schema를 따라가며 모두 봅니다). 기기에서는 그 keyword를 만난 Mutation에서 예외가 나므로, 이 시험이 먼저 알려야 합니다.
+- 시험은 계약의 vector 전부와, CI에서는 Hub가 답한 무작위 6000건입니다([HARNESS.md](../../packages/api-contracts/HARNESS.md)).
+  - PR과 main은 `owner_cases.py`의 `SEED` 하나로 만든 같은 6000건을 풉니다. 그래서 실패는 그 변경 때문이고, 다시 돌려도 같습니다. 규칙을 바꾸면 `SEED`도 바꿉니다.
+  - 새 씨앗은 손으로 물어봅니다: `android` workflow를 `owner_seed`에 숫자를 적어 실행합니다.
+  - 무작위 비교를 손으로 돌리려면 `services/agent/tests/owner_cases.py`가 만든 디렉터리를 `CAMPUSLIFE_OWNER_CASES`에 적고 `gradle :owner:test`를 실행합니다. 한 건만 만들어(`--only`) 풀면 그 건의 차이가 먼저 나오고, 차이가 없으면 건수가 모자란다는 실패로 끝납니다.
+- **`mediaType`은 어떤 파일에도 예외를 내지 않습니다.** 읽을 수 없으면 종류를 모르는 것(null)입니다. 메모리와 시간을 지키려고 Hub보다 먼저 멈추는 곳이 있습니다. 그런 파일은 Hub가 종류를 말해도 여기서는 null입니다.
+  - OLE 파일(.doc, .hwp 등): 목록(directory)이 4 MiB(32,768개)를 넘는 것, 섹터가 1 MiB보다 큰 것(실제 파일은 512바이트나 4 KiB), 할당표의 목록이 1024섹터를 넘는 것(512바이트 섹터로 8 GiB가 넘는 파일).
+  - ZIP: 이름 하나가 2048바이트, 멤버 목록이 4 MiB를 넘는 것.
 
 ## 이 휴대폰에 두는 데이터
 

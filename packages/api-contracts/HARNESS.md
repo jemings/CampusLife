@@ -535,7 +535,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 **만들기:** `services/agent`에서 `uv run python tests/owner_vectors.py`. 묻는 것은 `tests/owner_scenarios.py`에 있고, vector 파일은 손으로 고치지 않습니다. 실행할 때마다 같은 바이트입니다. `tests/test_owner_vectors.py`가 파일만 읽어 Hub에 다시 묻고, 만든 것과 바이트로 견주고, `ANSWERS`에 적은 답(op, entity, 결과나 이유)과 `FORMATS`의 확장자가 모두 있는지 봅니다. `ANSWERS`에는 op마다 나올 수 있는 답이 모두 있지만, 모든 entity마다 있지는 않습니다. `tests/test_owner.py`(이 패키지)는 행이 표와 스키마에 맞는지 봅니다.
 
-**무작위 비교:** `services/agent`에서 `uv run python tests/owner_cases.py <디렉터리> [--seed N] [--cases N]`. 씨앗에서 표, batch, purge, 파일, JSON을 만들어 Hub에 묻고 `<operation>.jsonl`에 vector와 같은 모양으로 한 줄씩 적습니다. 저장소에는 넣지 않습니다. `android` CI가 실행마다 다른 씨앗으로 만들고 Kotlin 적용기가 모두 다시 풉니다(`OwnerComparisonTest`). 씨앗과 답마다의 횟수를 적으므로, 어긋난 줄은 `--seed`와 `--only apply/123`으로 다시 만듭니다. 어긋난 것은 작게 줄여 `owner_scenarios.py`에 vector로 더합니다.
+**무작위 비교:** `services/agent`에서 `uv run python tests/owner_cases.py <디렉터리> [--seed N] [--cases N]`. 씨앗에서 표, batch, purge(batch 하나를 먼저 적용한 뒤), 파일, JSON을 만들어 Hub에 묻고 `<operation>.jsonl`에 vector와 같은 모양으로 한 줄씩 적습니다. 저장소에는 넣지 않습니다. purge에는 batch의 답(`results`)과 거절한 까닭(`why`)이 더 있습니다. `android` CI가 만들고 Kotlin 적용기가 모두 다시 풉니다(`OwnerComparisonTest`). operation마다 정한 건수에 모자라거나 답의 가짓수가 적으면 실패합니다. PR과 main은 `owner_cases.py`의 `SEED` 하나만 써서 실패가 그 변경 때문임을 알 수 있고, 새 씨앗은 workflow를 손으로 실행해(`owner_seed`) 물어봅니다. 규칙을 바꾸면 `SEED`도 바꿉니다. 씨앗과 답마다의 횟수를 적으므로, 어긋난 줄은 `--seed`와 `--only apply/123`으로 다시 만듭니다. 어긋난 것은 작게 줄여 `owner_scenarios.py`에 vector로 더합니다.
 
 **덮지 않는 것**
 - `suggestion.accept`, `suggestion.dismiss`(#315). `layer.save`, `layer.adopt`, `layer.resolve`(필기, #316).
@@ -543,7 +543,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처. 글이 인용한 strokes는 있습니다.
 - 휴지통 30일이 지난 Item의 삭제와 이름 없는 파일의 정리.
 - Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. 앞의 것은 Kotlin 모듈의 `OwnerTest`가 시험하고, 뒤의 것은 #311의 PR3이 시험합니다.
-- 멤버가 10,000개를 넘는 ZIP. Kotlin 모듈의 `MediaTypeTest`가 시험합니다.
+- 멤버가 10,000개를 넘는 ZIP과, 휴대폰의 메모리와 시간을 지키려고 Kotlin 모듈이 Hub보다 먼저 거절하는 파일(`apps/android/README.md`의 "주인 기기의 규칙"). Kotlin 모듈의 `MediaTypeTest`가 시험합니다.
 
 ## HTTP 표면 (OpenAPI)
 
