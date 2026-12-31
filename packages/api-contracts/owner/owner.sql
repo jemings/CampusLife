@@ -23,8 +23,7 @@
 --   meta, blob_transfer
 --                    not on the owner: they say where a device stands against an owner that is another device. A file is
 --                    named by the rows that name its sha256 and by nothing else. A purge deletes these rows in its own
---                    transaction and the file after it; if the process dies in between, no row names the file and the
---                    daily sweep takes it.
+--                    transaction, which writes the file down in purged_blob, and the file after it.
 -- An (entity, id) is in entity_cache or in tombstone, never in both. Every write gives one of the two the next
 -- change_seq, so no two of them have the same rev and the largest rev is the change_seq.
 --
@@ -78,4 +77,16 @@ CREATE TABLE owner_look (
     elapsed_ms INTEGER NOT NULL,
     change_seq INTEGER NOT NULL,
     outbox_seq INTEGER NOT NULL
+);
+
+-- A file whose rows a purge removed and which is still to be deleted: written in the purge's transaction, and gone once the
+-- file is. An original is deleted for a row here and for nothing else. That no row names a file is no reason, as rows can be
+-- lost with nothing said (a -wal cut short, a fault of the app) and the original is then all there is; if this row is lost with
+-- the others, the file stays. A write after which a row names the Blob again takes the row here away in its transaction.
+-- written_ms is when the file was written, by the file system, in epoch milliseconds: a file put there since is another copy
+-- and stays. It is of this device: a backup leaves this table out.
+CREATE TABLE purged_blob (
+    sha256 TEXT NOT NULL,
+    written_ms INTEGER NOT NULL,
+    PRIMARY KEY (sha256)
 );
