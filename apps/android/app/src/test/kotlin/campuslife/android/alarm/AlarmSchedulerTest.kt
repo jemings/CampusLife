@@ -256,6 +256,41 @@ class AlarmSchedulerTest {
         assertEquals(listOf("2026-03-02T23:00:00Z"), scheduled().map { it.first })
     }
 
+    /** What a notification or an alarm says of an Item goes with it, and its alarm may be on its way as it does (D53). */
+    @Test
+    fun `an Item that is gone is told of no more, not by an alarm whose moment has passed either`() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val other = view(ItemKind.TASK, "남은 일", TaskFields(Progress.PLANNED, reminders = listOf(Instant.parse("2026-03-02T03:00:00Z"))))
+        items = listOf(task, other)
+        scheduler.replan()
+        val fires = firing()
+        val after = AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:01:00Z"), ZoneOffset.UTC))
+        fires.forEach(after::fired)
+        assertEquals(setOf("보고서", "남은 일"), posted())
+
+        items = listOf(other)
+        after.replan()
+
+        assertEquals(setOf("남은 일"), posted())
+        fires.forEach(after::fired)
+        assertEquals(setOf("남은 일"), posted())
+    }
+
+    @Test
+    fun `an alarm of an Item that is gone is taken off though its moment has passed`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        items = listOf(task)
+        scheduler.replan()
+        items = emptyList()
+
+        AlarmScheduler(context, { items }, AlarmSettings(prefs), Clock.fixed(Instant.parse("2026-03-02T03:01:00Z"), ZoneOffset.UTC)).replan()
+
+        assertEquals(emptyList<Intent>(), firing())
+    }
+
+    private fun posted(): Set<String> = notifications.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }.toSet()
+
     @Test
     fun `the wake plans again and posts nothing`() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)

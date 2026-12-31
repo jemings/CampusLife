@@ -46,6 +46,9 @@ object AlarmPlanner {
     val HORIZON: Duration = Duration.ofDays(8)
     const val MAX_ALARMS = 100
 
+    /** The Item an [Alarm.key] is of. */
+    fun itemOf(key: String): String? = key.split(':').getOrNull(1)
+
     fun plan(items: List<UserData.ItemView>, classAlarms: ClassAlarms, now: Instant): List<Alarm> {
         val until = now + HORIZON
         val lead = Duration.ofMinutes(classAlarms.leadMinutes.toLong())
