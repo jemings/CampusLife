@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://campuslife.invalid/contracts/schemas/backup/manifest.json",
   "title": "Backup manifest",
-  "description": "campuslife/backup.json of a backup (D54): whose rows the commit holds, up to where, and what the restore screen shows. It is written with every commit that changes a row and with no other. It names no commit, no asset, no account and no repository by name. Open: a reader ignores members it does not know; a change a reader must not ignore is a new format.",
+  "description": "campuslife/backup.json of a backup (D54): whose rows the commit holds, up to where, and what the restore screen shows. It is in every commit of a backup, and a commit is made when a row changed, for the first backup, and when a restored owner takes the repository over. It names no commit, no asset, no account and no repository by name. Open: a reader ignores members it does not know; a change a reader must not ignore is a new format.",
   "type": "object",
   "required": ["format", "hub_id", "epoch", "change_seq", "rows", "backed_up_at", "device_name"],
   "properties": {
