@@ -1,6 +1,10 @@
 package campuslife.owner
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Random
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
@@ -8,7 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What is too large for a vector. */
+/** What is too large for a vector, and that no file makes it throw. */
 class MediaTypeTest {
     private class Counted(private val bytes: ByteArray) : FileBytes {
         var read = 0L
@@ -42,5 +46,142 @@ class MediaTypeTest {
 
         assertEquals("application/zip", mediaType(file, null, null))
         assertTrue("${file.read} bytes read", file.read < 256 * 1024)
+    }
+
+    /**
+     * A .doc whose streams each hang from the one before, so that the tree is as deep as it has [streams]. Its directory of
+     * [directorySectors] is one chain that ends, or for [turnsBack] begins again.
+     */
+    private fun document(shift: Int, streams: Int, directorySectors: Int, paddingSectors: Int = 0, turnsBack: Boolean = false): ByteArray {
+        val sector = 1 shl shift
+        val perTable = sector / 4
+        val used = directorySectors + paddingSectors
+        val tables = generateSequence(1) { it + 1 }.first { it * perTable >= used + it }
+        val file = ByteBuffer.allocate((1 + used + tables) * sector).order(ByteOrder.LITTLE_ENDIAN)
+        for ((at, byte) in intArrayOf(0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1).withIndex()) file.put(at, byte.toByte())
+        file.putShort(24, 0x3E).putShort(26, 3).putShort(28, 0xFFFE.toShort()).putShort(30, shift.toShort()).putShort(32, 6)
+        file.putInt(44, tables).putInt(48, 0).putInt(56, 4096).putInt(60, -2).putInt(68, -2)
+        for (each in 0 until 109) file.putInt(76 + each * 4, if (each < tables) used + each else -1)
+        for (entry in 0..streams) {
+            val at = sector + entry * 128
+            val name = when (entry) {
+                0 -> "Root Entry"
+                streams -> "WordDocument"
+                else -> "s$entry"
+            }
+            file.position(at)
+            file.put(name.toByteArray(Charsets.UTF_16LE))
+            file.putShort(at + 64, (name.length * 2 + 2).toShort()).put(at + 66, if (entry == 0) 5 else 2)
+            file.putInt(at + 68, if (entry in 1 until streams) entry + 1 else -1).putInt(at + 72, -1).putInt(at + 76, if (entry == 0) 1 else -1)
+        }
+        for (each in 0 until tables * perTable) {
+            val next = when {
+                each < directorySectors - 1 -> each + 1
+                each == directorySectors - 1 -> if (turnsBack) 0 else -2
+                else -> -1
+            }
+            file.putInt((1 + used) * sector + each * 4, next)
+        }
+        return file.array()
+    }
+
+    @Test
+    fun `a directory that turns back on itself is read no further than the limit`() {
+        val file = Counted(document(shift = 12, streams = 1, directorySectors = 2, paddingSectors = 8000, turnsBack = true))
+
+        assertNull(mediaType(file, "보고서.doc", "application/msword"))
+        assertTrue("${file.read} bytes read of ${file.size}", file.read < 5 * 1024 * 1024)
+    }
+
+    @Test
+    fun `a directory of thousands of entries is read, and one past the limit is refused`() {
+        assertEquals("application/msword", mediaType(Counted(document(shift = 12, streams = 1, directorySectors = 1024)), null, null))
+        assertNull(mediaType(Counted(document(shift = 12, streams = 1, directorySectors = 1025)), null, null))
+    }
+
+    /** A chain that turns back within the sectors of a small file ends where a whole one would, and the file is what it is. */
+    @Test
+    fun `a small file whose directory turns back on itself has its type`() {
+        assertEquals("application/msword", mediaType(Counted(document(shift = 9, streams = 1, directorySectors = 1, paddingSectors = 20, turnsBack = true)), null, null))
+    }
+
+    @Test
+    fun `a tree too deep to walk is refused`() {
+        assertEquals("application/msword", mediaType(Counted(document(shift = 9, streams = 300, directorySectors = 76)), null, null))
+        assertNull(mediaType(Counted(document(shift = 9, streams = 5000, directorySectors = 1251)), null, null))
+    }
+
+    @Test
+    fun `sectors of a size no file has are refused`() {
+        val whole = document(shift = 9, streams = 1, directorySectors = 1)
+        for (shift in listOf(0, 1, 21, 31, 32, 63, 64, 0xFFFF)) {
+            val file = whole.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putShort(30, shift.toShort()) }
+            assertNull("2^$shift", mediaType(Counted(file), null, null))
+        }
+    }
+
+    /** An archive that lists one empty member, and holds no more of it than the start. */
+    private fun listing(name: ByteArray): ByteArray {
+        val entry = ByteBuffer.allocate(4 + 46 + name.size + 22).order(ByteOrder.LITTLE_ENDIAN)
+        entry.putInt(0x04034B50).putInt(0x02014B50).putShort(20).putShort(20).putShort(0x800).putShort(0).putInt(0).putInt(0).putInt(0).putInt(0)
+        entry.putShort(name.size.toShort()).putShort(0).putShort(0).putShort(0).putShort(0).putInt(0).putInt(0).put(name)
+        entry.putInt(0x06054B50).putShort(0).putShort(0).putShort(1).putShort(1).putInt(46 + name.size).putInt(4).putShort(0)
+        return entry.array()
+    }
+
+    @Test
+    fun `a member with a name longer than any path is refused`() {
+        assertEquals("application/zip", mediaType(Counted(listing(ByteArray(2048) { 'a'.code.toByte() })), null, null))
+        assertNull(mediaType(Counted(listing(ByteArray(2049) { 'a'.code.toByte() })), null, null))
+    }
+
+    @Test
+    fun `a list of members longer than any honest one is refused before it is read`() {
+        val list = 5 * 1024 * 1024
+        val end = ByteBuffer.allocate(list + 22).order(ByteOrder.LITTLE_ENDIAN)
+        end.putInt(0, 0x04034B50).putInt(list, 0x06054B50).putInt(list + 12, list)
+        val file = Counted(end.array())
+
+        assertNull(mediaType(file, null, null))
+        assertTrue("${file.read} bytes read", file.read < 256 * 1024)
+    }
+
+    /** Every number of a header is made each kind of wrong, one at a time and some together: the answer is a type or none, never a throw. */
+    @Test
+    fun `no damaged header makes it throw`() {
+        val root = File(checkNotNull(System.getProperty("campuslife.owner.vectors")) { "the build sets campuslife.owner.vectors" })
+        val files = OwnerVector.files(root).filter { it.operation == "media_type" }.map { it.name to it.bytes }
+            .filter { (_, bytes) -> bytes.size in 22..MAX_DAMAGED && (bytes.startsWith("PK") || bytes[0] == 0xD0.toByte()) }
+        assertTrue("${files.size} files", files.size > 30)
+        val thrown = sortedMapOf<String, String>()
+        fun ask(name: String, bytes: ByteArray) {
+            runCatching { mediaType(Counted(bytes), null, null) }.onFailure { thrown.putIfAbsent(it.toString(), name) }
+        }
+
+        for ((name, bytes) in files) {
+            val places = if (bytes.startsWith("PK")) bytes.indices.toList().takeLast(HEADER) else (0 until minOf(HEADER, bytes.size)).toList()
+            for (at in places) {
+                for (value in DAMAGE) ask("$name, $value at $at", bytes.copyOf().also { it[at] = value.toByte() })
+                for (width in listOf(2, 4, 8)) {
+                    for (value in listOf(0, 0x7F, 0x80, 0xFF)) {
+                        ask("$name, $width of $value at $at", bytes.copyOf().also { it.fill(value.toByte(), at, minOf(at + width, it.size)) })
+                    }
+                }
+            }
+            val random = Random(name.hashCode().toLong())
+            repeat(500) { number ->
+                val damaged = bytes.copyOf()
+                repeat(2 + random.nextInt(5)) { damaged[places[random.nextInt(places.size)]] = DAMAGE[random.nextInt(DAMAGE.size)].toByte() }
+                ask("$name, damage $number", damaged)
+            }
+        }
+
+        assertEquals(emptyMap<String, String>(), thrown)
+    }
+
+    private companion object {
+        const val HEADER = 512
+        const val MAX_DAMAGED = 64 * 1024
+        val DAMAGE = listOf(0, 1, 2, 9, 0x14, 0x7F, 0x80, 0xFE, 0xFF)
     }
 }

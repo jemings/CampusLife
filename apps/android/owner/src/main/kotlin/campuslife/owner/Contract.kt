@@ -44,7 +44,7 @@ internal class Findings(private val at: List<String>, private val found: Mutable
  * The contract's validator, as the Hub runs it (`campuslife_contracts.validate`): it reads the schemas of
  * packages/api-contracts themselves, which the build puts beside this class, so a schema is not written here a second time.
  *
- * It knows the keywords the schemas of a Mutation use and refuses to guess at another ([judge] throws).
+ * It knows the keywords the schemas of a Mutation use and refuses to guess at another: [judge] throws, and a test looks for one in every schema a Mutation reaches ([knows]).
  */
 internal object Contract {
     private const val ROOT = "campuslife/contract/schemas/"
@@ -219,6 +219,11 @@ internal object Contract {
     private fun isNfc(text: String): Boolean = Normalizer.isNormalized(text, Normalizer.Form.NFC)
 
     private val JsonElement.count: Int get() = (this as JsonPrimitive).content.toInt()
+
+    /** Whether [judge] has an answer for the keyword. */
+    fun knows(keyword: String): Boolean = keyword in NOTHING_TO_CHECK || keyword in OF_ANY_TYPE || keyword in OF_ONE_TYPE || keyword in ContractRules.BY_KEYWORD
+
+    private val OF_ANY_TYPE = setOf("\$ref", "allOf", "anyOf", "oneOf", "not", "if", "const", "enum", "type")
 
     private val NOTHING_TO_CHECK = setOf(
         "\$schema", "\$id", "\$defs", "title", "description", "examples", "discriminator", "then", "else",

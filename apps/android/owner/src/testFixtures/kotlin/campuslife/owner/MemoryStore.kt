@@ -1,7 +1,10 @@
 package campuslife.owner
 
-/** An [OwnerStore] in memory that keeps to its guarantees: work that throws leaves nothing behind. */
-class MemoryStore : SeededStore {
+/**
+ * An [OwnerStore] in memory that keeps to its guarantees: work that throws leaves nothing behind. A generous one uses every
+ * leave [OwnerTables] gives: it answers with all the rows there are where it may give more than were asked for.
+ */
+class MemoryStore(private val isGenerous: Boolean = false) : SeededStore {
     private data class Tables(
         var changeSeq: Long = 0,
         val rows: MutableMap<Ref, Row> = linkedMapOf(),
@@ -42,7 +45,7 @@ class MemoryStore : SeededStore {
     override fun <R> transaction(work: (OwnerTables) -> R): R {
         val before = tables.copied()
         try {
-            return work(View(tables)).also { transactions += true }
+            return work(View(tables, isGenerous)).also { transactions += true }
         } catch (thrown: Throwable) {
             tables = before
             transactions += false
@@ -50,12 +53,12 @@ class MemoryStore : SeededStore {
         }
     }
 
-    private class View(private val tables: Tables) : OwnerTables {
+    private class View(private val tables: Tables, private val isGenerous: Boolean) : OwnerTables {
         override fun nextRev(): Long = ++tables.changeSeq
 
         override fun row(ref: Ref): String? = tables.rows[ref]?.data
 
-        override fun rowsHolding(entity: Entity, text: String): List<Row> = tables.rows.values.filter { it.ref.entity == entity && text in it.data }
+        override fun rowsHolding(entity: Entity, text: String): List<Row> = tables.rows.values.filter { it.ref.entity == entity && (isGenerous || text in it.data) }
 
         override fun put(row: Row) {
             tables.tombstones -= row.ref
@@ -81,7 +84,7 @@ class MemoryStore : SeededStore {
             tables.answered[answered.mutationId] = answered
         }
 
-        override fun answeredHolding(id: String): List<AnsweredMutation> = tables.answered.values.filter { id in it.body }
+        override fun answeredHolding(id: String): List<AnsweredMutation> = tables.answered.values.filter { isGenerous || id in it.body }
 
         override fun forgetBlob(sha256: String) {
             tables.forgottenBlobs += sha256

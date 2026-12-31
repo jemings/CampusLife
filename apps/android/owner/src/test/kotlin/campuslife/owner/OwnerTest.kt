@@ -103,6 +103,17 @@ class OwnerTest {
     }
 
     @Test
+    fun `what was applied before the batch was broken off stays, and says duplicate when it is sent again`() {
+        val batch = listOf(note(1, NOTE), note(2, OTHER_NOTE), commit(3, PHOTO to blob))
+        val failing = Owner(store, { Instant.parse("2026-03-02T01:00:00Z") }) { error("the disk is gone") }
+
+        assertThrows(IllegalStateException::class.java) { failing.apply(batch, PHONE) }
+
+        assertEquals(listOf(m(1), m(2)), store.state().answered.map { it.mutationId })
+        assertEquals(listOf("duplicate", "duplicate", "applied"), apply(*batch.toTypedArray()).map { it.said("result") })
+    }
+
+    @Test
     fun `an answered Mutation is kept as it was sent, with the row it writes`() {
         val sent = note(1, NOTE)
         applied(sent, commit(2, PHOTO to blob))
@@ -205,6 +216,27 @@ class OwnerTest {
         assertEquals(listOf(blob), store.forgottenBlobs)
     }
 
+    /** A card can have hundreds of recalls, and none of them has anything in the Outbox to lose. */
+    @Test
+    fun `the Outbox is looked through for the card a purge takes, not for each of its recalls`() {
+        val looked = mutableListOf<String>()
+        val watched = object : OwnerStore {
+            override fun <R> transaction(work: (OwnerTables) -> R): R = store.transaction { tables ->
+                work(object : OwnerTables by tables {
+                    override fun answeredHolding(id: String) = tables.answeredHolding(id).also { looked += id }
+                })
+            }
+        }
+        applied(note(1, NOTE).replace(""""kind":"note"""", """"kind":"flashcard""""), commit(2, PHOTO to blob))
+        val recall = "e0000000-0000-4000-8000-000000000001"
+        applied("""{"mutation_id":"${m(3)}","op":"create","entity":"recall","id":"$recall","data":{"item_id":"$NOTE","rating":"good","at":"2026-03-02T00:00:00.000Z"}}""")
+
+        assertEquals(Purge.Purged(listOf(blob)), Owner(watched, { Instant.parse("2026-03-02T01:00:00Z") }, held::contains).purge(blob, setOf(NOTE)))
+
+        assertTrue(store.state().tombstones.any { it.ref.id == recall })
+        assertEquals(setOf(NOTE, PHOTO), looked.toSet())
+    }
+
     @Test
     fun `an Item that was not written from the Blob is not taken by its purge`() {
         applied(commit(1, PHOTO to blob, OTHER_PHOTO to otherBlob), note(2, NOTE))
@@ -225,5 +257,16 @@ class OwnerTest {
             assertEquals(Purge.Refused(Purge.Why.STILL_NAMED), owner.purge(blob))
             assertEquals(state, store.state())
         }
+    }
+
+    @Test
+    fun `an Artifact of another Blob is no reason to refuse, though the store gives its row`() {
+        val generous = MemoryStore(isGenerous = true)
+        val state = OwnerState(1, listOf(Row(Ref(Entity.ARTIFACT, NOTE), 1, """{"content_sha256":"$otherBlob"}""")), emptyList(), emptyList(), emptyList())
+        generous.load(state)
+
+        assertEquals(Purge.Purged(listOf(blob)), Owner(generous, { Instant.parse("2026-03-02T01:00:00Z") }, held::contains).purge(blob))
+
+        assertEquals(state, generous.state())
     }
 }

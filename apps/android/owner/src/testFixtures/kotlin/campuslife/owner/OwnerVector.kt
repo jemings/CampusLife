@@ -21,11 +21,14 @@ import kotlinx.serialization.json.long
 class OwnerVector(val name: String, val operation: String, private val vector: JsonObject) {
     val about: String get() = text("about")
 
+    /** What the Hub said, in a word: the type of a file, null when it is refused, or whether a purge was. */
+    val answer: String? get() = textOrNull(if (operation == "purge") "result" else "detected_mime")
+
     /** What this module answers otherwise than the Hub, a line for each difference; none when it answers the same. */
     fun differences(newStore: () -> SeededStore): List<String> = when (operation) {
         "apply" -> applied(newStore())
         "purge" -> purged(newStore())
-        "media_type" -> compare("detected_mime", mediaType(FileOf(bytes()), textOrNull("original_filename"), textOrNull("declared_mime")).asJson())
+        "media_type" -> compare("detected_mime", mediaType(FileOf(bytes), textOrNull("original_filename"), textOrNull("declared_mime")).asJson())
         "canonical_json" -> canonicalJson(text("json")).let { compare("canonical", it.asJson()) + compare("sha256", sha256Hex(it).asJson()) }
         else -> listOf("no operation $operation")
     }
@@ -33,22 +36,32 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     private fun applied(store: SeededStore): List<String> {
         val answered = vector.getValue("answered").jsonArray.map(::answeredBefore)
         store.load(stateOf(vector.getValue("before").jsonObject, answered))
-        val results = owner(store).apply(vector.getValue("batch").jsonArray.map(JsonElement::toString), text("device_id"))
+        val results = compare("results", results(store))
         val after = vector.getValue("after").jsonObject
-        return compare("results", JsonArray(results.map(Json::parseToJsonElement))) + compareRows(after, store.state()) +
-            compareSets("answered", after.getValue("answered").jsonArray.map { it }, store.state().answered.map { Json.parseToJsonElement(it.result) }) +
+        return results + compareRows(after, store.state()) + compareAnswers(after, store.state()) +
             contentOfWhatIsGone(store.state())
     }
 
+    /** A case of the generator applies a batch first, so that the purge finds an Outbox. A vector of the contract has none. */
     private fun purged(store: SeededStore): List<String> {
         store.load(stateOf(vector.getValue("before").jsonObject, emptyList()))
+        val batch = vector["batch"]?.let { compare("results", results(store)) }
         val asked = vector.getValue("purge").jsonObject
         val items = asked.getValue("item_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
         val purge = owner(store).purge(asked.getValue("blob_sha256").jsonPrimitive.content, items)
         val removed = (purge as? Purge.Purged)?.removedBlobs.orEmpty()
-        return compare("result", JsonPrimitive(if (purge is Purge.Purged) "purged" else "refused")) +
-            compare("removed_blobs", JsonArray(removed.map(::JsonPrimitive))) + compareRows(vector.getValue("after").jsonObject, store.state())
+        val after = vector.getValue("after").jsonObject
+        return batch.orEmpty() + compare("result", JsonPrimitive(if (purge is Purge.Purged) "purged" else "refused")) +
+            compare("removed_blobs", JsonArray(removed.map(::JsonPrimitive))) + compareRows(after, store.state()) +
+            (if (batch == null) emptyList() else compare("why", (purge as? Purge.Refused)?.why?.name?.lowercase().asJson()) + compareAnswers(after, store.state())) +
+            contentOfWhatIsGone(store.state())
     }
+
+    private fun results(store: SeededStore): JsonElement =
+        JsonArray(owner(store).apply(vector.getValue("batch").jsonArray.map(JsonElement::toString), text("device_id")).map(Json::parseToJsonElement))
+
+    private fun compareAnswers(after: JsonObject, actual: OwnerState): List<String> =
+        compareSets("answered", after.getValue("answered").jsonArray.toList(), actual.answered.map { Json.parseToJsonElement(it.result) })
 
     private fun owner(store: OwnerStore): Owner {
         val stored = vector.getValue("stored_blobs").jsonArray.map { it.jsonPrimitive.content }.toSet()
@@ -93,7 +106,8 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
         return said.filter { had[it.key] != it.value }.keys.map { "$table misses $it" } + had.filter { said[it.key] != it.value }.keys.map { "$table has $it" }
     }
 
-    private fun bytes(): ByteArray = vector.getValue("bytes").jsonArray.map { it.jsonObject }.fold(ByteArray(0)) { bytes, part ->
+    /** The file of a media_type vector. */
+    val bytes: ByteArray get() = vector.getValue("bytes").jsonArray.map { it.jsonObject }.fold(ByteArray(0)) { bytes, part ->
         val once = part["text"]?.jsonPrimitive?.content?.toByteArray() ?: part.getValue("hex").jsonPrimitive.content.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val all = ByteArray(once.size * (part["times"]?.jsonPrimitive?.long?.toInt() ?: 1)) { once[it % once.size] }
         bytes + all
