@@ -17,6 +17,7 @@ import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.wireJson
+import java.io.File
 import java.io.IOException
 import java.text.Normalizer
 import java.time.Duration
@@ -290,6 +291,14 @@ class CapturesTest {
 
         assertEquals("과제.docx" to null, attachments().single().let { it.originalFilename to it.detectedMime })
         assertEquals(damaged, phone.files.file(attachments().single().blobSha256).readText())
+    }
+
+    /** Its bytes are kept, and that is what counts: the type is not worth the capture. */
+    @Test
+    fun `an original that cannot be read is of no kind, and no failure`() {
+        File(phone.blobs, "5a".repeat(32)).mkdirs()
+
+        assertNull(phone.files.typeOf("5a".repeat(32), "과제.pdf", "application/pdf"))
     }
 
     private fun course(title: String): String = phone.items.create(ItemData(ItemKind.COURSE, title, fields = CourseFields().toJson()))

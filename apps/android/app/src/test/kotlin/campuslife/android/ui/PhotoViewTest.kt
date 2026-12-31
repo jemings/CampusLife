@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -63,6 +64,20 @@ class PhotoViewTest {
         photo.performTouchInput { doubleClick() }
         photo.assert(zoom(100))
         compose.onNodeWithContentDescription(NAME).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the zoom stays as the screen is made again`() {
+        val again = StateRestorationTester(compose)
+        val file = picture(400, 300)
+        again.setContent { PhotoView(file, NAME, onLost = {}, onSave = null) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PHOTO_TAG).performTouchInput { doubleClick() }
+
+        again.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(PHOTO_TAG).assert(zoom(200))
     }
 
     @Test
