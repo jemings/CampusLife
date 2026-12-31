@@ -5,12 +5,16 @@ import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.CachedRow
 import campuslife.android.data.memoryDatabase
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.Place
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stock
 import campuslife.android.lectures.Thing
 import campuslife.android.ui.MaterialsModel.Step
+import campuslife.wire.Locator
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,7 +45,7 @@ class StockModelTest {
     private fun <T> eventually(of: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(10_000) { of.first(holds) } }
 
     /** The model of a process, on a screen that shows it. */
-    private fun shown(): StockModel = store.scope().let { scope -> rig.stock(scope).also { model -> scope.launch { model.stock.collect {} } } }
+    private fun shown(on: CoroutineDispatcher = Dispatchers.Unconfined): StockModel = store.scope(on).let { scope -> rig.stock(scope).also { model -> scope.launch { model.stock.collect {} } } }
 
     private fun StockModel.thing(at: Int): Thing = eventually(stock) { it != null }!!.things.single { it.id == id(at) }
 
@@ -86,6 +90,31 @@ class StockModelTest {
             assertEquals(file, after.showing())
             assertEquals(place, after.open.value?.place)
         }
+    }
+
+    /** A viewer leaves as another document opens, and tells late of the one it had. */
+    @Test
+    fun `the end of a drawing is kept for the document it was of, however it is opened while it shows`() {
+        put(HubRows.captured(20, "2026-03-02T01:00:00.000Z", origin = "import"), HubRows.attachment(21, 20, FIRST, "file", "강의.pdf", "application/pdf"))
+        rig.here(FIRST, "내용")
+        val model = shown(Dispatchers.Default)
+        fun attempt() = (model.evidence.material.value!!.step as Step.Showing).attempt
+        model.evidence.onThing().open(model.thing(21))
+        model.showing()
+        val old = attempt()
+
+        model.evidence.drawingEnded(old, 4)
+        assertEquals(Drawing(setOf(4), Drawing.End(4)), model.open.value?.drawing)
+        model.evidence.cite(Locator.PdfPage(1, FIRST, 7))
+        eventually(model.open) { it?.place == Place.Page(6) }
+        eventually(model.evidence.material) { it?.step is Step.Showing && attempt() != old }
+        assertEquals("the page cited was pressed", Drawing(setOf(4)), model.open.value?.drawing)
+
+        model.evidence.drawingEnded(old, 1)
+        assertEquals(Drawing(setOf(4)), model.open.value?.drawing)
+        model.evidence.close()
+        model.evidence.onThing().open(model.thing(21))
+        assertEquals(Drawing(), model.open.value?.drawing)
     }
 
     @Test

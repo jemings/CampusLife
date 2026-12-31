@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.lectures.Drawing
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
@@ -50,9 +51,10 @@ import java.io.File
  * What the viewer is given: the copy [file], the [page] to show first, or by [first] the one of the pages the document
  * turns out to have, and where it reports the page it moves to
  * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the [original] ([onSave]), which
- * another app is offered too. [ink] is the handwriting on its pages.
+ * another app is offered too. [ink] is the handwriting on its pages. What is known of its [drawing] is kept for the viewer, which tells
+ * when it ended and with which page ([onEnded]), and that the user asks for it again ([onAgain]).
  */
-class Viewing(
+data class Viewing(
     val file: File,
     val page: Int,
     val onPage: (Int) -> Unit,
@@ -60,6 +62,9 @@ class Viewing(
     val first: (pages: Int) -> Int = { page },
     val ink: InkView = InkView(),
     val original: Original? = null,
+    val drawing: Drawing = Drawing(),
+    val onEnded: (page: Int?) -> Unit = {},
+    val onAgain: () -> Unit = {},
     val onSave: () -> Unit,
 )
 
@@ -68,7 +73,19 @@ typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
 
 /** The platform viewer (#76 decision 6 fallback): [PdfView] over android.graphics.pdf.PdfRenderer. */
 val PlatformViewer: MaterialViewer = { viewing, modifier ->
-    PdfView(viewing.file, modifier, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave, first = viewing.first, ink = viewing.ink, original = viewing.original)
+    PdfView(
+        viewing.file,
+        modifier,
+        onLost = viewing.onLost,
+        onPage = viewing.onPage,
+        onSave = viewing.onSave,
+        first = viewing.first,
+        ink = viewing.ink,
+        original = viewing.original,
+        drawing = viewing.drawing,
+        onEnded = viewing.onEnded,
+        onAgain = viewing.onAgain,
+    )
 }
 
 /**

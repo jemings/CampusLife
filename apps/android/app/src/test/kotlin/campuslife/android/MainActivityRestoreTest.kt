@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.data.lose
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
@@ -17,6 +18,7 @@ import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.lectureOf
+import campuslife.android.ui.materialOf
 import campuslife.android.ui.toBundle
 import campuslife.wire.Locator
 import java.io.File
@@ -296,7 +298,10 @@ class MainActivityRestoreTest {
     fun `what is open on the capture tab and in the settings comes back after the process is gone, and not over a live one`() {
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         val taken = OpenMaterial(HubRows.id(31), LectureRows.FILE, Place.Page(6))
-        val unnamed = OpenMaterial("d1".repeat(32), "2027-01-01 04.27 d1d1d1d1.pdf", Place.Page(2))
+        val unnamed = OpenMaterial("d1".repeat(32), "2027-01-01 04.27 d1d1d1d1.pdf", Place.Page(2), drawing = Drawing(setOf(2, 5), Drawing.End(5)))
+        for (drawing in listOf(Drawing(setOf(0)), Drawing(setOf(0), Drawing.End(0)), Drawing(ended = Drawing.End(null)))) {
+            assertEquals(drawing, materialOf(taken.copy(drawing = drawing).toBundle())?.drawing)
+        }
         app.graph.stock.restore(taken.toBundle())
         app.graph.unnamed.restore(unnamed.toBundle())
         val saved = first.stopped()

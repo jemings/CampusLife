@@ -316,6 +316,10 @@ class LecturesModel(
 
     override fun turned(attempt: Int, page: Int) = evidence.turned(attempt, page)
 
+    override fun drawingEnded(attempt: Int, page: Int?) = evidence.drawingEnded(attempt, page)
+
+    override fun drawAgain() = evidence.drawAgain()
+
     override fun showInk(shown: Boolean) = evidence.showInk(shown)
 
     override fun fetchInk(page: Int) = evidence.fetchInk(page)

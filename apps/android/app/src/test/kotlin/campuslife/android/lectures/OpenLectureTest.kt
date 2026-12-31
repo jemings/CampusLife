@@ -123,6 +123,22 @@ class OpenLectureTest {
         assertNull(none.after(LectureEvent.SlidePlaced(Place.Slide(DECK, 7, Slides(12)), 12)))
     }
 
+    @Test
+    fun `the pages that ended the drawing of a document stay out as long as it is open, and it is drawn again when asked`() {
+        fun after(page: Int?, of: OpenLecture?) = of.after(LectureEvent.DrawingEnded("m1", Drawing.End(page)))
+        val first = after(6, paged)
+        assertEquals(Drawing(setOf(6), Drawing.End(6)), first?.material?.drawing)
+
+        val again = first.after(LectureEvent.DrawnAgain)
+        assertEquals(Drawing(setOf(6)), again?.material?.drawing)
+        assertEquals(Drawing(setOf(6, 2), Drawing.End(2)), after(2, again)?.material?.drawing)
+        assertEquals("no page is known to have", Drawing(setOf(6), Drawing.End(null)), after(null, again)?.material?.drawing)
+        assertEquals(setOf(6), again.after(LectureEvent.Turned("m1", 3))?.material?.drawing?.without)
+
+        assertEquals("another is open", paged, paged.after(LectureEvent.DrawingEnded("m2", Drawing.End(6))))
+        assertEquals(Drawing(), again.after(LectureEvent.MaterialOpened(OpenMaterial("m1", "과제.pdf")))?.material?.drawing)
+    }
+
     private companion object {
         val DECK = "cd".repeat(32)
         val NOTE = NoteVersion("n1", "ab".repeat(32), Instant.parse("2026-03-02T05:00:00Z"))

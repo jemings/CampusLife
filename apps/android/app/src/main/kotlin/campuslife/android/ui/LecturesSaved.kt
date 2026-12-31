@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.os.Bundle
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
@@ -37,6 +38,11 @@ internal fun OpenMaterial.toBundle(): Bundle = Bundle().also { out ->
     taken?.let {
         out.putBoolean(TAKEN, true)
         out.putString(AT, it.at?.toString())
+    }
+    out.putIntArray(WITHOUT, drawing.without.toIntArray())
+    drawing.ended?.let {
+        out.putBoolean(ENDED, true)
+        it.page?.let { page -> out.putInt(ENDED_AT, page) }
     }
     when (val place = place) {
         is Place.Page -> out.putInt(PAGE, place.page)
@@ -78,7 +84,9 @@ internal fun materialOf(saved: Bundle): OpenMaterial? = saved.getString(KEY)?.le
     val unfound = if (saved.containsKey(UNFOUND)) saved.getLong(UNFOUND) else null
     val taken = if (saved.getBoolean(TAKEN)) Taken(saved.getString(AT)?.let(Instant::parse)) else null
     val pastEnd = if (saved.containsKey(PAST_END)) saved.getLong(PAST_END) else null
-    OpenMaterial(key, saved.getString(NAME), place, unfound, pastEnd, taken)
+    val ended = if (saved.getBoolean(ENDED)) Drawing.End(if (saved.containsKey(ENDED_AT)) saved.getInt(ENDED_AT) else null) else null
+    val drawing = Drawing(saved.getIntArray(WITHOUT)?.toSet().orEmpty(), ended)
+    OpenMaterial(key, saved.getString(NAME), place, unfound, pastEnd, taken, drawing)
 }
 
 private const val HUB = "hub"
@@ -101,3 +109,6 @@ private const val PIECE = "piece"
 private const val WHOLE = "whole"
 private const val TAKEN = "taken"
 private const val AT = "at"
+private const val WITHOUT = "without"
+private const val ENDED = "ended"
+private const val ENDED_AT = "ended_at"

@@ -6,6 +6,7 @@ import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Citable
+import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.LectureEvent
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
@@ -17,9 +18,9 @@ import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Slides
 import campuslife.android.lectures.Stop
 import campuslife.android.lectures.Taken
-import campuslife.android.lectures.isSharedText
 import campuslife.android.lectures.first
 import campuslife.android.lectures.holds
+import campuslife.android.lectures.isSharedText
 import campuslife.android.lectures.next
 import campuslife.android.lectures.place
 import campuslife.android.play.Player
@@ -79,6 +80,12 @@ interface EvidenceActions : MaterialActions {
 
     /** The document that [place], cited, is in has [pages] pages, one at least. */
     fun placed(place: Place.InPages, pages: Int)
+
+    /** What draws the document shown as [attempt] ended, with its page [page], from 0, or null when no page is known to have ended it. */
+    fun drawingEnded(attempt: Int, page: Int?)
+
+    /** Draws the document open again, but for the pages that ended what drew it. */
+    fun drawAgain()
 
     /** Ends what is told of a citation that did not open. */
     fun dismissRefused()
@@ -485,6 +492,16 @@ class EvidenceModel(
         }
     }
 
+    /** As in [turned], a viewer on its way out tells of a document that is open no more. */
+    override fun drawingEnded(attempt: Int, page: Int?) {
+        synchronized(lock) {
+            val shown = opener.session.value?.takeIf { it.shownAs(attempt) } ?: return
+            kept.on(LectureEvent.DrawingEnded(shown.subject.key, Drawing.End(page)))
+        }
+    }
+
+    override fun drawAgain() = kept.on(LectureEvent.DrawnAgain)
+
     /** An original is on its way to where the user saves it, and stays until that is told. */
     fun saving(): Boolean = opener.session.value?.exporting == true
 
@@ -555,7 +572,9 @@ class EvidenceModel(
                 giveUp()
                 refusal.value = null
             }
-            kept.on(LectureEvent.MaterialOpened(material))
+            // Another page of the document open is cited: what ended its drawing would end it again.
+            val drawing = kept.material?.drawing?.again()?.takeIf { opener.views(subject) } ?: material.drawing
+            kept.on(LectureEvent.MaterialOpened(material.copy(drawing = drawing)))
             val place = material.place
             if (place is Place.Time) seat.begin(place.ms, playing) else seat.drop()
             opener.view(subject, (place as? Place.InPages)?.likely ?: 0)
