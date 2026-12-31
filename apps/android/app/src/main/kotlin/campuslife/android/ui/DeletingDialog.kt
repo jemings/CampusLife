@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -16,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,11 +47,13 @@ internal fun DeletesThing(thing: Thing, name: String, enabled: Boolean = true) {
     ) { Text(stringResource(R.string.for_good)) }
 }
 
-/** The button that asks to delete the original open under [key], when it is one of [found]. */
+/** The button that asks to delete the original open under [key], when it is one of [found]: a sign, as a large text leaves its title no room. */
 @Composable
 internal fun DeletesOpen(found: Citable?, key: String) {
+    val ask = LocalDeletion.current ?: return
     val open = found?.originals?.firstOrNull { it.isOpen(key) } ?: return
-    DeletesThing(open, found.nameOf(open))
+    val name = found.nameOf(open)
+    IconButton({ ask(open, name) }) { Icon(painterResource(R.drawable.ic_trash), stringResource(R.string.for_good_named, name)) }
 }
 
 /** The question [model] asks, over whatever screen shows. [damagedKept] when copies of an older database are kept, which nothing deletes from. */
