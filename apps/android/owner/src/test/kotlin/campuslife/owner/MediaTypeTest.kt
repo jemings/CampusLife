@@ -20,8 +20,10 @@ class MediaTypeTest {
 
         override val size: Long get() = bytes.size.toLong()
 
-        override fun read(at: Long, count: Int): ByteArray =
-            bytes.copyOfRange(minOf(at, size).toInt(), minOf(at + count, size).toInt()).also { read += it.size }
+        override fun read(at: Long, count: Int): ByteArray {
+            require(at >= 0 && count > 0 && at + count <= size) { "$count bytes at $at of a file of $size" }
+            return bytes.copyOfRange(at.toInt(), at.toInt() + count).also { read += it.size }
+        }
     }
 
     private fun zip(members: Int, content: ByteArray = ByteArray(0)): ByteArray = ByteArrayOutputStream().also { out ->
@@ -107,9 +109,8 @@ class MediaTypeTest {
     }
 
     @Test
-    fun `a tree too deep to walk is refused`() {
-        assertEquals("application/msword", mediaType(Counted(document(shift = 9, streams = 300, directorySectors = 76)), null, null))
-        assertNull(mediaType(Counted(document(shift = 9, streams = 5000, directorySectors = 1251)), null, null))
+    fun `a tree is walked however deep it is`() {
+        assertEquals("application/msword", mediaType(Counted(document(shift = 12, streams = 32_767, directorySectors = 1024)), null, null))
     }
 
     @Test
@@ -132,7 +133,7 @@ class MediaTypeTest {
         override val size = 1_200L * 1024 * 1024
 
         override fun read(at: Long, count: Int): ByteArray =
-            ByteArray(minOf(count.toLong(), size - at).toInt()).also { if (at == 0L) header.copyInto(it, endIndex = minOf(it.size, 512)) }.also { read += it.size }
+            ByteArray(count).also { if (at == 0L) header.copyInto(it, endIndex = minOf(it.size, 512)) }.also { read += it.size }
     }
 
     @Test

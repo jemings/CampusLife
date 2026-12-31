@@ -117,9 +117,8 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
         override val size: Long get() = bytes.size.toLong()
 
         override fun read(at: Long, count: Int): ByteArray {
-            require(at >= 0 && count >= 0) { "read at $at of $count bytes" }
-            val from = minOf(at, size).toInt()
-            return bytes.copyOfRange(from, minOf(from + count.toLong(), size).toInt())
+            require(at >= 0 && count > 0 && at + count <= size) { "$count bytes at $at of a file of $size" }
+            return bytes.copyOfRange(at.toInt(), at.toInt() + count)
         }
     }
 
