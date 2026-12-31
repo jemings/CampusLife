@@ -61,14 +61,15 @@ def db():
     connection.close()
 
 
-def test_the_owner_has_three_tables_beside_a_clients(db):
+def test_the_owner_has_four_tables_beside_a_clients(db):
     of_a_client = {"meta", "entity_cache", "mutation_outbox", "blob_transfer", "local_capture", "local_attachment"}
 
-    assert tables(db) - of_a_client == {"owner", "tombstone", "created_content"}
-    assert {table: described(db, table) for table in ("owner", "tombstone", "created_content")} == {
+    assert tables(db) - of_a_client == {"owner", "tombstone", "created_content", "owner_look"}
+    assert {table: described(db, table) for table in ("owner", "tombstone", "created_content", "owner_look")} == {
         "owner": {"id": (INTEGER, KEY_1), "hub_id": (TEXT, SET), "epoch": (TEXT, SET), "device_id": (TEXT, SET), "change_seq": (INTEGER, SET)},
         "tombstone": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "rev": (INTEGER, SET), "purged_at": (TEXT, MAY_BE_NULL)},
         "created_content": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "content_sha256": (TEXT, SET)},
+        "owner_look": {"steady_ms": (INTEGER, KEY_1), "elapsed_ms": (INTEGER, SET), "change_seq": (INTEGER, SET), "outbox_seq": (INTEGER, SET)},
     }
 
 

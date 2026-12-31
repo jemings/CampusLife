@@ -15,11 +15,16 @@
 --                    answered after that is stored without it from the start. mutation_id, op, entity, entity_id and
 --                    result always stay. A ConflictRecord the Hub's rule keeps for a row that was not purged stays as it
 --                    is, where the user sees it (D50).
---   blob_transfer, local_attachment
---                    a purge deletes the rows that name the Blob, in its own transaction, and the file after it. If the
---                    process dies in between, no row names the file and the daily sweep takes it. What else the owner
---                    uses these two and local_capture for is decided with the app that writes them (PR3 of #311).
---   meta             empty. It says where a device stands against an owner that is another device.
+--   local_capture, local_attachment
+--                    a Capture that still takes files, as a recording that goes on does, and the files it has so far. It
+--                    becomes rows of entity_cache in the transaction in which it is finished, and leaves these two in the
+--                    same one, so seal is always open here. A Capture that is whole at once never comes here. A purge deletes
+--                    the local_attachment rows of the Blob with the others that name it.
+--   meta, blob_transfer
+--                    not on the owner: they say where a device stands against an owner that is another device. A file is
+--                    named by the rows that name its sha256 and by nothing else. A purge deletes these rows in its own
+--                    transaction and the file after it; if the process dies in between, no row names the file and the
+--                    daily sweep takes it.
 -- An (entity, id) is in entity_cache or in tombstone, never in both. Every write gives one of the two the next
 -- change_seq, so no two of them have the same rev and the largest rev is the change_seq.
 --
@@ -60,4 +65,17 @@ CREATE TABLE created_content (
     id TEXT NOT NULL,
     content_sha256 TEXT NOT NULL,
     PRIMARY KEY (entity, id)
+);
+
+-- When the owner looked at what goes for good, and how far it had written by then. The time set on the phone cannot say
+-- alone that thirty or sixty days are over, as it may be set wrong. steady_ms is the time the owner has seen the phone run since the
+-- first look: what passed between two looks by the count the system keeps from its start, elapsed_ms, or all of that count
+-- after a new start, so the time the phone was off is left out. change_seq and outbox_seq are the last rev and the last seq
+-- of mutation_outbox at the look. What was written up to a look that is thirty days of steady_ms ago has been there for thirty
+-- days at least. The rows of one day are one, and those no question asks for any more are deleted.
+CREATE TABLE owner_look (
+    steady_ms INTEGER NOT NULL PRIMARY KEY,
+    elapsed_ms INTEGER NOT NULL,
+    change_seq INTEGER NOT NULL,
+    outbox_seq INTEGER NOT NULL
 );
