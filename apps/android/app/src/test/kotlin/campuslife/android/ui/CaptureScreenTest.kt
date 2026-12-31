@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -71,6 +72,7 @@ import campuslife.wire.Material
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -83,6 +85,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -487,6 +490,38 @@ class CaptureScreenTest {
         }
     }
 
+    /** Each says what became of the photo or the files: whether there is one, and whether the user has anything to do again. */
+    @Test
+    fun `how a photo or an import ended is said as it is`() {
+        withScreen(emptyFlow()) { capture, _ ->
+            fun says(words: String) = compose.onNodeWithText(words, substring = true).assertIsDisplayed()
+
+            capture.keepPhoto(capture.shutter().also { it.file.writeText("칠판") })
+            says("담았습니다.")
+
+            capture.photoFailed(capture.shutter())
+            says("사진을 찍지 못했습니다. 다시 찍어 주세요.")
+
+            // The disk filled as CameraX was to name the picture it had written.
+            val written = capture.shutter()
+            File(written.file.parentFile, "CameraX1.jpg").writeBytes(ONE_PICTURE)
+            capture.photoFailed(written)
+            says("사진은 찍었지만 아직 담지 못했습니다. 지우지 않고 두었다가 나중에 다시 담습니다.")
+
+            capture.noCamera()
+            says("사진을 찍지 못했습니다.")
+
+            val gone = Uri.parse("content://campuslife.test/picked/gone")
+            shadowOf(context.contentResolver).registerInputStreamSupplier(gone) { throw IOException("unreadable") }
+            capture.import(listOf(gone))
+            says("가져오지 못했습니다.")
+
+            // A photo that is there and cannot be read now.
+            capture.keepPhoto(capture.shutter().also { assertTrue(it.file.mkdirs()) })
+            says("사진은 찍었지만 아직 담지 못했습니다.")
+        }
+    }
+
     @Test
     fun `a capture made while the list is at its top is in sight at the top`() {
         var entries by mutableStateOf(listed(30))
@@ -520,6 +555,8 @@ class CaptureScreenTest {
     }
 
     private companion object {
+        /** The start, the picture's own segment and the end, and nothing of a picture. */
+        val ONE_PICTURE = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xDA.toByte(), 0, 2, 0xFF.toByte(), 0xD9.toByte())
         val NO_COURSES = Campus.Timetable(emptyList(), emptyList())
         val PHOTO = Captures.Listed("photo", Origin(OriginType.CAMERA), Instant.parse("2026-03-02T01:00:00Z"), open = false)
 

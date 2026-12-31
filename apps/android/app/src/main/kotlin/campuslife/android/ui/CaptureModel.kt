@@ -31,10 +31,16 @@ class CaptureModel(
     /** The latest Captures, followed only while the screen shows them. */
     val recent: StateFlow<List<Captures.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
-    /** How the last photo or import ended: true kept, false failed, null nothing yet. */
-    private val kept = MutableStateFlow<Boolean?>(null)
+    /**
+     * How a photo or an import ended. [PHOTO_STAYS] is a photo that was taken and could not be stored: it stays, to be stored
+     * later.
+     */
+    enum class End { KEPT, NO_PHOTO, PHOTO_STAYS, NOT_IMPORTED }
 
-    val lastKept: StateFlow<Boolean?> = kept.asStateFlow()
+    private val ended = MutableStateFlow<End?>(null)
+
+    /** How the last photo or import ended; null before the first. */
+    val lastEnd: StateFlow<End?> = ended.asStateFlow()
 
     private val wanted = MutableStateFlow(false)
 
@@ -58,31 +64,38 @@ class CaptureModel(
     /** Keeps the photo CameraX wrote for [shot]. */
     fun keepPhoto(shot: Photos.Shot) {
         scope.launch {
-            kept.value = try {
+            ended.value = try {
                 photos.keep(shot)
-                true
+                End.KEPT
             } catch (failure: Exception) {
-                Log.w(TAG, "a photo was not stored; it stays to be stored later", failure)
-                false
+                Log.w(TAG, "a photo was not stored", failure)
+                endOf(shot)
             }
         }
     }
 
-    /** No photo was taken: there is no camera, or CameraX failed the one of [shot]. */
-    fun photoFailed(shot: Photos.Shot? = null) {
-        shot?.let(photos::missed)
-        kept.value = false
+    /** There is no camera to take a photo with. */
+    fun noCamera() {
+        ended.value = End.NO_PHOTO
     }
+
+    /** CameraX failed the photo of [shot]. */
+    fun photoFailed(shot: Photos.Shot) {
+        scope.launch { ended.value = endOf(shot) }
+    }
+
+    private fun endOf(shot: Photos.Shot): End = if (photos.missed(shot)) End.PHOTO_STAYS else End.NO_PHOTO
 
     /** Copies the files the system file picker gave into one Capture. */
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
         scope.launch {
-            kept.value = try {
-                shares.keep(Origin(OriginType.IMPORT), null, ContentFiles.shared(resolver, uris, null)) != null
+            ended.value = try {
+                shares.keep(Origin(OriginType.IMPORT), null, ContentFiles.shared(resolver, uris, null))
+                End.KEPT
             } catch (failure: Exception) {
                 Log.w(TAG, "picked files were not kept", failure)
-                false
+                End.NOT_IMPORTED
             }
         }
     }

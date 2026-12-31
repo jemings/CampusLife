@@ -72,7 +72,7 @@ class CaptureModelTest {
 
         model.import(uris)
 
-        assertEquals(true, model.lastKept.value)
+        assertEquals(CaptureModel.End.KEPT, model.lastEnd.value)
         val commit = db.commits().single()
         assertEquals(Origin(OriginType.IMPORT), commit.origin)
         assertEquals(2, commit.attachments.size)

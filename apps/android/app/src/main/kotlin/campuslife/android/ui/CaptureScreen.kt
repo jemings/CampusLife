@@ -87,7 +87,7 @@ fun CaptureScreen(
 ) {
     val context = LocalContext.current
     val recording by model.recording.collectAsState()
-    val lastKept by model.lastKept.collectAsState()
+    val lastEnd by model.lastEnd.collectAsState()
     val recent by model.recent.collectAsState()
     val shelf by materials.entries.collectAsStateWithLifecycle()
     val session by materials.session.collectAsStateWithLifecycle()
@@ -136,11 +136,7 @@ fun CaptureScreen(
                     Button(onClick = model::openCamera) { Text(stringResource(R.string.capture_photo)) }
                     if (refused) Text(stringResource(R.string.capture_camera_needed))
                     OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
-                    when (lastKept) {
-                        true -> Text(stringResource(R.string.capture_kept))
-                        false -> Text(stringResource(R.string.capture_failed_photo_stays))
-                        null -> Unit
-                    }
+                    lastEnd?.let { Text(stringResource(wordsOf(it))) }
                 },
                 first = { place ->
                     val live = recording as? Recordings.State.Recording
@@ -223,7 +219,7 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
                     if (bound) provider.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
                 } catch (_: IllegalArgumentException) {
                     // No back camera: nothing to take a photo with.
-                    model.photoFailed()
+                    model.noCamera()
                 }
             },
             context.mainExecutor,
@@ -256,6 +252,13 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
             OutlinedButton(onClick = onClose) { Text(stringResource(R.string.capture_close)) }
         }
     }
+}
+
+private fun wordsOf(end: CaptureModel.End): Int = when (end) {
+    CaptureModel.End.KEPT -> R.string.capture_kept
+    CaptureModel.End.NO_PHOTO -> R.string.capture_no_photo
+    CaptureModel.End.PHOTO_STAYS -> R.string.capture_photo_stays
+    CaptureModel.End.NOT_IMPORTED -> R.string.capture_not_imported
 }
 
 /**
