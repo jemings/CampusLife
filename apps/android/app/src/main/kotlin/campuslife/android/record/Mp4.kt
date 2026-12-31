@@ -27,13 +27,14 @@ private fun holdsRecorded(from: RandomAccessFile): Boolean {
 }
 
 /**
- * Whether [file], an MPEG-4 file, has a track of sound and none of pictures: what the tracks in its moov box say they are. False
- * where that is not told, as in a file cut before them or built otherwise, which is read no further than [MOST_BOXES] go.
+ * Whether [file], an MPEG-4 file, is one to hear and not to see: of the tracks in its moov box one says it is sound, and each other
+ * that it is something that goes with sound. False where that is not told, by one track or by all, as in a file cut before them or
+ * built otherwise, which is read no further than [MOST_BOXES] go.
  */
 internal fun isSoundAlone(file: File): Boolean = try {
     RandomAccessFile(file, "r").use { from ->
-        val handlers = Boxes(from).handlers()
-        SOUND in handlers && PICTURE !in handlers
+        val kinds = Boxes(from).kinds()
+        SOUND in kinds && kinds.all { it in WITH_SOUND }
     }
 } catch (_: IOException) {
     false
@@ -44,12 +45,13 @@ private class Boxes(private val from: RandomAccessFile) {
 
     private class Box(val type: Int, val body: Long, val end: Long)
 
-    fun handlers(): Set<Int> {
+    /** What each track says it is; null for one that does not say. */
+    fun kinds(): Set<Int?> {
         val moov = within(0, from.length()).first(MOOV) ?: return emptySet()
-        return within(moov.body, moov.end).filter { it.type == TRAK }.mapNotNull(::handlerOf).toSet()
+        return within(moov.body, moov.end).filter { it.type == TRAK }.map(::kindOf).toSet()
     }
 
-    private fun handlerOf(track: Box): Int? {
+    private fun kindOf(track: Box): Int? {
         val media = within(track.body, track.end).first(MDIA) ?: return null
         val told = within(media.body, media.end).first(HDLR) ?: return null
         if (told.end - told.body < HANDLER + Int.SIZE_BYTES) return null
@@ -104,7 +106,9 @@ private val TRAK = named("trak")
 private val MDIA = named("mdia")
 private val HDLR = named("hdlr")
 private val SOUND = named("soun")
-private val PICTURE = named("vide")
+
+/** Words, chapters and what describes a recording; not "vide", nor "pict" and "auxv", which show too. */
+private val WITH_SOUND = setOf(SOUND) + listOf("text", "sbtl", "subt", "clcp", "meta", "hint").map(::named)
 
 /** Four letters as the number they are read as. */
 private fun named(type: String): Int = type.fold(0) { all, letter -> (all shl 8) or letter.code }

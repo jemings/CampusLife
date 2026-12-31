@@ -51,7 +51,7 @@ class Mp4Test {
         val tracks = box("moov", box("mvhd", ByteArray(100)), track("soun"))
         val sounds = mapOf(
             "as MediaRecorder leaves one" to mpeg4("soun"),
-            "with words beside it" to mpeg4("text", "soun"),
+            "with words and chapters beside it" to mpeg4("text", "soun", "sbtl", "meta"),
             "its tracks first, and cut in what was recorded" to FTYP + tracks + "\u0000\u0000\u0001\u0000mdat".toByteArray() + 1,
             "recorded into a box with a size of 64 bits" to FTYP + large("mdat", 20) + ByteArray(4) + tracks,
             "with a last box that goes on to the end" to FTYP + ByteArray(4) + tracks.drop(4).toByteArray(),
@@ -68,6 +68,11 @@ class Mp4Test {
             "a track that goes on past the box it is in" to FTYP + ByteBuffer.allocate(4).putInt(16).array() + "moov".toByteArray() + track("soun"),
             "a box so long that no place is after it" to FTYP + large("free", Long.MAX_VALUE) + tracks,
             "a kind of track cut short, and its letters after it" to FTYP + box("moov", box("trak", box("mdia", box("hdlr", ByteArray(8)), "soun".toByteArray()))),
+            "a track that does not say its kind" to FTYP + box("moov", box("trak", box("tkhd", ByteArray(84)), box("mdia", box("minf"))), track("soun")),
+            "a track with nothing in it" to FTYP + box("moov", track("soun"), box("trak")),
+            "a track whose kind is cut short" to FTYP + box("moov", box("trak", box("mdia", box("hdlr", ByteArray(8)))), track("soun")),
+            "a track of a kind not known here" to mpeg4("soun", "abcd"),
+            "still pictures, as a cover" to mpeg4("soun", "pict"),
             "no MPEG-4 at all" to "OggS and more".toByteArray(),
         )
 
