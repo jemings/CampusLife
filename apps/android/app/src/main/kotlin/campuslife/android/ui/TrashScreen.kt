@@ -65,7 +65,11 @@ fun TrashScreen(model: TrashModel, now: Instant, damagedKept: Boolean, modifier:
     LaunchedEffect(asked.isEmpty()) { if (asked.isEmpty()) asking = null }
     if (asked.isEmpty()) return
     val title = if (asking == ALL) stringResource(R.string.trash_empty_ask, asked.size) else stringResource(R.string.trash_delete_ask, asked.single().title)
-    ForGood(title, onClose = { asking = null }, onConfirm = { model.deleteForGood(asked.mapTo(HashSet()) { it.id }) }) {
+    val confirm = {
+        asking = null
+        model.deleteForGood(asked.mapTo(HashSet()) { it.id })
+    }
+    ForGood(title, onClose = { asking = null }, onConfirm = confirm) {
         Text(stringResource(R.string.trash_delete_goes))
         Text(stringResource(R.string.trash_delete_stays))
         if (damagedKept) Text(stringResource(R.string.for_good_damaged))
@@ -98,7 +102,7 @@ internal fun Named(label: Int, description: Int, of: String, onClick: () -> Unit
     TextButton(onClick, Modifier.semantics { contentDescription = named }) { Text(stringResource(label)) }
 }
 
-/** The one question before anything is deleted for good. It says in [what] what goes and what stays, and closes with either answer. */
+/** The one question before anything is deleted for good. It says in [what] what goes and what stays. */
 @Composable
 internal fun ForGood(title: String, onClose: () -> Unit, onConfirm: () -> Unit, what: @Composable () -> Unit) = AlertDialog(
     onDismissRequest = onClose,
@@ -106,10 +110,7 @@ internal fun ForGood(title: String, onClose: () -> Unit, onConfirm: () -> Unit, 
     text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { what() } },
     confirmButton = {
         TextButton(
-            {
-                onClose()
-                onConfirm()
-            },
+            onConfirm,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
         ) { Text(stringResource(R.string.for_good)) }
     },
