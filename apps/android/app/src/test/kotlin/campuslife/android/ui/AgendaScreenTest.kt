@@ -275,11 +275,11 @@ class AgendaScreenTest {
         }
 
         compose.onNodeWithText("완료 300개 접기").assertExists()
+        compose.onNodeWithText(text(R.string.agenda_empty)).assertDoesNotExist()
         for (n in listOf(0, 299)) {
             compose.onNodeWithTag(AGENDA_LIST).performScrollToNode(hasText("끝낸 일 $n"))
             compose.onNodeWithText("끝낸 일 $n").assertExists()
         }
-        compose.onNodeWithText(text(R.string.agenda_empty)).assertDoesNotExist()
     }
 
     private fun rows(list: AgendaList, undoable: Boolean = false, lost: ItemCreator.Lost? = null, editsFailed: List<UserData.ItemView> = emptyList()) {

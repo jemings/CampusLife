@@ -238,6 +238,7 @@ class PhotosTest {
     @Test
     fun `two files of a shot are both kept only if their bytes differ`() {
         val part = JPEG.copyOf(JPEG.size - 1)
+        val asLong = part + 0
         fun shotOfTwo(other: ByteArray): Photos.Shot {
             time.pass(Duration.ofSeconds(1))
             return photos.shutter().also {
@@ -245,7 +246,7 @@ class PhotosTest {
                 halfway(it, other)
             }
         }
-        for (other in listOf(JPEG, part)) shotOfTwo(other)
+        for (other in listOf(JPEG, part, asLong)) shotOfTwo(other)
         startAgain()
         photos.recover()
         photos.keep(shotOfTwo(part))
@@ -255,7 +256,7 @@ class PhotosTest {
 
         val both = listOf(JPEG.toList(), part.toList())
         val shots = phone.db.commits().map { commit -> commit.attachments.filter { it.role == AttachmentRole.PHOTO }.map(::stored) }
-        assertEquals(listOf(listOf(JPEG.toList()), both, both, both), shots)
+        assertEquals(listOf(listOf(JPEG.toList()), both, listOf(JPEG.toList(), asLong.toList()), both, both), shots)
         assertEquals(emptyList<String>(), camera.list().orEmpty().toList())
     }
 
