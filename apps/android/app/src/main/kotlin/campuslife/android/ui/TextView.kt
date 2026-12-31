@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,10 +54,18 @@ internal fun readTextOf(file: File, most: Int = MOST_READ): ReadText = try {
 
 /**
  * The text of [file] from the piece [at] on, each piece laid out only where it is scrolled to, and [onPiece] hears of each the
- * reader comes to. A file that is gone calls [onLost]; of one too long the beginning shows, and it says so and offers [onSave].
+ * reader comes to. A file that is gone calls [onLost]; of one too long the beginning shows, and it says so and offers another app its [original], and [onSave].
  */
 @Composable
-internal fun TextView(file: File, at: Int, onPiece: (Int) -> Unit, onLost: () -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier) = key(file) {
+internal fun TextView(
+    file: File,
+    at: Int,
+    onPiece: (Int) -> Unit,
+    onLost: () -> Unit,
+    onSave: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    original: Original? = null,
+) = key(file) {
     val lost by rememberUpdatedState(onLost)
     val written by produceState<ReadText?>(null, file) { value = withContext(Dispatchers.IO) { readTextOf(file) } }
     when (val now = written) {
@@ -68,21 +74,18 @@ internal fun TextView(file: File, at: Int, onPiece: (Int) -> Unit, onLost: () ->
             LaunchedEffect(file) { lost() }
             Waiting(modifier, R.string.text_opening)
         }
-        ReadText.Unreadable -> Unopened(stringResource(R.string.materials_reason_unread), onSave, modifier)
-        is ReadText.Shown -> Pieces(now, at, onPiece, onSave, modifier)
+        ReadText.Unreadable -> Unopened(stringResource(R.string.materials_reason_unread), onSave, modifier, original)
+        is ReadText.Shown -> Pieces(now, at, onPiece, onSave, modifier, original)
     }
 }
 
 @Composable
-private fun Pieces(written: ReadText.Shown, at: Int, onPiece: (Int) -> Unit, onSave: (() -> Unit)?, modifier: Modifier) {
+private fun Pieces(written: ReadText.Shown, at: Int, onPiece: (Int) -> Unit, onSave: (() -> Unit)?, modifier: Modifier, original: Original?) {
     val list = rememberLazyListState(at.coerceIn(0, maxOf(0, written.pieces.size - 1)))
     val told by rememberUpdatedState(onPiece)
     LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { told(it) } }
     Column(modifier) {
-        if (written.cut) {
-            Text(stringResource(R.string.text_cut), color = MaterialTheme.colorScheme.error)
-            if (onSave != null) OutlinedButton(onSave) { Text(stringResource(R.string.materials_save)) }
-        }
+        if (written.cut) Unopened(stringResource(R.string.text_cut), onSave, Modifier, original)
         if (written.pieces.isEmpty()) Text(stringResource(R.string.text_empty))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(TEXT_TAG), list) { items(written.pieces) { Text(it.removeSuffix("\n")) } }
     }

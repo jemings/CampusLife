@@ -163,7 +163,7 @@ internal fun bitmapSize(page: PageSize, width: Int): Pair<Int, Int>? {
  * shows of how many, and a slider to move to a page. [open] opens the document; the descriptor it holds stays open
  * while the pages show, so a copy deleted meanwhile still reads, and it is closed whichever way the view goes, even
  * while it still opens. A file that cannot be opened calls [onLost]; one locked by a password, or one the renderer
- * cannot read, says so and offers [onSave]. [page] is the page shown first, from 0, or [first] of as many pages as there are, and [onPage] hears each page the
+ * cannot read, says so and offers another app its [original], and [onSave]. [page] is the page shown first, from 0, or [first] of as many pages as there are, and [onPage] hears each page the
  * column moves to. Pages draw one at a time on the document's own dispatcher, only those still on screen when their
  * turn comes, each within [MAX_PAGE_SIDE] and [MAX_PAGE_PIXELS]; a page that cannot be drawn says so and the rest show.
  * The handwriting [ink] has for a page is drawn over it at the size the page has, so a zoom draws both anew, and what of it is
@@ -180,9 +180,10 @@ fun PdfView(
     onSave: (() -> Unit)? = null,
     first: (pages: Int) -> Int = { page },
     ink: InkView = InkView(),
+    original: Original? = null,
     open: (File) -> PdfDocument = pdfsApart(),
 ) = key(file) {
-    DocumentView(file, modifier, first, onLost, onPage, onSave, ink, open)
+    DocumentView(file, modifier, first, onLost, onPage, onSave, ink, original, open)
 }
 
 /** Opens each PDF in a process of its own ([RemotePdf]). */
@@ -201,6 +202,7 @@ private fun DocumentView(
     onPage: (Int) -> Unit,
     onSave: (() -> Unit)?,
     ink: InkView,
+    original: Original?,
     open: (File) -> PdfDocument,
 ) {
     val lost by rememberUpdatedState(onLost)
@@ -222,12 +224,12 @@ private fun DocumentView(
             LaunchedEffect(file) { lost() }
             Waiting(modifier)
         }
-        Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier)
-        Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier)
-        Opening.Died -> Died(onSave, modifier) { attempt++ }
+        Opening.Locked -> Unopened(stringResource(R.string.pdf_locked), onSave, modifier, original)
+        Opening.Unreadable -> Unopened(stringResource(R.string.pdf_unreadable), onSave, modifier, original)
+        Opening.Died -> Died(onSave, modifier, original) { attempt++ }
         is Opening.Open -> {
             val died by now.pages.died.collectAsState()
-            if (died) Died(onSave, modifier) { attempt++ } else PageColumn(now, first(now.count), onPage, ink, modifier)
+            if (died) Died(onSave, modifier, original) { attempt++ } else PageColumn(now, first(now.count), onPage, ink, modifier)
         }
     }
 }
@@ -263,17 +265,18 @@ internal fun Waiting(modifier: Modifier, said: Int = R.string.pdf_opening) {
 }
 
 @Composable
-internal fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier) {
+internal fun Unopened(said: String, onSave: (() -> Unit)?, modifier: Modifier, original: Original? = null) {
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(said)
+        if (original != null) OpensElsewhere(original)
         if (onSave != null) OutlinedButton(onClick = onSave) { Text(stringResource(R.string.materials_save)) }
     }
 }
 
 /** What drew the PDF ended with it. It is tried again only as the user asks, as the file may be what ends it. */
 @Composable
-private fun Died(onSave: (() -> Unit)?, modifier: Modifier, onAgain: () -> Unit) = Column(modifier) {
-    Unopened(stringResource(R.string.pdf_died), onSave, Modifier)
+private fun Died(onSave: (() -> Unit)?, modifier: Modifier, original: Original?, onAgain: () -> Unit) = Column(modifier) {
+    Unopened(stringResource(R.string.pdf_died), onSave, Modifier, original)
     TextButton(onAgain, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.materials_reopen)) }
 }
 

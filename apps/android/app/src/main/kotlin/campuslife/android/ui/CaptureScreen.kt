@@ -317,7 +317,8 @@ fun CaptureList(
                 Text(SHOWN_TIME.format(entry.createdAt))
                 Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
                 for (thing in things(entry.id)) {
-                    if (thing.opens != null && (entry.origin.type != OriginType.RECORD || thing is Thing.Sound)) OpensThing(thing, opens, onOpen)
+                    if (entry.origin.type == OriginType.RECORD && thing !is Thing.Sound) continue
+                    if (thing.opens != null) OpensThing(thing, opens, onOpen) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), opens)
                 }
             }
         }

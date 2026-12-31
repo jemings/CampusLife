@@ -1,0 +1,103 @@
+package campuslife.android.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.AppGraph
+import java.io.File
+import java.io.FileNotFoundException
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** What of the app's files another app reads: the one original it was handed, and nothing beside (#311). */
+@RunWith(AndroidJUnit4::class)
+class OriginalsProviderTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val resolver = context.contentResolver
+    private val blobs = File(context.filesDir, AppGraph.BLOBS)
+    private val original = File(blobs, BLOB)
+    private val at: Uri get() = OriginalsProvider.viewing(context, BLOB, "1주차/강의 ../안.pptx", PPTX).data!!
+
+    @Before
+    fun put() {
+        blobs.mkdirs()
+        original.writeText("발표 자료")
+    }
+
+    @After
+    fun clear() {
+        blobs.deleteRecursively()
+    }
+
+    private fun read(uri: Uri): ByteArray = resolver.openInputStream(uri)!!.use { it.readBytes() }
+
+    @Test
+    fun `the original goes out under its name and type, and is asked for to be read alone`() {
+        val asked = OriginalsProvider.viewing(context, BLOB, "1주차/강의 ../안.pptx", PPTX)
+
+        assertEquals(Intent.ACTION_VIEW to PPTX, asked.action to asked.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, asked.flags)
+        assertEquals(PPTX, resolver.getType(at))
+        assertArrayEquals("발표 자료".toByteArray(), read(at))
+        resolver.query(at, null, null, null, null)!!.use { told ->
+            told.moveToFirst()
+            assertEquals("1주차/강의 ../안.pptx", told.getString(told.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
+            assertEquals("발표 자료".toByteArray().size.toLong(), told.getLong(told.getColumnIndexOrThrow(OpenableColumns.SIZE)))
+        }
+    }
+
+    @Test
+    fun `nothing changes an original through it`() {
+        for (mode in listOf("w", "wa", "wt", "rw", "rwt")) {
+            assertThrows(mode, SecurityException::class.java) { resolver.openFileDescriptor(at, mode) }
+        }
+        assertThrows(UnsupportedOperationException::class.java) { resolver.delete(at, null, null) }
+        assertThrows(UnsupportedOperationException::class.java) { resolver.update(at, ContentValues(), null, null) }
+        assertThrows(UnsupportedOperationException::class.java) { resolver.insert(at, ContentValues()) }
+        assertEquals("발표 자료", original.readText())
+    }
+
+    @Test
+    fun `no other file of the app is read through it, and no list of them`() {
+        File(context.filesDir, "store").mkdirs()
+        File(context.filesDir, "store/campuslife.db").writeText("원장")
+        File(blobs, "$BLOB.part").writeText("쓰다 만 것")
+        val root = Uri.parse("content://${context.packageName}.originals")
+
+        for (path in listOf("../store/campuslife.db", "store", "$BLOB.part", "..", "", BLOB.uppercase(), "0".repeat(64))) {
+            val asked = root.buildUpon().appendPath(path).appendPath(PPTX).appendPath("이름").build()
+            assertThrows(path, FileNotFoundException::class.java) { read(asked) }
+        }
+        for (asked in listOf(root, Uri.withAppendedPath(root, BLOB), Uri.parse("$at/more"))) {
+            assertThrows("$asked", FileNotFoundException::class.java) { read(asked) }
+        }
+    }
+
+    @Test
+    fun `the manifest lets no app ask a provider unasked`() {
+        val providers = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS).providers.orEmpty()
+        val own = providers.single { it.name == OriginalsProvider::class.java.name }
+
+        assertFalse(providers.filter { it.exported }.joinToString { it.name }, providers.any { it.exported })
+        assertEquals(listOf(own.name), providers.filter { it.grantUriPermissions }.map { it.name })
+        assertEquals("${context.packageName}.originals", own.authority)
+        assertTrue(own.uriPermissionPatterns.isNullOrEmpty())
+    }
+
+    private companion object {
+        val BLOB = "5a".repeat(32)
+        const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    }
+}

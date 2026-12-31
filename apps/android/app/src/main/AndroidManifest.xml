@@ -85,6 +85,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- Hands another app one original to read (#311), by the permission of the intent that opens it there and none beside. -->
+        <provider
+            android:name=".data.OriginalsProvider"
+            android:authorities="${applicationId}.originals"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

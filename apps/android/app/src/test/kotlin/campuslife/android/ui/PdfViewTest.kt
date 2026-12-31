@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -177,10 +178,11 @@ class PdfViewTest {
     fun `a PDF locked by a password says so, and its original can be saved`() {
         var saved = 0
         val file = pdf()
-        compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, open = { throw SecurityException("password") }) }
+        compose.setContent { PdfView(file, onLost = {}, onSave = { saved++ }, original = Original("31".repeat(32), "시험.pdf", listOf("application/pdf")), open = { throw SecurityException("password") }) }
 
         eventually { compose.onAllNodesWithText(text(R.string.pdf_locked)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.pdf_locked)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.other_app_named, "시험.pdf")).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_save)).performClick()
 
         assertEquals(1, saved)

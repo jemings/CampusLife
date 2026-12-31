@@ -80,7 +80,7 @@ internal fun ThingRow(thing: Thing, on: OnThing, open: Session?, modifier: Modif
             Text(stringResource(if (thing.entry.attachment.detectedMime in UNKNOWN) R.string.materials_unknown else R.string.materials_unsupported))
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (thing.opens != null) OpensThing(thing, free, on.open)
+            if (thing.opens != null) OpensThing(thing, free, on.open) else if (thing is Thing.File) OpensElsewhere(Original.of(thing.entry), free)
             if (thing is Thing.File) {
                 val save = stringResource(R.string.materials_save_named, name)
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }

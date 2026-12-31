@@ -82,11 +82,11 @@ internal fun photoOf(file: File): Photo = try {
 
 /**
  * All of a photo in the room there is, named [named], with the zoom of [PdfView] (#179 decisions 6 and 11). A file that is
- * gone calls [onLost]; one that is no picture the phone reads says so and offers [onSave]. The bitmap is the collector's
+ * gone calls [onLost]; one that is no picture the phone reads says so and offers another app its [original], and [onSave]. The bitmap is the collector's
  * once nothing shows it, as a frame may still draw it when this leaves.
  */
 @Composable
-fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier) = key(file) {
+fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier, original: Original? = null) = key(file) {
     val lost by rememberUpdatedState(onLost)
     val photo by produceState<Photo?>(null, file) { value = withContext(Dispatchers.IO) { photoOf(file) } }
     when (val now = photo) {
@@ -95,7 +95,7 @@ fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit
             LaunchedEffect(file) { lost() }
             Waiting(modifier, R.string.photo_opening)
         }
-        Photo.Unreadable -> Unopened(stringResource(R.string.photo_unreadable), onSave, modifier)
+        Photo.Unreadable -> Unopened(stringResource(R.string.photo_unreadable), onSave, modifier, original)
         is Photo.Shown -> Column(modifier) {
             if (now.cut) Text(stringResource(R.string.photo_cut), color = MaterialTheme.colorScheme.error)
             Whole(now.bitmap, named, Modifier.weight(1f).fillMaxWidth())

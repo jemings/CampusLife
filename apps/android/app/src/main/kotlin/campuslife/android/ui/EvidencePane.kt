@@ -133,8 +133,8 @@ internal fun EvidencePane(
                 null -> Unit
                 is Place.InPages -> Placed(place, viewing, evidence, room, viewer)
                 is Place.Time -> heard?.let { HeardPane(open, it, recordingNow, found, evidence, viewing.onSave, room) }
-                is Place.Piece -> TextView(viewing.file, place.at, viewing.onPage, viewing.onLost, viewing.onSave, room)
-                Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room)
+                is Place.Piece -> TextView(viewing.file, place.at, viewing.onPage, viewing.onLost, viewing.onSave, room, viewing.original)
+                Place.Whole -> PhotoView(viewing.file, title, viewing.onLost, viewing.onSave, room, viewing.original)
             }
         })
     }
@@ -178,5 +178,5 @@ private fun Placed(place: Place.InPages, viewing: Viewing, actions: EvidenceActi
         pages[0] = count
         place.first(count)
     }
-    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.ink, viewing.onSave), modifier)
+    viewer(Viewing(viewing.file, (place as? Place.Page)?.page ?: 0, onPage, viewing.onLost, first, viewing.ink, viewing.original, viewing.onSave), modifier)
 }

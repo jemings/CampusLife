@@ -49,8 +49,8 @@ import java.io.File
 /**
  * What the viewer is given: the copy [file], the [page] to show first, or by [first] the one of the pages the document
  * turns out to have, and where it reports the page it moves to
- * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the original ([onSave]). [ink] is
- * the handwriting on its pages.
+ * ([onPage]), a file gone before it could be read ([onLost]), and the user's wish to save the [original] ([onSave]), which
+ * another app is offered too. [ink] is the handwriting on its pages.
  */
 class Viewing(
     val file: File,
@@ -59,6 +59,7 @@ class Viewing(
     val onLost: () -> Unit,
     val first: (pages: Int) -> Int = { page },
     val ink: InkView = InkView(),
+    val original: Original? = null,
     val onSave: () -> Unit,
 )
 
@@ -67,7 +68,7 @@ typealias MaterialViewer = @Composable (Viewing, Modifier) -> Unit
 
 /** The platform viewer (#76 decision 6 fallback): [PdfView] over android.graphics.pdf.PdfRenderer. */
 val PlatformViewer: MaterialViewer = { viewing, modifier ->
-    PdfView(viewing.file, modifier, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave, first = viewing.first, ink = viewing.ink)
+    PdfView(viewing.file, modifier, onLost = viewing.onLost, onPage = viewing.onPage, onSave = viewing.onSave, first = viewing.first, ink = viewing.ink, original = viewing.original)
 }
 
 /**
@@ -93,7 +94,7 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
 internal fun saveRequestOf(subject: Subject, unnamed: String): SaveAs.Request = when (subject) {
     is Subject.Shelved -> SaveAs.Request(
         subject.entry.attachment.originalFilename ?: unnamed,
-        subject.entry.attachment.detectedMime ?: subject.entry.attachment.declaredMime ?: OCTETS,
+        Original.of(subject.entry).types.first(),
     )
     is Subject.Cited -> when (val type = subject.mediaType) {
         Material.PDF -> SaveAs.Request(asPdf(subject.name ?: unnamed), Material.PDF)
@@ -226,6 +227,7 @@ fun MaterialSessionView(
                         { page -> actions.turned(step.attempt, page) },
                         actions::lost,
                         ink = InkView(session.ink, actions::showInk, actions::inkLost, actions::fetchInk, session.page),
+                        original = Original.of(session.subject),
                     ) { actions.export(session.subject) },
                     Modifier.weight(1f).fillMaxWidth(),
                 )
