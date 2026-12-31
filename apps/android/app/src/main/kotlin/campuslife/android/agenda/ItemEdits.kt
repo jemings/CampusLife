@@ -22,8 +22,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /**
- * The edits the Item screen makes (#117 decisions 6, 9), as values. A reminders array is checked here once before the
- * Outbox, so no Mutation the Hub would refuse is queued: each moment once (uniqueItems), each an instant the contract
+ * The edits the Item screen makes (#117 decisions 6, 9), as values. A reminders array is checked here once before it
+ * is stored, so no Mutation the owner would refuse is made: each moment once (uniqueItems), each an instant the contract
  * writes. Where the reminders go with the due time, and which ring after it, is Wire's ([Reminders]), as the Hub's
  * Item form reads it; the screen binds.
  */

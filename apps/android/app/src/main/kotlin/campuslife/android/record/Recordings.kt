@@ -2,8 +2,8 @@ package campuslife.android.record
 
 import campuslife.android.campus.Campus
 import campuslife.android.capture.PHOTO_MIME
-import campuslife.android.data.CaptureOutbox
-import campuslife.android.data.CaptureOutbox.Seal
+import campuslife.android.data.Captures
+import campuslife.android.data.Captures.Seal
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
@@ -61,7 +61,7 @@ import kotlinx.serialization.json.long
 class Recordings(
     private val root: File,
     private val campus: Campus,
-    private val captures: CaptureOutbox,
+    private val captures: Captures,
     private val recorder: () -> SegmentRecorder,
     private val clock: RecordingClock,
 ) {
@@ -197,7 +197,7 @@ class Recordings(
     @Synchronized
     fun photo(captureId: String, source: () -> InputStream, monoNs: Long, at: Instant): Boolean {
         val recording = live?.takeIf { it.captureId == captureId } ?: return false
-        val photo = CaptureOutbox.NewFile(
+        val photo = Captures.NewFile(
             AttachmentRole.PHOTO,
             recording.journal.cloudPolicy,
             declaredMime = PHOTO_MIME,
@@ -346,7 +346,7 @@ class Recordings(
 
     /**
      * Adds the segments in [dir] the open Capture does not hold yet, in order and numbered from 0, and seals it; drops a
-     * Capture that has none, which the Hub would refuse.
+     * Capture that has none, which the owner would refuse.
      */
     private fun sealOpen(captureId: String, dir: File, journal: () -> Journal?): Sealed? {
         val sound = soundFiles(dir)
@@ -367,7 +367,7 @@ class Recordings(
     /**
      * Seals the sound in [dir], whose Capture is gone, in the new Capture [dir] is paired with; one that is there already
      * is the work of a revival cut before [dir] was deleted. It links no lecture session: the session's create may be
-     * gone too, and the Hub refuses a link to an Item it does not have. Its note tells the user which recording it is,
+     * gone too, and the owner refuses a link to an Item it does not have. Its note tells the user which recording it is,
      * and it was made when the recording started, as any recording's Capture is, if the journal says when.
      */
     private fun revive(dir: File, journal: () -> Journal?): Sealed? {
@@ -403,7 +403,7 @@ class Recordings(
         } catch (_: NoSuchFileException) {
             null
         }
-        return paired?.takeIf(::isUuid) ?: CaptureOutbox.newId().also { replace(pair, it) }
+        return paired?.takeIf(::isUuid) ?: Captures.newId().also { replace(pair, it) }
     }
 
     /** The segment files in [dir] that hold sound, in order. */
@@ -413,11 +413,11 @@ class Recordings(
      * The segments of [sound], numbered from 0. Without a [journal] the course's policy is unknown: they get the most
      * restrictive one, which the user can lift later.
      */
-    private fun segments(sound: List<File>, journal: Journal?): List<CaptureOutbox.Incoming> {
+    private fun segments(sound: List<File>, journal: Journal?): List<Captures.Incoming> {
         val policy = journal?.cloudPolicy ?: CloudPolicy.BLOCKED
         return sound.mapIndexed { index, file ->
-            val segment = CaptureOutbox.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = index.toLong())
-            CaptureOutbox.Incoming({ file.inputStream() }, segment)
+            val segment = Captures.NewFile(AttachmentRole.AUDIO_SEGMENT, policy, declaredMime = AUDIO_MIME, seq = index.toLong())
+            Captures.Incoming({ file.inputStream() }, segment)
         }
     }
 

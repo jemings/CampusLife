@@ -9,7 +9,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.cards.Deck
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.FeedRead
 import campuslife.android.data.Recalls
 import campuslife.wire.Rating
 import java.time.Duration
@@ -22,7 +21,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -241,7 +239,7 @@ class CardsModelTest {
         begin()
         model.reveal(id(1))
         val saved = model.state.value
-        Recalls(store.db, campuslife.android.data.UserData(store.db)).record(saved.round!!.id, id(1), Rating.AGAIN, rig.now)
+        Recalls(store.db).record(saved.round!!.id, id(1), Rating.AGAIN, rig.now)
 
         val next = rig.model(store.scope(Dispatchers.IO))
         next.restore(cardsOf(kept(saved.toBundle())))
@@ -251,44 +249,6 @@ class CardsModelTest {
         until(next) { it.state.value.round?.card == id(2) }
         assertEquals(1 to false, next.state.value.round!!.let { it.rated to it.revealed })
         assertEquals(1, rig.recorded().size)
-    }
-
-    /** The phone's clock was ahead, and a pass brought the Hub's refusal before the app was opened again (D41). */
-    @Test
-    fun `a card whose rating the Hub refused after the process ended takes another, and only then does the review go on`() {
-        begin()
-        model.reveal(id(1))
-        val saved = model.state.value
-        Recalls(store.db, campuslife.android.data.UserData(store.db)).record(saved.round!!.id, id(1), Rating.AGAIN, rig.now + Duration.ofDays(2))
-        store.db.outbox().inState("pending").single().let { store.db.outbox().move(it.seq, "rejected") }
-
-        model = followed(store.scope(Dispatchers.IO), saved = cardsOf(kept(saved.toBundle())))
-        rate(1, Rating.GOOD)
-
-        assertEquals(listOf(id(1) to Rating.GOOD), rig.recorded().map { it.itemId to it.rating })
-        assertEquals(listOf(id(2), 1), round().let { listOf(it.card, it.rated) })
-    }
-
-    /** D24: the cache is emptied under a review; the card asked about is neither gone nor passed over. */
-    @Test
-    fun `while the cards are read again a review waits, and goes on once they are here`() {
-        begin()
-        rate(1, Rating.GOOD)
-        rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
-        val waiting = deckWhere { it.again && it.card(id(2)) == null }
-        assertEquals(0, waiting.dueInAll)
-        assertEquals(id(2), round().card)
-        model.start(null, every = false)
-        assertEquals("none begins meanwhile", 1, round().rated)
-
-        put(HubRows.flashcard(1, "스택은?"), HubRows.flashcard(2, "큐는?"))
-        rig.feed.value = FeedRead.WHOLE
-        deckWhere { !it.again && it.card(id(2)) != null }
-
-        rate(2, Rating.GOOD)
-        assertEquals(listOf(null, 2), round().let { listOf(it.card, it.rated) })
-        assertEquals("what was rated before counts still", LocalDate.of(2026, 3, 5), deck().card(id(1))?.schedule?.nextOn)
     }
 
     @Test
@@ -302,18 +262,6 @@ class CardsModelTest {
         rate(1, Rating.AGAIN)
 
         assertEquals(2L, deckWhere { it.card(id(1))?.recalls?.size == 2 }.card(id(1))?.lapses)
-    }
-
-    @Test
-    fun `a phone more than a day ahead of the Hub is told of, until its clock is set right`() {
-        assertFalse(model.phoneAhead.value)
-        rig.hubClock.hear(rig.now - Duration.ofDays(2))
-        until { model.phoneAhead.value }
-
-        rig.now -= Duration.ofDays(2)
-        model.lookAgain()
-
-        until { !model.phoneAhead.value }
     }
 
     private fun begin() = model.start(null, every = false)

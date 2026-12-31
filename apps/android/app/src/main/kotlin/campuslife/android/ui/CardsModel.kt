@@ -1,11 +1,9 @@
 package campuslife.android.ui
 
 import campuslife.android.cards.Deck
-import campuslife.android.cards.RefusedRecalls
 import campuslife.android.cards.StudyCard
 import campuslife.android.data.Recalls
 import campuslife.android.data.Recalls.Recorded
-import campuslife.android.sync.HubClock
 import campuslife.wire.Locator
 import campuslife.wire.Rating
 import java.time.Clock
@@ -49,9 +47,6 @@ interface CardsActions {
     fun skip(cardId: String)
 
     fun rate(cardId: String, rating: Rating)
-
-    /** Ends what is told of [refused]. */
-    fun dismiss(refused: RefusedRecalls)
 }
 
 /**
@@ -64,7 +59,6 @@ class CardsModel(
     private val data: Recalls,
     private val clock: Clock,
     private val scope: CoroutineScope,
-    hub: HubClock,
     private val today: Today = Today(clock),
 ) : CardsActions {
     /** One review, over the cards of [course], or all; [id] tells its recalls from another's ([Recalls.recallId]). */
@@ -108,10 +102,6 @@ class CardsModel(
         Deck(held, day, course)
     }.onEach { passRated(it) }.stateIn<Deck?>(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    /** Whether this phone's clock is so far past the Hub's that a rating made now would be refused, as far as is known. */
-    val phoneAhead: StateFlow<Boolean> = combine(hub.heard, today.looks) { _, _ -> hub.phoneAhead() }
-        .stateIn(scope, SharingStarted.Eagerly, false)
-
     fun lookAgain() = today.lookAgain()
 
     suspend fun cited(evidence: List<Locator>): Recalls.Cited = data.cited(evidence)
@@ -119,7 +109,7 @@ class CardsModel(
     override fun choose(course: String?) = now.update { it.copy(course = course) }
 
     override fun start(course: String?, every: Boolean): Boolean {
-        val first = deck.value?.takeUnless { it.again }?.next(course, every) ?: return false
+        val first = deck.value?.next(course, every) ?: return false
         now.update { it.copy(round = Round(UUID.randomUUID().toString(), course, every, first.id, first.front), open = true) }
         return true
     }
@@ -149,10 +139,6 @@ class CardsModel(
         }
     }
 
-    override fun dismiss(refused: RefusedRecalls) {
-        scope.launch { written { data.dismiss(refused) } }
-    }
-
     /** What a process before this one left ([toBundle]). */
     fun restore(saved: State) {
         now.value = saved
@@ -176,15 +162,13 @@ class CardsModel(
         fun last(deck: Deck?) = deck?.next(round.course, round.every, after = cardId) == null
         if (last(deck.value)) withTimeoutOrNull(SETTLES_IN_MS) { deck.first { !last(it) || it?.card(cardId)?.counts(recallId) == true } }
         val held = deck.value
-        on(cardId, round.id) { if (held == null || held.again) it.copy(storing = false) else it.copy(rated = it.rated + 1).onto(held) }
+        on(cardId, round.id) { if (held == null) it.copy(storing = false) else it.copy(rated = it.rated + 1).onto(held) }
     }
 
     /**
-     * The card asked about was rated in this review already: the process ended as its rating was stored, or the cards were
-     * read again from the start meanwhile.
+     * The card asked about was rated in this review already: the process ended as its rating was stored.
      */
     private fun passRated(held: Deck) {
-        if (held.again) return
         val round = now.value.round?.takeUnless { it.storing } ?: return
         val card = round.card?.let(held::card) ?: return
         if (card.counts(Recalls.recallId(round.id, card.id))) on(card.id, round.id) { it.copy(rated = it.rated + 1).onto(held) }

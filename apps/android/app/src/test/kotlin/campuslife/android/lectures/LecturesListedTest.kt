@@ -1,15 +1,13 @@
 package campuslife.android.lectures
 
 import campuslife.android.data.FeedRead
-import campuslife.wire.wireJson
 import java.time.Instant
 import java.time.LocalDate
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The order of the lectures, and what the Hub's processing_summary says of a session's note (#179). */
+/** The order of the lectures, and which of a session's notes is the latest (#179). */
 class LecturesListedTest {
     private fun lecture(id: String, date: String?, course: String?, title: String = id) = Lecture(id, title, date?.let(LocalDate::parse), course)
 
@@ -74,32 +72,4 @@ class LecturesListedTest {
     }
 
     private fun note(id: String, day: Int) = NoteVersion(id, "ab".repeat(32), Instant.parse("2026-03-0${day}T05:00:00Z"))
-
-    private fun status(summary: String?, hasNote: Boolean = false) =
-        NoteStatus.of(summary?.let { wireJson.parseToJsonElement(it).jsonObject }, hasNote)
-
-    @Test
-    fun `a note is being made while a job of it waits, runs or is to be tried again`() {
-        for (state in listOf("pending", "running", "retry_wait")) {
-            assertEquals(state, NoteStatus.Making, status("""{"$state":1,"failed":2,"blocked":1}"""))
-            assertEquals(state, NoteStatus.Making, status("""{"$state":1}""", hasNote = true))
-        }
-    }
-
-    @Test
-    fun `with nothing going on, what stopped is told by its reasons, and before what failed`() {
-        val blocked = """{"pending":0,"blocked":2,"failed":1,"blocked_reasons":{"policy_blocked":1,"budget_blocked":1}}"""
-
-        assertEquals(NoteStatus.Blocked(listOf("budget_blocked", "policy_blocked")), status(blocked))
-        assertEquals(NoteStatus.Blocked(emptyList()), status("""{"blocked":1}"""))
-        assertEquals(NoteStatus.Failed, status("""{"failed":1}"""))
-        assertEquals(NoteStatus.None, status("""{"done":3}"""))
-        assertEquals(NoteStatus.None, status(null))
-    }
-
-    /** The summary counts the jobs of every note of the session: what is blocked may be of another. */
-    @Test
-    fun `with a note here nothing that stopped is told`() {
-        assertEquals(NoteStatus.None, status("""{"blocked":1,"failed":1,"blocked_reasons":{"budget_blocked":1}}""", hasNote = true))
-    }
 }

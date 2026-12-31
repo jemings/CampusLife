@@ -57,25 +57,23 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.data.MaterialShelf
 import campuslife.android.record.Recordings
 import campuslife.wire.Material
 import campuslife.wire.OriginType
-import java.io.File
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 
 /** The camera seam: a viewfinder in the [Modifier] whose second argument closes it. */
 typealias CameraView = @Composable (Modifier, () -> Unit) -> Unit
 
 /**
- * Photos taken in the app (D15), files picked in the system file picker (decision 14), and "Hub의 자료" (#76 decision
+ * Photos taken in the app (D15), files picked in the system file picker (decision 14), and the materials (#76 decision
  * 2), with an open material beside them or in their place. The camera, when the user asked for it here or in the recording
  * tab, shows over all of it, an open material too, and Back closes it. The permission is asked once per wish, also across a
- * recreation while the system's dialog is up, and a refusal is said over whatever shows. [onPair] and [onSettings] go to
- * the tabs an open asks for. [camera] stands in for CameraX in tests.
+ * recreation while the system's dialog is up, and a refusal is said over whatever shows. [camera] stands in for CameraX in
+ * tests.
  */
 @Composable
 fun CaptureScreen(
@@ -83,8 +81,6 @@ fun CaptureScreen(
     model: CaptureModel,
     materials: MaterialsModel,
     timetable: Campus.Timetable,
-    onPair: () -> Unit,
-    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
     camera: CameraView? = null,
@@ -142,7 +138,7 @@ fun CaptureScreen(
                     OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.capture_import)) }
                     when (lastKept) {
                         true -> Text(stringResource(R.string.capture_kept))
-                        false -> Text(stringResource(R.string.capture_failed))
+                        false -> Text(stringResource(R.string.capture_failed_photo_stays))
                         null -> Unit
                     }
                 },
@@ -168,7 +164,7 @@ fun CaptureScreen(
                         Text(stringResource(R.string.capture_camera_needed), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                     val removed by materials.removed.collectAsStateWithLifecycle()
-                    MaterialOpen(open, materials, onPair, onSettings, Modifier.weight(1f).fillMaxWidth(), viewer, removed)
+                    MaterialOpen(open, materials, Modifier.weight(1f).fillMaxWidth(), viewer, removed)
                 }
             }
         },
@@ -246,17 +242,13 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
             Button(
                 onClick = {
                     val shot = model.shutter()
-                    val file = File(context.cacheDir, "photo-${UUID.randomUUID()}.jpg")
                     capture.takePicture(
-                        ImageCapture.OutputFileOptions.Builder(file).build(),
+                        ImageCapture.OutputFileOptions.Builder(shot.file).build(),
                         context.mainExecutor,
                         object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(output: ImageCapture.OutputFileResults) = model.keepPhoto(shot, file)
+                            override fun onImageSaved(output: ImageCapture.OutputFileResults) = model.keepPhoto(shot)
 
-                            override fun onError(exception: ImageCaptureException) {
-                                file.delete()
-                                model.photoFailed()
-                            }
+                            override fun onError(exception: ImageCaptureException) = model.photoFailed(shot)
                         },
                     )
                 },
@@ -267,15 +259,14 @@ private fun PhotoCamera(model: CaptureModel, modifier: Modifier, onClose: () -> 
 }
 
 /**
- * The Captures of [entries] with where each came from, when, and its transfer state (#3 PR8 review, decision Q1). A Capture
- * whose file the Hub sent back, in [materials], opens it as "Hub의 자료" does (#76 decision 2), and not while an original is
- * being saved, when [opens] is false. [openLine] says of one still open what goes on with it, as the status line does of a
- * recording.
+ * The Captures of [entries] with where each came from, when, and that it is on this phone alone. One with a file of
+ * [materials] opens it as the list of materials does (#76 decision 2), and not while an original is being saved, when [opens]
+ * is false. [openLine] says of one still open what goes on with it, as the status line does of a recording.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureList(
-    entries: List<CaptureOutbox.Listed>,
+    entries: List<Captures.Listed>,
     materials: List<MaterialShelf.Entry> = emptyList(),
     onView: (MaterialShelf.Entry) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -288,8 +279,8 @@ fun CaptureList(
         return
     }
     val files = remember(materials) { materials.filter { it.material is Material.Opens }.groupBy { it.attachment.captureId } }
-    // The list follows by its key the row it had first, and one that comes to stand before that row, as a refused one
-    // does, would be above the screen. A list at its top stays there.
+    // The list follows by its key the row it had first, and one that comes to stand before that row would be above the
+    // screen. A list at its top stays there.
     DisposableEffect(entries) {
         if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
         onDispose {}
@@ -299,7 +290,7 @@ fun CaptureList(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(entry.transfer?.let { stringResource(stateOf(it)) } ?: openLine(entry.id))
+                Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
                 for (material in files[entry.id].orEmpty()) {
                     val named = stringResource(R.string.materials_open_named, material.attachment.originalFilename ?: stringResource(R.string.materials_unnamed))
                     OutlinedButton(onClick = { onView(material) }, modifier = Modifier.semantics { contentDescription = named }, enabled = opens) {
@@ -318,15 +309,6 @@ internal fun captureKindOf(type: OriginType): Int = when (type) {
     OriginType.SHARE -> R.string.capture_kind_share
     OriginType.IMPORT -> R.string.capture_kind_import
     else -> R.string.capture_kind_other
-}
-
-private fun stateOf(transfer: CaptureOutbox.CaptureTransfer): Int = when (transfer) {
-    CaptureOutbox.CaptureTransfer.PENDING -> R.string.capture_transfer_pending
-    CaptureOutbox.CaptureTransfer.UPLOADING -> R.string.capture_transfer_uploading
-    CaptureOutbox.CaptureTransfer.RETRY_WAIT -> R.string.capture_transfer_retry_wait
-    CaptureOutbox.CaptureTransfer.COMMITTED -> R.string.capture_transfer_committed
-    CaptureOutbox.CaptureTransfer.NEEDS_ATTENTION -> R.string.capture_transfer_needs_attention
-    CaptureOutbox.CaptureTransfer.PREVIOUS_HUB -> R.string.capture_transfer_previous_hub
 }
 
 /** When a Capture was made, in the display zone. */

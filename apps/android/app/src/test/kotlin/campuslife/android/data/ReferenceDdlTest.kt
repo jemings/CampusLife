@@ -1,10 +1,7 @@
 package campuslife.android.data
 
-import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import kotlinx.serialization.json.Json
@@ -18,8 +15,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReferenceDdlTest {
-    private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val room = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+    private val room = memoryDatabase()
     private val reference = SQLiteDatabase.create(null)
 
     @After
@@ -29,11 +25,11 @@ class ReferenceDdlTest {
     }
 
     @Test
-    fun `Room creates the tables, keys and indexes of the reference DDL`() {
-        referenceStatements().forEach(reference::execSQL)
+    fun `Room creates the tables, keys and indexes of the reference DDLs`() {
+        for (ddl in listOf("campuslife.contract.ddl", "campuslife.owner.ddl")) statementsOf(ddl).forEach(reference::execSQL)
         val created = room.openHelper.writableDatabase
 
-        assertEquals(shapeOf { reference.rawQuery(it, null) }, shapeOf { created.query(it) })
+        assertEquals(shapeOf { reference.rawQuery(it, null) } - NOT_ON_THE_OWNER, shapeOf { created.query(it) })
     }
 
     @Test
@@ -94,13 +90,7 @@ class ReferenceDdlTest {
         val foreignKeys: Set<ForeignKey>,
     )
 
-    private fun rowsOf(query: (String) -> Cursor, sql: String): List<List<String?>> = query(sql).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                add((0 until cursor.columnCount).map { if (cursor.isNull(it)) null else cursor.getString(it) })
-            }
-        }
-    }
+    private fun rowsOf(query: (String) -> Cursor, sql: String): List<List<String?>> = query(sql).use(Cursor::rows)
 
     private fun shapeOf(query: (String) -> Cursor): Map<String, Table> {
         fun rows(sql: String): List<List<String?>> = rowsOf(query, sql)
@@ -127,8 +117,8 @@ class ReferenceDdlTest {
         }
     }
 
-    private fun referenceStatements(): List<String> {
-        val path = checkNotNull(System.getProperty("campuslife.contract.ddl")) { "campuslife.contract.ddl is not set" }
+    private fun statementsOf(ddl: String): List<String> {
+        val path = checkNotNull(System.getProperty(ddl)) { "$ddl is not set" }
         return File(path).readLines()
             .joinToString("\n") { it.substringBefore("--") }
             .split(';')
@@ -139,6 +129,9 @@ class ReferenceDdlTest {
     private companion object {
         /** Tables SQLite, Android and Room keep for themselves. */
         val NOT_ROOMS = setOf("sqlite_sequence", "android_metadata", "room_master_table")
+
+        /** The tables of a client that the owner has no use for (owner/owner.sql). */
+        val NOT_ON_THE_OWNER = setOf("meta", "blob_transfer")
 
         /** The clauses the header of packages/api-contracts/ddl/client.sql keeps out, as tests/test_ddl.py lists them. */
         val KEPT_OUT = Regex("""\b(CHECK|COLLATE|GENERATED|DEFERRABLE|DESC|MATCH)\b|\bON\s+CONFLICT\b""", RegexOption.IGNORE_CASE)

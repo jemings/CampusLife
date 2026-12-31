@@ -5,13 +5,13 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.CardMaker
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.UserData
 import campuslife.android.play.Player
 import campuslife.android.play.Sounds
 import campuslife.android.play.Speaker
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import java.io.File
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -28,9 +28,6 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
     /** The time on the phone's clock. */
     @Volatile
     var now: Instant = Instant.parse("2026-03-04T01:00:00Z")
-
-    /** The moves to another Hub. */
-    val moves = MutableStateFlow(0)
 
     /** What the recordings play with. */
     val sounds = Sounds()
@@ -65,8 +62,7 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
             shelf::named,
             player,
             { files -> opener(files, scope) },
-            moves,
-            CardMaker(db, UserData(db), feed),
+            CardMaker(db),
             TestClock { now },
             scope,
         )
@@ -81,18 +77,18 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
         named: (sha256: String) -> MaterialShelf.Named = MaterialShelf(db)::named,
     ): CitedEvidence {
         val opener = opener(MaterialShelf(db).observe(), scope)
-        return CitedEvidence(Lectures(db, UserData(db), feed), ::open, named, opener, player, moves, scope, cites, turns)
+        return CitedEvidence(Lectures(db, UserData(db), feed), ::open, named, opener, player, scope, cites, turns)
     }
 
     private fun opener(files: Flow<List<MaterialShelf.Entry>>, scope: CoroutineScope): MaterialsModel {
         val shelf = MaterialShelf(db)
-        return MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, moves, feed)
+        return MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed = feed)
     }
 
     @Suppress("UNUSED_PARAMETER")
     private fun open(sha256: String, large: Boolean): Flow<Opened> {
         asked += sha256
-        return synchronized(opens) { opens[sha256] }?.invoke() ?: flow { emit(Opened.Unavailable(Reason.OFFLINE)) }
+        return synchronized(opens) { opens[sha256] }?.invoke() ?: flow { emit(Opened.Unavailable(Reason.NOT_HERE)) }
     }
 
     companion object {

@@ -5,6 +5,8 @@ import android.os.Bundle
 import campuslife.android.data.CardMaker
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
@@ -19,8 +21,6 @@ import campuslife.android.lectures.Place
 import campuslife.android.lectures.after
 import campuslife.android.lectures.noteOf
 import campuslife.android.play.Player
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
@@ -35,7 +35,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -68,8 +67,8 @@ interface LectureActions : EvidenceActions {
  * "강의" (#179): the lectures as [data] has them, and what is open, which [OpenLecture] is and this alone changes: its
  * material as [EvidenceModel] says, which opens it and plays a recording at the app's [player]. The text
  * of the note is read when it is first shown and kept while its session is open, so neither a fold, another tab, a copy
- * pruned nor the cache read again takes it from the reader. A purge does, whatever screen shows, and a move to another Hub
- * ([moves], as SyncStore counts them) closes all. [fetch] is MaterialFiles.open; [materials] makes the model
+ * pruned nor the cache read again takes it from the reader. A purge does, whatever screen shows. [fetch] is
+ * MaterialFiles.open; [materials] makes the model
  * that opens this session's files, given the shelf to find them on. [named] is MaterialShelf.named; [cards] makes cards of
  * the note read. The work runs in [scope], off the main thread in the app.
  */
@@ -79,7 +78,6 @@ class LecturesModel(
     private val named: (sha256: String) -> MaterialShelf.Named,
     player: Player,
     materials: (Flow<List<MaterialShelf.Entry>>) -> MaterialsModel,
-    moves: StateFlow<Int>,
     cards: CardMaker,
     clock: Clock,
     private val scope: CoroutineScope,
@@ -97,7 +95,7 @@ class LecturesModel(
         /** The bytes are here and are no note this build reads. */
         data object Unreadable : Text
 
-        /** The Hub purged the note, so its text is not kept. */
+        /** The note was purged, so its text is not kept. */
         data object Purged : Text
     }
 
@@ -106,7 +104,7 @@ class LecturesModel(
         /** What it names is not here, and the feed not read to its end: it may come yet (D40). */
         NOT_HERE,
 
-        /** What it names is not among the session's, or the Hub's where it is cited elsewhere, in the whole feed. */
+        /** What it names is not among the session's, or not here at all where it is cited elsewhere. */
         GONE,
 
         /** None of the recording is here. */
@@ -130,7 +128,7 @@ class LecturesModel(
     /** What is open; null while the lectures are listed. */
     val open: StateFlow<OpenLecture?> = now.asStateFlow()
 
-    /** Whether what is open is known to be of the Hub now ([restoredOf]): until then no row is read for it. */
+    /** Whether what is open is known to be of the owner now ([restoredOf]): until then no row is read for it. */
     private val ours = MutableStateFlow(true)
 
     /** The lectures; null until they are first read. Followed only while a screen shows them, as [detail] is. */
@@ -188,16 +186,11 @@ class LecturesModel(
     /** Its text, when it is of [transcript]'s version. */
     val transcriptText: StateFlow<Reading?> get() = evidence.transcriptText
 
-    /** The Hub now; null until one is known. */
+    /** The owner's hub_id; null until it is read. */
     private val hub: StateFlow<String?> = data.observeHub().stateIn(scope, SharingStarted.Eagerly, null)
 
-    /** The Hub of what a process before this one left open. */
+    /** The hub_id of what a process before this one left open. */
     private var restoredOf: String? = null
-
-    init {
-        val begun = moves.value
-        scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
-    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun details(): Flow<LectureDetail?> =
@@ -227,8 +220,8 @@ class LecturesModel(
     }
 
     /**
-     * [saved] was open on the lectures of the Hub [of]. With another one now it is dropped, as a move in this process
-     * drops what is open ([forget]): the Hub now does not have it, and not because it was deleted.
+     * [saved] was open on the lectures of the owner whose hub_id is [of]. With another one now, as after a damaged database was
+     * moved aside, it is dropped ([forget]): the rows now do not have it, and not because it was deleted.
      */
     internal fun restore(saved: OpenLecture?, of: String? = null) {
         synchronized(lock) {

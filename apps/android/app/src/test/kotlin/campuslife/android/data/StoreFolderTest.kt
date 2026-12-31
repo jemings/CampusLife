@@ -1,0 +1,190 @@
+package campuslife.android.data
+
+import android.database.sqlite.SQLiteException
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.AppGraph
+import campuslife.wire.CourseFields
+import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
+import java.io.File
+import java.time.Duration
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+/** A database that cannot be read is never deleted (D50): it is put aside whole, and the user can be told. */
+@RunWith(AndroidJUnit4::class)
+class StoreFolderTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val time = PhoneTime()
+    private var phone: Phone? = null
+    private val current get() = File(folder.root, AppGraph.STORE)
+    private val aside get() = File(folder.root, AppGraph.DAMAGED_STORES)
+
+    private fun start(): Phone {
+        phone?.close()
+        return Phone(folder.root, time).also { phone = it }
+    }
+
+    @After
+    fun close() {
+        phone?.close()
+    }
+
+    private fun Phone.course(title: String): String = items.create(ItemData(ItemKind.COURSE, title, fields = CourseFields().toJson()))
+
+    private fun folders(): List<File> = aside.listFiles().orEmpty().sortedBy { it.name }
+
+    /** A database with 50 courses whose -wal is still beside it, as a process that dies leaves it; returns the rows in that. */
+    private fun leaveDying(): List<String> {
+        val dying = start()
+        repeat(50) { dying.course("과목 $it") }
+        val files = current.listFiles().orEmpty().filterNot { it.name.endsWith("-shm") }.associate { it.name to it.readBytes() }
+        dying.close()
+        phone = null
+        assertTrue("$files", files.keys.containsAll(setOf("owner.db", "owner.db-wal")))
+        for (file in current.listFiles().orEmpty()) file.delete()
+        for ((name, bytes) in files) File(current, name).writeBytes(bytes)
+        val wal = String(files.getValue("owner.db-wal"))
+        return (0 until 50).map { "\"title\":\"과목 $it\"" }.filter { it in wal }.also { assertTrue("no row is in the -wal alone", it.isNotEmpty()) }
+    }
+
+    /** SQLite may bring the -wal into the file and delete it as it closes a file it cannot read; the rows are there then. */
+    @Test
+    fun `a database that does not open is put aside with all its files hold`() {
+        val rows = leaveDying()
+        val file = File(current, "owner.db")
+        file.writeBytes("이것은 데이터베이스가 아닙니다".repeat(200).toByteArray())
+
+        val next = start()
+        next.course("새 과목")
+
+        val kept = folders().single()
+        assertEquals("${time.now.toEpochMilli()}", kept.name)
+        val held = kept.listFiles().orEmpty().joinToString { it.readText() }
+        assertEquals("of the rows in the -wal, in ${kept.list().orEmpty().toList()}", emptyList<String>(), rows.filter { it !in held })
+        assertEquals(1, next.items.items().size)
+        assertEquals(listOf(StoreFolder.Damaged(time.now, read = false)), next.store.damaged())
+    }
+
+    @Test
+    fun `a whole database is never put aside, and keeps its rows through every start`() {
+        start().course("과목")
+        repeat(3) { assertEquals(1, start().items.items().size) }
+
+        assertEquals(emptyList<File>(), folders())
+        assertEquals(emptyList<StoreFolder.Damaged>(), phone!!.store.damaged())
+    }
+
+    @Test
+    fun `each damaged database gets a folder of its own, though the clock stands or went back`() {
+        for (at in listOf(Duration.ZERO, Duration.ZERO, Duration.ofDays(-3))) {
+            time.now += at
+            start().owner.identity()
+            phone!!.close()
+            for (file in current.listFiles().orEmpty()) file.delete()
+            File(current, "owner.db").writeText("x".repeat(8192))
+            start().owner.identity()
+        }
+
+        assertEquals(3, folders().size)
+        assertTrue(folders().all { File(it, "owner.db").readText().startsWith("xxx") })
+        assertEquals(3, phone!!.store.damaged().map { it.at }.toSet().size)
+    }
+
+    @Test
+    fun `the user reads of it once, and a later one is told of again`() {
+        start().owner.identity()
+        phone!!.close()
+        File(current, "owner.db").writeText("x".repeat(8192))
+        start().owner.identity()
+        phone!!.store.markRead()
+        assertEquals(listOf(true), start().store.damaged().map { it.read })
+
+        phone!!.close()
+        time.pass(Duration.ofDays(1))
+        File(current, "owner.db").writeText("y".repeat(8192))
+        start().owner.identity()
+
+        assertEquals("the latest first", listOf(false, true), phone!!.store.damaged().map { it.read })
+    }
+
+    /** The file opens, and a query meets the damage. */
+    @Test
+    fun `damage met while the database is in use loses nothing then, and has it put aside as the app next starts`() {
+        val used = start()
+        repeat(400) { used.course("과목 $it") }
+        used.close()
+        val file = File(current, "owner.db")
+        val bytes = file.readBytes()
+        // The pages of the rows, and not those Room reads as it opens the database.
+        val pages = (0 until bytes.size step PAGE).filter { "과목" in String(bytes, it, PAGE) }
+        for (page in pages) bytes.fill(0x5a, page, page + PAGE)
+        file.writeBytes(bytes)
+
+        val hurt = start()
+        assertThrows(SQLiteException::class.java) { hurt.items.items() }
+        assertEquals("it is still in use", emptyList<File>(), folders())
+        assertTrue(file.exists())
+
+        val next = start()
+        next.course("새 과목")
+
+        assertTrue("the damaged file is not kept as it was", File(folders().single(), "owner.db").readBytes().contentEquals(bytes))
+        assertEquals(1, next.items.items().size)
+        assertEquals(1, next.store.damaged().size)
+    }
+
+    /** A suspicion alone puts nothing aside: a database that reads whole after all goes on. */
+    @Test
+    fun `a database suspected and whole goes on with its rows`() {
+        start().course("과목")
+        phone!!.close()
+        File(current, "suspect").createNewFile()
+
+        assertEquals(1, start().items.items().size)
+
+        assertEquals(emptyList<File>(), folders())
+        assertFalse(File(current, "suspect").exists())
+    }
+
+    /** What cannot be opened for another reason is not said to be damaged: a folder in the way of the file is one. */
+    @Test
+    fun `a suspected database that cannot be opened for another reason stays where it is`() {
+        assertTrue(File(current, "owner.db/in the way").mkdirs())
+        File(current, "suspect").createNewFile()
+
+        assertThrows(SQLiteException::class.java) { start().owner.identity() }
+
+        assertEquals(emptyList<File>(), folders())
+        assertTrue(File(current, "owner.db/in the way").isDirectory)
+    }
+
+    /** The process dies between the folder being put aside and a new one being made. */
+    @Test
+    fun `a start without the folder makes the database, and the originals there are kept`() {
+        val first = start()
+        first.owner.identity()
+        first.close()
+        val original = File(File(folder.root, AppGraph.BLOBS).apply { mkdirs() }, "ab".repeat(32)).apply { writeText("원본") }
+        assertTrue(aside.mkdirs() && current.renameTo(File(aside, "1")))
+
+        val next = start()
+        next.owner.look()
+
+        assertTrue(original.exists())
+        assertEquals(1, next.store.damaged().size)
+    }
+
+    private companion object {
+        const val PAGE = 4096
+    }
+}

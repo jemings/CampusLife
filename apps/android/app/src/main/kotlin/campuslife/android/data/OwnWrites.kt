@@ -14,30 +14,20 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * The Mutations this device keeps of one row, in [rows], and from its patches what an edit goes over: its `seen` (D18, D39). An edit begins at
- * the value the screen drew and follows this device's own writes queued since, as nobody else's value is in between; a
- * value of another device is never followed, so the Hub answers with a conflict. A write the Hub refused, or kept another
- * device's value over, is not followed either, and one the screen drew is gone back over. An answer that cannot be read
- * throws [IllegalStateException]: what stands is then not known.
+ * The Mutations this phone keeps of one row, in [rows], and from its patches what an edit goes over: its `seen` (D18, D39). An
+ * edit begins at the value the screen drew and follows this phone's own writes since, as nobody else's value is in between; a
+ * value another device wrote is never followed, so the owner answers with a conflict. A write that met one itself is not
+ * followed either. An answer that cannot be read throws [IllegalStateException]: what stands is then not known.
  */
 internal class OwnWrites(private val entity: MutableEntity, private val rows: List<OutboxRow>) {
     /**
-     * What an edit goes over, and the write of this device that put it there; null for a value it did not write. [beyond] is
-     * the last write of this device when that is not gone over though the Hub did not refuse it: another device's value came
-     * between, so what the edit goes over need not be at the Hub.
+     * What an edit goes over, and the write of this phone that put it there; null for a value it did not write. It is [passed]
+     * when the last write of this phone is not gone over: another device's value came between, or won over it.
      */
-    class Over(val value: Seen, val by: String?, val beyond: Beyond? = null)
+    class Over(val value: Seen, val by: String?, val passed: Boolean = false)
 
-    /** The write [id], and the value it is [waiting] to set; null once it is answered. */
-    class Beyond(val id: String, val waiting: Seen?)
-
-    private enum class End { WAITS, TAKEN, LOST, REFUSED }
-
-    /** One patch, for one key it sets. */
-    private class Write(val id: String, val seq: Long, val laidOver: Boolean, val from: Seen, val to: Seen, end: () -> End) {
-        val end: End by lazy(LazyThreadSafetyMode.NONE, end)
-        val stands: Boolean get() = end == End.WAITS || end == End.TAKEN
-    }
+    /** One patch, for one key it sets; it [stands] when it met no conflict there. */
+    private class Write(val id: String, val seq: Long, val stands: Boolean, val from: Seen, val to: Seen)
 
     private val patches: List<Pair<OutboxRow, Patch>> by lazy(LazyThreadSafetyMode.NONE) {
         rows.mapNotNull { row -> (read(row.mutationId) { wireJson.decodeFromString(MutationSerializer, row.body) } as? Patch)?.let { row to it } }
@@ -49,68 +39,35 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
         patches.mapNotNull { (row, patch) ->
             patch.set[key]?.let { entry ->
                 val from = (entry.seen as? Seen.Value)?.let { seenOf(entity, key, it.from) } ?: entry.seen
-                Write(row.mutationId, row.seq, row.state in LAID_OVER, from, seenOf(entity, key, entry.to)) { endOf(row, key) }
+                Write(row.mutationId, row.seq, stands(row, key), from, seenOf(entity, key, entry.to))
             }
         }
     }
 
-    private fun endOf(row: OutboxRow, key: String): End {
-        if (row.state == TransferState.REJECTED.column) return End.REFUSED
-        if (row.state in UNANSWERED) return End.WAITS
+    private fun stands(row: OutboxRow, key: String): Boolean {
         val answer = row.result?.let { read(row.mutationId) { wireJson.decodeFromString(MutationResult.serializer(), it) } }?.decided()
-        return when {
-            answer == null -> End.TAKEN
-            answer.result == MutationOutcome.REJECTED -> End.REFUSED
-            answer.lost(key) -> End.LOST
-            else -> End.TAKEN
-        }
+        return answer == null || (answer.result != MutationOutcome.REJECTED && !answer.lost(key))
     }
 
     /** What an edit of [key] goes over that was made on a screen that drew [drawn] there, with [mark]. */
     fun over(key: String, drawn: Seen, mark: UserData.Mark): Over {
-        val writes = writes(key)
         val upto = rows.find { it.mutationId == mark.newest }?.seq ?: 0
-        val shown = writes.find { it.id == mark.by[key] }
-        var over = if (shown == null || shown.stands) Over(drawn, shown?.id) else Over(under(key, shown), null)
-        // Queued since the drawing, or sent again since: a changed epoch lays over the cache again what was settled (D24).
-        val since = writes.filter { it.seq > (shown?.seq ?: 0) && (it.seq > upto || it.laidOver) }
+        var over = Over(drawn, null)
+        val since = writes(key).filter { it.seq > upto }
         since.forEachIndexed { at, write ->
             if (!write.stands) return@forEachIndexed
             // The write that put there what this one went over is the one stood on, or it is another way to an equal value.
-            val writer = since.take(at).lastOrNull { it.stands && it.seq > upto && it.to == write.from }
-            val goesOver = write.from == over.value && (writer == null || writer.id == over.by)
-            // One that waits behind writes the Hub refused goes over what those did.
-            val without = if (write.end == End.WAITS) under(key, write) else write.from
-            if (goesOver || (without != write.from && without == over.value)) over = Over(write.to, write.id)
+            val writer = since.take(at).lastOrNull { it.stands && it.to == write.from }
+            if (write.from == over.value && (writer == null || writer.id == over.by)) over = Over(write.to, write.id)
         }
-        val last = (listOfNotNull(shown) + since).lastOrNull { it.end != End.REFUSED }
-        if (last == null || last.id == over.by) return over
-        return Over(over.value, over.by, Beyond(last.id, if (last.end == End.WAITS) last.to else null))
+        return Over(over.value, over.by, passed = since.isNotEmpty() && since.last().id != over.by)
     }
 
-    /** What [write] went over, and what that went over in turn as long as the Hub refused it: what is there without them. */
-    private fun under(key: String, write: Write): Seen {
-        var at = write
-        while (true) {
-            val before = writes(key).lastOrNull { it.seq < at.seq && it.to == at.from }
-            if (before == null || before.end != End.REFUSED) return at.from
-            at = before
-        }
-    }
-
-    /** Whether the value the write [id] set at [key] is what the Hub has, or will as far as this device knows. */
+    /** Whether the write [id] set [key], and met no conflict there. */
     fun stands(id: String, key: String): Boolean = writes(key).any { it.id == id && it.stands }
 
-    /**
-     * What taking back [made] at [key] goes over, and what it puts back: what the write went over, or, when that was a write
-     * of this device that does not stand, what is there without it. Null when the write itself does not stand.
-     */
-    fun back(made: UserData.Wrote, key: String): Pair<Seen, Seen>? {
-        val write = writes(key).find { it.id == made.mutationId }?.takeIf { it.stands } ?: return null
-        val over = made.over ?: return write.to to under(key, write)
-        val below = writes(key).find { it.id == over[key] }
-        return write.to to if (below == null || below.stands) write.from else under(key, below)
-    }
+    /** What taking back the write [id] at [key] goes over, and what it puts back; null when the write does not stand. */
+    fun back(id: String, key: String): Pair<Seen, Seen>? = writes(key).find { it.id == id && it.stands }?.let { it.to to it.from }
 
     private fun <T> read(id: String, body: () -> T): T = try {
         body()
@@ -119,9 +76,6 @@ internal class OwnWrites(private val entity: MutableEntity, private val rows: Li
     }
 
     companion object {
-        private val UNANSWERED = setOf(TransferState.HELD.column, TransferState.PENDING.column)
-        private val LAID_OVER = UNANSWERED + setOf(TransferState.ACKED.column, TransferState.PULLING.column)
-
         /** The canonical form of [value] at [key], as [heldAs] names it: what a screen drew or an edit sets. */
         fun seenOf(entity: MutableEntity, key: String, value: JsonElement): Seen = heldAs(entity, key, value.canonical())
 

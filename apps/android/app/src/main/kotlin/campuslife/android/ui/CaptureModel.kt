@@ -6,11 +6,10 @@ import android.util.Log
 import campuslife.android.capture.ContentFiles
 import campuslife.android.capture.Photos
 import campuslife.android.capture.Shares
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.record.Recordings
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,13 +23,13 @@ import kotlinx.coroutines.launch
 class CaptureModel(
     private val photos: Photos,
     private val shares: Shares,
-    recent: Flow<List<CaptureOutbox.Listed>>,
+    recent: Flow<List<Captures.Listed>>,
     val recording: StateFlow<Recordings.State>,
     private val resolver: ContentResolver,
     private val scope: CoroutineScope,
 ) {
-    /** The latest Captures and their transfer state, followed only while the screen shows them. */
-    val recent: StateFlow<List<CaptureOutbox.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
+    /** The latest Captures, followed only while the screen shows them. */
+    val recent: StateFlow<List<Captures.Listed>> = recent.stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
     /** How the last photo or import ended: true kept, false failed, null nothing yet. */
     private val kept = MutableStateFlow<Boolean?>(null)
@@ -56,22 +55,22 @@ class CaptureModel(
     /** Taken as the user presses the shutter. */
     fun shutter(): Photos.Shot = photos.shutter()
 
-    /** Keeps the photo CameraX wrote to [file] for [shot], then deletes [file]. */
-    fun keepPhoto(shot: Photos.Shot, file: File) {
+    /** Keeps the photo CameraX wrote for [shot]. */
+    fun keepPhoto(shot: Photos.Shot) {
         scope.launch {
             kept.value = try {
-                photos.keep(shot) { file.inputStream() }
+                photos.keep(shot)
                 true
             } catch (failure: Exception) {
-                Log.w(TAG, "a photo was not kept", failure)
+                Log.w(TAG, "a photo was not stored; it stays to be stored later", failure)
                 false
-            } finally {
-                file.delete()
             }
         }
     }
 
-    fun photoFailed() {
+    /** No photo was taken: there is no camera, or CameraX failed the one of [shot]. */
+    fun photoFailed(shot: Photos.Shot? = null) {
+        shot?.let(photos::missed)
         kept.value = false
     }
 

@@ -1,48 +1,35 @@
 package campuslife.android.ui
 
-import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.ui.InboxModel.Begun
-import campuslife.android.ui.InboxModel.Edit
 import campuslife.android.ui.InboxModel.Make
-import campuslife.wire.Cell
-import campuslife.wire.CellValue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** What another build saved, read as the app starts: the build is updated while the process is gone. */
+/** What the process before saved, and what another build did: the build is updated while the process is gone. */
 @RunWith(AndroidJUnit4::class)
 class InboxSavedTest {
     @Test
-    fun `a cell, a value and a kind this build does not know are left out, and the rest is there`() {
-        val saved = Begun(
-            open = FIRST,
-            edits = mapOf(FIRST to Edit("세미나", TITLE), SECOND to Edit("장학금", TITLE)),
-            makes = mapOf(FIRST to Make("3주차 판서", "note")),
-        ).toBundle()
-        saved.of("edits", FIRST).putStringArrayList(
-            "changes",
-            arrayListOf("TITLE=T고친 제목", "MOOD=Tgood", "PROGRESS=PHALF_DONE", "PRIORITY=Tnot a priority", "BODY=Z?", "URL=", "STARTS_AT=Wnoon", "no value"),
-        )
-        saved.of("makes", FIRST).putString("kind", "hologram")
+    fun `a kind this build does not know is left out, and the rest is there`() {
+        val saved = Begun(makes = mapOf(FIRST to Make("3주차 판서", "note"), SECOND to Make("공지", "announcement"))).toBundle()
+        saved.getBundle("makes")!!.getBundle(FIRST)!!.putString("kind", "hologram")
 
-        assertEquals(
-            Begun(
-                open = FIRST,
-                edits = mapOf(FIRST to Edit("세미나", TITLE), SECOND to Edit("장학금", TITLE)),
-                makes = mapOf(FIRST to Make("3주차 판서")),
-            ),
-            begunOf(saved),
-        )
+        assertEquals(Begun(makes = mapOf(FIRST to Make("3주차 판서"), SECOND to Make("공지", "announcement"))), begunOf(saved))
     }
 
-    private fun Bundle.of(part: String, id: String): Bundle = getBundle(part)!!.getBundle(id)!!
+    @Test
+    fun `what was being stored comes back as asked, and a failure told does not`() {
+        val makes = mapOf(FIRST to Make("3주차 판서", "note"))
+
+        val back = begunOf(Begun(makes = makes, storing = setOf(FIRST), failed = setOf(SECOND)).toBundle())
+
+        assertEquals(Begun(makes = makes, asked = setOf(FIRST)), back)
+    }
 
     private companion object {
         val FIRST = HubRows.id(1)
         val SECOND = HubRows.id(2)
-        val TITLE = mapOf(Cell.TITLE to CellValue.Text("고친 제목"))
     }
 }

@@ -28,26 +28,23 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.core.app.ActivityOptionsCompat
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.CachedRow
-import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
-import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.Review
 import campuslife.android.data.UserData
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.data.memoryDatabase
 import campuslife.wire.Locator
 import campuslife.wire.Material
 import java.io.File
-import java.time.ZoneId
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,7 +90,7 @@ class InboxEvidenceTest {
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        store = ModelStore(memoryDatabase())
         file = folder.newFile("copy.pdf").apply { writeText("%PDF-1.7") }
         val fetch = { sha256: String, large: Boolean ->
             asked += sha256 to large
@@ -107,12 +104,11 @@ class InboxEvidenceTest {
             store.scope(),
             MaterialShelf(store.db)::named,
             { flowOf(true) },
-            MutableStateFlow(0),
         )
         val player = LecturesRig(store.db, folder.root).onePlayer(store.scope())
-        val rows = Lectures(store.db, UserData(store.db), MutableStateFlow(FeedRead.WHOLE))
-        cited = CitedEvidence(rows, fetch, MaterialShelf(store.db)::named, citations, player, MutableStateFlow(0), store.scope())
-        // The file cited pages are named after: a document and its rendition, as the Hub sends them.
+        val rows = Lectures(store.db, UserData(store.db))
+        cited = CitedEvidence(rows, fetch, MaterialShelf(store.db)::named, citations, player, store.scope())
+        // The file cited pages are named after: a document and its rendition.
         store.db.cache().put(CachedRow("attachment", LECTURE, ++rev, LECTURE_ROW))
         store.db.cache().put(CachedRow("artifact", LECTURE_RENDITION, ++rev, LECTURE_RENDITION_ROW))
     }
@@ -129,7 +125,7 @@ class InboxEvidenceTest {
         }
     }
 
-    private fun sources(onPair: () -> Unit = {}, onSettings: () -> Unit = {}) = EvidenceSources(
+    private fun sources() = EvidenceSources(
         cited,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
@@ -140,8 +136,6 @@ class InboxEvidenceTest {
                 return answers[minOf(excerptsAsked.lastIndex, answers.lastIndex)]
             }
         },
-        onPair = onPair,
-        onSettings = onSettings,
         viewer = viewer,
     )
 
@@ -184,12 +178,12 @@ class InboxEvidenceTest {
 
     @Test
     fun `an excerpt that cannot come keeps the fetch line, says why in a line, and 다시 시도 asks again`() {
-        answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_HERE)), flowOf(Excerpt.Shown("신청은 3월 16일까지입니다.", cut = false)))
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable)).assertIsDisplayed()
 
         compose.onNodeWithText(text(R.string.materials_retry)).performClick()
 
@@ -199,40 +193,14 @@ class InboxEvidenceTest {
 
     @Test
     fun `다시 시도 shows the excerpt is being asked again until an answer comes`() {
-        // The second ask is a connection attempt still on its way, as MaterialFiles.open is before the Hub answers.
-        answers = listOf(flowOf(Excerpt.Unavailable(Reason.OFFLINE)), flow { awaitCancellation() })
+        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_HERE)), flow { awaitCancellation() })
         val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
         compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
 
         compose.onNodeWithText(text(R.string.materials_retry)).performClick()
 
         compose.onNodeWithText(text(R.string.inbox_excerpt_coming)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))).assertDoesNotExist()
-    }
-
-    @Test
-    fun `an excerpt that waits on pairing offers the way to the link tab`() {
-        var toPairing = 0
-        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_PAIRED)))
-        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources(onPair = { toPairing++ })) }
-
-        compose.onNodeWithText(text(R.string.materials_to_pairing)).performClick()
-
-        assertEquals(1, toPairing)
-    }
-
-    @Test
-    fun `an excerpt that waits on room offers the way to the settings tab`() {
-        var toSettings = 0
-        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NO_ROOM)))
-        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources(onSettings = { toSettings++ })) }
-
-        compose.onNodeWithText(text(R.string.materials_to_settings)).performClick()
-
-        assertEquals(1, toSettings)
-        compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable)).assertDoesNotExist()
     }
 
     @Test
@@ -244,16 +212,6 @@ class InboxEvidenceTest {
         compose.onNodeWithText(snapshotLine()).assertIsDisplayed()
         compose.onNodeWithText("옛 발췌").assertDoesNotExist()
         assertEquals(emptyList<Excerpts.Ask>(), excerptsAsked)
-    }
-
-    @Test
-    fun `a body the Hub no longer holds says so, and offers nothing it cannot do`() {
-        answers = listOf(flowOf(Excerpt.Unavailable(Reason.NOT_ON_HUB)))
-        val web = suggestion("""[{"v":1,"kind":"web_snapshot","blob":"$SNAPSHOT","url":"https://example.invalid/notice"}]""")
-        compose.setContent { InboxPanes(ONE_PANE, shownOf(web), NoInboxActions, sources = sources()) }
-
-        compose.onNodeWithText(text(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_not_on_hub))).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
     }
 
     @Test
@@ -361,7 +319,7 @@ class InboxEvidenceTest {
     @Test
     fun `saving from a cited page in the Inbox asks where, and writes the cited Blob`() {
         val registry = Answering(TARGET)
-        val inbox = InboxModel(Review(store.db, ZoneId.of("Asia/Seoul")), store.scope())
+        val inbox = InboxModel(Review(store.db), store.scope())
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry: ActivityResultRegistry = registry
         }
@@ -384,7 +342,7 @@ class InboxEvidenceTest {
     private var made = 0
     private var rev = 0L
 
-    /** A suggestion as the Hub sends one, citing [evidence]. */
+    /** A suggestion citing [evidence]. */
     private fun suggestion(evidence: String, title: String = "공지"): String =
         """{"id":"${"%08x-0000-4000-8000-%012x".format(++made, made)}","source_artifact_id":"$ARTIFACT","action":"create_item",
             "proposed":{"kind":"note","title":"$title","fields":{}},"evidence":$evidence,"fingerprint":"$SNAPSHOT","state":"open"}"""
@@ -396,7 +354,7 @@ class InboxEvidenceTest {
         store.db.cache().put(CachedRow("artifact", SNAPSHOT_ARTIFACT, ++rev, SNAPSHOT_ROW))
         if (extracted) store.db.cache().put(CachedRow("artifact", EXTRACTION.id, ++rev, EXTRACTION_ROW))
         for (row in suggestions) store.db.cache().put(CachedRow("suggestion", idOf(row), ++rev, row))
-        return runBlocking { Review(store.db, ZoneId.of("Asia/Seoul")).observe().first() }
+        return runBlocking { Review(store.db).observe().first() }
     }
 
     /** The system's "save as", answered at once with [where]. */
@@ -422,7 +380,7 @@ class InboxEvidenceTest {
             "job_key":"${"34".repeat(32)}","pipeline_version":"1","input_hashes":["$SNAPSHOT"],"content_blob":"${EXTRACTION.body}",
             "created_at":"2026-03-02T01:00:01.000Z"}"""
 
-        /** The web_snapshot Artifact whose content is [SNAPSHOT], as the Hub sends it. */
+        /** The web_snapshot Artifact whose content is [SNAPSHOT]. */
         const val SNAPSHOT_ROW = """{"id":"$SNAPSHOT_ARTIFACT","artifact_type":"web_snapshot","subject_ref":"capture:0f8fad5b-d9cb-469f-a165-70867728950e",
             "job_key":"$SNAPSHOT","pipeline_version":"1","input_hashes":[],"content_blob":"$SNAPSHOT","created_at":"2026-03-02T01:00:00.000Z",
             "fetched":{"final_url":"https://example.invalid/notice?p=1","media_type":"text/html"}}"""

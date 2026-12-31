@@ -1,23 +1,16 @@
 package campuslife.android.capture
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.data.BlobEvent
 import campuslife.android.data.BlobFiles
-import campuslife.android.data.HubCopies
-import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
-import campuslife.android.data.SyncStore
+import campuslife.android.data.Captures
+import campuslife.android.data.commits
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureCommit
 import campuslife.wire.CloudPolicy
-import campuslife.wire.CommitCapture
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import campuslife.wire.wireJson
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
@@ -25,7 +18,6 @@ import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -37,19 +29,12 @@ class SharesTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val clock = Clock.fixed(Instant.parse("2026-03-02T01:00:00.123Z"), ZoneOffset.UTC)
     private val origin = Origin(OriginType.SHARE, app = "com.example.mail")
-    private lateinit var db: CampusLifeDatabase
-    private lateinit var sync: SyncStore
-    private lateinit var shares: Shares
-
-    @Before
-    fun open() {
-        db = Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build()
+    private val db = memoryDatabase()
+    private val shares by lazy {
         val files = BlobFiles(folder.newFolder("blobs"))
-        sync = SyncStore(db, files, clock, HubCopies(folder.newFolder(), clock))
-        shares = Shares(CaptureOutbox(db, files, clock))
+        Shares(Captures(ownerOf(db, files), files, clock))
     }
 
     @After
@@ -59,7 +44,7 @@ class SharesTest {
     fun `a single URL shared is the capture's url, with no file`() {
         val id = shares.keep(origin, "  https://example.invalid/notice?id=7\n", emptyList())
 
-        val capture = sent().single()
+        val capture = db.commits().single()
         assertEquals(id, capture.id)
         assertEquals(origin, capture.origin)
         assertEquals("https://example.invalid/notice?id=7", capture.url)
@@ -73,7 +58,7 @@ class SharesTest {
 
         shares.keep(origin, text, emptyList())
 
-        val capture = sent().single()
+        val capture = db.commits().single()
         assertNull(capture.url)
         assertNull(capture.userNote)
         val file = capture.attachments.single()
@@ -90,7 +75,7 @@ class SharesTest {
             shares.keep(origin, text, emptyList())
         }
 
-        val captures = sent()
+        val captures = db.commits()
         assertEquals(3, captures.size)
         for (capture in captures) {
             assertNull(capture.url)
@@ -110,7 +95,7 @@ class SharesTest {
             ),
         )
 
-        val files = sent().single().attachments
+        val files = db.commits().single().attachments
         assertEquals(listOf(AttachmentRole.FILE, AttachmentRole.FILE, AttachmentRole.FILE), files.map { it.role })
         assertEquals(listOf("강의자료.pdf", null, null), files.map { it.originalFilename })
         assertEquals(listOf("application/pdf", null, null), files.map { it.declaredMime })
@@ -122,7 +107,7 @@ class SharesTest {
         shares.keep(origin, "슬라이드 보냅니다", listOf(Shares.Shared({ "abc".byteInputStream() }, "a.pdf", "application/pdf")))
         shares.keep(origin, "https://example.invalid/a", listOf(Shares.Shared({ "de".byteInputStream() }, "b.pdf", "application/pdf")))
 
-        val (withText, withUrl) = sent()
+        val (withText, withUrl) = db.commits()
         assertEquals(listOf(AttachmentRole.FILE, AttachmentRole.TEXT), withText.attachments.map { it.role })
         assertNull(withText.url)
         assertEquals(listOf(AttachmentRole.FILE), withUrl.attachments.map { it.role })
@@ -134,16 +119,7 @@ class SharesTest {
         assertNull(shares.keep(origin, null, emptyList()))
         assertNull(shares.keep(origin, " \n\t", emptyList()))
 
-        assertEquals(emptyList<CaptureCommit>(), sent())
-    }
-
-    /** The captures a pass sends, once every Blob is stored. */
-    private fun sent(): List<CaptureCommit> {
-        for (upload in sync.uploads()) {
-            sync.onUpload(upload.sha256, BlobEvent.SESSION_OPENED)
-            sync.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
-        }
-        return sync.nextBatch().map { (wireJson.decodeFromString(MutationSerializer, it.body) as CommitCapture).capture }
+        assertEquals(emptyList<CaptureCommit>(), db.commits())
     }
 
     private fun sha256(bytes: ByteArray): String =

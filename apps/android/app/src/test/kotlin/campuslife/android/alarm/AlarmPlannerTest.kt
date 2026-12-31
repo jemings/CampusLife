@@ -168,7 +168,7 @@ class AlarmPlannerTest {
                 "fields" to fields,
             ),
         )
-        return UserData.ItemView(id, kind, row, pending = false)
+        return UserData.ItemView(id, kind, row)
     }
 
     private companion object {

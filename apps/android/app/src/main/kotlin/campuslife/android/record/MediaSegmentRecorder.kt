@@ -66,10 +66,10 @@ class MediaSegmentRecorder(
         try {
             media.stop()
         } catch (_: RuntimeException) {
-            // MediaRecorder.stop throws when no audio came before it; its documentation says the output file is not
-            // properly made then and should be deleted. It may still hold a header, so it is deleted rather than left
-            // to be sealed as a segment nothing can play.
-            last?.delete()
+            // MediaRecorder.stop throws when no audio came before it, and its documentation says to delete the file. It throws for
+            // other reasons too, as when the disk is full, and then the file may be all there is of the last minutes: only one
+            // that holds no sound goes.
+            if (last != null && !holdsRecorded(last)) last.delete()
         }
         val told = listener
         release()

@@ -44,7 +44,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
     @Test
     fun `a rail holds every destination, a bar five and the rest under 더보기`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 10 else 5)
+            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 9 else 5)
             compose.onAllNodes(more()).assertCountEquals(if (rail) 0 else 1)
             compose.assertTouchAreasApart(isPlace or more())
         }
@@ -76,7 +76,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
     @Test
     fun `a destination reaches down to the keyboard, or to the bar when the keyboard is lower or floats`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.goTo(Destination.LINK)
+            compose.goTo(Destination.SETTINGS)
             val window = compose.onRoot().fetchSemanticsNode().size.height
             val before = bottom()
 
@@ -92,15 +92,15 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
             scenario.keyboard(0, visible = true)
             compose.waitForIdle()
             assertEquals(before, bottom())
-            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 10 else 5)
+            compose.onAllNodes(isPlace).assertCountEquals(if (rail) 9 else 5)
             compose.goTo(Destination.RECORD)
             scenario.onActivity { assertEquals(Destination.RECORD, it.shown) }
         }
     }
 
-    /** Where the connection screen ends: its own scrolling column fills what the shell leaves it. */
+    /** Where the settings screen ends: its own scrolling column fills what the shell leaves it. */
     private fun bottom(): Int {
-        val screen = hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.pairing_type)))
+        val screen = hasScrollAction() and hasAnyDescendant(hasText(app.getString(R.string.settings_backup_none)))
         return compose.onNode(screen).fetchSemanticsNode().boundsInRoot.bottom.roundToInt()
     }
 
@@ -127,7 +127,7 @@ class AppShellWindowsTest(private val window: String, private val rail: Boolean)
         val laid = compose.onAllNodes(names, useUnmergedTree = true).fetchSemanticsNodes().map { node ->
             mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(it) }.single()
         }
-        assertEquals(if (rail) 10 else 5, laid.size)
+        assertEquals(if (rail) 9 else 5, laid.size)
         return laid.filter { it.multiParagraph.didExceedMaxLines || it.multiParagraph.height > it.size.height }.map { it.layoutInput.text.text }
     }
 

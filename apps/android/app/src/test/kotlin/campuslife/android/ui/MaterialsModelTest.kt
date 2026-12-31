@@ -7,9 +7,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.FeedRead
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
@@ -99,7 +99,6 @@ class MaterialsModelTest {
         scope = scope,
         named = { sha256 -> named[sha256] ?: MaterialShelf.Named(null, null) },
         held = { held },
-        moves = MutableStateFlow(0),
         feed = feed,
     )
 
@@ -418,7 +417,6 @@ class MaterialsModelTest {
                 scope = scope,
                 named = { MaterialShelf.Named(null, null) },
                 held = { flowOf(true) },
-                moves = MutableStateFlow(0),
             )
             again.chosen(original.attachment.id, TARGET)
             both10()
@@ -531,7 +529,6 @@ class MaterialsModelTest {
             scope = scope,
             named = { MaterialShelf.Named(null, null) },
             held = { held },
-            moves = MutableStateFlow(0),
         )
         try {
             slow.export(original)

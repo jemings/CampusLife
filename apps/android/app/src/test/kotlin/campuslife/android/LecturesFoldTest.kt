@@ -64,14 +64,14 @@ class LecturesFoldTest {
             compose.onNodeWithText("문단 20").assertIsDisplayed()
             compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasContentDescription(cited()))
             compose.onNodeWithContentDescription(cited()).performClick()
-            waitFor(app.getString(R.string.materials_to_pairing))
+            waitFor(app.getString(R.string.materials_back))
             compose.goTo(Destination.HOME)
             compose.goTo(Destination.LECTURES)
             compose.onNodeWithText(LectureRows.FIRST).assertIsDisplayed()
             val before = app.graph.lectures.open.value
 
             scenario.becomes(AppShellTest.FOLDED)
-            compose.onNodeWithText(app.getString(R.string.materials_to_pairing)).assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.materials_back)).assertIsDisplayed()
             compose.onNodeWithTag(DETAIL_PANE).assertIsNotDisplayed()
             assertEquals(before, app.graph.lectures.open.value)
 

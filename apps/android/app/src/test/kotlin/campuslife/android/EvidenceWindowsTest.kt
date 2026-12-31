@@ -53,7 +53,7 @@ class EvidenceWindowsTest(private val window: String, private val twoPanes: Bool
         for (destination in WHERE) {
             citing(destination)
             press(PAGE)
-            waitFor(app.getString(R.string.materials_to_pairing))
+            waitFor(app.getString(R.string.materials_back))
 
             compose.onNodeWithTag(DETAIL_PANE).assertIsDisplayed()
             if (twoPanes) compose.onNodeWithTag(LIST_PANE).assertIsDisplayed() else compose.onNodeWithTag(LIST_PANE).assertIsNotDisplayed()
@@ -67,8 +67,8 @@ class EvidenceWindowsTest(private val window: String, private val twoPanes: Bool
             for (destination in WHERE) {
                 val cited = citing(destination)
                 press(GONE)
-                waitFor(app.getString(R.string.lectures_cite_not_here))
-                val told = compose.onNodeWithText(app.getString(R.string.lectures_cite_not_here))
+                waitFor(app.getString(R.string.cite_gone))
+                val told = compose.onNodeWithText(app.getString(R.string.cite_gone))
                 told.performScrollTo()
                 told.assertIsDisplayed()
 

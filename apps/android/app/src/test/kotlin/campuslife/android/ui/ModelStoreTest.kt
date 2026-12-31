@@ -7,7 +7,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Review
 import campuslife.android.data.UserData
-import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,7 +62,7 @@ class ModelStoreTest {
             .setQueryCallback(
                 { sql, _ ->
                     // Room calls back in the query's own thread, before the query reads the store.
-                    if ("web_snapshot" in sql && "FROM mutation_outbox" in sql && holding.compareAndSet(true, false)) {
+                    if ("web_snapshot" in sql && holding.compareAndSet(true, false)) {
                         running.countDown()
                         closed.await(1, TimeUnit.SECONDS)
                     }
@@ -73,7 +72,7 @@ class ModelStoreTest {
             .build()
         val store = ModelStore(db)
         val scope = store.scope(Dispatchers.IO)
-        val model = InboxModel(Review(db, ZoneId.of("Asia/Seoul")), scope)
+        val model = InboxModel(Review(db), scope)
         scope.launch { model.shown.collect {} }
         assertTrue("the Inbox's query did not start", running.await(5, TimeUnit.SECONDS))
 

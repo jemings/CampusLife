@@ -227,7 +227,7 @@ private fun AgendaRow(
 }
 
 /**
- * What a row says, here and on home: its title, what it is and when, and how it stands with the Hub. With no check
+ * What a row says, here and on home: its title, what it is and when, and whether an edit of it was lost. With no check
  * beside it, [done] has it say that it is done.
  */
 @Composable
@@ -241,7 +241,6 @@ internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, d
             stringResource(R.string.progress_cancelled).takeIf { row.cancelled },
         ).joinToString(" · ")
         if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall)
-        if (row.pending) Text(stringResource(R.string.agenda_pending), style = MaterialTheme.typography.bodySmall)
         if (row.conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
     }
 }
@@ -270,7 +269,6 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     val item = AgendaList.itemOf(view)
     Text(view.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     Text(kindName(view.kind))
-    if (view.pending) Text(stringResource(R.string.agenda_pending))
     if (conflicted) Text(stringResource(R.string.agenda_conflict), color = MaterialTheme.colorScheme.error)
     if (item == null) return
     val progress = Agenda.progressOf(item.fields)
@@ -285,7 +283,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     }
     val held = ItemEdits.held(item.fields)
     val dated = editor?.takeIf { view.kind in ItemEdits.DATED }
-    // A reminders array with one this build cannot read is shown as far as it reads and edited on the Hub; the due time
+    // A reminders array with one this build cannot read is shown as far as it reads and not edited; the due time
     // still moves here, its reminders staying where they are (the contract lets due_at go alone).
     // One form at a time: while the due time is typed, its reminders are edited by the move alone.
     val typingDue = editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == view.id
@@ -294,7 +292,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
     val reminders = held ?: ItemEdits.readable(item.fields)
     if (reminders.isNotEmpty() || dated != null) Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
-    if (dated != null && held == null) Text(stringResource(R.string.item_reminders_on_hub), style = MaterialTheme.typography.bodySmall)
+    if (dated != null && held == null) Text(stringResource(R.string.item_reminders_unread), style = MaterialTheme.typography.bodySmall)
     // Shown in time order; the array goes out as it is held (decision 9).
     for (at in reminders.sorted()) {
         Row(verticalAlignment = Alignment.CenterVertically) {

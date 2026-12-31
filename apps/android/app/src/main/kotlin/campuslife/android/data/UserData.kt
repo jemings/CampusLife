@@ -6,11 +6,9 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
-import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
-import campuslife.wire.Restore
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
 import campuslife.wire.withExactNumbers
@@ -21,12 +19,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Queues the create of an Item from [data], its text NFC, and returns its id; holding the transaction. */
-internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
+/** Creates an Item from [data], its text NFC, and returns its id. */
+internal fun OwnerDevice.Writing.createItem(data: ItemData): String {
     require(data.title.isNotEmpty()) { "an Item has a title" }
     val id = UUID.randomUUID().toString()
     val canonical = data.copy(
@@ -34,49 +31,42 @@ internal fun CampusLifeDatabase.queueCreate(data: ItemData): String {
         body = data.body?.let { nfc(it) },
         fields = data.fields.canonical().jsonObject,
     )
-    enqueue(CreateItem(UUID.randomUUID().toString(), id, canonical), TransferState.PENDING)
+    apply(CreateItem(UUID.randomUUID().toString(), id, canonical))
     return id
 }
 
 internal fun JsonElement.canonical(): JsonElement = nfcStrings().withExactNumbers()
 
-/**
- * This device does not hold the row an edit names: gone for good, or out of the cache only until the feed is read again, as
- * after a changed epoch (D24).
- */
+/** The owner does not have the row an edit names: it is gone for good. */
 internal class NotHeld(message: String) : IllegalArgumentException(message)
 
 /** One row a patch or delete names. */
 data class EntityRef(val entity: MutableEntity, val id: String)
 
 /**
- * The write seam for user data (decision 5): ids, mutation_ids and every set entry's from are made in here.
- * What it shows is the Hub's last state with this device's unfinished Mutations laid over it. [wrote] runs after
- * each write that queued a Mutation, once it is queued.
+ * The write seam for user data (decision 5): ids, mutation_ids and every set entry's from are made in here. [wrote] runs
+ * after each write, once it is stored.
  */
-class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit = {}) {
+class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {}) {
+    private val db = owner.db
+
     /**
-     * What this device had written of an Item as it was read: the [newest] Mutation it kept of it, null for none, and at
-     * each key that shows a write of its own laid over the Hub's value the Mutation that wrote it. They are ids and no
-     * places in the Outbox, as a changed epoch gives a Mutation another place (D24).
+     * What this phone had written of an Item as it was read: the [newest] Mutation it kept of it, null for none. It is an id
+     * and no place in the Outbox, as the Mutation may be forgotten since.
      */
-    data class Mark(val newest: String? = null, val by: Map<String, String> = emptyMap())
+    data class Mark(val newest: String? = null)
 
     /** The values a screen drew at the keys an edit reads or sets, JsonNull for absent, and the [mark] of what it drew them from. */
     data class Drawn(val values: Map<String, JsonElement>, val mark: Mark = Mark())
 
-    /**
-     * The Mutation [mutationId] that set what an edit chose, and at each key the write of this device it went [over], if one;
-     * [over] is null for an earlier Mutation, which had set the value already.
-     */
-    class Wrote internal constructor(val mutationId: String, internal val over: Map<String, String>?)
+    /** The Mutation [mutationId], which set what an edit chose. */
+    data class Wrote internal constructor(val mutationId: String)
 
-    /** An Item as shown; [pending] while a Mutation of it has not been answered. */
+    /** An Item as shown. */
     data class ItemView(
         val id: String,
         val kind: ItemKind,
         val row: JsonObject,
-        val pending: Boolean,
         val mark: Mark = Mark(),
     ) {
         val title: String get() = row.getValue("title").jsonPrimitive.content
@@ -86,36 +76,35 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
 
     /** Creates an Item and returns its id. */
     fun create(data: ItemData): String {
-        val id = db.inTransaction { db.queueCreate(data) }
+        val id = owner.write { createItem(data) }
         afterCommit(wrote)
         return id
     }
 
     /**
-     * Creates the Items of [list] in one local transaction, all or none, and returns their ids in its order: a repeat's
-     * Items are queued together and replanned once (#117 decision 7).
+     * Creates the Items of [list] in one transaction, all or none, and returns their ids in its order: a repeat's Items are
+     * created together and replanned once (#117 decision 7).
      */
     fun createAll(list: List<ItemData>): List<String> {
         require(list.isNotEmpty()) { "no Item to create" }
-        val ids = db.inTransaction { list.map { db.queueCreate(it) } }
+        val ids = owner.write { list.map { createItem(it) } }
         afterCommit(wrote)
         return ids
     }
 
     /**
      * An edit made on a screen that drew [drawn]: sets each key [changes] gives (a column or fields.<key>), one of [drawn]'s,
-     * to its value; JsonNull removes it. What it goes over is worked out here, as it is stored ([OwnWrites]): this device's
-     * own writes since the drawing are followed, and another device's value is not, so the Hub answers that with a conflict
-     * (D18). [changes] is given the values the edit goes over, and gives null for no edit. A value that is there already is not
-     * sent; but one that another device's value took the place of since, or that comes after a write another device's value
-     * won over, goes out over what the screen drew, though it is the same, for the Hub to keep it in a conflict. It does not
-     * while the last write of this device waits to set the same. Returns the Mutation that sets what was chosen, this one or
-     * an earlier one of this device; null when no write of its own does.
+     * to its value; JsonNull removes it. What it goes over is worked out here, as it is stored ([OwnWrites]): this phone's own
+     * writes since the drawing are followed, and another device's value is not, so the owner answers that with a conflict (D18).
+     * [changes] is given the values the edit goes over, and gives null for no edit. A value that is there already is not
+     * written; but one that another device's value took the place of since, or that comes after a write another device's value
+     * won over, goes over what the screen drew, though it is the same, for the owner to keep it in a conflict. Returns the
+     * Mutation that sets what was chosen, this one or an earlier one of this phone; null when no write of its own does.
      */
     fun patch(ref: EntityRef, drawn: Drawn, changes: (Map<String, JsonElement>) -> Map<String, JsonElement>?): Wrote? {
-        var queued: String? = null
-        val made = db.inTransaction {
-            val shown = requireShown(ref).row
+        var written: String? = null
+        val made = owner.write {
+            val shown = requireShown(ref)
             val own = ownWrites(ref)
             val over = drawn.values.mapValues { (key, value) ->
                 requireKey(key)
@@ -123,55 +112,46 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
             }
             val wanted = changes(over.mapValues { (key, from) -> (from.value as? Seen.Value)?.from ?: drawn.values.getValue(key) })
             val set = LinkedHashMap<String, SetEntry>()
-            val standing = HashMap<String, String>()
             var there: String? = null
             for ((key, value) in wanted.orEmpty()) {
                 val to = OwnWrites.seenOf(ref.entity, key, value)
                 val from = requireNotNull(over[key]) { "$key was not drawn" }
                 val before = OwnWrites.seenOf(ref.entity, key, drawn.values.getValue(key))
-                // The value drawn is a choice only once this device wrote since.
-                val isChoice = before != to || (from.by != null && from.by != drawn.mark.by[key])
+                // The value drawn is a choice only once this phone wrote since.
+                val isChoice = before != to || from.by != null
                 val gone = isChoice && OwnWrites.seenOf(ref.entity, key, valueAt(shown, key)) != to
                 when {
-                    from.value != to -> {
-                        set[key] = SetEntry(from.value, value.canonical())
-                        from.by?.let { standing[key] = it }
-                    }
-                    from.beyond != null && from.beyond.waiting == to -> there = from.beyond.id
-                    from.beyond != null || gone -> set[key] = SetEntry(before, value.canonical())
+                    from.value != to -> set[key] = SetEntry(from.value, value.canonical())
+                    from.passed || gone -> set[key] = SetEntry(before, value.canonical())
                     else -> there = from.by
                 }
             }
-            queued = queuePatch(ref, set)
-            queued?.let { Wrote(it, standing) } ?: there?.let { Wrote(it, null) }
+            written = applyPatch(ref, set)
+            (written ?: there)?.let(::Wrote)
         }
-        if (queued != null) afterCommit(wrote)
+        if (written != null) afterCommit(wrote)
         return made
     }
 
-    /**
-     * Puts back at [key] what the write [made] of the row went over, as it is there now: this device's value under it if
-     * that stands, else what the Hub has. A write that does not stand, as it was refused or met a conflict, has nothing to
-     * take back.
-     */
+    /** Puts back at [key] what the write [made] of the row went over. A write that met a conflict has nothing to take back. */
     fun takeBack(ref: EntityRef, made: Wrote, key: String) {
-        val queued = db.inTransaction {
+        val written = owner.write {
             requireShown(ref)
-            val (from, to) = ownWrites(ref).back(made, key) ?: return@inTransaction null
-            if (from == to) null else queuePatch(ref, mapOf(key to SetEntry(from, (to as Seen.Value).from)))
+            val (from, to) = ownWrites(ref).back(made.mutationId, key) ?: return@write null
+            if (from == to) null else applyPatch(ref, mapOf(key to SetEntry(from, (to as Seen.Value).from)))
         }
-        if (queued != null) afterCommit(wrote)
+        if (written != null) afterCommit(wrote)
     }
 
-    /** Whether what [made] set at [key] of the row stands, as it changes: not once the Hub refused it or kept another value. */
+    /** Whether what [made] set at [key] of the row stands: not when another value was kept there. */
     fun observeStands(ref: EntityRef, made: Wrote, key: String): Flow<Boolean> = db.outbox().observeMutation(made.mutationId).map { row ->
         row == null || runCatching { OwnWrites(ref.entity, listOf(row)).stands(row.mutationId, key) }.getOrDefault(false)
     }
 
     fun delete(ref: EntityRef) {
-        db.inTransaction {
+        owner.write {
             requireShown(ref)
-            db.enqueue(Delete(UUID.randomUUID().toString(), ref.entity, ref.id), TransferState.PENDING)
+            apply(Delete(UUID.randomUUID().toString(), ref.entity, ref.id))
         }
         afterCommit(wrote)
     }
@@ -182,130 +162,65 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
      */
     fun findOrCreate(data: ItemData, same: (ItemView) -> Boolean): String {
         var created = false
-        val id = db.inTransaction {
-            shownItems(db.outbox().itemLayers()).firstOrNull(same)?.id ?: db.queueCreate(data).also { created = true }
-        }
+        val id = owner.write { items().firstOrNull(same)?.id ?: createItem(data).also { created = true } }
         if (created) afterCommit(wrote)
         return id
     }
 
     /** What [observeItems] shows now. */
-    fun items(): List<ItemView> = shownItems(db.outbox().itemLayers())
+    fun items(): List<ItemView> = db.cache().items().mapNotNull { heldOf(it).item }
 
     /** Items as shown, soft-deleted ones left out. */
-    fun observeItems(): Flow<List<ItemView>> = db.outbox().observeItemLayers().map(::shownItems)
+    fun observeItems(): Flow<List<ItemView>> = db.cache().observeItems().map { rows -> rows.mapNotNull { heldOf(it).item } }
 
     /** One Item: as [observeItems] shows it, and null when it is not here or, as [trashed] tells, is deleted. */
     data class Held(val item: ItemView?, val trashed: Boolean)
 
     /** The Item [id] alone, as it changes. */
-    fun observeItem(id: String): Flow<Held> = db.outbox().observeItemLayersOf(id).map { heldOf(id, it) }
+    fun observeItem(id: String): Flow<Held> = db.cache().observeItem(id).map(::heldOf)
 
     /** What [observeItem] shows now. */
-    fun item(id: String): ItemView? = heldOf(id, db.outbox().itemLayersOf(id)).item
+    fun item(id: String): ItemView? = heldOf(db.cache().item(id)).item
 
     /**
      * The Items a conflict line shows on (#117 decisions 5, 6), each with the keys of [CONFLICT_KEYS] whose latest
-     * answered Mutation from this device the Hub answered with that key not written, as long as the Outbox keeps the
-     * answer (SENT_RETENTION_DAYS). A later answer for the same key, applied or refused, takes the key away; an answer
+     * answered Mutation from this phone did not write that key, as long as the Outbox keeps the answer ([OwnerDevice.look]). A
+     * later answer for the same key, applied or refused, takes the key away; an answer
      * for another key of the Item leaves it.
      */
     fun observeConflicted(): Flow<Map<String, Set<String>>> = db.outbox().observeAnswersOf(MutableEntity.ITEM.wireName()).map(::lostKeys)
 
     private fun requireKey(key: String) = require(SET_KEY.matches(key) && key != FIELDS) { "$key is not a set key" }
 
-    /** Queues a patch of [set] and returns its id, null for none; holding the transaction. */
-    private fun queuePatch(ref: EntityRef, set: Map<String, SetEntry>): String? {
+    /** Applies a patch of [set] and returns its id, null for none. */
+    private fun OwnerDevice.Writing.applyPatch(ref: EntityRef, set: Map<String, SetEntry>): String? {
         if (set.isEmpty()) return null
         val id = UUID.randomUUID().toString()
-        db.enqueue(Patch(id, ref.entity, ref.id, set), TransferState.PENDING)
+        apply(Patch(id, ref.entity, ref.id, set))
         return id
     }
 
     private fun ownWrites(ref: EntityRef) = OwnWrites(ref.entity, db.outbox().keptOf(ref.entity.wireName(), ref.id))
 
-    private fun shownItems(layers: List<ItemLayer>): List<ItemView> =
-        layers.groupBy { it.id }.mapNotNull { (id, rows) -> heldOf(id, rows).item }
-
-    /** The Item [id] of its cached row and the outbox rows over it, all in [rows]. */
-    private fun heldOf(id: String, rows: List<ItemLayer>): Held {
-        val base = rows.firstOrNull { it.state == null }?.json
-        val shown = fold(base, rows.mapNotNull { row -> row.state?.takeIf { it != NEWEST_OF_ITEM }?.let { Layer(row.json, it, row.result) } })
-        val item = shown?.takeUnless { it.deleted }?.let {
-            val mark = Mark(rows.firstOrNull { row -> row.state == NEWEST_OF_ITEM }?.json, it.by)
-            ItemView(id, ItemKind(it.row.getValue("kind").jsonPrimitive.content), it.row, it.pending, mark)
-        }
-        return Held(item, trashed = shown?.deleted == true)
+    private fun heldOf(held: ItemRow?): Held {
+        val row = held?.let { wireJson.parseToJsonElement(it.json).jsonObject } ?: return Held(null, trashed = false)
+        if (isDeleted(row)) return Held(null, trashed = true)
+        return Held(ItemView(held.id, ItemKind(row.getValue("kind").jsonPrimitive.content), row, Mark(held.newest)), trashed = false)
     }
 
-    /** One outbox row laid over the cache; [result] is the answer that ended its sending, if any. */
-    private class Layer(val body: String, val state: String, val result: String?) {
-        /** The keys of a partly applied patch the Hub kept its own value for: the cache shows those. */
-        fun conflicted(): List<String> =
-            result?.let { wireJson.decodeFromString(MutationResult.serializer(), it).decided().conflictedFields }.orEmpty()
+    /** Whether the row [ref] names is there and not in the trash; within a write. */
+    internal fun shows(ref: EntityRef): Boolean = rowOf(ref)?.let { !isDeleted(it) } == true
+
+    private fun requireShown(ref: EntityRef): JsonObject {
+        val row = rowOf(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this phone")
+        require(!isDeleted(row)) { "${ref.entity.wireName()} ${ref.id} is deleted" }
+        return row
     }
 
-    /** [by] holds at each key a patch laid over the cache set the Mutation that did. */
-    private class Shown(val row: JsonObject, val deleted: Boolean, val pending: Boolean, val by: Map<String, String>)
+    private fun rowOf(ref: EntityRef): JsonObject? =
+        db.cache().get(ref.entity.wireName(), ref.id)?.let { wireJson.parseToJsonElement(it.data).jsonObject }
 
-    /** Whether the row [ref] names is shown now, not deleted here or at the Hub; holding the transaction. */
-    internal fun shows(ref: EntityRef): Boolean = shown(ref) != null
-
-    private fun requireShown(ref: EntityRef): Shown {
-        val held = held(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this device")
-        require(!held.deleted) { "${ref.entity.wireName()} ${ref.id} is deleted" }
-        return held
-    }
-
-    private fun shown(ref: EntityRef): Shown? = held(ref)?.takeUnless { it.deleted }
-
-    /** The row of [ref] as shown, a deleted one too; null when neither the cache nor this device's writes hold it. */
-    private fun held(ref: EntityRef): Shown? {
-        val entity = ref.entity.wireName()
-        val base = db.cache().get(entity, ref.id)?.data
-        return fold(base, db.outbox().overlayOf(entity, ref.id).map { Layer(it.body, it.state, it.result) })
-    }
-
-    private fun fold(base: String?, layers: List<Layer>): Shown? {
-        var row = base?.let { wireJson.parseToJsonElement(it).jsonObject }
-        var deleted = row?.get(DELETED_AT).let { it != null && it != JsonNull }
-        var pending = false
-        var by = emptyMap<String, String>()
-        for (layer in layers) {
-            when (val mutation = wireJson.decodeFromString(MutationSerializer, layer.body)) {
-                is CreateItem -> {
-                    row = created(mutation)
-                    deleted = false
-                    by = emptyMap()
-                }
-                is Patch -> {
-                    val set = mutation.set - layer.conflicted().toSet()
-                    row = row?.let { overlay(it, set) }
-                    by = by + set.keys.associateWith { mutation.mutationId }
-                }
-                is Delete -> deleted = true
-                is Restore -> deleted = false
-                else -> Unit
-            }
-            if (layer.state in UNANSWERED) pending = true
-        }
-        return row?.let { Shown(it, deleted, pending, by) }
-    }
-
-    private fun created(create: CreateItem): JsonObject {
-        val data = create.data.copy(fields = create.data.fields.withExactNumbers().jsonObject)
-        return JsonObject(mapOf(ID to JsonPrimitive(create.id)) + wireJson.encodeToJsonElement(ItemData.serializer(), data).jsonObject)
-    }
-
-    private fun overlay(row: JsonObject, set: Map<String, SetEntry>): JsonObject =
-        set.entries.fold(row) { shown, (key, entry) ->
-            val field = key.removePrefix(FIELDS_PREFIX)
-            if (field == key) {
-                shown.with(key, entry.to)
-            } else {
-                shown.with(FIELDS, (shown[FIELDS] as? JsonObject ?: JsonObject(emptyMap())).with(field, entry.to))
-            }
-        }
+    private fun isDeleted(row: JsonObject): Boolean = row[DELETED_AT].let { it != null && it != JsonNull }
 
     private fun valueAt(row: JsonObject, key: String): JsonElement {
         val field = key.removePrefix(FIELDS_PREFIX)
@@ -313,16 +228,11 @@ class UserData(private val db: CampusLifeDatabase, private val wrote: () -> Unit
         return value ?: JsonNull
     }
 
-    private fun JsonObject.with(key: String, value: JsonElement): JsonObject =
-        JsonObject(if (value == JsonNull) this - key else this + (key to value))
-
     private companion object {
-        const val ID = "id"
         const val FIELDS = "fields"
         const val FIELDS_PREFIX = "fields."
         const val DELETED_AT = "deleted_at"
         val SET_KEY = Regex("[a-z][a-z_]*|fields\\.[a-z][a-z_]*")
-        val UNANSWERED = setOf(TransferState.HELD.column, TransferState.PENDING.column)
     }
 }
 
@@ -342,7 +252,3 @@ internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {
     }
     return lost.filterValues { it.isNotEmpty() }
 }
-
-/** The Hub kept another device's value of [key]: a conflict that names it, or that wrote only other keys. */
-internal fun MutationResult.lost(key: String): Boolean =
-    result == MutationOutcome.CONFLICT && (conflictedFields?.contains(key) ?: (appliedFields?.contains(key) != true))

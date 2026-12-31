@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
-import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
 import campuslife.android.ui.HomeFixtures.board
@@ -78,37 +77,25 @@ class HomeContentTest {
     }
 
     @Test
-    fun `connecting is offered only once it is known that this phone is not connected`() {
-        show(HomeShown(board("2026-03-04T08:59"), linked = null))
-        compose.onNodeWithText(text(R.string.home_connect)).assertDoesNotExist()
-        shown = shown.copy(linked = true)
-        compose.onNodeWithText(text(R.string.home_connect)).assertDoesNotExist()
-
-        shown = shown.copy(linked = false)
-        compose.onNodeWithText(text(R.string.home_connect)).performClick()
-
-        assertEquals(listOf("go LINK"), pressed)
-    }
-
-    @Test
     fun `each quick action and each number asks for its own`() {
         show(HomeShown(board("2026-03-04T08:59", wednesday)))
 
         for (each in listOf(R.string.home_note, R.string.capture_photo, R.string.capture_import)) press(text(each))
-        for (each in listOf(R.string.home_this_week, R.string.home_remaining, R.string.home_to_send, R.string.home_awaiting)) press(text(each))
+        for (each in listOf(R.string.home_this_week, R.string.home_remaining, R.string.home_awaiting)) press(text(each))
 
-        assertEquals(listOf("note", "photo", "import", "go CAMPUS", "go AGENDA", "go CAPTURE", "go INBOX"), pressed)
+        assertEquals(listOf("note", "photo", "import", "go CAMPUS", "go AGENDA", "go INBOX"), pressed)
     }
 
     @Test
-    fun `captures that need the user are said apart from those to send, and only when there are any`() {
-        show(HomeShown(board("2026-03-04T08:59", wednesday), toSend = 2, attention = 1))
-        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2") and hasText("확인 필요 1개")).assertExists()
+    fun `that a damaged database was moved aside is said above all else, until the user read it`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), damaged = true))
 
-        shown = shown.copy(attention = 0)
+        sees(text(R.string.damaged_kept))
+        press(text(R.string.damaged_read))
+        assertEquals(listOf("damaged read"), pressed)
 
-        compose.onNode(hasText(text(R.string.home_to_send)) and hasText("2")).assertExists()
-        compose.onNode(hasText("확인 필요", substring = true)).assertDoesNotExist()
+        shown = shown.copy(damaged = false)
+        compose.onNodeWithText(text(R.string.damaged_kept)).assertDoesNotExist()
     }
 
     @Test
@@ -176,5 +163,6 @@ class HomeContentTest {
         onNote = { pressed += "note" },
         onOpenItem = { pressed += "open $it" },
         onGo = { pressed += "go $it" },
+        onDamagedRead = { pressed += "damaged read" },
     )
 }

@@ -5,27 +5,16 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.agenda.AgendaList
-import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.EntityRef
-import campuslife.android.data.HubCopies
-import campuslife.android.data.SyncMeta
-import campuslife.android.data.SyncStore
-import campuslife.android.data.TransferState
 import campuslife.android.data.UserData
-import campuslife.wire.Change
-import campuslife.wire.ChangesPage
-import campuslife.wire.EntityName
+import campuslife.android.data.applied
+import campuslife.android.data.hold
 import campuslife.wire.MutableEntity
-import campuslife.wire.MutationOutcome
-import campuslife.wire.MutationResult
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.Progress
-import campuslife.wire.RejectReason
 import campuslife.wire.Seen
 import campuslife.wire.SetEntry
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -47,7 +36,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -72,9 +60,7 @@ class AgendaModelTest {
     private val clock = Clock.fixed(Instant.parse("2026-03-04T01:00:00Z"), ZoneOffset.UTC)
     private lateinit var store: ModelStore
     private val db: CampusLifeDatabase get() = store.db
-    private lateinit var sync: SyncStore
     private lateinit var model: AgendaModel
-    private var rev = 0L
 
     /** What the model's scope did not catch: a crash of the app, which has no handler there. */
     private val uncaught = ConcurrentLinkedQueue<Throwable>()
@@ -84,8 +70,6 @@ class AgendaModelTest {
         store = ModelStore(
             Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path).allowMainThreadQueries().build(),
         )
-        sync = SyncStore(db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
-        db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
         model = AgendaModel(UserData(db), clock, store.scope(context = CoroutineExceptionHandler { _, thrown -> uncaught += thrown }))
     }
 
@@ -93,15 +77,13 @@ class AgendaModelTest {
     fun close() = store.close()
 
     @Test
-    fun `a check sends completed over the progress the row showed, and shows checked and pending until answered`() {
+    fun `a check writes completed over the progress the row showed, and shows checked`() {
         pull(task(TASK, "보고서", "in_progress"))
 
         model.check(row(TASK))
 
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("in_progress")), JsonPrimitive("completed"))), sentPatch().set)
-        val shown = rowWhen(TASK) { it.checked }
-        assertTrue(shown.pending)
-        assertEquals(TransferState.PENDING.column, db.outbox().lastOf("item", TASK)!!.state)
+        assertEquals(Progress.COMPLETED, rowWhen(TASK) { it.checked }.progress)
     }
 
     /** D18: the check's `seen` is what the row showed the user, so a value that arrived since shows as a conflict. */
@@ -172,30 +154,21 @@ class AgendaModelTest {
         model.check(row(DONE))
         model.uncheck(row(TASK))
 
-        assertEquals(0, sync.nextBatch().size)
+        assertEquals(0, db.outbox().all().size)
         assertNull(model.lastCheck.value)
     }
 
     @Test
-    fun `a conflict shows the Hub's value and the conflict line, a partly applied one too, an applied one neither`() {
-        pull(task(TASK, "보고서", "planned"), task(DONE, "발표", "planned"), task(OTHER, "읽기", "planned"))
-        for (id in listOf(TASK, DONE, OTHER)) model.check(row(id))
-        val ids = sync.nextBatch().associate { wireJson.decodeFromString(MutationSerializer, it.body).let { m -> (m as Patch).id to it.mutationId } }
+    fun `a check another device's value wins over shows that value and the conflict line, and one that wins neither`() {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "읽기", "planned"))
 
-        sync.onResults(
-            listOf(
-                MutationResult(ids.getValue(TASK), MutationOutcome.CONFLICT, appliedFields = emptyList(), conflictedFields = listOf(PROGRESS)),
-                MutationResult(ids.getValue(DONE), MutationOutcome.CONFLICT, appliedFields = listOf("title"), conflictedFields = listOf(PROGRESS)),
-                MutationResult(ids.getValue(OTHER), MutationOutcome.APPLIED),
-            ),
-        )
+        checkLost()
+        model.check(row(OTHER))
 
-        val lost = rowWhen(TASK) { it.conflicted && !it.checked }
-        assertEquals(Progress.PLANNED, lost.progress)
-        assertFalse(lost.pending)
-        assertTrue(rowWhen(DONE) { it.conflicted }.conflicted)
+        val lost = rowWhen(TASK) { it.conflicted }
+        assertEquals(Progress.BLOCKED to false, lost.progress to lost.checked)
         assertFalse(rowWhen(OTHER) { it.checked }.conflicted)
-        assertEquals(setOf(TASK, DONE), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { it.size == 2 } } })
+        assertEquals(setOf(TASK), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { it.isNotEmpty() } } })
     }
 
     @Test
@@ -574,103 +547,80 @@ class AgendaModelTest {
     @Test
     fun `a progress edit applied after a progress conflict takes the conflict line away`() {
         pull(task(TASK, "보고서", "planned"))
-        model.check(row(TASK))
-        answer(MutationOutcome.CONFLICT)
-        assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
+        checkLost()
 
-        model.check(rowWhen(TASK) { !it.checked && !it.pending })
-        answer(MutationOutcome.APPLIED)
+        model.check(rowWhen(TASK) { it.conflicted })
 
-        assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
+        assertTrue(rowWhen(TASK) { !it.conflicted }.checked)
         assertEquals(emptySet<String>(), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK !in it } } })
         assertEquals(emptyMap<String, Set<String>>(), lost())
     }
 
     /** Before PR3 an applied edit of the title took the line away, though progress still showed the other device's value. */
     @Test
-    fun `an edit of another key, applied or refused, leaves a progress conflict's line`() {
+    fun `an edit of another key leaves a progress conflict's line`() {
         pull(task(TASK, "보고서", "planned"))
-        model.check(row(TASK))
-        answer(MutationOutcome.CONFLICT)
+        checkLost()
 
         patch(TASK, "title", JsonPrimitive("보고서 2"), JsonPrimitive("보고서"))
-        answer(MutationOutcome.APPLIED)
-        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:00:00.000Z"]"""), JsonNull)
-        answer(MutationOutcome.APPLIED)
-        patch(TASK, DUE, JsonPrimitive("2026-03-06T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
-        answer(MutationOutcome.REJECTED)
+        patch(TASK, REMINDERS, NINE, JsonNull)
 
         assertEquals(mapOf(TASK to setOf(PROGRESS)), lost())
-        assertTrue(rowWhen(TASK) { it.conflicted && !it.pending }.conflicted)
+        assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
         assertEquals(setOf(TASK), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK in it } } })
     }
 
     @Test
-    fun `a reminders conflict goes with the next reminders answer, applied or refused, and a due time's with the next due time's`() {
+    fun `a reminders conflict goes with the next reminders applied, and a due time's with the next due time's`() {
         pull(task(TASK, "보고서", "planned"))
-        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:00:00.000Z"]"""), JsonNull)
-        answer(MutationOutcome.CONFLICT, REMINDERS)
-        patch(TASK, DUE, JsonPrimitive("2026-03-06T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
-        answer(MutationOutcome.CONFLICT, DUE)
+        patch(TASK, REMINDERS, NINE, Json.parseToJsonElement("""["2026-03-04T23:00:00.000Z"]"""))
+        patch(TASK, DUE, JsonPrimitive("2026-03-06T01:00:00.000Z"), JsonPrimitive("2026-03-04T01:00:00.000Z"))
         assertEquals(mapOf(TASK to setOf(REMINDERS, DUE)), lost())
 
         // A progress edit applied answers neither key.
         model.check(row(TASK))
-        answer(MutationOutcome.APPLIED)
         assertEquals(mapOf(TASK to setOf(REMINDERS, DUE)), lost())
 
-        patch(TASK, REMINDERS, Json.parseToJsonElement("""["2026-03-05T00:30:00.000Z"]"""), JsonNull)
-        answer(MutationOutcome.REJECTED)
+        patch(TASK, REMINDERS, NINE, JsonNull)
         assertEquals(mapOf(TASK to setOf(DUE)), lost())
         assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
 
         patch(TASK, DUE, JsonPrimitive("2026-03-07T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
-        answer(MutationOutcome.APPLIED)
         assertEquals(emptyMap<String, Set<String>>(), lost())
         assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
     }
 
-    /** A due time saved with the reminders it moved, the Hub writing the due time and keeping another device's reminders. */
+    /** A due time saved with the reminders it moved, the owner writing the due time and keeping another device's reminders. */
     @Test
     fun `a partly applied edit shows the line for the key it lost only`() {
         pull(task(TASK, "보고서", "planned"))
-        val drawn = UserData.Drawn(mapOf(DUE to JsonPrimitive("2026-03-05T01:00:00.000Z"), REMINDERS to JsonNull))
-        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), drawn) {
-            mapOf(DUE to JsonPrimitive("2026-03-06T01:00:00.000Z"), REMINDERS to Json.parseToJsonElement("""["2026-03-06T00:00:00.000Z"]"""))
-        }
-        val id = sync.nextBatch().single().mutationId
-        sync.onResults(listOf(MutationResult(id, MutationOutcome.CONFLICT, appliedFields = listOf(DUE), conflictedFields = listOf(REMINDERS))))
+        val drawn = UserData.Drawn(mapOf(DUE to JsonPrimitive("2026-03-05T01:00:00.000Z"), REMINDERS to Json.parseToJsonElement("""["2026-03-04T23:00:00.000Z"]""")))
+        UserData(db).patch(EntityRef(MutableEntity.ITEM, TASK), drawn) { mapOf(DUE to JsonPrimitive("2026-03-06T01:00:00.000Z"), REMINDERS to NINE) }
 
         assertEquals(mapOf(TASK to setOf(REMINDERS)), lost())
 
         patch(TASK, DUE, JsonPrimitive("2026-03-07T01:00:00.000Z"), JsonPrimitive("2026-03-06T01:00:00.000Z"))
-        answer(MutationOutcome.APPLIED)
         assertEquals(mapOf(TASK to setOf(REMINDERS)), lost())
     }
 
     @Test
-    fun `a conflict answered after an applied edit shows the line`() {
+    fun `a conflict after an applied edit shows the line`() {
         pull(task(TASK, "보고서", "planned"))
         patch(TASK, "title", JsonPrimitive("보고서 2"), JsonPrimitive("보고서"))
-        answer(MutationOutcome.APPLIED)
-        model.check(row(TASK))
-        answer(MutationOutcome.CONFLICT)
+        checkLost()
 
         assertTrue(rowWhen(TASK) { it.conflicted }.conflicted)
     }
 
-    /** Answers the one Mutation waiting: a conflict wrote none of its keys, [key] the one it names. */
-    private fun answer(outcome: MutationOutcome, key: String = PROGRESS) {
-        val id = sync.nextBatch().single().mutationId
-        val result = when (outcome) {
-            MutationOutcome.CONFLICT -> MutationResult(id, outcome, appliedFields = emptyList(), conflictedFields = listOf(key))
-            MutationOutcome.REJECTED -> MutationResult(id, outcome, reason = RejectReason.SCHEMA)
-            else -> MutationResult(id, outcome)
-        }
-        sync.onResults(listOf(result))
+    /** Checks TASK as it was drawn, while another device had it blocked meanwhile. */
+    private fun checkLost() {
+        val drawn = row(TASK)
+        pull(task(TASK, "보고서", "blocked"))
+        rowWhen(TASK) { it.progress == Progress.BLOCKED }
+        model.check(drawn)
     }
 
-    /** Queues a patch of [key] of the Item [id] over [seen], as an edit on another screen of this device does. */
+    /** Applies a patch of [key] of the Item [id] over [seen], as an edit on another screen of this device does. */
     private fun patch(id: String, key: String, to: JsonElement, seen: JsonElement) {
         UserData(db).patch(EntityRef(MutableEntity.ITEM, id), UserData.Drawn(mapOf(key to seen))) { mapOf(key to to) }
     }
@@ -688,32 +638,24 @@ class AgendaModelTest {
     private fun listWhen(condition: (AgendaList) -> Boolean): AgendaList =
         runBlocking { withTimeout(TIMEOUT) { model.list.filterNotNull().first(condition) } }
 
-    private fun sentPatches(): List<Patch> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) as Patch }
+    private fun sentPatches(): List<Patch> = db.applied().map { it as Patch }
 
     private fun sentPatch(): Patch = sentPatches().single()
 
     private fun task(id: String, title: String, progress: String, due: String = "\"2026-03-05T01:00:00.000Z\"") =
         item(id, title, "task", """{"progress":"$progress"}""", due)
 
-    private fun item(id: String, title: String, kind: String, fields: String, due: String): Change {
-        rev += 1
-        val row = Json.parseToJsonElement(
-            """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":$rev}""",
-        ) as JsonObject
-        return Change(EntityName.ITEM, id, rev, false, row)
-    }
+    private fun item(id: String, title: String, kind: String, fields: String, due: String): String =
+        """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":1}"""
 
-    private fun pull(vararg changes: Change) {
-        sync.beginPull()
-        sync.applyPage(ChangesPage(hubId = HUB, epoch = EPOCH, changes = changes.toList(), nextSince = rev, hasMore = false))
-    }
+    /** Has the owner hold [rows], written by another device. */
+    private fun pull(vararg rows: String) = rows.forEach { db.hold(it) }
 
     private companion object {
-        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
-        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val PROGRESS = "fields.progress"
         const val REMINDERS = "fields.reminders"
         const val DUE = "due_at"
+        val NINE = Json.parseToJsonElement("""["2026-03-05T00:00:00.000Z"]""")
         const val TASK = "00000000-0000-4000-8000-0000000000a1"
         const val DONE = "00000000-0000-4000-8000-0000000000a2"
         const val OTHER = "00000000-0000-4000-8000-0000000000a3"

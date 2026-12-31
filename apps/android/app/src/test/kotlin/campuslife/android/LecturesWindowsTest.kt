@@ -60,7 +60,7 @@ class LecturesWindowsTest(private val window: String, private val twoPanes: Bool
     fun `a material opens in the list's place, and the note stays only beside it`() = inApp(window) {
         openLecture()
         onPage(hasContentDescription(app.getString(R.string.inbox_open_page_named, 7))).performClick()
-        waitFor(app.getString(R.string.materials_to_pairing))
+        waitFor(app.getString(R.string.materials_back))
 
         compose.onNodeWithTag(LIST_PANE).assertIsDisplayed()
         if (twoPanes) compose.onNodeWithTag(DETAIL_PANE).assertIsDisplayed() else compose.onNodeWithTag(DETAIL_PANE).assertIsNotDisplayed()

@@ -8,8 +8,6 @@ import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -21,9 +19,6 @@ import kotlinx.coroutines.flow.merge
  */
 class Today(private val clock: Clock) {
     private val looked = MutableStateFlow(0)
-
-    /** Counts the [lookAgain]s, for what else is read from the clock then. */
-    val looks: StateFlow<Int> = looked.asStateFlow()
 
     val days: Flow<LocalDate> = merge(midnights(), looked.map { today() }).distinctUntilChanged()
 

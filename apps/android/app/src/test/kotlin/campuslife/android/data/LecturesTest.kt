@@ -1,15 +1,11 @@
 package campuslife.android.data
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
-import campuslife.android.lectures.NoteStatus
 import campuslife.android.lectures.NoteVersion
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
@@ -28,7 +24,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -40,16 +35,9 @@ class LecturesTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private lateinit var db: CampusLifeDatabase
-    private lateinit var lectures: Lectures
+    private val db = memoryDatabase()
     private val feed = MutableStateFlow(FeedRead.WHOLE)
-
-    @Before
-    fun open() {
-        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java)
-            .allowMainThreadQueries().build()
-        lectures = Lectures(db, UserData(db), feed)
-    }
+    private val lectures = Lectures(db, UserData(db), feed)
 
     @After
     fun close() = db.close()
@@ -136,7 +124,7 @@ class LecturesTest {
     @Test
     fun `the note made last is the current one, and those before it are earlier, the latest first`() {
         put(
-            HubRows.lecture(SESSION, "3주차", summary = """{"pending":1}"""),
+            HubRows.lecture(SESSION, "3주차"),
             HubRows.note(41, SESSION, blob(41), "2026-03-02T05:00:00.000Z"),
             HubRows.note(42, SESSION, blob(42), "2026-03-04T05:00:00.000Z"),
             HubRows.note(43, SESSION, blob(43), "2026-03-03T05:00:00.000Z"),
@@ -148,7 +136,6 @@ class LecturesTest {
 
         assertEquals(NoteVersion(id(42), blob(42), Instant.parse("2026-03-04T05:00:00Z")), detail.current)
         assertEquals(listOf(id(43), id(41)), detail.earlier.map { it.id })
-        assertEquals(NoteStatus.Making, detail.status)
     }
 
     @Test
@@ -176,29 +163,25 @@ class LecturesTest {
         assertEquals(id(41), detail { it.current != null }.current?.id)
     }
 
-    /** Decision 9: only a recording, only while the Hub does not have it. */
+    /** Decision 9: only a recording, and only while what it recorded is not in the store. */
     @Test
-    fun `a recording of the lecture that did not go to the Hub yet is told, and no other Capture`() {
+    fun `a recording of the lecture that is not finished is told, and no other Capture`() {
         put(HubRows.lecture(SESSION, "3주차"))
-        val captures = CaptureOutbox(db, BlobFiles(folder.newFolder()), Clock.systemUTC())
+        val files = BlobFiles(folder.newFolder())
+        val captures = Captures(ownerOf(db, files), files, Clock.systemUTC())
         val links = listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(SESSION)}"))
         captures.open(Origin(OriginType.CAMERA), links)
         captures.open(Origin(OriginType.RECORD), listOf(CaptureLink(CaptureLinkType.ABOUT, "item:${id(2)}")))
-        assertFalse(detail().unsent)
+        assertFalse(detail().unfinished)
 
         val recording = captures.open(Origin(OriginType.RECORD), links, userNote = "3주차")
-        assertTrue(detail().unsent)
-        captures.seal(recording)
-        assertTrue(detail().unsent)
+        assertTrue(detail().unfinished)
 
-        val commit = db.outbox().lastOf("capture", recording)!!.seq
-        db.outbox().move(commit, TransferState.REJECTED.column)
-        assertTrue(detail().unsent)
-        db.outbox().move(commit, TransferState.ACKED.column)
-        assertFalse(detail().unsent)
+        captures.seal(recording)
+        assertFalse(detail().unfinished)
     }
 
-    /** #17 decision 14, as "Hub의 자료" has it. */
+    /** #17 decision 14, as "자료" has it. */
     @Test
     fun `a file of the lecture opens the rendition with handwriting, not the newer one without`() {
         put(

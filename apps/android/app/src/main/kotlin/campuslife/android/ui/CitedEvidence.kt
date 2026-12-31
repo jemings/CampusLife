@@ -1,13 +1,13 @@
 package campuslife.android.ui
 
 import campuslife.android.data.Lectures
+import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.CitedRows
 import campuslife.android.lectures.LectureEvent
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.after
 import campuslife.android.play.Player
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.Locator
@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -36,8 +35,7 @@ import kotlinx.coroutines.launch
  *
  * What cites evidence is named, as a card of a review, and evidence is open only while [cites] names what cited it. Once it
  * does not, as told by [turns], what is open closes and sounds no more, and what was still looked up does not open. An
- * original being saved stays until that is told. Nothing of it is kept for the process after this one. A move to another
- * Hub ([moves]) closes all.
+ * original being saved stays until that is told. Nothing of it is kept for the process after this one.
  */
 class CitedEvidence(
     data: Lectures,
@@ -45,7 +43,6 @@ class CitedEvidence(
     named: (sha256: String) -> MaterialShelf.Named,
     opener: MaterialsModel,
     player: Player,
-    moves: StateFlow<Int>,
     private val scope: CoroutineScope,
     private val cites: () -> String? = { ALWAYS },
     turns: Flow<*> = emptyFlow<Unit>(),
@@ -113,8 +110,6 @@ class CitedEvidence(
     private var looking: Job? = null
 
     init {
-        val begun = moves.value
-        scope.launch { moves.dropWhile { it == begun }.collect { forget() } }
         scope.launch { turns.collect { leave() } }
     }
 

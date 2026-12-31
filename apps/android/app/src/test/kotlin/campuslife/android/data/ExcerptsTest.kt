@@ -1,27 +1,18 @@
 package campuslife.android.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.data.SyncStoreTest.MovingClock
-import campuslife.android.sync.FakeHub
-import campuslife.android.sync.HubClient
-import campuslife.android.sync.LARGE_BLOB_BYTES
-import campuslife.android.sync.MaterialFiles
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.wire.Locator
 import campuslife.wire.Snapshot
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.last
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -29,41 +20,27 @@ import org.junit.runner.RunWith
 
 /**
  * A web snapshot's text as an Inbox card cites it (#76 PR3 decision 2): the body of the extraction the card names,
- * fetched through MaterialFiles, the cited block or the head, within the cap, and kept until a newer extraction or a clear.
+ * opened through MaterialFiles, the cited block or the head, within the cap, and kept until a newer extraction or a clear.
  */
 @RunWith(AndroidJUnit4::class)
 class ExcerptsTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val hub = FakeHub()
-    private var metered = false
+    private val blobs by lazy { BlobFiles(File(folder.root, "blobs")) }
+    private val materials by lazy { MaterialFiles(blobs) }
 
-    @Before
-    fun open() {
-        hub.stored[SNAPSHOT] = PAGE
-    }
-
-    private fun materials(largeBytes: Long = LARGE_BLOB_BYTES) = MaterialFiles(
-        BlobFiles(File(folder.root, "blobs")),
-        HubCopies(File(folder.root, "hub-copies"), MovingClock(Instant.parse("2026-03-02T01:00:00.000Z"))) { Long.MAX_VALUE },
-        { HubClient(URL, hub.hubId, FakeHub.TOKEN, OkHttpClient.Builder().addInterceptor(hub).build()) },
-        metered = { metered },
-        largeBytes = largeBytes,
-    )
-
-    /** How many times the copies were cleared, as HubCopies.clears counts. */
+    /** How many times what was read had to be forgotten. */
     private var clears = 0L
 
-    private fun excerpts(materials: MaterialFiles = materials()) = Excerpts(materials::open) { clears }
+    private fun excerpts() = Excerpts(materials::open) { clears }
 
     /** The current extraction of [SNAPSHOT], as Review puts it on a card. */
     private lateinit var current: Excerpts.Extraction
 
-    /** An extraction [id] of [SNAPSHOT] whose body is [body], on the Hub: from now on the current one. */
+    /** An extraction [id] of [SNAPSHOT] whose body is [body], in the store: from now on the current one. */
     private fun extracted(body: ByteArray, id: String = EXTRACTION_ID): String {
-        val sha = FakeHub.digestOf(body)
-        hub.stored[sha] = body
+        val sha = blobs.put(listOf({ body.inputStream() })) { it.single().sha256 }
         current = Excerpts.Extraction(id, sha)
         return sha
     }
@@ -75,14 +52,12 @@ class ExcerptsTest {
     private fun at(path: Locator.DocPath) = Excerpts.Ask(SNAPSHOT, current, path)
 
     @Test
-    fun `a web snapshot's excerpt is the head of its extraction, whose body is fetched from the Hub`() {
-        val body = extracted(body(block("2026 장학금 공지", listOf(), 0, "heading"), block("신청은 3월 16일까지입니다.", listOf("2026 장학금 공지"), 0)))
+    fun `a web snapshot's excerpt is the head of its extraction, whose body is opened from the store`() {
+        extracted(body(block("2026 장학금 공지", listOf(), 0, "heading"), block("신청은 3월 16일까지입니다.", listOf("2026 장학금 공지"), 0)))
 
         val excerpt = excerpt(head)
 
         assertEquals(Excerpt.Shown("2026 장학금 공지\n신청은 3월 16일까지입니다.", cut = false), excerpt)
-        assertEquals(1, hub.asked("GET", "/v1/blobs/$body").size)
-        assertTrue(hub.asked("GET", "/v1/blobs/$SNAPSHOT").isEmpty())
     }
 
     @Test
@@ -132,19 +107,11 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `offline says why, and nothing is shown`() {
-        extracted(body(block("본문", listOf(), 0)))
-        hub.once({ true }, FakeHub.cut)
-
-        assertEquals(Excerpt.Unavailable(Reason.OFFLINE), excerpt(head))
-    }
-
-    @Test
-    fun `bytes that do not hash to the body's sha256 are damaged and never shown`() {
+    fun `a body that is not in the store says why, and nothing is shown`() {
         val sha = extracted(body(block("본문", listOf(), 0)))
-        hub.stored[sha] = body(block("바뀐 본문", listOf(), 0))
+        blobs.file(sha).delete()
 
-        assertEquals(Excerpt.Unavailable(Reason.DAMAGED), excerpt(head))
+        assertEquals(Excerpt.Unavailable(Reason.NOT_HERE), excerpt(head))
     }
 
     @Test
@@ -152,19 +119,6 @@ class ExcerptsTest {
         extracted("<html><body>본문</body></html>".toByteArray())
 
         assertEquals(Excerpt.None, excerpt(head))
-    }
-
-    @Test
-    fun `a large body over a metered network is not fetched until the user says yes`() {
-        extracted(body(block("본문", listOf(), 0)))
-        metered = true
-        val of = excerpts(materials(largeBytes = 10))
-
-        val seen = runBlocking { of.of(head).toList() }
-
-        assertTrue(seen.last() is Excerpt.Large)
-        assertEquals(null, of.kept(head))
-        assertEquals(Excerpt.Shown("본문", cut = false), runBlocking { of.of(head, large = true).last() })
     }
 
     @Test
@@ -239,7 +193,6 @@ class ExcerptsTest {
     @Test
     fun `an excerpt is read once for its extraction, and again only for a newer one`() {
         extracted(body(block("본문", listOf(), 0)))
-        val materials = materials()
         var opened = 0
         val of = Excerpts({ blob, large ->
             opened++
@@ -258,9 +211,8 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `a copy gone before it was read is fetched again once`() {
+    fun `a file gone before it was read is asked for again once`() {
         extracted(body(block("본문", listOf(), 0)))
-        val materials = materials()
         var opened = 0
         val of = Excerpts({ blob, large ->
             if (opened++ == 0) flowOf(Opened.Ready(File(folder.root, "gone"))) else materials.open(blob, large)
@@ -271,7 +223,7 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `a copy gone again after it was fetched again says it was cleared`() {
+    fun `a file gone again after it was asked for again says it was cleared`() {
         extracted(body(block("본문", listOf(), 0)))
         var opened = 0
         val of = Excerpts({ _, _ ->
@@ -316,7 +268,7 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `a clear of the copies forgets what was read`() {
+    fun `what was read is forgotten when it has to be`() {
         extracted(body(block("본문", listOf(), 0)))
         val of = excerpts()
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
@@ -328,13 +280,14 @@ class ExcerptsTest {
     }
 
     @Test
-    fun `an excerpt that did not come is asked again, and comes once the Hub answers`() {
-        extracted(body(block("본문", listOf(), 0)))
-        hub.once({ true }, FakeHub.cut)
+    fun `an excerpt that did not come is asked again, and comes once its body is there`() {
+        val body = body(block("본문", listOf(), 0))
+        blobs.file(extracted(body)).delete()
         val of = excerpts()
 
-        assertEquals(Excerpt.Unavailable(Reason.OFFLINE), excerpt(head, of))
+        assertEquals(Excerpt.Unavailable(Reason.NOT_HERE), excerpt(head, of))
         assertNull(of.kept(head))
+        extracted(body)
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
     }
 
@@ -349,9 +302,7 @@ class ExcerptsTest {
     private fun docPath(headings: List<String>, index: Long) = Locator.DocPath(1, SNAPSHOT, headings, index)
 
     private companion object {
-        val URL = "https://hub.example.invalid/".toHttpUrl()
-        val PAGE = "<html><body><h1>2026 장학금 공지</h1><p>신청은 3월 16일까지입니다.</p></body></html>".toByteArray()
-        val SNAPSHOT = FakeHub.digestOf(PAGE)
+        val SNAPSHOT = "5e".repeat(32)
         const val OTHER = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
         const val EXTRACTION_ID = "8d9f7780-8536-41ef-855c-f18ad2fa1bf8"
         const val OLDER_ID = "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"

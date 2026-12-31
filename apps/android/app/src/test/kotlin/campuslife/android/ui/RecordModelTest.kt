@@ -1,14 +1,15 @@
 package campuslife.android.ui
 
 import android.content.Context
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.campus.Campus
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
 import campuslife.android.data.UserData
+import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
 import campuslife.android.record.SegmentRecorder
@@ -40,9 +41,10 @@ class RecordModelTest {
 
     @Before
     fun open() {
-        store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
+        store = ModelStore(memoryDatabase())
         campus = Campus(UserData(db))
-        val captures = CaptureOutbox(db, BlobFiles(folder.newFolder("blobs")), Clock.systemUTC())
+        val files = BlobFiles(folder.newFolder("blobs"))
+        val captures = Captures(ownerOf(db, files), files, Clock.systemUTC())
         val recordings = Recordings(folder.newFolder("recordings"), campus, captures, { NoRecorder }, StillClock)
         val commands = object : RecordCommands {
             override fun start(courseId: String) {

@@ -19,8 +19,8 @@ import java.time.ZoneOffset
 /**
  * The Items the "할 일" tab makes (#117 decision 7), as values: a task or an event, one, or one for each day of a weekly
  * repeat as the Hub's repeat form makes them (times only, a rule on Seoul's clock, an until, at most [REPEAT_LIMIT],
- * no reminders and no link between them). [check] is the one check before the Outbox: what it lets through is what
- * the Hub takes, so no create waits there to be refused.
+ * no reminders and no link between them). [check] is the one check before the owner: what it lets through is what the
+ * owner takes.
  */
 object ItemCreate {
     /** The kinds made here: an assignment or an exam takes a course, which this screen does not choose. */

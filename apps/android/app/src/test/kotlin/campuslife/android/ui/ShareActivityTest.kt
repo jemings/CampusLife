@@ -8,13 +8,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
-import campuslife.android.data.BlobEvent
-import campuslife.android.data.CaptureOutbox
-import campuslife.wire.CommitCapture
-import campuslife.wire.MutationSerializer
+import campuslife.android.data.commits
+import campuslife.wire.CaptureCommit
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
-import campuslife.wire.wireJson
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -35,12 +32,12 @@ class ShareActivityTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
 
     @Test
-    fun `a shared file is copied into a sealed capture before the screen finishes`() {
+    fun `a shared file is copied into a capture of its own before the screen finishes`() {
         val uri = provided("content://campuslife.test/notes/1", "abc")
 
         share(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri))
 
-        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(1), kept())
     }
 
     @Test
@@ -49,7 +46,7 @@ class ShareActivityTest {
 
         share(Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris))
 
-        assertEquals(listOf(true to 2), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(2), kept())
     }
 
     @Test
@@ -59,8 +56,8 @@ class ShareActivityTest {
                 .putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://com.example.notes")),
         )
 
-        assertEquals(listOf(true to 0), captures().map { it.sealed to it.attachments })
-        assertEquals(listOf(Origin(OriginType.SHARE, app = "com.example.notes")), commits().map { it.capture.origin })
+        assertEquals(listOf(0), kept())
+        assertEquals(listOf(Origin(OriginType.SHARE, app = "com.example.notes")), commits().map { it.origin })
     }
 
     @Test
@@ -70,7 +67,7 @@ class ShareActivityTest {
                 .putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://")),
         )
 
-        assertEquals(listOf(Origin(OriginType.SHARE)), commits().map { it.capture.origin })
+        assertEquals(listOf(Origin(OriginType.SHARE)), commits().map { it.origin })
     }
 
     @Test
@@ -87,9 +84,9 @@ class ShareActivityTest {
         gate.countDown()
         finished(controller)
 
-        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(1), kept())
         // Robolectric names a referrer of its own for every screen; only the origin's type is this test's.
-        assertEquals(listOf(OriginType.SHARE), commits().map { it.capture.origin.type })
+        assertEquals(listOf(OriginType.SHARE), commits().map { it.origin.type })
     }
 
     @Test
@@ -116,7 +113,7 @@ class ShareActivityTest {
         }
         finished(dead)
 
-        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(1), kept())
     }
 
     @Test
@@ -127,7 +124,7 @@ class ShareActivityTest {
 
         share(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, own))
 
-        assertEquals(emptyList<CaptureOutbox.CaptureView>(), captures())
+        assertEquals(emptyList<Int>(), kept())
     }
 
     @Test
@@ -147,7 +144,7 @@ class ShareActivityTest {
 
         waitUntil { ShadowToast.getLatestToast() != null }
         assertEquals(app.getString(R.string.share_kept), ShadowToast.getTextOfLatestToast())
-        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(1), kept())
     }
 
     @Test
@@ -166,7 +163,7 @@ class ShareActivityTest {
         finished(Robolectric.buildActivity(ShareActivity::class.java, shareOf(uri)).setup(saved))
 
         assertEquals(1, opened.get())
-        assertEquals(listOf(true to 1), captures().map { it.sealed to it.attachments })
+        assertEquals(listOf(1), kept())
     }
 
     private fun provided(uri: String, content: String): Uri =
@@ -195,15 +192,14 @@ class ShareActivityTest {
         }
     }
 
-    /** The capture.commits a pass would send once every Blob is stored, read off the main thread. */
-    private fun commits(): List<CommitCapture> = offMain {
-        val store = app.graph.store
-        for (upload in store.uploads()) store.onUpload(upload.sha256, BlobEvent.HUB_HAS_BLOB)
-        store.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) }.filterIsInstance<CommitCapture>()
-    }
+    /** The Captures there are, read off the main thread. */
+    private fun commits(): List<CaptureCommit> = offMain { app.graph.db.commits() }
 
-    /** Read once, with no observer left behind on the app's store for a later test to trip on. */
-    private fun captures(): List<CaptureOutbox.CaptureView> = offMain { app.graph.captures.views() }
+    /** The files of each Capture there is, none of which still takes files. */
+    private fun kept(): List<Int> {
+        assertEquals(emptyList<String>(), offMain { app.graph.captures.openIds(OriginType.SHARE) })
+        return commits().map { it.attachments.size }
+    }
 
     /** The app's store refuses the main thread, as the app's own reads run off it. */
     private fun <T> offMain(block: () -> T): T {

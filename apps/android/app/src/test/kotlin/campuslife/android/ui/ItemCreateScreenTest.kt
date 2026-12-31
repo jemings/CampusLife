@@ -13,17 +13,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.agenda.ItemCreate
-import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.HubCopies
-import campuslife.android.data.SyncMeta
-import campuslife.android.data.SyncStore
 import campuslife.android.data.UserData
+import campuslife.android.data.applied
 import campuslife.wire.CreateItem
 import campuslife.wire.DateValue
 import campuslife.wire.ItemKind
-import campuslife.wire.MutationSerializer
-import campuslife.wire.wireJson
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -51,7 +46,6 @@ class ItemCreateScreenTest {
     /** Wednesday 2026-03-04 10:00 in Seoul. */
     private val clock = Clock.fixed(Instant.parse("2026-03-04T01:00:00Z"), ZoneOffset.UTC)
     private lateinit var store: ModelStore
-    private lateinit var sync: SyncStore
     private lateinit var model: AgendaModel
     private var writes = 0
 
@@ -60,8 +54,6 @@ class ItemCreateScreenTest {
         store = ModelStore(
             Room.databaseBuilder(context, CampusLifeDatabase::class.java, File(folder.root, "store.db").path).allowMainThreadQueries().build(),
         )
-        sync = SyncStore(store.db, BlobFiles(File(folder.root, "blobs")), clock, HubCopies(folder.newFolder(), clock))
-        store.db.syncMeta().put(SyncMeta(hubId = HUB, epoch = EPOCH, cursor = 0))
         model = AgendaModel(UserData(store.db) { writes += 1 }, clock, store.scope())
         compose.setContent { AgendaScreen(ONE_PANE, model) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
@@ -216,11 +208,9 @@ class ItemCreateScreenTest {
 
     private fun text(id: Int): String = context.getString(id)
 
-    private fun sentCreates(): List<CreateItem> = sync.nextBatch().map { wireJson.decodeFromString(MutationSerializer, it.body) as CreateItem }
+    private fun sentCreates(): List<CreateItem> = store.db.applied().map { it as CreateItem }
 
     private companion object {
-        const val HUB = "c56a4180-65aa-42ec-a945-5fd21dec0538"
-        const val EPOCH = "e4eaaaf2-d142-41ff-9e1f-2b3c4d5e6f70"
         const val TIMEOUT = 10_000L
     }
 }

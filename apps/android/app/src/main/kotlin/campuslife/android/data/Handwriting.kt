@@ -22,11 +22,11 @@ import kotlinx.serialization.json.jsonObject
  */
 data class WrittenPage(val page: Int, val layers: List<WrittenLayer>, val conflict: Boolean)
 
-/** A layer with ink; [overlay] is the PDF Blob the Hub drew of it as it is now, null while there is none. */
+/** A layer with ink; [overlay] is the PDF Blob drawn of it as it is now, null while there is none. */
 data class WrittenLayer(val id: String, val overlay: String?)
 
 /**
- * The handwriting on a PDF as the Hub sent it (#17 decisions 3 and 14; HARNESS "overlay"), read from entity_cache alone:
+ * The handwriting on a PDF (#17 decisions 3 and 14; HARNESS "overlay"), read from entity_cache alone:
  * the layers drawn, siblings among them and adopted originals not, that have ink. The current overlay of a layer's strokes
  * is what is drawn of it.
  */

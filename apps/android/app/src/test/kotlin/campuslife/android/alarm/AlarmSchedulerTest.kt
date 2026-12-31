@@ -326,7 +326,7 @@ class AlarmSchedulerTest {
                 "fields" to fields.toJson(),
             ),
         )
-        return UserData.ItemView(id, kind, row, pending = false)
+        return UserData.ItemView(id, kind, row)
     }
 
     private companion object {

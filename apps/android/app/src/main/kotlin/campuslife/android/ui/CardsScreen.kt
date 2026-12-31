@@ -60,7 +60,6 @@ import campuslife.android.lectures.Playing
 import campuslife.android.ui.CardsModel.Round
 import campuslife.wire.Locator
 import campuslife.wire.Rating
-import campuslife.wire.RejectReason
 import java.io.Serializable
 import java.time.LocalDate
 import kotlinx.coroutines.delay
@@ -91,7 +90,6 @@ fun CardsScreen(
 ) {
     val shown by model.deck.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
-    val phoneAhead by model.phoneAhead.collectAsStateWithLifecycle()
     val evidence = sources.cited.evidence
     val session by evidence.material.collectAsStateWithLifecycle()
     val heard by evidence.heard.collectAsStateWithLifecycle()
@@ -124,7 +122,6 @@ fun CardsScreen(
     wanted?.let { asked ->
         val leave = { wanted = null }
         when {
-            deck.again -> NoneBegins(R.string.cards_again, leave)
             deck.next(asked.course, asked.every) == null -> NoneBegins(R.string.cards_quit_nothing, leave)
             going == null -> LaunchedEffect(asked, deck) { begin(asked) }
             else -> AskToQuit(going.front, onQuit = { begin(asked) }, onKeep = leave)
@@ -143,30 +140,27 @@ fun CardsScreen(
             else -> null
         },
         list = {
-            Column(Modifier.fillMaxSize()) {
-                StatusArea(toldOf(deck, phoneAhead, model), each = true)
-                Listed(
-                    deck,
-                    state,
-                    model,
-                    opens,
-                    list,
-                    Modifier.weight(1f),
-                    onStart = { if (going == null) begin(it) else wanted = it },
-                    onResume = {
-                        closeEvidence()
-                        model.resume()
-                    },
-                    onOpenItem = onOpenItem,
-                )
-            }
+            Listed(
+                deck,
+                state,
+                model,
+                opens,
+                list,
+                Modifier.fillMaxSize(),
+                onStart = { if (going == null) begin(it) else wanted = it },
+                onResume = {
+                    closeEvidence()
+                    model.resume()
+                },
+                onOpenItem = onOpenItem,
+            )
         },
         detail = {
             when {
                 open != null -> CitedPane(open, material, sources)
                 // Each card from its top.
                 round != null -> key(round.id, round.card) {
-                    Review(deck, round, answered, model, place, sources, back = !layout.twoPanes, phoneAhead = phoneAhead && !layout.twoPanes)
+                    Review(deck, round, answered, model, place, sources, back = !layout.twoPanes)
                 }
                 else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
             }
@@ -243,40 +237,6 @@ private fun NoneBegins(@StringRes why: Int, onClose: () -> Unit) {
     )
 }
 
-/** What the user is to know before rating a card: a clock that would have it refused, and the ratings that were. */
-@Composable
-private fun toldOf(deck: Deck, phoneAhead: Boolean, actions: CardsActions): List<StatusLine> {
-    val line = Modifier.padding(horizontal = 16.dp)
-    return buildList {
-        if (phoneAhead) add(StatusLine("ahead") { PhoneAhead(line.padding(vertical = 8.dp)) })
-        for (refused in deck.refused) {
-            val why = stringResource(wordsOf(refused.reason))
-            val text = stringResource(R.string.cards_refused, refused.seqs.size, why)
-            add(StatusLine("refused:${refused.reason}") { ToldLine(text, why, { actions.dismiss(refused) }, line) })
-        }
-    }
-}
-
-@StringRes
-private fun wordsOf(reason: RejectReason?): Int = when (reason) {
-    // A client's recall is refused as schema only for its time (D41).
-    RejectReason.SCHEMA -> R.string.cards_refused_ahead
-    RejectReason.LINK_TARGET_MISSING -> R.string.cards_refused_gone
-    else -> R.string.cards_refused_other
-}
-
-/** The same of the answer to the card asked about, which can be answered again there. */
-@StringRes
-private fun answerWordsOf(reason: RejectReason?): Int = when (reason) {
-    RejectReason.SCHEMA -> R.string.cards_answer_refused_ahead
-    RejectReason.LINK_TARGET_MISSING -> R.string.cards_answer_refused_gone
-    else -> R.string.cards_answer_refused_other
-}
-
-@Composable
-private fun PhoneAhead(modifier: Modifier = Modifier) =
-    Text(stringResource(R.string.cards_phone_ahead), modifier, color = MaterialTheme.colorScheme.error)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Listed(
@@ -296,10 +256,6 @@ private fun Listed(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (deck.again) {
-            item(key = "again") { Text(stringResource(R.string.cards_again)) }
-            return@LazyColumn
-        }
         // The courses and what begins a review are one item, so that neither comes above what the list began with.
         item(key = "first") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -334,9 +290,7 @@ private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: 
     }
     val every = deck.course == null
     when {
-        deck.size == 0 && every -> Text(stringResource(if (deck.whole) R.string.cards_none else R.string.cards_none_here))
-        deck.size == 0 -> Text(stringResource(if (deck.whole) R.string.cards_exam_none else R.string.cards_exam_none_here))
-        deck.due.isEmpty() && !deck.whole -> Text(stringResource(if (every) R.string.cards_none_due_here else R.string.cards_none_due_here_of_course))
+        deck.size == 0 -> Text(stringResource(if (every) R.string.cards_none else R.string.cards_exam_none))
         deck.due.isEmpty() -> {
             val (next, never) = when {
                 every -> R.string.cards_none_due to R.string.cards_never_due
@@ -381,7 +335,7 @@ private fun BeforeExam(exam: Exam, count: Int, deck: Deck, opens: Boolean, onSta
         val day = exam.day?.let { dayOf(it, deck.today) } ?: stringResource(R.string.cards_exam_undated)
         Text(listOfNotNull(day, deck.courseTitle(exam.courseId)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         if (count == 0) {
-            Text(stringResource(if (deck.whole) R.string.cards_exam_none else R.string.cards_exam_none_here), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.cards_exam_none), style = MaterialTheme.typography.bodySmall)
         } else {
             val named = stringResource(R.string.cards_start_exam_named, exam.title, count)
             OutlinedButton(onClick = onStart, Modifier.semantics { contentDescription = named }, enabled = opens) {
@@ -404,24 +358,18 @@ private fun Review(
     place: CardPlace,
     sources: EvidenceSources,
     back: Boolean,
-    phoneAhead: Boolean,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(place.scroll).padding(16.dp).testTag(CARDS_ROUND),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (back) TextButton(onClick = actions::close) { Text(stringResource(R.string.item_back)) }
-        if (phoneAhead) PhoneAhead()
         val id = round.card
         val card = id?.let(deck::card)
         when {
-            deck.again -> Text(stringResource(R.string.cards_again))
             id == null -> Ended(deck, round, actions)
             card == null -> {
-                Text(
-                    stringResource(if (deck.whole) R.string.cards_gone else R.string.cards_not_here, round.front),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Text(stringResource(R.string.cards_gone, round.front), color = MaterialTheme.colorScheme.error)
                 Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
             }
             else -> Asked(deck, card, round, answered, actions, place, sources)
@@ -466,7 +414,7 @@ private fun Asked(
         if (round.revealed) Answer(card)
     }
     if (answered != null && known != null) {
-        val asking = EvidenceSources(sources.cited, place.excerpts(sources.excerpts), sources.onPair, sources.onSettings, sources.viewer)
+        val asking = EvidenceSources(sources.cited, place.excerpts(sources.excerpts), sources.viewer)
         RestsOn(card, known, asking, enabled = !round.storing) { sources.cited.cite(it, answered) }
     }
     val notOpened = refusalOf(sources.cited, answered)
@@ -475,7 +423,6 @@ private fun Asked(
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (round.revealed && region) {
             if (notOpened != null) BroughtNotice(stringResource(notOpened), below = known)
-            card.refusalOf(Recalls.recallId(round.id, card.id))?.let { BroughtNotice(stringResource(answerWordsOf(it.reason)), below = known) }
             if (round.failed) BroughtNotice(stringResource(R.string.cards_not_stored), below = known)
         }
     }

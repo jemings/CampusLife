@@ -9,15 +9,14 @@ import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
+import campuslife.android.data.applied
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
 import campuslife.wire.LocalDay
 import campuslife.wire.LocalTimeRule
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Semester
 import campuslife.wire.TermFields
-import campuslife.wire.wireJson
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
@@ -165,24 +164,24 @@ class CampusModelTest {
     @Test
     fun `turning a weekday off and on again queues nothing`() {
         campus.addCourse("자료구조", DS)
-        val queued = pending()
+        val queued = written()
         val draft = CourseDraft.of(shown().courses.single())
         val slot = draft.slots.single()
         val d = slot.weekdays.min()
 
         model.saveCourse(shown().courses.single().id, draft.copy(slots = listOf(slot.copy(weekdays = slot.weekdays - d + d))))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
     fun `weekdays another device wrote out of order stay so when nothing about them changes`() {
         campus.addCourse("자료구조", DS.copy(scheduleSlots = DS.scheduleSlots!!.map { it.copy(weekdays = listOf(3, 1)) }))
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -190,11 +189,11 @@ class CampusModelTest {
         val morning = DS.scheduleSlots!!.single()
         val lab = morning.copy(start = LocalTime.of(14, 0), end = LocalTime.of(15, 0))
         campus.addCourse("자료구조", DS.copy(scheduleSlots = listOf(morning.copy(weekdays = listOf(3, 1)), lab.copy(weekdays = listOf(1, 3)))))
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
 
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -219,13 +218,13 @@ class CampusModelTest {
     fun `saving what is shown without a change queues nothing`() {
         campus.addCourse("자료구조", CourseFields(room = "공학관 301", defaultCloudPolicy = CloudPolicy.BLOCKED, scheduleSlots = DS.scheduleSlots))
         campus.addTerm("2026년 1학기", SPRING)
-        val queued = pending()
+        val queued = written()
 
         model.saveCourse(shown().courses.single().id, CourseDraft.of(shown().courses.single()))
         model.saveTerm(shown().terms.single().id, TermDraft.of(shown().terms.single()))
 
         assertEquals(CampusModel.Notice.SAVED, notice())
-        assertEquals(queued, pending())
+        assertEquals(queued, written())
     }
 
     @Test
@@ -308,7 +307,7 @@ class CampusModelTest {
             live.save()
             while (busy.runLast()) Unit
 
-            val created = db.outbox().inStates(listOf("pending")).map { (wireJson.decodeFromString(MutationSerializer, it.body) as CreateItem).data.title }
+            val created = db.applied().map { (it as CreateItem).data.title }
             assertEquals(listOf(TERM.title, COURSE.title), created)
         } finally {
             scope.cancel()
@@ -329,7 +328,7 @@ class CampusModelTest {
         save()
     }
 
-    private fun pending(): Int = db.outbox().inStates(listOf("pending")).size
+    private fun written(): Int = db.applied().size
 
     private fun shown(): Campus.Timetable = runBlocking { campus.observe().first() }
 

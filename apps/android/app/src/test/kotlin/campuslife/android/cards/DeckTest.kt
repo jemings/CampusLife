@@ -1,6 +1,5 @@
 package campuslife.android.cards
 
-import campuslife.android.data.FeedRead
 import campuslife.wire.Rating
 import campuslife.wire.Recall
 import java.time.Instant
@@ -106,14 +105,6 @@ class DeckTest {
         val deck = Deck(Cards(cards, exams = exams), TODAY)
 
         assertEquals(listOf("going" to 2, "today" to 2, "later" to 0, "undated" to 2), deck.exams.map { (exam, count) -> exam.id to count })
-    }
-
-    @Test
-    fun `while the cards are read again none is counted as due`() {
-        val deck = Deck(Cards(listOf(card("a")), feed = FeedRead.AGAIN), TODAY)
-
-        assertTrue(deck.again)
-        assertEquals(0, deck.dueInAll)
     }
 
     private fun walk(deck: Deck, course: String?, every: Boolean): List<String> =

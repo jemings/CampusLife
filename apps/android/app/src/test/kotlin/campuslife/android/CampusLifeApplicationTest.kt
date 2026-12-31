@@ -1,16 +1,17 @@
 package campuslife.android
 
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.data.CaptureOutbox
+import androidx.work.WorkManager
+import campuslife.android.data.Captures
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.Duration
 import kotlin.concurrent.thread
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,28 +22,41 @@ class CampusLifeApplicationTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
 
     @Test
-    fun `a new process seals a recording whose process died, though no screen opens`() {
-        // The recovery of the process this test runs in is done before the dead recording is made.
-        Thread.getAllStackTraces().keys.filter { it.name == "recording-recovery" }.forEach { it.join(10_000) }
-        var id = ""
-        thread { id = app.graph.captures.open(Origin(OriginType.RECORD)) }.join()
+    fun `a new process seals a recording whose process died, and looks over the originals, though no screen opens`() {
+        awaitUpkeep()
+        val id = offMain { app.graph.captures.open(Origin(OriginType.RECORD)) }
         File(app.filesDir, "${AppGraph.RECORDINGS}/$id").apply { mkdirs() }.resolve("seg-00000.m4a").writeText("abc")
+        val unnamed = File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, "ab".repeat(32)).apply { writeText("사본") }
 
         // The process starts again, woken by WorkManager, an alarm or the boot, not by the user.
         app.onCreate()
 
+        waitFor { offMain { app.graph.captures.sealOf(id) } == Captures.Seal.SEALED }
+        // Sealed with its segment, not dropped as a recording that left nothing.
+        assertEquals(1, offMain { app.graph.db.cache().rowsOf("attachment") }.size)
+        waitFor { !unnamed.exists() }
+        waitFor { WorkManager.getInstance(app).getWorkInfosForUniqueWork("upkeep").get().size == 1 }
+    }
+
+    /** The phone alone holds the data (D50): there is nothing to connect to, and the app does not ask for it. */
+    @Test
+    fun `the app asks for no internet`() {
+        val asked = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+
+        assertFalse(asked.joinToString(), "android.permission.INTERNET" in asked)
+    }
+
+    private fun <T> offMain(block: () -> T): T {
+        var result: Result<T>? = null
+        thread { result = runCatching(block) }.join()
+        return result!!.getOrThrow()
+    }
+
+    private fun waitFor(condition: () -> Boolean) {
         val until = System.nanoTime() + Duration.ofSeconds(10).toNanos()
-        while (view(id)?.sealed != true) {
+        while (!condition()) {
             assertTrue("timed out", System.nanoTime() < until)
             Thread.sleep(20)
         }
-        // Sealed with its segment, so its capture.commit is queued; not dropped as a recording that left nothing.
-        assertEquals(1, view(id)?.attachments)
-    }
-
-    private fun view(id: String): CaptureOutbox.CaptureView? {
-        var found: CaptureOutbox.CaptureView? = null
-        thread { found = runBlocking { app.graph.captures.observe().first() }.firstOrNull { it.id == id } }.join()
-        return found
     }
 }

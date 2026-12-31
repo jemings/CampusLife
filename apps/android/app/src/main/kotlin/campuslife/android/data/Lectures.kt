@@ -7,7 +7,6 @@ import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LectureList
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
-import campuslife.android.lectures.NoteStatus
 import campuslife.android.lectures.NoteVersion
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
@@ -28,6 +27,7 @@ import campuslife.wire.wireJson
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -39,10 +39,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /**
- * What "강의" shows (#179), read from the cache as the Hub sent it: the list from the Items alone, the page of a session
- * from its own rows. [feed] is how much of the Hub's feed the cache holds. All of it is computed on [Dispatchers.IO].
+ * What "강의" shows (#179): the list from the Items alone, the page of a session from its own rows. [feed] is how much of
+ * them is here, which on the owner is all. All of it is computed on [Dispatchers.IO].
  */
-class Lectures(private val db: CampusLifeDatabase, private val items: UserData, private val feed: StateFlow<FeedRead>) {
+class Lectures(
+    private val db: CampusLifeDatabase,
+    private val items: UserData,
+    private val feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
+) {
     private val shelf = MaterialShelf(db)
 
     fun observeList(): Flow<LectureList> = feed.over(items.observeItems()) { shown, read ->
@@ -56,9 +60,9 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             combine(
                 items.observeItem(session),
                 db.cache().observeRelationsOf(ref).map { rowsOf(ref, it) },
-                db.captures().observeUnsentHolding(ref).map { drafts -> drafts.any { it.records(ref) } },
-            ) { held, rows, unsent -> Triple(held, rows, unsent) },
-        ) { (held, rows, unsent), read -> detailOf(session, held, rows, unsent, read) }
+                db.captures().observeHolding(ref).map { drafts -> drafts.any { it.records(ref) } },
+            ) { held, rows, unfinished -> Triple(held, rows, unfinished) },
+        ) { (held, rows, unfinished), read -> detailOf(session, held, rows, unfinished, read) }
             .conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
@@ -88,10 +92,10 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
         )
     }
 
-    /** The Hub the lectures are of, as it changes; null while none is known, as between a move and the first pass after it. */
-    fun observeHub(): Flow<String?> = db.syncMeta().observeHub()
+    /** The owner the lectures are of; null while there is none. */
+    fun observeHub(): Flow<String?> = db.owner().observeHubId()
 
-    /** Whether the Hub purged [note], as far as the feed tells ([purged]). */
+    /** Whether [note] is gone from the rows ([purged]). */
     fun observePurged(note: NoteVersion): Flow<Boolean> = feed.purged(db.cache().observeHas(EntityName.ARTIFACT.value, note.id))
 
     /** The current transcript of the audio file [blob], as the cache changes, and how much of the feed that is of. */
@@ -117,7 +121,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
     )
 
     /**
-     * The rows [relations] tie to the session [ref]. A photo and a recording are about it as the Hub's session_inputs has
+     * The rows [relations] tie to the session [ref]. A photo and a recording are about it as session_inputs of the services has
      * them, by an about Relation of theirs or of their Capture; a file by any Relation of it, its Capture or its Blob, as
      * on the shelf of the iPad.
      */
@@ -175,7 +179,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             }
             .sortedWith(compareBy<LectureRecording, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.capture })
 
-    private fun detailOf(session: String, held: UserData.Held, rows: Rows, unsent: Boolean, read: FeedRead): LectureDetail {
+    private fun detailOf(session: String, held: UserData.Held, rows: Rows, unfinished: Boolean, read: FeedRead): LectureDetail {
         val item = held.item?.takeIf { it.kind == ItemKind.LECTURE_SESSION }
         val lecture = item?.let(::lectureOf)
         return LectureDetail(
@@ -185,11 +189,10 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
             course = lecture?.courseId?.let(items::item)?.takeIf { it.kind == ItemKind.COURSE }?.title,
             current = rows.current,
             earlier = rows.notes.filter { it != rows.current },
-            status = NoteStatus.of(item?.row?.get(SUMMARY) as? JsonObject, hasNote = rows.current != null),
             files = rows.files,
             photos = rows.photos,
             recordings = rows.recordings,
-            unsent = unsent,
+            unfinished = unfinished,
             read = read,
         )
     }
@@ -201,7 +204,7 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
 
     private fun versionOf(note: Artifact) = NoteVersion(note.id, note.contentBlob, note.createdAt)
 
-    /** Whether this capture.commit draft is of a recording about [ref]. */
+    /** Whether this draft of a Capture is of a recording about [ref]. */
     private fun String.records(ref: String): Boolean =
         wireJson.decodeFromString(CaptureCommit.serializer(), this).let { it.origin.type == OriginType.RECORD && it.links.any { link -> link.to == ref } }
 
@@ -219,7 +222,6 @@ class Lectures(private val db: CampusLifeDatabase, private val items: UserData, 
 
     private companion object {
         const val TAG = "Lectures"
-        const val SUMMARY = "processing_summary"
         const val ITEM = "item:"
         const val ATTACHMENT = "attachment:"
         const val CAPTURE = "capture:"

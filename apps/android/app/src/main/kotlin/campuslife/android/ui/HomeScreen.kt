@@ -62,11 +62,8 @@ data class HomeShown(
     val recording: Boolean = false,
     /** Whether the user last refused the microphone "녹음 시작" asks for. */
     val microphoneRefused: Boolean = false,
-    /** Null until the link kept on this device is read. */
-    val linked: Boolean? = null,
-    val toSend: Int = 0,
-    /** Captures the Hub refused or this phone cannot send, which wait on the user. */
-    val attention: Int = 0,
+    /** Whether a damaged database was moved aside that the user was not told of yet. */
+    val damaged: Boolean = false,
     val awaiting: Int = 0,
     /** Cards to review today (#66). */
     val cardsDue: Int = 0,
@@ -83,6 +80,8 @@ class HomeActions(
     val onNote: () -> Unit,
     val onOpenItem: (itemId: String) -> Unit,
     val onGo: (Destination) -> Unit,
+    /** The user read of the damaged database. */
+    val onDamagedRead: () -> Unit = {},
 )
 
 /**
@@ -96,9 +95,6 @@ fun HomeScreen(
     model: HomeModel,
     record: RecordModel,
     note: QuickNoteModel,
-    linked: Boolean?,
-    toSend: Int,
-    attention: Int,
     awaiting: Int,
     onPhoto: () -> Unit,
     onImport: (List<Uri>) -> Unit,
@@ -106,6 +102,8 @@ fun HomeScreen(
     onGo: (Destination) -> Unit,
     modifier: Modifier = Modifier,
     cardsDue: Int = 0,
+    damaged: Boolean = false,
+    onDamagedRead: () -> Unit = {},
 ) {
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
@@ -120,7 +118,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, linked, toSend, attention, awaiting, cardsDue, typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, damaged, awaiting, cardsDue, typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)
@@ -131,6 +129,7 @@ fun HomeScreen(
             onNote = note::open,
             onOpenItem = onOpenItem,
             onGo = onGo,
+            onDamagedRead = onDamagedRead,
         ),
         modifier,
     )
@@ -201,16 +200,16 @@ private fun BelowIfRoom(modifier: Modifier, below: @Composable () -> Unit, conte
 }
 
 /**
- * The way to connect, with no Hub yet, and the class below it. One item of the list, as the list holds on to the item it
- * begins with: a card that comes above that one would come out of sight.
+ * That a damaged database was moved aside, until the user read it, and the class below it. One item of the list, as the list
+ * holds on to the item it begins with: a card that comes above that one would come out of sight.
  */
 @Composable
 private fun First(shown: HomeShown, actions: HomeActions) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (shown.linked == false) {
+        if (shown.damaged) {
             HomeCard {
-                Text(stringResource(R.string.pairing_not_linked))
-                Button(onClick = { actions.onGo(Destination.LINK) }) { Text(stringResource(R.string.home_connect)) }
+                Text(stringResource(R.string.damaged_kept), color = MaterialTheme.colorScheme.error)
+                Button(onClick = actions.onDamagedRead) { Text(stringResource(R.string.damaged_read)) }
             }
         }
         NextClass(shown)
@@ -296,20 +295,16 @@ private fun LazyListScope.cards(shown: HomeShown, actions: HomeActions) {
     }
 }
 
-/** Four numbers, two beside each other; each leads to where it is counted. */
+/** Three numbers, the first two beside each other; each leads to where it is counted. */
 private fun LazyListScope.counts(shown: HomeShown, actions: HomeActions) {
     val board = shown.board ?: return
     item(key = "counts") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CountRow {
-                Count(board.thisWeek, R.string.home_this_week, Modifier.weight(1f)) { actions.onGo(Destination.CAMPUS) }
-                Count(board.remaining, R.string.home_remaining, Modifier.weight(1f)) { actions.onGo(Destination.AGENDA) }
+                Count(board.thisWeek, R.string.home_this_week, Modifier.weight(1f).fillMaxHeight()) { actions.onGo(Destination.CAMPUS) }
+                Count(board.remaining, R.string.home_remaining, Modifier.weight(1f).fillMaxHeight()) { actions.onGo(Destination.AGENDA) }
             }
-            CountRow {
-                val attention = if (shown.attention > 0) stringResource(R.string.home_attention, shown.attention) else null
-                Count(shown.toSend, R.string.home_to_send, Modifier.weight(1f), attention) { actions.onGo(Destination.CAPTURE) }
-                Count(shown.awaiting, R.string.home_awaiting, Modifier.weight(1f)) { actions.onGo(Destination.INBOX) }
-            }
+            Count(shown.awaiting, R.string.home_awaiting, Modifier.fillMaxWidth()) { actions.onGo(Destination.INBOX) }
         }
     }
 }
@@ -320,12 +315,11 @@ private fun CountRow(cards: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp), content = cards)
 
 @Composable
-private fun Count(count: Int, label: Int, modifier: Modifier, attention: String? = null, onClick: () -> Unit) {
-    Card(onClick, modifier.fillMaxHeight()) {
+private fun Count(count: Int, label: Int, modifier: Modifier, onClick: () -> Unit) {
+    Card(onClick, modifier) {
         Column(Modifier.padding(12.dp)) {
             Text("$count", style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
-            if (attention != null) Text(attention, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
     }
 }

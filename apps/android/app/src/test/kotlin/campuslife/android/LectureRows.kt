@@ -5,7 +5,7 @@ import campuslife.android.data.CachedRow
 import campuslife.android.ui.LecturesRig
 import java.io.File
 
-/** A lecture with everything one may have, and its note, its recording and the transcript of it as copies on the phone. */
+/** A lecture with everything one may have, and its note, its recording and the transcript of it among the originals. */
 internal object LectureRows {
     const val TITLE = "3주차 연결 리스트의 삽입과 삭제 그리고 순회"
     const val COURSE = "데이터 구조와 알고리즘 그리고 그 응용"
@@ -17,6 +17,7 @@ internal object LectureRows {
     const val PARAGRAPHS = 40
     val NOTE = "a1".repeat(32)
     val AUDIO = "b1".repeat(32)
+    val QUIZ_BLOCK = "0f".repeat(32)
     const val SPOKEN = "그래서 앞 노드를 먼저 찾습니다."
     private val TRANSCRIPT = "a4".repeat(32)
     val PDF = "a3".repeat(32)
@@ -36,21 +37,21 @@ internal object LectureRows {
         HubRows.relation("capture:${id(20)}", "about", "item:${id(1)}"),
     )
 
-    /** Puts [rows] in the store of [graph], the one of [app], and what is here of them among its copies. */
+    /** Puts [rows] in the store of [graph], the one of [app], and what is here of them among its originals. */
     fun put(app: CampusLifeApplication, graph: AppGraph = app.graph) {
         for (row in rows) graph.db.cache().put(row)
-        val copies = File(app.filesDir, AppGraph.HUB_COPIES).apply { mkdirs() }
+        val originals = File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }
         val blocks = buildList {
             add(LecturesRig.block("h", "삽입과 삭제", "heading"))
             add(LecturesRig.block("a", FIRST, refs = LecturesRig.page(PDF, 7)))
             add(LecturesRig.block("l", LONG))
-            add(LecturesRig.block("z", "스택에서 먼저 나오는 것은?", "quiz", payload = """{"choices":["먼저 넣은 것","나중에 넣은 것"],"answer":1}"""))
+            add(LecturesRig.block(QUIZ_BLOCK, "스택에서 먼저 나오는 것은?", "quiz", payload = """{"choices":["먼저 넣은 것","나중에 넣은 것"],"answer":1}"""))
             for (at in 1..PARAGRAPHS) add(LecturesRig.block("p$at", "문단 $at"))
         }
         val warnings = """{"code":"inputs_excluded","payload":{"count":2}},{"code":"moon_phase"}"""
-        File(copies, NOTE).writeText(LecturesRig.body(*blocks.toTypedArray(), warnings = warnings))
-        File(copies, AUDIO).writeText("소리")
+        File(originals, NOTE).writeText(LecturesRig.body(*blocks.toTypedArray(), warnings = warnings))
+        File(originals, AUDIO).writeText("소리")
         val lines = (0 until 30).map { LecturesRig.block("s$it", if (it == 1) SPOKEN else "$it. $LONG", "segment", LecturesRig.time(AUDIO, it * 2_000L, it * 2_000L + 2_000)) }
-        File(copies, TRANSCRIPT).writeText(LecturesRig.body(*lines.toTypedArray()))
+        File(originals, TRANSCRIPT).writeText(LecturesRig.body(*lines.toTypedArray()))
     }
 }

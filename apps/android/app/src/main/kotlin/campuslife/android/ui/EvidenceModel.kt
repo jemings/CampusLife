@@ -3,6 +3,7 @@ package campuslife.android.ui
 import android.net.Uri
 import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
+import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.LectureEvent
@@ -21,7 +22,6 @@ import campuslife.android.lectures.holds
 import campuslife.android.lectures.next
 import campuslife.android.lectures.place
 import campuslife.android.play.Player
-import campuslife.android.sync.MaterialFiles.Opened
 import campuslife.android.ui.LecturesModel.Reading
 import campuslife.android.ui.LecturesModel.Refused
 import campuslife.android.ui.LecturesModel.Spoken
@@ -138,7 +138,7 @@ class EvidenceModel(
     /** How far the material open came; null while none is, or the one that was is not found again yet. */
     val material: StateFlow<MaterialsModel.Session?> get() = opener.session
 
-    /** Whether the file open is no longer among the Hub's ([MaterialsModel.removed]). */
+    /** Whether the file open is no longer among those of the shelf ([MaterialsModel.removed]). */
     val removed: StateFlow<Boolean> get() = opener.removed
 
     /** Whether this phone records now: nothing plays meanwhile. */

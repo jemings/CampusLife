@@ -41,7 +41,6 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     testOptions {
@@ -58,18 +57,27 @@ ksp {
 }
 
 val referenceDdl = layout.projectDirectory.file("../../../packages/api-contracts/ddl/client.sql")
+val ownerDdl = layout.projectDirectory.file("../../../packages/api-contracts/owner/owner.sql")
+val ownerVectors = layout.projectDirectory.dir("../../../packages/api-contracts/owner/vectors")
 val contractFixtures = layout.projectDirectory.dir("../../../packages/api-contracts/fixtures")
 val contractSchemas = layout.projectDirectory.dir("../../../packages/api-contracts/schemas")
 
-// Set by services/agent/e2e/hub_session.py around a Hub it serves (decision 4); the tests under e2e run only then.
-val e2eHubUrl = providers.environmentVariable("CAMPUSLIFE_E2E_URL")
-val e2eOffer = providers.environmentVariable("CAMPUSLIFE_E2E_OFFER")
+// Written by services/agent/tests/owner_cases.py, which has the Hub answer them; RoomOwnerComparisonTest runs only then.
+val ownerCases = providers.environmentVariable("CAMPUSLIFE_OWNER_CASES")
 
 tasks.withType<Test>().configureEach {
     testLogging.events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
     inputs.file(referenceDdl)
         .withPropertyName("referenceDdl")
         .withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(ownerDdl)
+        .withPropertyName("ownerDdl")
+        .withPathSensitivity(PathSensitivity.NONE)
+    inputs.dir(ownerVectors)
+        .withPropertyName("ownerVectors")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("campuslife.owner.ddl", ownerDdl.asFile.canonicalPath)
+    systemProperty("campuslife.owner.vectors", ownerVectors.asFile.canonicalPath)
     inputs.dir(contractFixtures)
         .withPropertyName("contractFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
@@ -83,17 +91,18 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("roomSchemas")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("campuslife.room.schemas", roomSchemas.asFile.canonicalPath)
-    if (e2eHubUrl.isPresent) {
-        systemProperty("campuslife.e2e.url", e2eHubUrl.get())
-        systemProperty("campuslife.e2e.offer", e2eOffer.get())
-        filter.includeTestsMatching("campuslife.android.e2e.*")
+    if (ownerCases.isPresent) {
+        inputs.dir(ownerCases.get()).withPropertyName("ownerCases").withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("campuslife.owner.cases", ownerCases.get())
+        filter.includeTestsMatching("campuslife.android.data.RoomOwnerComparisonTest")
     } else {
-        filter.excludeTestsMatching("campuslife.android.e2e.*")
+        filter.excludeTestsMatching("campuslife.android.data.RoomOwnerComparisonTest")
     }
 }
 
 dependencies {
     implementation(project(":wire"))
+    implementation(project(":owner"))
     implementation(libs.kotlinx.coroutines.core)
 
     implementation(platform(libs.compose.bom))
@@ -104,12 +113,11 @@ dependencies {
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
-    implementation(libs.okhttp)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.compose)
-    implementation(libs.zxing.core)
 
+    testImplementation(testFixtures(project(":owner")))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

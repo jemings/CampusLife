@@ -43,19 +43,12 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
-import campuslife.android.data.FeedRead
-import campuslife.android.data.OutboxRow
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.Recalls
-import campuslife.android.data.TransferState
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.whileBusy
-import campuslife.wire.CreateRecall
-import campuslife.wire.MutationSerializer
 import campuslife.wire.Rating
-import campuslife.wire.RecallData
-import campuslife.wire.wireJson
-import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlinx.coroutines.awaitCancellation
@@ -210,22 +203,14 @@ class CardsScreenTest {
         put(HubRows.course(10, COURSE), HubRows.course(11, "선형대수"), HubRows.course(12, "이산수학"))
         put(HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "2026-03-04T00:30:00.000Z"))
         put(HubRows.flashcard(2, "기저는?", course = 11), HubRows.exam(20, "중간고사", course = 12))
-        rig.feed.value = FeedRead.UNKNOWN
         show(TWO_PANES)
         sees(begin(1))
 
-        choose(COURSE)
-        waitFor(format(R.string.cards_start_every, 1))
-        sees(text(R.string.cards_none_due_here_of_course))
-        compose.onNodeWithText(text(R.string.cards_none_due_here)).assertDoesNotExist()
         choose("이산수학")
-        sees(text(R.string.cards_exam_none_here))
-        compose.onNodeWithText(text(R.string.cards_none_here)).assertDoesNotExist()
-
-        rig.feed.value = FeedRead.WHOLE
         sees(text(R.string.cards_exam_none))
         compose.onNodeWithText(text(R.string.cards_none)).assertDoesNotExist()
         choose(COURSE)
+        waitFor(format(R.string.cards_start_every, 1))
         sees(format(R.string.cards_none_due_of_course, tomorrow()))
         compose.onNodeWithText(format(R.string.cards_none_due, tomorrow())).assertDoesNotExist()
     }
@@ -233,7 +218,9 @@ class CardsScreenTest {
     /** The day after the last one a calendar holds is none (Srs.schedule). */
     @Test
     fun `cards none of which has a day to come are said to have none, and of a course chosen, of it`() {
-        put(HubRows.course(10, COURSE), HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "9999-12-31T14:00:00.000Z"))
+        put(HubRows.course(10, COURSE), HubRows.flashcard(1, STACK, course = 10), HubRows.recall(50, 1, "good", "9999-12-31T01:00:00.000Z"))
+        rig.now = Instant.parse("9999-12-31T02:00:00Z")
+        model.lookAgain()
         show(TWO_PANES)
         sees(text(R.string.cards_never_due))
 
@@ -246,35 +233,6 @@ class CardsScreenTest {
     private fun choose(course: String) {
         compose.onNode(hasText(course) and hasClickAction()).performClick()
         compose.waitForIdle()
-    }
-
-    /** A process that ended as the cards were read again leaves a cache that does not tell what the Hub has (D40). */
-    @Test
-    fun `with no cards here none are said to be only once the whole feed was read`() {
-        put(HubRows.course(10, COURSE), HubRows.exam(20, "중간고사", course = 10, startsAt = "2026-04-20T01:00:00.000Z"))
-        rig.feed.value = FeedRead.UNKNOWN
-        show(TWO_PANES)
-        sees(text(R.string.cards_none_here), text(R.string.cards_exam_none_here))
-        for (none in listOf(R.string.cards_none, R.string.cards_exam_none)) compose.onNodeWithText(text(none)).assertDoesNotExist()
-
-        rig.feed.value = FeedRead.WHOLE
-
-        sees(text(R.string.cards_none), text(R.string.cards_exam_none))
-        for (unknown in listOf(R.string.cards_none_here, R.string.cards_exam_none_here)) compose.onNodeWithText(text(unknown)).assertDoesNotExist()
-    }
-
-    @Test
-    fun `with some of the cards here none are said to be due only once the whole feed was read`() {
-        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-04T00:30:00.000Z"))
-        rig.feed.value = FeedRead.UNKNOWN
-        show(TWO_PANES)
-        compose.onNodeWithText(format(R.string.cards_none_due, tomorrow())).assertDoesNotExist()
-        sees(text(R.string.cards_none_due_here))
-
-        rig.feed.value = FeedRead.WHOLE
-
-        waitFor(format(R.string.cards_none_due, tomorrow()))
-        compose.onNodeWithText(text(R.string.cards_none_due_here)).assertDoesNotExist()
     }
 
     @Test
@@ -389,27 +347,7 @@ class CardsScreenTest {
         assertEquals(HubRows.id(1) to true, model.state.value.let { it.round?.card to it.open })
     }
 
-    @Test
-    fun `asked as the cards come to be read again, it says why none begins, and asks once they are here`() {
-        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
-        show(TWO_PANES)
-        press(begin(2))
-        val going = model.state.value.round
-        press(begin(2))
-        sees(text(R.string.cards_quit))
-
-        rig.feed.value = FeedRead.AGAIN
-        waitForInDialog(text(R.string.cards_again))
-        compose.onNodeWithText(text(R.string.cards_quit_yes)).assertDoesNotExist()
-
-        rig.feed.value = FeedRead.WHOLE
-        waitFor(text(R.string.cards_quit_yes))
-        assertEquals(going, model.state.value.round)
-        answer(R.string.cards_quit_yes)
-        assertNotEquals(going?.id, model.state.value.round?.id)
-    }
-
-    /** Another device reviewed them. */
+    /** Written elsewhere. */
     @Test
     fun `asked as the last card due goes, it says that there is none to begin with`() {
         put(HubRows.flashcard(1, STACK))
@@ -472,25 +410,6 @@ class CardsScreenTest {
         sees(QUEUE, format(R.string.cards_left, 1))
     }
 
-    /** After a restore, or a process that ended in the middle of one, a card not here is not known to be deleted. */
-    @Test
-    fun `a card not here while the cards are read again is not said to be deleted`() {
-        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
-        show(ONE_PANE)
-        press(begin(2))
-        rig.feed.value = FeedRead.AGAIN
-        store.db.cache().clear()
-        waitFor(text(R.string.cards_again))
-        compose.onNodeWithText(format(R.string.cards_gone, STACK)).assertDoesNotExist()
-
-        rig.feed.value = FeedRead.UNKNOWN
-        waitFor(format(R.string.cards_not_here, STACK))
-
-        put(HubRows.flashcard(1, STACK))
-        rig.feed.value = FeedRead.WHOLE
-        waitFor(text(R.string.cards_reveal))
-    }
-
     @Test
     fun `a rating a full disk took is told, and the card is still there to be rated`() {
         put(HubRows.flashcard(1, STACK))
@@ -528,88 +447,29 @@ class CardsScreenTest {
         assertEquals(1, rig.recorded().size)
     }
 
-    @Test
-    fun `ratings the Hub refused are told by why until read, and the card is due again`() {
-        put(HubRows.flashcard(1, STACK))
-        refused(1, "schema")
-        refused(2, "schema")
-        refused(3, "link_target_missing")
-        show(TWO_PANES)
-        val ahead = format(R.string.cards_refused, 2, text(R.string.cards_refused_ahead))
-        val gone = format(R.string.cards_refused, 1, text(R.string.cards_refused_gone))
-        sees(ahead, gone, begin(1))
-
-        compose.onAllNodes(hasText(text(R.string.create_lost_dismiss)) and hasClickAction()).fetchSemanticsNodes().let { assertEquals(2, it.size) }
-        model.dismiss(model.deck.value!!.refused.first { it.seqs.size == 2 })
-        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(ahead).fetchSemanticsNodes().isEmpty() }
-
-        sees(gone)
-    }
-
-    @Test
-    fun `a card whose answer the Hub refused says so where it is answered again, and why`() {
-        put(HubRows.flashcard(1, STACK))
-        show(ONE_PANE)
-        press(begin(1))
-        press(text(R.string.cards_reveal))
-        val told = text(R.string.cards_answer_refused_ahead)
-        compose.onNodeWithText(told).assertDoesNotExist()
-        refusedHere("schema")
-        waitFor(told)
-        compose.onNode(hasText(told) and hasAnyAncestor(TOLD)).assertExists()
-
-        rate(R.string.cards_good, tomorrow())
-
-        waitFor(text(R.string.cards_ended))
-        assertEquals(1, rig.recorded().size)
-    }
-
-    @Test
-    fun `an answer refused for its card, gone at the Hub, is not asked for again`() {
-        put(HubRows.flashcard(1, STACK))
-        show(ONE_PANE)
-        press(begin(1))
-        press(text(R.string.cards_reveal))
-        refusedHere("link_target_missing")
-
-        waitFor(text(R.string.cards_answer_refused_gone))
-        compose.onNodeWithText("다시 답하세요", substring = true).assertDoesNotExist()
-    }
-
-    @Test
-    fun `an answer refused in another review is not told of on the card in this one`() {
-        put(HubRows.flashcard(1, STACK))
-        refused(1, "schema")
-        show(ONE_PANE)
-        press(begin(1))
-        press(text(R.string.cards_reveal))
-        waitFor(text(R.string.cards_how))
-
-        compose.onNodeWithText(NOT_STORED, substring = true).assertDoesNotExist()
-    }
-
-    /** As a process after the one that rated has it: the page is where it was scrolled, at the buttons or anywhere. */
+    /** As one who set the review aside has it: the page is where it was scrolled, at the buttons or anywhere. */
     @Test
     @Config(qualifiers = "w412dp-h600dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `that an answer was refused is in sight of who is at the buttons`() = refusalIsInSight("schema") { button ->
+    fun `that an answer was not stored is in sight of who is at the buttons`() = failureIsInSight { button ->
         button.performScrollTo()
     }
 
     @Test
     @Config(qualifiers = "w412dp-h600dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `that an answer was refused comes in sight of who is at the top`() = refusalIsInSight("link_target_missing") { button ->
+    fun `that an answer was not stored comes in sight of who is at the top`() = failureIsInSight { button ->
         button.assertIsNotDisplayed()
     }
 
-    private fun refusalIsInSight(reason: String, at: (button: SemanticsNodeInteraction) -> Unit) {
+    private fun failureIsInSight(at: (button: SemanticsNodeInteraction) -> Unit) {
         put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(200)))
         show(ONE_PANE)
         press(begin(1))
         press(text(R.string.cards_reveal))
         at(compose.onNodeWithContentDescription(format(R.string.cards_rate_named, text(R.string.cards_good), tomorrow())))
-        refusedHere(reason)
+        store.fillDisk()
+        compose.runOnIdle { model.rate(HubRows.id(1), Rating.GOOD) }
 
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(NOT_STORED, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
@@ -617,18 +477,18 @@ class CardsScreenTest {
     }
 
     /**
-     * As a process after the one that rated has it, in which the evidence is read last: the words are there first, and what
-     * comes above them is not to push them out of sight.
+     * As a review set aside and gone on with has it, whose evidence is read last: the words are there first, and what comes
+     * above them is not to push them out of sight.
      */
     @Test
     @Config(qualifiers = "w412dp-h600dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `a refused answer found by the next process stays in sight as the evidence above it comes`() {
+    fun `that an answer was not stored stays in sight as the evidence above it comes`() {
         val pages = (1..12).map { "%02x".format(it).repeat(32) }
         pages.forEachIndexed { at, blob -> put(snapshot(60 + at, blob, "https://example.invalid/$at")) }
         val locators = pages.withIndex().joinToString(",") { (at, blob) -> """{"v":1,"kind":"web_snapshot","blob":"$blob","url":"https://example.invalid/$at"}""" }
         put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다. ".repeat(40), refs = """[{"key":"1","locators":[$locators]}]"""))
-        restoreRefused()
+        restoreFailed()
         show(ONE_PANE)
         val busy = CountDownLatch(1)
         val free = CountDownLatch(1)
@@ -657,9 +517,9 @@ class CardsScreenTest {
 
     /** A screen reader is told of what changes in a live region it knows, not of the words one is drawn with. */
     @Test
-    fun `a refusal known as the card is first drawn comes into a live region that is there before it`() {
+    fun `a failure known as the card is first drawn comes into a live region that is there before it`() {
         put(HubRows.flashcard(1, STACK, explanation = "마지막에 넣은 것이 먼저 나온다."))
-        restoreRefused()
+        restoreFailed()
         show(ONE_PANE)
         val drawn = { compose.onAllNodesWithText(text(R.string.cards_how)).fetchSemanticsNodes().isNotEmpty() }
         val words = { compose.onAllNodes(hasText(NOT_STORED, substring = true) and hasAnyAncestor(TOLD)).fetchSemanticsNodes().size }
@@ -682,12 +542,9 @@ class CardsScreenTest {
         assertEquals(before, regions())
     }
 
-    /** A review a process before this one had open at the first card, whose answer the Hub refused, set aside. */
-    private fun restoreRefused() {
-        val round = "00000000-0000-4000-8000-000000000777"
-        refused(1, "schema", Recalls.recallId(round, HubRows.id(1)))
-        model.restore(CardsModel.State(round = CardsModel.Round(round, null, false, HubRows.id(1), STACK, revealed = true), open = false))
-    }
+    /** A review set aside at the first card, whose rating the store failed. */
+    private fun restoreFailed() =
+        model.restore(CardsModel.State(round = CardsModel.Round("review", null, false, HubRows.id(1), STACK, revealed = true, failed = true), open = false))
 
     private fun snapshot(at: Int, blob: String, url: String) = CachedRow(
         "artifact",
@@ -700,22 +557,6 @@ class CardsScreenTest {
     private fun waitForPart(text: String) {
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
-    }
-
-    /** The answer given to the first card in the review going on was refused for [reason]. */
-    private fun refusedHere(reason: String) = refused(1, reason, Recalls.recallId(model.state.value.round!!.id, HubRows.id(1)))
-
-    /** Before the user reviews forty cards for nothing. */
-    @Test
-    fun `a phone a day ahead of the Hub is told of before a review begins, and in one`() {
-        put(HubRows.flashcard(1, STACK))
-        rig.hubClock.hear(rig.now - Duration.ofDays(3))
-        show(ONE_PANE)
-        waitFor(text(R.string.cards_phone_ahead))
-
-        press(begin(1))
-
-        sees(text(R.string.cards_phone_ahead), STACK)
     }
 
     @Test
@@ -795,7 +636,7 @@ class CardsScreenTest {
 
         web.away {
             web.clears++
-            // The Hub does not answer yet.
+            // The file is not read yet.
             web.body = flow { awaitCancellation() }
         }
 
@@ -824,8 +665,8 @@ class CardsScreenTest {
     @Test
     fun `an excerpt asked for again keeps saying why it did not come while its body comes`() {
         val web = WebCard()
-        web.body = flowOf(Opened.Unavailable(Reason.OFFLINE))
-        val why = context.getString(R.string.inbox_excerpt_unavailable, text(R.string.inbox_excerpt_reason_offline))
+        web.body = flowOf(Opened.Unavailable(Reason.NOT_HERE))
+        val why = text(R.string.inbox_excerpt_unavailable)
         press(begin(1))
         press(text(R.string.cards_reveal))
         waitFor(why)
@@ -891,21 +732,6 @@ class CardsScreenTest {
         }
     }
 
-    private fun refused(at: Int, reason: String, id: String = HubRows.id(900 + at)) {
-        val recall = CreateRecall(HubRows.id(800 + at), id, RecallData(HubRows.id(1), Rating.GOOD, rig.now))
-        store.db.outbox().add(
-            OutboxRow(
-                mutationId = recall.mutationId,
-                op = "create",
-                entity = "recall",
-                entityId = recall.id,
-                body = wireJson.encodeToString(MutationSerializer, recall),
-                state = TransferState.REJECTED.column,
-                result = """{"mutation_id":"${recall.mutationId}","result":"rejected","reason":"$reason"}""",
-            ),
-        )
-    }
-
     private fun refs(page: Int) = """[{"key":"1","locators":[{"v":1,"kind":"pdf_page","blob":"${"ab".repeat(32)}","page":$page}]}]"""
 
     private fun rated(name: Int) =
@@ -966,7 +792,7 @@ class CardsScreenTest {
         val evidence = LecturesRig(store.db, folder.root)
         evidence.here("ab".repeat(32), "%PDF-1.7")
         val citations = evidence.cited(store.scope(), cites = { model.state.value.answered }, turns = model.answers)
-        val sources = EvidenceSources(citations, excerpts, {}, {}, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
+        val sources = EvidenceSources(citations, excerpts, viewer = { viewing, modifier -> Column(modifier) { Text("page ${viewing.page + 1}") } })
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             val at = place()
@@ -996,8 +822,8 @@ class CardsScreenTest {
         const val COURSE = "자료구조"
         const val EXCERPT = "신청은 3월 16일까지입니다."
 
-        /** What each reason for a refused answer says. */
-        const val NOT_STORED = "저장되지 않았습니다"
+        /** Of what a failed answer says. */
+        const val NOT_STORED = "저장하지 못했습니다"
         val PAGE = "cd".repeat(32)
         val RATINGS = listOf(R.string.cards_again_rating, R.string.cards_hard, R.string.cards_good, R.string.cards_easy)
 

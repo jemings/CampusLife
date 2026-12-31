@@ -21,9 +21,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,10 +37,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.CampusLifeDatabase
-import campuslife.android.data.CaptureOutbox
+import campuslife.android.data.Captures
+import campuslife.android.data.MaterialFiles.Opened
+import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
-import campuslife.android.sync.MaterialFiles.Opened
-import campuslife.android.sync.MaterialFiles.Reason
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Step
@@ -59,7 +61,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -142,7 +143,7 @@ class MaterialsScreenTest {
         Session(Subject.Shelved(entry), purpose, step, page)
 
     private fun show(session: Session) = compose.setContent {
-        MaterialSessionView(session, actions, onPair = { calls += "pair" }, onSettings = { calls += "settings" }, viewer = fakeViewer)
+        MaterialSessionView(session, actions, viewer = fakeViewer)
     }
 
     private val fakeViewer: MaterialViewer = { viewing, modifier ->
@@ -159,7 +160,7 @@ class MaterialsScreenTest {
         var given: InkView? = null
         val shown = session(Step.Showing(File("copy.pdf"), 1), page = 5).copy(ink = ink)
         compose.setContent {
-            MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = { viewing, _ -> given = viewing.ink })
+            MaterialSessionView(shown, actions, viewer = { viewing, _ -> given = viewing.ink })
         }
 
         val view = compose.runOnIdle { given!! }
@@ -192,8 +193,7 @@ class MaterialsScreenTest {
         list(original, noRendition, unsupported, identifying)
 
         compose.onNodeWithText("1주차.pdf").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_no_rendition)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_unsupported)).assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.materials_unsupported)).assertCountEquals(2)
         compose.onNodeWithText(text(R.string.materials_identifying)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.materials_unnamed)).assertIsDisplayed()
 
@@ -283,53 +283,13 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `not paired asks to pair`() = reason(Reason.NOT_PAIRED, R.string.materials_reason_not_paired, R.string.materials_to_pairing, "pair")
+    fun `an original that is not here goes back to the list`() = reason(Reason.NOT_HERE, R.string.materials_reason_not_here, R.string.materials_back, "close")
 
     @Test
-    fun `offline asks to try again`() = reason(Reason.OFFLINE, R.string.materials_reason_offline, R.string.materials_retry, "retry")
+    fun `an original whose bytes are damaged opens again`() = reason(Reason.DAMAGED, R.string.materials_reason_unread, R.string.materials_reopen, "retry")
 
     @Test
-    fun `not on the Hub goes back to the list`() = reason(Reason.NOT_ON_HUB, R.string.materials_reason_not_on_hub, R.string.materials_back, "close")
-
-    @Test
-    fun `a token refused asks to look at the link`() =
-        reason(Reason.UNAUTHORIZED, R.string.materials_reason_unauthorized, R.string.materials_to_pairing, "pair")
-
-    @Test
-    fun `another Hub asks to look at the link`() = reason(Reason.OTHER_HUB, R.string.materials_reason_other_hub, R.string.materials_to_pairing, "pair")
-
-    @Test
-    fun `damaged bytes ask to try again`() = reason(Reason.DAMAGED, R.string.materials_reason_damaged, R.string.materials_retry, "retry")
-
-    @Test
-    fun `no room asks to free space in settings`() = reason(Reason.NO_ROOM, R.string.materials_reason_no_room, R.string.materials_to_settings, "settings")
-
-    @Test
-    fun `a reason fixed on another tab can be tried again on return`() {
-        var shown by mutableStateOf(session(Step.Unavailable(Reason.NOT_PAIRED)))
-        compose.setContent { MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = fakeViewer) }
-
-        for (reason in listOf(Reason.NOT_PAIRED, Reason.UNAUTHORIZED, Reason.OTHER_HUB, Reason.NO_ROOM)) {
-            calls.clear()
-            compose.runOnIdle { shown = session(Step.Unavailable(reason)) }
-
-            compose.onNodeWithText(text(R.string.materials_retry)).assertTouchHeightIsAtLeast(48.dp).performClick()
-
-            assertEquals("$reason", listOf("retry"), calls)
-        }
-    }
-
-    @Test
-    fun `a fetch whose copy was dropped is not an error, and opens again`() {
-        show(session(Step.Unavailable(Reason.CLEARED)))
-
-        compose.onNodeWithText(text(R.string.materials_reason_cleared)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.materials_trouble)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.materials_retry)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.materials_reopen)).assertTouchHeightIsAtLeast(48.dp).performClick()
-
-        assertEquals(listOf("retry"), calls)
-    }
+    fun `an original that could not be read opens again`() = reason(Reason.CLEARED, R.string.materials_reason_unread, R.string.materials_reopen, "retry")
 
     @Test
     fun `a large Blob on a metered network is fetched only on the user's yes`() {
@@ -370,11 +330,11 @@ class MaterialsScreenTest {
     }
 
     @Test
-    fun `a recent Capture whose file the Hub has opens from the recent list, named`() {
+    fun `a recent Capture with a file opens from the recent list, named`() {
         val at = Instant.parse("2026-03-02T01:00:00Z")
         val entries = listOf(
-            CaptureOutbox.Listed(original.attachment.captureId, Origin(OriginType.IMPORT), at, CaptureOutbox.CaptureTransfer.COMMITTED),
-            CaptureOutbox.Listed("00000000-0000-4000-8000-000000000019", Origin(OriginType.CAMERA), at, CaptureOutbox.CaptureTransfer.PENDING),
+            Captures.Listed(original.attachment.captureId, Origin(OriginType.IMPORT), at, open = false),
+            Captures.Listed("00000000-0000-4000-8000-000000000019", Origin(OriginType.CAMERA), at, open = false),
         )
 
         compose.setContent { CaptureList(entries, listOf(original, unsupported), actions::view) }
@@ -389,7 +349,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialOpen(session(Step.Unavailable(Reason.OFFLINE)), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Unavailable(Reason.NOT_HERE)), actions, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -402,7 +362,7 @@ class MaterialsScreenTest {
         var back: OnBackPressedDispatcher? = null
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            MaterialOpen(session(Step.Saving, unsupported, Purpose.Export), actions, onPair = {}, onSettings = {}, viewer = fakeViewer)
+            MaterialOpen(session(Step.Saving, unsupported, Purpose.Export), actions, viewer = fakeViewer)
         }
 
         compose.runOnIdle { back!!.onBackPressed() }
@@ -415,7 +375,7 @@ class MaterialsScreenTest {
         var shown by mutableStateOf(session(Step.Showing(File("/copies/sha.pdf"), 1)))
         var opened = 0
         compose.setContent {
-            MaterialSessionView(shown, actions, onPair = {}, onSettings = {}, viewer = { viewing, modifier ->
+            MaterialSessionView(shown, actions, viewer = { viewing, modifier ->
                 LaunchedEffect(viewing.file) { opened++ }
                 Text("viewer", modifier)
             })
@@ -502,7 +462,6 @@ class MaterialsScreenTest {
             store.scope(),
             { MaterialShelf.Named(null, null) },
             { flowOf(true) },
-            MutableStateFlow(0),
         )
     }
 
@@ -538,7 +497,7 @@ class MaterialsScreenTest {
             flow {
                 emit(Opened.Progress(1, 10))
                 offline.await()
-                emit(Opened.Unavailable(Reason.OFFLINE))
+                emit(Opened.Unavailable(Reason.NOT_HERE))
             },
         )
         val registry = Answering(TARGET)
@@ -552,7 +511,7 @@ class MaterialsScreenTest {
         compose.waitForIdle()
         assertTrue(registry.asked.isEmpty())
         assertTrue(saved.isEmpty())
-        assertEquals(Step.Unavailable(Reason.OFFLINE), model.session.value?.step)
+        assertEquals(Step.Unavailable(Reason.NOT_HERE), model.session.value?.step)
     }
 
     @Test
@@ -571,7 +530,7 @@ class MaterialsScreenTest {
     private fun exportModel(answer: Flow<Opened>): Pair<MaterialsModel, MutableList<Pair<File, Uri>>> {
         val saved = mutableListOf<Pair<File, Uri>>()
         val store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).build()).also { stores += it }
-        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) }, MutableStateFlow(0))
+        val model = MaterialsModel(MutableStateFlow(listOf(unsupported)), { _, _ -> answer }, { from, to -> saved += from to to }, {}, store.scope(), { MaterialShelf.Named(null, null) }, { flowOf(true) })
         return model to saved
     }
 

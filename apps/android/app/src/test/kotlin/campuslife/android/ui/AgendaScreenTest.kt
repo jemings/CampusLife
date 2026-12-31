@@ -90,13 +90,11 @@ class AgendaScreenTest {
     }
 
     @Test
-    fun `a row another device's value won over says so, and one waiting for its answer says it is sending`() {
+    fun `a row another device's value won over says so`() {
         val lost = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
-        val waiting = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-04T06:00:00.000Z\"").copy(pending = true)
-        rows(AgendaList.of(listOf(lost, waiting), setOf(REPORT), today))
+        rows(AgendaList.of(listOf(lost), setOf(REPORT), today))
 
         compose.onNodeWithText(text(R.string.agenda_conflict)).assertExists()
-        compose.onNodeWithText(text(R.string.agenda_pending)).assertExists()
     }
 
     @Test
@@ -229,7 +227,7 @@ class AgendaScreenTest {
         val row = Json.parseToJsonElement(
             """{"id":"$id","kind":"$kind","schema_version":1,"title":"$title","due_at":$due,"fields":$fields,"rev":1}""",
         ) as JsonObject
-        return UserData.ItemView(id, ItemKind(kind), row, pending = false)
+        return UserData.ItemView(id, ItemKind(kind), row)
     }
 
     private fun text(id: Int, vararg args: Any): String = context.getString(id, *args)

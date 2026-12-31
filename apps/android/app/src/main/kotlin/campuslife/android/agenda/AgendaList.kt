@@ -53,9 +53,7 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
         val shownProgress: JsonElement,
         /** The progress shown; null when there is none, or one this build does not know. */
         val progress: Progress?,
-        /** A Mutation of the Item has not been answered: what shows is laid over the Hub's value. */
-        val pending: Boolean,
-        /** The Hub kept another device's value over one of this device's (#117 decision 5). */
+        /** An edit of the Item met a value written since it was drawn, which stayed (#117 decision 5). */
         val conflicted: Boolean,
         /** What this device had written of the Item as it was read, which a check goes over with [shownProgress]. */
         val mark: UserData.Mark = UserData.Mark(),
@@ -132,7 +130,6 @@ data class AgendaList(val buckets: Map<Bucket, List<Row>>) {
             allDay = allDay,
             shownProgress = item.fields[PROGRESS] ?: JsonNull,
             progress = Agenda.progressOf(item.fields),
-            pending = view.pending,
             conflicted = item.id in conflicted,
             mark = view.mark,
         )

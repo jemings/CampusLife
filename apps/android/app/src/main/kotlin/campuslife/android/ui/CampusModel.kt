@@ -127,7 +127,7 @@ class CampusModel(
     private val scope: CoroutineScope,
     /** The zone of new dates and slots (D11): the display zone. */
     private val zone: String = DISPLAY_ZONE,
-    /** How much of the Hub's feed the cache holds. */
+    /** Whether the rows are all here. */
     feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
 ) {
     /** What is typed on a term or a course, a new one when its [id] is null. */
@@ -155,7 +155,7 @@ class CampusModel(
         /** The term chosen for the course is. */
         TERM_GONE,
 
-        /** One of the two is not here, and may only not have come from the Hub again yet. */
+        /** One of the two is not here, and may only not have come yet. */
         AWAITED,
     }
 
