@@ -294,6 +294,39 @@ class DeletingTest {
     }
 
     @Test
+    fun `what fails once the rows are gone is no failure of the deletion, and is done as the app looks next`() {
+        val capture = photo("사진")
+        val statements = phone.db.openHelper.writableDatabase
+        statements.execSQL("CREATE TRIGGER disk_full BEFORE DELETE ON purged_blob BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+
+        assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), asked(thing(capture)), emptySet()))
+
+        assertEquals(emptyList<Thing>(), things(capture))
+        assertEquals(listOf(Trace.EXCERPTS, Trace.NOTIFICATIONS), cleared.map { it.first }.takeLast(2))
+        statements.execSQL("DROP TRIGGER disk_full")
+        phone.time.pass(Duration.ofDays(1))
+        phone.owner.look()
+        assertEquals(emptyList<PurgedBlob>(), phone.db.owner().purgedBlobs())
+    }
+
+    @Test
+    fun `a log that cannot be emptied is no failure of a deletion, and is emptied as the app looks next`() {
+        val capture = text("비밀 하나를 적은 글")
+        val made = task(capture, "비밀 하나")
+        val alone = phone.items.create(ItemData(ItemKind.NOTE, "비밀 하나", fields = JsonObject(emptyMap()))).also(::throwAway)
+        phone.logFails = true
+
+        assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), asked(thing(capture)), setOf(made)))
+        assertEquals(setOf(alone), Trash(phone.owner).deleteForGood(setOf(alone)))
+
+        assertTrue("the log was emptied, so this shows nothing", filesWith("비밀 하나").isNotEmpty())
+        phone.logFails = false
+        phone.time.pass(Duration.ofDays(1))
+        phone.owner.look()
+        assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+    }
+
+    @Test
     fun `an original no row names goes when it is the one named, and no other does`() {
         val (gone, stays) = listOf("이름 없는 하나", "이름 없는 둘").map { content ->
             photo(content)
