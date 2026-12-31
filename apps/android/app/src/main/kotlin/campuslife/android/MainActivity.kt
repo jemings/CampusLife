@@ -32,7 +32,7 @@ import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
 import campuslife.android.ui.RecordScreen
-import campuslife.android.ui.SettingsScreen
+import campuslife.android.ui.SettingsPages
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
             savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
+            savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
                         }
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
                         if (tab != Destination.AGENDA) graph.agenda.leave()
+                        if (tab != Destination.SETTINGS) graph.unnamed.evidence.hush()
                         if (tab != Destination.INBOX) graph.citations.hush()
                         if (tab != Destination.CARDS) graph.cardCitations.hush()
                         if (tab != Destination.LECTURES) {
@@ -127,7 +129,7 @@ class MainActivity : ComponentActivity() {
                         Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                         Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                         Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
-                        Destination.SETTINGS -> SettingsScreen(graph.settingsModel, alone)
+                        Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed)
                         Destination.INBOX -> InboxScreen(
                             layout,
                             graph.inbox,
@@ -218,6 +220,7 @@ class MainActivity : ComponentActivity() {
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
         graph.stock.saved()?.let { outState.putBundle(STOCK, it) }
+        graph.unnamed.saved()?.let { outState.putBundle(UNNAMED, it) }
     }
 
     /**
@@ -245,6 +248,7 @@ class MainActivity : ComponentActivity() {
         private const val CARDS = "cards"
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"
+        private const val UNNAMED = "unnamed"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

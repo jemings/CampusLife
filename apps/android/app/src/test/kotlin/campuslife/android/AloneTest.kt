@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -39,6 +40,7 @@ import campuslife.android.ui.PHOTO_TAG
 import campuslife.android.ui.Photo
 import campuslife.android.ui.QUICK_NOTE_TEXT
 import campuslife.android.ui.ShareActivity
+import campuslife.android.ui.THINGS_LIST
 import campuslife.android.ui.photoOf
 import campuslife.wire.CourseFields
 import campuslife.wire.ItemData
@@ -73,8 +75,7 @@ import org.robolectric.util.ReflectionHelpers
  * of the lecture shows, the text is read, and the file is saved out as it came.
  *
  * All of this is pressed on the screens, except for what this runtime lacks or no screen offers yet. The test writes the sounds
- * of the microphone and the pictures of the camera, and puts the course and the card in the store. No screen opens a photo taken
- * outside a recording, so its original is looked for.
+ * of the microphone and the pictures of the camera, and puts the course and the card in the store.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = AppShellTest.FOLDED)
@@ -119,7 +120,6 @@ class AloneTest {
         assertEquals("$captures", 6, captures.size)
         assertTrue("a Capture is still open: $captures", captures.none { it.open })
         assertEquals(1, store { app.graph.db.cache().rowsOf("recall") }.size)
-        assertTrue("the notice is gone", File(app.filesDir, AppGraph.BLOBS).listFiles().orEmpty().any { it.readBytes().contentEquals(notice) })
         ActivityScenario.launch(MainActivity::class.java).use { screen ->
             compose.goTo(Destination.AGENDA)
             waitFor(hasText("보고서"))
@@ -128,13 +128,53 @@ class AloneTest {
             compose.goTo(Destination.INBOX)
             waitFor(hasText("내일 휴강"))
             compose.onNodeWithTag(INBOX_LIST).performScrollToNode(hasText("동아리 모집, 3월 9일까지"))
+            compose.goTo(Destination.CAPTURE)
+            bindNotice()
             compose.goTo(Destination.LECTURES)
             press(hasText("자료구조", substring = true))
             press(hasText(app.getString(R.string.lectures_to_materials)))
             assertEquals(setOf("앞 강의", "뒤 강의"), heard())
-            assertEquals(listOf(40 to 30), seen())
+            assertEquals(setOf(40 to 30, 20 to 20), seen().toSet())
             assertArrayEquals(SYLLABUS, saved("강의계획서.pdf", screen))
         }
+    }
+
+    /** Its rows went with a damaged database, or the process died before it wrote them. */
+    @Test
+    fun `an original with no record is found in the settings, read there and saved, and stays`() {
+        awaitUpkeep()
+        val bytes = "동아리 회칙 초안".toByteArray()
+        val original = File(app.filesDir, "${AppGraph.BLOBS}/${"5c".repeat(32)}").apply { parentFile!!.mkdirs() }.also { it.writeBytes(bytes) }
+
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            compose.goTo(Destination.SETTINGS)
+            press(hasText(app.getString(R.string.settings_unnamed_open)))
+            press(hasContentDescription("5c5c5c5c", substring = true) and hasText(app.getString(R.string.materials_open)))
+            waitFor(hasText("동아리 회칙 초안"))
+            press(hasText(app.getString(R.string.materials_close)))
+            assertArrayEquals(bytes, written(hasContentDescription("5c5c5c5c", substring = true) and hasText(app.getString(R.string.materials_save)), screen))
+            press(hasText(app.getString(R.string.materials_close)))
+            press(hasText(app.getString(R.string.settings_back)))
+            waitFor(hasText("원본 1개", substring = true))
+        }
+
+        assertArrayEquals(bytes, original.readBytes())
+    }
+
+    /** The photo taken outside a recording opens among the materials, and is bound to the lecture there is on the tab. */
+    private fun bindNotice() {
+        val inList = hasAnyAncestor(hasTestTag(THINGS_LIST))
+        val photo = named(R.string.materials_open_named, R.string.lectures_photo)
+        waitFor(hasTestTag(THINGS_LIST))
+        compose.onNodeWithTag(THINGS_LIST).performScrollToNode(photo)
+        press(photo and inList)
+        waitFor(hasTestTag(PHOTO_TAG))
+        assertArrayEquals(notice, (app.graph.stock.evidence.material.value?.step as MaterialsModel.Step.Showing).file.readBytes())
+        press(hasText(app.getString(R.string.materials_close)))
+        compose.onNodeWithTag(THINGS_LIST).performScrollToNode(photo)
+        press(named(R.string.bind_named, R.string.lectures_photo) and inList)
+        press(hasText("자료구조", substring = true) and hasAnyAncestor(isDialog()))
+        waitFor(hasText(app.getString(R.string.agenda_undo)))
     }
 
     private fun whose() = store { app.graph.owner.identity() }.let { listOf(it.hubId, it.epoch, it.deviceId) }
@@ -267,11 +307,15 @@ class AloneTest {
 
     /** What a document gets that the user saves the material called [name] to. */
     private fun saved(name: String, screen: ActivityScenario<MainActivity>): ByteArray {
+        compose.goTo(Destination.CAPTURE)
+        return written(hasContentDescription(app.getString(R.string.materials_save_named, name)), screen)
+    }
+
+    private fun written(save: SemanticsMatcher, screen: ActivityScenario<MainActivity>): ByteArray {
         val chosen = Uri.parse("content://campuslife.test/documents/saved")
         val written = ByteArrayOutputStream()
         shadowOf(app.contentResolver).registerOutputStream(chosen, written)
-        compose.goTo(Destination.CAPTURE)
-        press(hasContentDescription(app.getString(R.string.materials_save_named, name)))
+        press(save)
         answer(screen, chosen)
         waitFor(hasText(app.getString(R.string.materials_saved)))
         return written.toByteArray()

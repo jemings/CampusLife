@@ -26,7 +26,7 @@ class SettingsModel(
         val deviceSecure: Boolean = true,
         /** The latest first. */
         val damaged: List<StoreFolder.Damaged> = emptyList(),
-        /** The originals here that no row names: they stay, and no screen shows them yet. */
+        /** How many originals here no row names: they stay. */
         val unnamed: Int = 0,
     ) {
         /** The databases moved aside that the user was not told of yet. */

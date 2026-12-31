@@ -37,6 +37,7 @@ import campuslife.android.data.OwnerDevice
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
+import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
@@ -74,6 +75,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -220,6 +222,13 @@ class AppGraph(
     /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) }
 
+    /** The originals no row names, on "설정". Nothing closes one but that a row names it again. */
+    val unnamed: StockModel by lazy {
+        val originals = UnnamedOriginals(owner, files).observe()
+        val opener = materialsModel(originals.map { it.files }) { flowOf(true) }
+        StockModel(originals, Lectures(db, items), materials::open, MaterialShelf(db)::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
         BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
@@ -260,8 +269,8 @@ class AppGraph(
         )
     }
 
-    /** What opens the originals of [files]; an export writes one where the user chose, through the system's picker. */
-    private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>): MaterialsModel {
+    /** What opens the originals of [files], as long as each is [held]; an export writes one where the user chose, through the system's picker. */
+    private fun materialsModel(files: Flow<List<MaterialShelf.Entry>>, held: (sha256: String) -> Flow<Boolean> = MaterialShelf(db)::observeNamed): MaterialsModel {
         val documents = DocumentWriter(context.contentResolver)
         val shelf = MaterialShelf(db)
         return MaterialsModel(
@@ -271,7 +280,7 @@ class AppGraph(
             documents::discard,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             shelf::named,
-            shelf::observeNamed,
+            held,
         )
     }
 
@@ -306,7 +315,7 @@ class AppGraph(
                 store.damaged()
             },
             store::markRead,
-            owner::unnamed,
+            { owner.unnamed().size },
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }

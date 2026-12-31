@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,10 +25,10 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Where the user's data is and how safe: no screen lock (decision 12), no backup yet (#312), databases found damaged, and
- * originals that no row names.
+ * originals that no row names, which [onUnnamed] lists.
  */
 @Composable
-fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
+fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onUnnamed: () -> Unit = {}) {
     val state by model.state.collectAsState()
     Column(
         modifier
@@ -50,6 +51,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
         if (state.unnamed > 0) {
             Heading(R.string.settings_unnamed)
             Text(stringResource(R.string.settings_unnamed_count, state.unnamed))
+            OutlinedButton(onUnnamed) { Text(stringResource(R.string.settings_unnamed_open)) }
         }
     }
 }
