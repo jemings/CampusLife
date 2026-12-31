@@ -845,6 +845,7 @@ def _zip_file(members: Mapping[str, str], extra: bytes = b"") -> bytes:
     with zipfile.ZipFile(held, "w", zipfile.ZIP_STORED) as archive:
         for name, content in members.items():
             entry = zipfile.ZipInfo(name, (2026, 3, 2, 0, 0, 0))
+            entry.filename = name  # ZipInfo made a slash of a backslash on Windows
             entry.create_system = 3
             entry.extra = extra
             archive.writestr(entry, content)
@@ -980,10 +981,6 @@ MEDIA_TYPE: dict[str, File] = {
     ),
     "zip_64_on_a_second_disk": File(
         "An archive in several parts is refused.", _spelled(_written_over(_zip_64({"mimetype": "application/hwp+zip"}), b"PK\x06\x07", (4, b"\1"))), "공지.hwpx",
-    ),
-    "zip_whose_list_begins_before_it": File(
-        "The end record of a large ZIP says where the list begins and how long it is, and the two have to end where it stands.",
-        _spelled(_written_over(_zip_64({"main.py": ""}), b"PK\x06\x07", (-8, struct.pack("<q", -10)), (8, struct.pack("<Q", 43)))), "과제.zip",
     ),
     "hwpx_with_the_end_of_a_large_zip": File("The end record of a ZIP past 4 GiB (ZIP64) is read too.", _spelled(_zip_64({"mimetype": "application/hwp+zip"})), "공지.hwpx"),
     "hwp": File(

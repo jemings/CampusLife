@@ -562,6 +562,7 @@ def _unicode_name(name: str) -> bytes:
 def _member(rng: random.Random, name: str, compression: int) -> tuple[zipfile.ZipInfo, str]:
     entry = zipfile.ZipInfo("a", (2026, 3, 2, 0, 0, 0))
     entry.filename = name
+    entry.create_system = 3  # as everywhere but on Windows
     entry.compress_type = compression
     if rng.random() < 0.02:
         entry.external_attr = 0o120777 << 16
