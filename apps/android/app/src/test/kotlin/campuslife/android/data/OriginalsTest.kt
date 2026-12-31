@@ -218,6 +218,20 @@ class OriginalsTest {
     }
 
     @Test
+    fun `a part that could not be deleted waits for a later look, and holds up no other`() {
+        val (held, other) = listOf("incoming-1.part", "incoming-2.part")
+        for (part in listOf(held, other)) phone.files.file(part).writeText("ab")
+        phone.files.failing = held
+
+        phone.owner.look()
+        assertEquals(setOf(held), phone.stored())
+
+        phone.files.failing = null
+        phone.owner.look()
+        assertEquals(emptySet<String>(), phone.stored())
+    }
+
+    @Test
     fun `the part of a copy whose source fails to close goes`() {
         val source = object : FilterInputStream(ABC.byteInputStream()) {
             override fun close(): Unit = throw IOException("the source did not close")
@@ -316,6 +330,24 @@ class OriginalsTest {
         capturing.ends()
         assertEquals("the new Capture has its file", setOf(ABC_SHA), phone.stored())
         assertEquals(1, phone.db.ask("SELECT * FROM entity_cache WHERE entity = 'attachment'").size)
+    }
+
+    /** Else the purge took the rows there were, and the ones being written then named a Blob the user was told is gone. */
+    @Test
+    fun `a purge begun while a Capture of the same bytes is being written takes nothing until its rows are there`() {
+        photo(ABC)
+        lateinit var purging: Writer
+        var during = 0
+
+        phone.files.put(listOf({ ABC.byteInputStream() })) {
+            purging = Writer { phone.owner.purge(ABC_SHA) }
+            purging.waits()
+            during = phone.db.cache().rowsOf("attachment").size
+        }
+        purging.ends()
+
+        assertEquals("the rows went while the Capture was written", 1, during)
+        assertEquals(emptySet<String>(), phone.stored())
     }
 
     @Test

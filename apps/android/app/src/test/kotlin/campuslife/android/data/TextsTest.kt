@@ -42,6 +42,24 @@ class TextsTest {
         }
     }
 
+    /** Each edit is short enough to be read again, and the row they make together is not. */
+    @Test
+    fun `an edit that makes a row too long to be read again is refused`() {
+        Phone(folder.root).use { phone ->
+            val half = "가".repeat(400_000)
+            val id = phone.items.create(ItemData(ItemKind.TASK, "보고서", body = half, fields = TaskFields(Progress.PLANNED).toJson()))
+            val drawn = UserData.Drawn(mapOf("title" to JsonPrimitive("보고서")), phone.items.item(id)!!.mark)
+            val rows = phone.db.everything()
+
+            assertThrows(IllegalStateException::class.java) {
+                phone.items.patch(EntityRef(MutableEntity.ITEM, id), drawn) { mapOf("title" to JsonPrimitive(half)) }
+            }
+
+            assertEquals(rows, phone.db.everything())
+            assertEquals("보고서", phone.items.items().single().title)
+        }
+    }
+
     /** As long as each may be: the title before and after an edit are in one row of the Outbox. */
     @Test
     fun `an Item whose texts are all as long as they may be is written, edited and read`() {
