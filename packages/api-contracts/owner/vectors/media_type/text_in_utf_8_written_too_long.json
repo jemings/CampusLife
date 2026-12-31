@@ -1,0 +1,7 @@
+{
+  "about": "E08080 spells NUL in three bytes, which UTF-8 does not allow.",
+  "bytes": [{"text": "a"}, {"hex": "e08080"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

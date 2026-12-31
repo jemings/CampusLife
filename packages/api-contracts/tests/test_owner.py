@@ -119,15 +119,15 @@ def test_the_rows_of_a_vector_are_those_of_the_changes_feed(name):
 
 @pytest.mark.parametrize("name", of("apply"))
 def test_a_mutation_breaks_the_contract_only_where_its_vector_says_so(name):
-    """What the contract's validator refuses by itself is schema in fixtures/invalid; a vector shows what needs the rows."""
+    """Of several reasons schema is said first and then owner."""
     vector = read(name)
 
     for mutation, result in zip(vector["batch"], vector["results"], strict=True):
         assert validate("mutation/result", result) == []
         assert result["mutation_id"] == mutation["mutation_id"]
         broken = {getattr(violation, "rule", None) for violation in validate("mutation/mutation", mutation)}
-        assert broken <= {Rule.OWNER, Rule.NFC}
-        assert not broken or result["reason"] == ("owner" if Rule.OWNER in broken else "not_canonical")
+        reason = "schema" if broken - {Rule.OWNER, Rule.NFC} else "owner" if Rule.OWNER in broken else "not_canonical"
+        assert not broken or result["reason"] == reason
 
 
 @pytest.mark.parametrize("name", of("apply"))

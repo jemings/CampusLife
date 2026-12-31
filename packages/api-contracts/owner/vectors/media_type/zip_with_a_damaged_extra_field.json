@@ -1,0 +1,13 @@
+{
+  "about": "An extra field that says to be longer than it is cannot be read.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c00000000000000000000000007000500"},
+    {"text": "main.pyUT"},
+    {"hex": "010000504b010214031400000000000000625c000000000000000000000000070005000000000000000000800100000000"},
+    {"text": "main.pyUT"},
+    {"hex": "020000504b050600000000010001003a0000002a0000000000"}
+  ],
+  "original_filename": "과제.zip",
+  "declared_mime": null,
+  "detected_mime": null
+}

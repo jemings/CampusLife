@@ -1,0 +1,25 @@
+{
+  "about": "The end a pattern asks for is the end of the text, not of its last line.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "tag",
+      "id": "70000000-0000-4000-8000-000000000001",
+      "data": {"name": "시험", "color": "#ff8800\n"}
+    }
+  ],
+  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"}],
+  "after": {
+    "change_seq": 0,
+    "entity_cache": [],
+    "tombstone": [],
+    "created_content": [],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"}]
+  }
+}

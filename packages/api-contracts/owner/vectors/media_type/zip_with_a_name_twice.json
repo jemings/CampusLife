@@ -1,0 +1,17 @@
+{
+  "about": "Two members a person sees under one name are refused: a backslash parts folders as a slash does.",
+  "bytes": [
+    {"hex": "504b03041400000000000000625c0000000000000000000000000b000000"},
+    {"text": "src/main.pyPK"},
+    {"hex": "03041400000000000000625c0000000000000000000000000b000000"},
+    {"text": "src\\main.pyPK"},
+    {"hex": "010214031400000000000000625c0000000000000000000000000b0000000000000000000000800100000000"},
+    {"text": "src/main.pyPK"},
+    {"hex": "010214031400000000000000625c0000000000000000000000000b0000000000000000000000800129000000"},
+    {"text": "src\\main.pyPK"},
+    {"hex": "0506000000000200020072000000520000000000"}
+  ],
+  "original_filename": "과제.zip",
+  "declared_mime": null,
+  "detected_mime": null
+}

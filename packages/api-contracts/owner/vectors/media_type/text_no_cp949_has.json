@@ -1,0 +1,7 @@
+{
+  "about": "A2E8 is a place CP949 leaves empty, so these bytes are no text.",
+  "bytes": [{"text": "a"}, {"hex": "a2e8"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "application/octet-stream"
+}

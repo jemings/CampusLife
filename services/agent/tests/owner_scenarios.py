@@ -9,9 +9,11 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import struct
 import tempfile
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -183,6 +185,22 @@ CONFLICTED_NOTE = (NOTE_ITEM, patch(2, "item", NOTE, {"body": text("전위 순�
 
 DATED_TASK = item(1, TASK, "task", "보고서 쓰기", all_day=False, starts_at="2026-03-05T01:00:00.000Z", ends_at="2026-03-05T03:00:00.000Z", fields={"progress": "planned"})
 
+SLOT = {"weekdays": [1, 3], "start": "10:30", "end": "11:45", "tz": "Asia/Seoul", "from_date": "2026-03-02", "until_date": "2026-06-19"}
+
+
+def note_citing(number: int, **locator: object) -> dict:
+    return item(number, _id("10", 20 + number), "note", "트리 순회", fields=cites({"blob": PDF, **locator}))
+
+
+def note_marked(number: int, key: str) -> dict:
+    refs = [{"key": key, "locators": [{"v": 1, "kind": "document", "blob": PDF}]}]
+    return item(number, _id("10", 20 + number), "note", "트리 순회", fields={"refs": refs})
+
+
+def course_with(number: int, **fields: object) -> dict:
+    return item(number, _id("10", 20 + number), "course", "자료구조", fields=fields)
+
+
 ONE_OF_EACH_OP = (
     commit(1, CAPTURE, user_note="강의실이 바뀜"),
     TASK_ITEM | {"mutation_id": m(2)},
@@ -243,6 +261,24 @@ APPLY: dict[str, Apply] = {
         ),
         given=(NOTE_ITEM,),
     ),
+    "create_courses_the_contract_refuses": Apply(
+        "Each has one thing the contract refuses: a zone the tz database has not, a slot that ends as it begins, a weekday said twice, a weekday written 1.0, and credits past 99. The last has none.",
+        (
+            course_with(1, schedule_slots=[SLOT | {"tz": "Asia/Nowhere"}]), course_with(2, schedule_slots=[SLOT | {"end": "10:30"}]),
+            course_with(3, schedule_slots=[SLOT | {"weekdays": [1, 1]}]), course_with(4, schedule_slots=[SLOT | {"weekdays": [1.0]}]),
+            course_with(5, credits=100), course_with(6, credits=99, schedule_slots=[SLOT]),
+        ),
+    ),
+    "create_notes_the_contract_refuses": Apply(
+        "Each has one thing the contract refuses: a mark without a name, one of 65 letters, a box that leaves the page to the right, one that begins left of it, a range of cells from the bottom up, "
+        "and a time in neither a Capture nor a file, or in both. The last has none.",
+        (
+            note_marked(1, ""), note_marked(2, "a" * 65), note_citing(3, kind="image_region", box=[0.6, 0.2, 0.5, 0.4]), note_citing(4, kind="image_region", box=[-0.1, 0.2, 0.5, 0.4]),
+            note_citing(5, kind="sheet_range", a1="B2:A1"),
+            item(6, _id("10", 26), "note", "트리 순회", fields=cites({"kind": "media_time", "start_ms": 0, "end_ms": 1000})),
+            note_citing(7, kind="media_time", capture=CAPTURE, start_ms=0, end_ms=1000), note_marked(8, "a" * 64),
+        ),
+    ),
     "create_item_with_text_not_nfc": Apply("The title is the same word in decomposed letters (NFD).", (item(1, NOTE, "note", unicodedata.normalize("NFD", "순회")),)),
     "create_note_of_a_purged_artifact": Apply(
         "A note written from an Artifact that was purged arrives marked with the time of that purge, as the purge would have marked it.",
@@ -299,6 +335,9 @@ APPLY: dict[str, Apply] = {
     "create_tag_deleted_before": Apply(
         "An id keeps its first content after a delete: the same again is applied and writes nothing, and other content is refused.",
         (EXAM_TAG | {"mutation_id": m(4)}, create(5, "tag", TAG, {"name": "과제", "color": "#ff8800"})), given=(EXAM_TAG, delete(3, "tag", TAG)),
+    ),
+    "create_tag_whose_color_ends_a_line": Apply(
+        "The end a pattern asks for is the end of the text, not of its last line.", (create(1, "tag", TAG, {"name": "시험", "color": "#ff8800\n"}),),
     ),
     "create_tag_with_text_not_nfc": Apply(
         "The name is the same word in decomposed letters (NFD).", (create(1, "tag", TAG, {"name": unicodedata.normalize("NFD", "시험"), "color": "#ff8800"}),),
@@ -476,6 +515,10 @@ APPLY: dict[str, Apply] = {
         "rev is not the user's to write and the title is in decomposed letters (NFD): owner is said before not_canonical.",
         (patch(2, "item", NOTE, {"title": change("트리 순회", unicodedata.normalize("NFD", "순회")), "rev": change(1, 2)}),), given=(NOTE_ITEM,),
     ),
+    "patch_no_owner_would_take": Apply(
+        "rev is not the user's to write and a title is no number: schema is said before owner.",
+        (patch(2, "item", NOTE, {"title": change("트리 순회", 3), "rev": change(1, 2)}),), given=(NOTE_ITEM,),
+    ),
     "patch_capture": Apply(
         "The cloud_policy of a Capture, which has none until the user gives it one.",
         (patch(2, "capture", CAPTURE, {"cloud_policy": change(None, "blocked")}), patch(3, "capture", CAPTURE, {"cloud_policy": change(None, "local_only")})),
@@ -489,6 +532,11 @@ APPLY: dict[str, Apply] = {
     "patch_relation": Apply(
         "No column of a Relation is the user's to change.", (patch(4, "relation", f"item:{TASK}|tagged|tag:{TAG}", {"type": change("tagged", "about")}),),
         given=(TASK_ITEM, create(2, "tag", TAG, {"name": "시험", "color": "#ff8800"}), relation(3, f"item:{TASK}", "tagged", f"tag:{TAG}")),
+    ),
+    "patch_deleted_item_that_has_the_value": Apply(
+        "Every key sent to an Item in the trash is kept, one whose value it has already too.",
+        (patch(3, "item", TASK, {"title": change("복습하기", "예습하기"), "body": text(None, "3장")}),),
+        given=(item(1, TASK, "task", "예습하기", fields={"progress": "planned"}), delete(2, "item", TASK)),
     ),
     "patch_judged_again": Apply(
         "The answers were forgotten and two patches that lost come again: the first names the record it made, which stays open, and the second, whose record was resolved, names it as it stands.",
@@ -589,6 +637,13 @@ APPLY: dict[str, Apply] = {
     "commit_with_one_id_for_two_files": Apply("No id names two files, and neither the Capture nor a file is written.", (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO), photo(FIRST_FILE, OTHER_PHOTO))),)),
     "commit_about_nothing": Apply("The course has no row, so neither the Capture nor its file is written.", (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),), about=(UNKNOWN,)),)),
     "commit_with_text_not_nfc": Apply("The note is the same word in decomposed letters (NFD).", (commit(1, CAPTURE, user_note=unicodedata.normalize("NFD", "순회")),)),
+    "commit_with_a_raw_name_that_is_not_one": Apply(
+        "The name as it was received is said only when it is not in NFC, and then it is the same name: neither the name again nor another one is taken.",
+        (
+            commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO, original_filename="칠판.jpg", original_filename_raw="칠판.jpg"),)),
+            commit(2, CAPTURE, (photo(FIRST_FILE, PHOTO, original_filename="칠판.jpg", original_filename_raw=unicodedata.normalize("NFD", "공지.jpg")),)),
+        ),
+    ),
     "commit_without_its_files": Apply(
         "The owner has no file of two Blobs: retry names them in order and writes nothing, and what comes after waits. None of these answers is remembered.",
         (
@@ -779,22 +834,59 @@ def _spelled(data: bytes) -> tuple[dict, ...]:
     return tuple(parts)
 
 
-def _zip(members: Mapping[str, str]) -> tuple[dict, ...]:
-    """A ZIP of members, stored as they are, whose bytes depend on nothing but them."""
+def _zip_file(members: Mapping[str, str], extra: bytes = b"") -> bytes:
+    """A ZIP of members, stored as they are, whose bytes depend on nothing but them. extra goes with each of them."""
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w", zipfile.ZIP_STORED) as archive:
         for name, content in members.items():
             entry = zipfile.ZipInfo(name, (2026, 3, 2, 0, 0, 0))
             entry.create_system = 3
+            entry.extra = extra
             archive.writestr(entry, content)
-    return _spelled(held.getvalue())
+    return held.getvalue()
 
 
-def _compound(*streams: str, **storages: tuple[str, ...]) -> tuple[dict, ...]:
+def _zip(members: Mapping[str, str], extra: bytes = b"") -> tuple[dict, ...]:
+    return _spelled(_zip_file(members, extra))
+
+
+def _written_over(data: bytes, after: bytes, *changes: tuple[int, bytes]) -> bytes:
+    """data with each change written so many bytes from where after begins."""
+    changed = bytearray(data)
+    for at, new in changes:
+        start = data.index(after) + at
+        changed[start : start + len(new)] = new
+    return bytes(changed)
+
+
+LISTED = b"PK\x01\x02"
+"""How a member begins in the list at the end of a ZIP."""
+
+
+def _unicode_name(listed: str, name: str) -> bytes:
+    """The extra field that gives a member another name than the one it is listed under."""
+    said = struct.pack("<BL", 1, zlib.crc32(listed.encode())) + name.encode()
+    return struct.pack("<HH", 0x7075, len(said)) + said
+
+
+def _zip_64(members: Mapping[str, str]) -> bytes:
+    """The same ZIP with the end record of a large one, to which the usual record leaves what it says of the list."""
+    usual = _zip_file(members)
+    count, size, at = struct.unpack("<HLL", usual[-12:-2])
+    end = struct.pack("<4sQHHLLQQQQ", b"PK\x06\x06", 44, 45, 45, 0, 0, count, count, size, at)
+    locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, len(usual) - 22, 1)
+    return usual[:-22] + end + locator + b"PK\x05\x06" + bytes(4) + b"\xff" * 12 + bytes(2)
+
+
+def _compound_file(*streams: str, **storages: tuple[str, ...]) -> bytes:
     """An OLE compound file with these streams under its root, and these storages with their streams."""
     tree = {stream: b"" for stream in streams} | {storage: {stream: b"" for stream in within} for storage, within in storages.items()}
     with tempfile.TemporaryDirectory() as directory:
-        return _spelled(cfb_writer.write(Path(directory) / "file", tree).read_bytes())
+        return cfb_writer.write(Path(directory) / "file", tree).read_bytes()
+
+
+def _compound(*streams: str, **storages: tuple[str, ...]) -> tuple[dict, ...]:
+    return _spelled(_compound_file(*streams, **storages))
 
 
 CONTENT_TYPES = "[Content_Types].xml"
@@ -832,6 +924,31 @@ MEDIA_TYPE: dict[str, File] = {
     "zip_cut_short": File("One that cannot be read is refused.", (_hex("504b0304"), _hex("00", 26)), "과제.zip"),
     "zip_named_docx": File("A ZIP without the parts of a Word document is a ZIP.", _zip({"word/document.xml": ""}), "보고서.docx"),
     "zip_with_a_path_that_leaves_it": File("An archive with a member that would be written outside it is refused, and the file has no detected_mime.", _zip({"../main.py": ""}), "과제.zip"),
+    "zip_with_a_drive": File("A path that begins with a drive leaves the archive too.", _zip({"C:main.py": ""}), "과제.zip"),
+    "zip_with_a_link": File("A member that is a link is refused.", _spelled(_written_over(_zip_file({"main.py": ""}), LISTED, (38, struct.pack("<L", 0o120777 << 16)))), "과제.zip"),
+    "zip_with_a_password": File("An encrypted member is refused.", _spelled(_written_over(_zip_file({"main.py": ""}), LISTED, (8, b"\1"))), "과제.zip"),
+    "zip_with_a_name_twice": File("Two members a person sees under one name are refused: a backslash parts folders as a slash does.", _zip({"src/main.py": "", "src\\main.py": ""}), "과제.zip"),
+    "zip_with_a_member_without_a_name": File("A member without a name is refused.", _spelled(_zip_file({"x": ""}).replace(b"x", b"\0")), "과제.zip"),
+    "zip_of_a_later_version": File(
+        "A member that needs a later version of ZIP than 6.3 cannot be read.", _spelled(_written_over(_zip_file({"main.py": ""}), LISTED, (6, b"\x40"))), "과제.zip",
+    ),
+    "zip_with_a_damaged_extra_field": File(
+        "An extra field that says to be longer than it is cannot be read.", _spelled(_written_over(_zip_file({"main.py": ""}, b"\x55\x54\1\0\0"), LISTED, (55, b"\2"))), "과제.zip",
+    ),
+    "zip_with_a_name_in_an_extra_field": File(
+        "The name in the Unicode field of a member takes the place of the one it is listed under.", _zip({"a": ""}, _unicode_name("a", "../main.py")), "과제.zip",
+    ),
+    "hwpx_that_says_to_inflate_without_end": File(
+        "A mimetype member that would inflate more than 200 times is not read, and the file is refused.",
+        _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}), LISTED, (20, struct.pack("<LL", 1, 250)))), "공지.hwpx",
+    ),
+    "hwpx_with_a_damaged_mimetype": File(
+        "A mimetype member that does not agree with its CRC says nothing.", _spelled(_written_over(_zip_file({"mimetype": "application/hwp+zip"}), LISTED, (16, bytes(4)))), "공지.hwpx",
+    ),
+    "hwpx_after_other_bytes": File(
+        "Where a member begins is counted from where the archive does, which is after four other bytes here.", _spelled(b"PK\3\4" + _zip_file({"mimetype": "application/hwp+zip"})), "공지.hwpx",
+    ),
+    "hwpx_with_the_end_of_a_large_zip": File("The end record of a ZIP past 4 GiB (ZIP64) is read too.", _spelled(_zip_64({"mimetype": "application/hwp+zip"})), "공지.hwpx"),
     "hwp": File(
         "An OLE compound file with a FileHeader entry in its root, among the others Hangul writes.",
         _compound("DocInfo", "PrvText", "PrvImage", "FileHeader", BodyText=("Section0",), DocOptions=("_LinkDoc",)), "공지.hwp",
@@ -846,8 +963,22 @@ MEDIA_TYPE: dict[str, File] = {
     "docx_with_a_password_and_more": File("The encrypted package is looked for before any other entry.", _compound("EncryptedPackage", "WordDocument"), "보고서.docx"),
     "docx_with_rights": File("The other entry an encrypted Office file is known by.", _compound("\x06DataSpaces"), "보고서.docx"),
     "compound_file_cut_short": File("One that cannot be read is refused.", (_hex("d0cf11e0a1b11ae1"), _hex("00", 600)), "공지.hwp"),
+    "doc_whose_entry_names_itself": File(
+        "An entry that says to stand left of itself is read once.", _spelled(_written_over(_compound_file("WordDocument"), "WordDocument".encode("utf-16-le"), (68, struct.pack("<L", 1)))), "보고서.doc",
+    ),
+    "doc_with_a_list_of_tables_it_does_not_need": File(
+        "The header counts a sector that lists allocation tables where they all fit in the header: it cannot be read.",
+        _spelled(_written_over(_compound_file("WordDocument"), cfb_writer.MAGIC, (72, b"\1"))), "보고서.doc",
+    ),
+    "compound_file_with_an_entry_of_no_kind": File(
+        "An entry of the root that is neither a stream nor a storage does not count.",
+        _spelled(_written_over(_compound_file("WordDocument"), "WordDocument".encode("utf-16-le"), (66, b"\3"))), "보고서.doc",
+    ),
     "text": File("Bytes without a signature that decode as UTF-8 and hold no NUL.", (_text("강의실이 바뀜\n"),), "메모.txt", "text/plain"),
     "text_in_cp949": File("Text that is no UTF-8 is read as CP949, which has letters EUC-KR has not (한글 문서 똠).", (_hex("c7d1b1db20b9aebcad208c63"),), "메모.txt"),
+    "text_no_cp949_has": File("A2E8 is a place CP949 leaves empty, so these bytes are no text.", (_text("a"), _hex("a2e8")), "메모.txt"),
+    "text_in_utf_8_written_too_long": File("E08080 spells NUL in three bytes, which UTF-8 does not allow.", (_text("a"), _hex("e08080")), "메모.txt"),
+    "pdf_after_a_mark_with_half_a_pair": File("Half of a surrogate pair is no letter of UTF-16, so the rest is no text.", (_hex("fffe"), _text("%PDF-1"), _hex("00d86100")), "강의.pdf"),
     "text_in_utf_16": File("UTF-16 is known by its byte order mark alone (본문).", (_hex("fffef8bc38bb"),), "메모.txt"),
     "text_in_utf_16_big_endian": File("The other byte order mark of UTF-16 (본문).", (_hex("feffbcf8bb38"),), "메모.txt"),
     "text_after_a_mark_with_a_nul": File("After a byte order mark nothing else is asked, not even whether there is a NUL.", (_hex("efbbbf"), _text("가"), _hex("00")), "메모.txt"),
@@ -894,6 +1025,10 @@ CANONICAL_JSON: dict[str, Json] = {
     "letters_are_not_composed": Json("NFC and NFD of one letter stay two strings.", text=r'["\u00e9", "e\u0301"]'),
     "whole_numbers": Json("A number by its value; whole ones are exact past 2^53.", text="[0, -0, -0.0, 1, 1.0, 10e1, 9007199254740993, -9223372036854775808]"),
     "fractions": Json("The shortest digits that give the double back.", text="[0.1, 0.10, -1.50, 0.30000000000000004, 1e-7, 0.1000000000000000055]"),
+    "digits_that_are_not_the_nearest": Json(
+        "Of the shortest digits that give the double back, the nearest: here rounding it to so many digits gives another double.",
+        text="[5.684341886080802e-14, 6.310887241768095e-30, 7.854549544476363e-90]",
+    ),
     "large_and_small_numbers": Json("Plain up to 20 places from the point, and with an exponent past them.", text="[1e20, 1e21, 1.5e300, 1e-20, 1e-21, 100000000000000000000, 1000000000000000000000, 2e23]"),
     "empty": Json("An object, a list and a string with nothing in them.", text='[{}, [], ""]'),
     "absent_is_not_null": Json("A null member stays.", text='{"title": null}'),

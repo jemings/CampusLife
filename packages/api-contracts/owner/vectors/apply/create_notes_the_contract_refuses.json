@@ -1,0 +1,175 @@
+{
+  "about": "Each has one thing the contract refuses: a mark without a name, one of 65 letters, a box that leaves the page to the right, one that begins left of it, a range of cells from the bottom up, and a time in neither a Capture nor a file, or in both. The last has none.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "answered": [],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000001",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000021",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {"refs": [{"key": "", "locators": [{"v": 1, "kind": "document", "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}]}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000022",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {
+          "refs": [
+            {
+              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "locators": [{"v": 1, "kind": "document", "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000023",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {
+          "refs": [{"key": "1", "locators": [{"v": 1, "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "image_region", "box": [0.6, 0.2, 0.5, 0.4]}]}]
+        }
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000024",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {
+          "refs": [{"key": "1", "locators": [{"v": 1, "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "image_region", "box": [-0.1, 0.2, 0.5, 0.4]}]}]
+        }
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000025",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {"refs": [{"key": "1", "locators": [{"v": 1, "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "sheet_range", "a1": "B2:A1"}]}]}
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000006",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000026",
+      "data": {"kind": "note", "title": "트리 순회", "fields": {"refs": [{"key": "1", "locators": [{"v": 1, "kind": "media_time", "start_ms": 0, "end_ms": 1000}]}]}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000007",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000027",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {
+          "refs": [
+            {
+              "key": "1",
+              "locators": [
+                {
+                  "v": 1,
+                  "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+                  "kind": "media_time",
+                  "capture": "c0000000-0000-4000-8000-000000000001",
+                  "start_ms": 0,
+                  "end_ms": 1000
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000008",
+      "op": "create",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000028",
+      "data": {
+        "kind": "note",
+        "title": "트리 순회",
+        "fields": {
+          "refs": [
+            {
+              "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "locators": [{"v": 1, "kind": "document", "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"}]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000008", "result": "applied"}
+  ],
+  "after": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000028",
+        "rev": 1,
+        "data": {
+          "fields": {
+            "refs": [
+              {
+                "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "locators": [{"blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "kind": "document", "v": 1}]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000028",
+          "kind": "note",
+          "rev": 1,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000028", "content_sha256": "7efd172b896fd20082e0131bbc0d177ab56a8d66d48ec6509f8cc90ef7925426"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000008", "result": "applied"}
+    ]
+  }
+}

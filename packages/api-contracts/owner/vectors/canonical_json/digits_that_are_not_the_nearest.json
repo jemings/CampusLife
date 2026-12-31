@@ -1,0 +1,6 @@
+{
+  "about": "Of the shortest digits that give the double back, the nearest: here rounding it to so many digits gives another double.",
+  "json": "[5.684341886080802e-14, 6.310887241768095e-30, 7.854549544476363e-90]",
+  "canonical": "[0.00000000000005684341886080802,6.310887241768095e-30,7.854549544476363e-90]",
+  "sha256": "bf8834356bf0fe5927d97a638889be519f557ac23da66264c6751b05a58e8775"
+}

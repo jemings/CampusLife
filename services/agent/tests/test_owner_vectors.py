@@ -16,7 +16,7 @@ ANSWERS = {
     ("capture.commit", None): {"applied", "duplicate", "retry", "not_attempted", "id_reuse", "link_target_missing", "not_canonical", "schema"},
     ("create", "item"): {"applied", "duplicate", "not_attempted", "id_reuse", "not_canonical", "schema"},
     ("create", "relation"): {"applied", "link_target_missing"},
-    ("create", "tag"): {"applied", "id_reuse", "not_canonical"},
+    ("create", "tag"): {"applied", "id_reuse", "not_canonical", "schema"},
     ("create", "recall"): {"applied", "id_reuse", "link_target_missing", "schema"},
     ("patch", "item"): {"applied", "duplicate", "not_attempted", "conflict", "deleted", "not_canonical", "owner", "schema"},
     ("patch", "attachment"): {"applied", "conflict", "deleted", "owner"},
