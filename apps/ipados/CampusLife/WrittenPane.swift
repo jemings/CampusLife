@@ -17,6 +17,8 @@ struct WrittenPane: View {
             ink.turned(to: turnedTo)
             turned(turnedTo)
         })
+        // A view of its own: what PDFKit makes for another document asks for the input too, and in a window gets it at once.
+        .id(ObjectIdentifier(document))
         // While the page is written on the tools float at the bottom of the window, over what is there of a narrow pane.
         .overlay(alignment: .top) {
             HStack(alignment: .top, spacing: 0) {

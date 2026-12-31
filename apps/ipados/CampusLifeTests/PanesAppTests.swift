@@ -724,6 +724,40 @@ final class PanesAppTests {
         #expect(try await app.eventually { pdf.hasInput() })
     }
 
+    /// So also once the typing beside it ends: put away, or as the document comes before the note in a narrow window.
+    @Test(arguments: [true, false]) func aPDFOpenedWhileANoteIsTypedHasTheInputOnceNobodyTypes(isWide: Bool) async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        if !isWide { try await resize(window, to: Self.narrow) }
+        let body = try await openNote(in: window)
+        #expect(body.becomeFirstResponder())
+        let pdf = try await openTree(in: window)
+
+        if isWide {
+            #expect(body.isFirstResponder && !pdf.hasInput())
+            body.resignFirstResponder()
+        }
+
+        #expect(try await app.eventually { pdf.hasInput() }, "nobody has the input as \"이 쪽의 필기\" comes up (#280)")
+    }
+
+    @Test func theNextDocumentLeavesTheInputWithWhoeverTypes() async throws {
+        let window = try await viewers.window(at: .notes, size: Self.wide)
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+        let body = try await openNote(in: window)
+        #expect(body.becomeFirstResponder())
+        let first = try await openTree(in: window).document
+        #expect(body.isFirstResponder)
+
+        let next = try await openTree(in: window, page: 1)
+
+        #expect(try await app.eventually { window.layoutIfNeeded(); return Viewers.pdf(in: window)?.document !== first })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(body.isFirstResponder, "the next document took the input: \(next.hasInput())")
+    }
+
     @Test func whatIsTypedInANoteOfOneWindowIsNotInTheOther() async throws {
         let one = try await viewers.window(at: .notes, size: Self.wide), other = try await viewers.window(at: .notes, size: Self.wide)
         defer { [one, other].forEach { $0.isHidden = true } }
