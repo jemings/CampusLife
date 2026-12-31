@@ -69,7 +69,7 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
         Deleting.Answer.Gone -> tell(Why.GONE, name)
         is Deleting.Answer.Ask -> {
             val kept = before?.run { plan.made.map { it.id } - together }.orEmpty()
-            val together = answer.plan.made.filterNot { it.isHeld }.map { it.id } - kept.toSet()
+            val together = answer.plan.made.map { it.id } - kept.toSet()
             now.update { it.copy(asked = Asked(thing, name, answer.plan, together.toSet(), again = before != null)) }
         }
     }
