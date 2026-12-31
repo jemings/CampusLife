@@ -243,15 +243,11 @@ class AcceptForm private constructor(
      */
     private fun disordered(row: Map<Cell, JsonElement>, changes: Map<Cell, CellValue>): Edits.Invalid? {
         if (Cell.STARTS_AT !in cells && Cell.ENDS_AT !in cells) return null
-        val end = row[Cell.ENDS_AT]?.let(::dateOf) ?: return null
+        val end = row[Cell.ENDS_AT] ?: return null
         val blamed = if (Cell.ENDS_AT in cells && (Cell.ENDS_AT in changes || Cell.STARTS_AT !in changes)) Cell.ENDS_AT else Cell.STARTS_AT
-        val start = row[Cell.STARTS_AT]?.let(::dateOf)
+        val start = row[Cell.STARTS_AT]
             ?: return Edits.Invalid(blamed, EditRule.ENDS_NEED_START).takeIf { Cell.STARTS_AT in cells || outside != null }
-        val ordered = when {
-            start is DateValue.At && end is DateValue.At -> !end.instant.isBefore(start.instant)
-            start is DateValue.On && end is DateValue.On -> !end.day.date.isBefore(start.day.date)
-            else -> true
-        }
+        val ordered = (compareDates(start, end) ?: 0) <= 0
         return if (ordered) null else Edits.Invalid(blamed, EditRule.RANGE_ORDER)
     }
 
