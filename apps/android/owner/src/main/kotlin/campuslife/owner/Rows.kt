@@ -24,7 +24,7 @@ internal class Rows(val tables: OwnerTables) {
     /** [purgedAt] is null for what no purge took. */
     fun bury(ref: Ref, purgedAt: String? = null) {
         tables.bury(Tombstone(ref, tables.nextRev(), purgedAt))
-        if (ref.entity != Entity.RELATION) dropContentOf(ref) // a Relation has none: its id is its ends
+        if (ref.entity !in WITHOUT_CONTENT) dropContentOf(ref)
     }
 
     /** Of the row that went, and of what the user kept or sent for it in a conflict. */
@@ -73,6 +73,9 @@ internal class Rows(val tables: OwnerTables) {
 
         /** The members of a Mutation that hold what the user wrote. */
         val CONTENT = setOf("data", "set", "capture")
+
+        /** D50 names no content of these, and no conflict is kept for one, so the Outbox is not looked through. */
+        val WITHOUT_CONTENT = setOf(Entity.RELATION, Entity.RECALL)
 
         val WITH_CONTENT = listOf(Entity.ITEM, Entity.CAPTURE, Entity.ATTACHMENT)
     }

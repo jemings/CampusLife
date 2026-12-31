@@ -95,7 +95,11 @@ interface OwnerTables {
     /** The result the Mutation was given; null when it is not known, or not answered yet. */
     fun answer(mutationId: String): String?
 
-    /** Writes the Mutation with its result, in place of the row it has: one held back until now, or one whose body lost its content. */
+    /**
+     * Writes the Mutation with its result, in place of the row it has: one held back until now, or one answered before whose body
+     * loses its content. In the second case nothing but the body is new: what else the table has of it (seq,
+     * answered_at_ms) stays as it is.
+     */
     fun remember(answered: AnsweredMutation)
 
     /** Every answered Mutation whose body holds [id], a UUID. It may give more, and never fewer, as [rowsHolding]. */

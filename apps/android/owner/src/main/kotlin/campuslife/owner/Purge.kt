@@ -37,7 +37,7 @@ private const val AUDIO_SEGMENT = "audio_segment"
 internal fun purge(rows: Rows, sha256: String, chosen: Set<String>, now: String, hasFile: Boolean): Purge {
     val attachments = rows.holding(Entity.ATTACHMENT, sha256).filter { (_, attachment) -> attachment["blob_sha256"].textOrNull() == sha256 }
     if (attachments.isEmpty() && !hasFile) return Purge.Refused(Purge.Why.NOTHING_HELD)
-    if (NOT_TAKEN.any { rows.tables.rowsHolding(it, sha256).isNotEmpty() }) return Purge.Refused(Purge.Why.STILL_NAMED)
+    if (NOT_TAKEN.any { entity -> rows.tables.rowsHolding(entity, sha256).any { sha256 in it.data } }) return Purge.Refused(Purge.Why.STILL_NAMED)
 
     val recordings = attachments.filter { (_, attachment) -> attachment["role"].textOrNull() == AUDIO_SEGMENT }
         .map { (_, attachment) -> "${Entity.CAPTURE.wire}:${attachment.getValue("capture_id").text}" }

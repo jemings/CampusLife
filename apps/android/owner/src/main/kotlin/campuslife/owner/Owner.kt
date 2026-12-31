@@ -49,6 +49,9 @@ class Owner(private val store: OwnerStore, private val now: () -> Instant, priva
      * rest are not_attempted. [device] is the device that sent them. Every answer but these two is stored with the Mutation, and
      * a Mutation answered before gets duplicate.
      *
+     * What the store or [holdsFile] throws goes on to the caller and ends the batch. The Mutations before that one are applied and
+     * their answers stored, though the caller did not get them: sent again they say duplicate, with the first answer.
+     *
      * @throws UnreadableMutation or [UnsupportedOp] before anything is written
      */
     fun apply(batch: List<String>, device: String): List<String> {
