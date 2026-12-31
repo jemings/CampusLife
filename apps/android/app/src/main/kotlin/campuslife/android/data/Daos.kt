@@ -248,6 +248,10 @@ interface CacheDao {
     @Query("SELECT id FROM entity_cache WHERE entity = 'relation' AND substr(id, 1, length(:end) + 1) = :end || '|' ORDER BY id")
     fun relationsFrom(end: String): List<String>
 
+    /** The Items in the trash, and what a conflict of any row left to choose, again each time the rows change; a narrowing its caller checks. */
+    @Query("SELECT * FROM entity_cache WHERE (entity = 'item' AND instr(data, '\"deleted_at\":\"') > 0) OR entity = 'conflict_record' ORDER BY id")
+    fun observeTrash(): Flow<List<CachedRow>>
+
     @Query(ALL_ITEMS)
     fun observeItems(): Flow<List<ItemRow>>
 

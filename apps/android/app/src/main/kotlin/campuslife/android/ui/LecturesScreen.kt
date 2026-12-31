@@ -84,6 +84,7 @@ fun LecturesScreen(
     page: LazyListState = rememberLazyListState(),
     viewer: MaterialViewer = PlatformViewer,
     binding: BindingModel? = null,
+    onThrowAway: ((Lecture) -> Unit)? = null,
 ) {
     val open by model.open.collectAsStateWithLifecycle()
     val lectures by model.list.collectAsStateWithLifecycle()
@@ -123,7 +124,7 @@ fun LecturesScreen(
             if (lecture == null) {
                 Text(stringResource(R.string.lectures_choose), Modifier.padding(16.dp))
             } else {
-                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding)
+                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding, onThrowAway)
             }
         },
     )
@@ -251,6 +252,7 @@ private fun Page(
     state: LazyListState,
     alone: Boolean,
     binding: BindingModel?,
+    onThrowAway: ((Lecture) -> Unit)?,
 ) {
     val version = noteOf(open, detail)
     val note = reading?.takeIf { it.version == version }
@@ -278,6 +280,15 @@ private fun Page(
                     if (alone) TextButton(onClick = actions::leave) { Text(stringResource(R.string.lectures_back)) }
                     Text(detail?.lecture?.title ?: open.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     detail?.lecture?.let { Text(listOfNotNull(dateOf(it), detail.course).joinToString(" · "), style = MaterialTheme.typography.bodySmall) }
+                    val lecture = detail?.lecture
+                    if (onThrowAway != null && lecture != null) {
+                        TextButton(
+                            {
+                                actions.leave()
+                                onThrowAway(lecture)
+                            },
+                        ) { Text(stringResource(R.string.trash_throw)) }
+                    }
                     if (alone && detail != null) {
                         // The rows after the note and the notes before it, from their first heading.
                         val at = 2 + (body?.blocks?.size ?: 0) + if (detail.earlier.isEmpty()) 0 else 1 + detail.earlier.size

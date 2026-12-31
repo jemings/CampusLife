@@ -37,6 +37,7 @@ import campuslife.android.data.OwnerDevice
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
+import campuslife.android.data.Trash
 import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.play.AndroidSoundFocus
@@ -63,6 +64,7 @@ import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
+import campuslife.android.ui.TrashModel
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
@@ -109,7 +111,7 @@ class CampusLifeApplication : Application(), Configuration.Provider {
 class AppGraph(
     private val context: Context,
     /** The time the app reads; tests set it. */
-    private val clock: Clock = Clock.systemUTC(),
+    val clock: Clock = Clock.systemUTC(),
     /** What plays a recording; tests put one in it that makes no sound. */
     private val openSound: OpenSound = PlatformSound::open,
     /** How long the phone has run since it started, in ms; tests set it. */
@@ -203,7 +205,7 @@ class AppGraph(
     val cardCitations: CitedEvidence by lazy { citedEvidence({ cards.state.value.answered }, cards.answers) }
 
     val campus: CampusModel by lazy {
-        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), thrown = trash::thrown)
     }
 
     /** The files screens open for a Blob: the original here. */
@@ -233,6 +235,11 @@ class AppGraph(
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
         BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    /** One for all screens that throw an Item away, and "휴지통". */
+    val trash: TrashModel by lazy {
+        TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */

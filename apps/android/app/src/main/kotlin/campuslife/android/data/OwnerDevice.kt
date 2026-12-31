@@ -45,6 +45,9 @@ class OwnerDevice(
             if (result.result != MutationOutcome.APPLIED && result.result != MutationOutcome.CONFLICT) throw NotApplied(result)
             return result
         }
+
+        /** Lets go for good of those of [itemIds] that are in the trash, with their words; returns the ids of those that went ([Owner.letGo]). */
+        fun letGo(itemIds: Set<String>): Set<String> = owner.letGo(itemIds).toSet()
     }
 
     private val writing = Writing()
@@ -158,14 +161,16 @@ class OwnerDevice(
      */
     private fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
 
-    private companion object {
-        const val TAG = "OwnerDevice"
+    internal companion object {
+        /** How long an Item stays in the trash. */
         val TRASH: Duration = Duration.ofDays(30)
-        val ANSWERS: Duration = Duration.ofDays(60)
-        val DAY: Duration = Duration.ofDays(1)
-        val NAMING = listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value, EntityName.ANNOTATION_LAYER.value)
-        val SHA256 = Regex("\\b[0-9a-f]{64}\\b")
 
-        fun newId(): String = UUID.randomUUID().toString()
+        private const val TAG = "OwnerDevice"
+        private val ANSWERS: Duration = Duration.ofDays(60)
+        private val DAY: Duration = Duration.ofDays(1)
+        private val NAMING = listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value, EntityName.ANNOTATION_LAYER.value)
+        private val SHA256 = Regex("\\b[0-9a-f]{64}\\b")
+
+        private fun newId(): String = UUID.randomUUID().toString()
     }
 }

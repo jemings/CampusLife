@@ -44,7 +44,6 @@
     <string name="campus_slot_until">마지막 날 (YYYY-MM-DD)</string>
     <string name="campus_save">저장</string>
     <string name="campus_cancel">취소</string>
-    <string name="campus_delete">삭제</string>
     <string name="semester_first">1학기</string>
     <string name="semester_summer">여름</string>
     <string name="semester_second">2학기</string>
@@ -77,7 +76,6 @@
     <string name="campus_edit_kept">적던 것이 있습니다. 누르면 그대로 돌아옵니다.</string>
     <string name="campus_notice_refused">끝이 시작보다 앞서거나 값이 범위를 벗어났습니다.</string>
     <string name="campus_notice_saved">저장했습니다.</string>
-    <string name="campus_notice_removed">삭제했습니다.</string>
 
     <string name="alarm_settings">알림</string>
     <string name="alarm_class_enabled">수업 전 알림</string>
@@ -579,4 +577,27 @@
     <string name="transcript_empty">이 전사에는 내용이 없습니다.</string>
     <string name="transcript_now">지금</string>
     <string name="transcript_go">이 시각부터 듣기</string>
+
+    <!-- The trash and what is deleted for good (#311, D53), in One UI's words. -->
+    <string name="tab_trash">휴지통</string>
+    <string name="trash_throw">휴지통으로 이동</string>
+    <string name="trash_thrown">‘%1$s’ 항목을 휴지통으로 옮겼습니다.</string>
+    <string name="trash_about">휴지통에 있는 항목은 30일이 지나면 영구 삭제됩니다. 휴대폰이 꺼져 있던 시간은 세지 않으므로 더 늦어질 수 있습니다.</string>
+    <string name="trash_empty">휴지통이 비어 있습니다.</string>
+    <string name="trash_empty_out">비우기</string>
+    <string name="trash_empty_ask">휴지통의 항목 %1$d개를 영구 삭제할까요?</string>
+    <string name="trash_stays_until">빨라야 %1$s에 영구 삭제</string>
+    <string name="trash_stays_late">휴대폰이 켜져 있던 시간이 30일이 되면 영구 삭제</string>
+    <string name="trash_held">다른 기기와 값이 달라 골라야 하는 것이 있어, 영구 삭제되지 않습니다.</string>
+    <string name="trash_restore">복원</string>
+    <string name="trash_restore_named">%1$s 복원</string>
+    <string name="for_good">영구 삭제</string>
+    <string name="for_good_named">%1$s 영구 삭제</string>
+    <string name="trash_delete_ask">‘%1$s’ 항목을 영구 삭제할까요?</string>
+    <string name="trash_delete_goes">되돌릴 수 없습니다. 카드의 복습 기록처럼 항목에 딸린 것도 함께 없어집니다.</string>
+    <string name="trash_delete_stays">사진, 녹음, 파일, 글 원본은 그대로 남습니다.</string>
+    <string name="for_good_damaged">손상되어 따로 둔 이전 기록에 들어 있는 것은 지워지지 않습니다.</string>
+    <string name="trash_not_thrown">휴지통으로 옮기지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
+    <string name="trash_not_restored">복원하지 못했습니다. 휴지통에 그대로 있습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
+    <string name="trash_not_deleted">영구 삭제하지 못했습니다. 휴지통에 그대로 있습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
 </resources>

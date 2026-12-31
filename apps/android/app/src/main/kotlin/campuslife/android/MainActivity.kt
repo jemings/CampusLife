@@ -33,12 +33,14 @@ import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsPages
+import campuslife.android.ui.TrashScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
 import campuslife.android.ui.rememberCardPlace
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
+import campuslife.android.ui.trashLine
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -79,7 +81,7 @@ class MainActivity : ComponentActivity() {
                     shown = tab,
                     onGo = { tab = it },
                     awaiting = awaiting,
-                    status = statusLines(settings.deviceSecure, recording, timetable),
+                    status = statusLines(settings.deviceSecure, recording, timetable) + listOfNotNull(trashLine(graph.trash)),
                 ) { layout ->
                     LaunchedEffect(tab) {
                         if (tab != Destination.CAPTURE) {
@@ -136,8 +138,16 @@ class MainActivity : ComponentActivity() {
                             sources = EvidenceSources(graph.citations, graph.excerpts, stock = graph.stock.stock),
                             list = inboxList,
                         )
-                        Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
-                        Destination.LECTURES -> LecturesScreen(layout, graph.lectures, list = lecturesList, page = lecturePage, binding = graph.binding)
+                        Destination.AGENDA -> AgendaScreen(layout, graph.agenda, onThrowAway = { graph.trash.throwAway(it.id, it.title) })
+                        Destination.LECTURES -> LecturesScreen(
+                            layout,
+                            graph.lectures,
+                            list = lecturesList,
+                            page = lecturePage,
+                            binding = graph.binding,
+                            onThrowAway = { graph.trash.throwAway(it.id, it.title) },
+                        )
+                        Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept = settings.damaged.any { it.left }, alone)
                         Destination.CARDS -> CardsScreen(
                             layout,
                             graph.cards,
@@ -236,6 +246,7 @@ class MainActivity : ComponentActivity() {
         LECTURES(R.string.tab_lectures, R.drawable.ic_lectures, inBar = false),
         CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
+        TRASH(R.string.tab_trash, R.drawable.ic_trash, inBar = false),
         SETTINGS(R.string.tab_settings, R.drawable.ic_settings, inBar = false),
     }
 
