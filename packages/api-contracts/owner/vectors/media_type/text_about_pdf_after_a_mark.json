@@ -1,0 +1,7 @@
+{
+  "about": "The same header is text when the rest is.",
+  "bytes": [{"hex": "efbbbf"}, {"text": "%PDF-1.7로 시작합니다.\n"}],
+  "original_filename": "노트.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

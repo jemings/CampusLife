@@ -7,5 +7,11 @@
   "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
   "batch": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "op": "restore", "entity": "item", "id": "10000000-0000-4000-8000-000000000099"}],
   "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "deleted"}],
-  "after": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []}
+  "after": {
+    "change_seq": 0,
+    "entity_cache": [],
+    "tombstone": [],
+    "created_content": [],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "deleted"}]
+  }
 }

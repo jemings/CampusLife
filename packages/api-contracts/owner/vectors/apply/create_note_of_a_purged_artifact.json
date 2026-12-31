@@ -7,7 +7,10 @@
   "before": {
     "change_seq": 7,
     "entity_cache": [],
-    "tombstone": [{"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 7, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "tombstone": [
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000002", "rev": 7, "purged_at": "2026-03-02T00:30:00.000Z"}
+    ],
     "created_content": []
   },
   "batch": [
@@ -38,7 +41,11 @@
         }
       }
     ],
-    "tombstone": [{"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 7, "purged_at": "2026-03-02T00:00:00.000Z"}],
-    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "04105904e24c561dd3dcfaa35f9a1efbbc58e709c70227b770cdd2cca7581b12"}]
+    "tombstone": [
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "artifact", "id": "b0000000-0000-4000-8000-000000000002", "rev": 7, "purged_at": "2026-03-02T00:30:00.000Z"}
+    ],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "04105904e24c561dd3dcfaa35f9a1efbbc58e709c70227b770cdd2cca7581b12"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}]
   }
 }

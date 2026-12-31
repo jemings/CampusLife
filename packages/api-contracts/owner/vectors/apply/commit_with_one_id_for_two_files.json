@@ -34,5 +34,11 @@
     }
   ],
   "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"}],
-  "after": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []}
+  "after": {
+    "change_seq": 0,
+    "entity_cache": [],
+    "tombstone": [],
+    "created_content": [],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "rejected", "reason": "schema"}]
+  }
 }

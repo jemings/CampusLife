@@ -81,6 +81,11 @@
     "created_content": [
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "f5b6f3ac13a1fdb42420b2653f5830b9d1d267c364e39fa179a51ebb3392f68d"},
       {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "350ba6b379b7ac90fe8ef1887348657db523562d181af00c2f0ba53949d416bb"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "id_reuse"}
     ]
   }
 }

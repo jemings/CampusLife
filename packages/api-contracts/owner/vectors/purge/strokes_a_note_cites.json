@@ -1,0 +1,81 @@
+{
+  "about": "A note cites handwriting by the PDF and by its strokes: it is marked when the strokes go.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"],
+  "before": {
+    "change_seq": 1,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 1,
+        "data": {
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {
+                    "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+                    "kind": "annotation",
+                    "layer": "90000000-0000-4000-8000-000000000001",
+                    "page": 1,
+                    "strokes": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+                    "v": 1
+                  }
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 1,
+          "schema_version": 1,
+          "title": "필기 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "ce4b59a9a4b670bbd2e7b44a673c08133cd379ef906d7e8f186b3deb3dbdb077"}]
+  },
+  "purge": {"blob_sha256": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"],
+  "after": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {
+            "refs": [
+              {
+                "key": "1",
+                "locators": [
+                  {
+                    "blob": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+                    "kind": "annotation",
+                    "layer": "90000000-0000-4000-8000-000000000001",
+                    "page": 1,
+                    "strokes": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+                    "v": 1
+                  }
+                ]
+              }
+            ]
+          },
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 2,
+          "schema_version": 1,
+          "title": "필기 정리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "ce4b59a9a4b670bbd2e7b44a673c08133cd379ef906d7e8f186b3deb3dbdb077"}]
+  }
+}

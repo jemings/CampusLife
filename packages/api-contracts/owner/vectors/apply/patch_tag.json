@@ -48,6 +48,16 @@
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"}]
+    "created_content": [{"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["name"]},
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["name"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
   }
 }

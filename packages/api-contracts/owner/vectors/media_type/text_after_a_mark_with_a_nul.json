@@ -1,0 +1,7 @@
+{
+  "about": "After a byte order mark nothing else is asked, not even whether there is a NUL.",
+  "bytes": [{"hex": "efbbbf"}, {"text": "가"}, {"hex": "00"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

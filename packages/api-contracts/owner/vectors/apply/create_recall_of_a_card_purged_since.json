@@ -1,0 +1,73 @@
+{
+  "about": "The same recall again is applied and writes nothing, though its card is gone; a new one has nothing to name.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      }
+    ],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "rev": 7, "purged_at": "2026-03-02T00:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"}
+    ]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "create",
+      "entity": "recall",
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "data": {"item_id": "10000000-0000-4000-8000-000000000005", "rating": "good", "at": "2026-03-02T00:00:00.000Z"}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "create",
+      "entity": "recall",
+      "id": "e0000000-0000-4000-8000-000000000002",
+      "data": {"item_id": "10000000-0000-4000-8000-000000000005", "rating": "good", "at": "2026-03-02T00:00:00.000Z"}
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"}
+  ],
+  "after": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      }
+    ],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 5, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "rev": 7, "purged_at": "2026-03-02T00:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "cd4611408b150aa1b6089a9d1d0c798ab4f6b175bb9b6cd99171b7388de0b79b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "ee3a78546133a49881e956b2d08d0f3ca183a24bb8fade272ea0c9adfd804929"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "link_target_missing"}
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "about": "An empty ZIP is its end record alone.",
+  "bytes": [{"hex": "504b0506"}, {"hex": "00", "times": 18}],
+  "original_filename": "과제.zip",
+  "declared_mime": null,
+  "detected_mime": "application/zip"
+}

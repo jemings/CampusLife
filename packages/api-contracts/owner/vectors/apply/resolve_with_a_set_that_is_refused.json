@@ -76,6 +76,11 @@
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "not_canonical"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "owner"}
+    ]
   }
 }

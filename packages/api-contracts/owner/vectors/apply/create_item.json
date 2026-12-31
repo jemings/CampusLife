@@ -35,6 +35,7 @@
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "6372bdf61f78bbca87d62e293a867a1e7965ee73cac943f68297b540efcac723"}]
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "6372bdf61f78bbca87d62e293a867a1e7965ee73cac943f68297b540efcac723"}],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"}]
   }
 }

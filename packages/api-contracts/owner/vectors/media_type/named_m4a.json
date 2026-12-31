@@ -1,7 +1,7 @@
 {
-  "about": "An ISO media file says no more than that; its name says audio.",
+  "about": "An ISO media file whose name ends in .m4a.",
   "bytes": [{"hex": "00000018"}, {"text": "ftypisom"}],
-  "original_filename": "녹음.m4a",
+  "original_filename": "3주차.m4a",
   "declared_mime": null,
   "detected_mime": "audio/mp4"
 }

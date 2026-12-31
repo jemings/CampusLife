@@ -1,0 +1,101 @@
+{
+  "about": "A body and a field that are absent hold no from but null, so a hash of the old body and an old value lose.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {"body": {"from_hash": "76ace11bbe2605a3eaf6ee9b5f21c648bbe2774c1bf4e40e1949f4fa26feb065", "to": "후위 순회"}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {"starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": null}, "due_at": {"from": "2026-03-05T01:00:00.000Z", "to": "2026-03-06T01:00:00.000Z"}}
+    }
+  ],
+  "results": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "conflict",
+      "applied_fields": [],
+      "conflicted_fields": ["body"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "result": "conflict",
+      "applied_fields": [],
+      "conflicted_fields": ["starts_at", "due_at"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000004"]
+    }
+  ],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 2,
+        "data": {"fields": {}, "id": "10000000-0000-4000-8000-000000000004", "kind": "note", "rev": 2, "schema_version": 1, "title": "트리 순회"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"body": {"from_hash": "76ace11bbe2605a3eaf6ee9b5f21c648bbe2774c1bf4e40e1949f4fa26feb065", "to": "후위 순회"}}
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000004",
+        "rev": 4,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000004",
+          "id": "f0000000-0000-4000-8000-000000000004",
+          "set": {"due_at": {"from": "2026-03-05T01:00:00.000Z", "to": "2026-03-06T01:00:00.000Z"}, "starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": null}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["body"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      },
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000004",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["starts_at", "due_at"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000004"]
+      }
+    ]
+  }
+}

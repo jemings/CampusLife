@@ -1,0 +1,7 @@
+{
+  "about": "A PDF header right after a byte order mark is a PDF when the rest is no text.",
+  "bytes": [{"hex": "efbbbf"}, {"text": "%PDF-1.7\n"}, {"hex": "e2e3cfd3"}],
+  "original_filename": "강의.pdf",
+  "declared_mime": null,
+  "detected_mime": "application/pdf"
+}

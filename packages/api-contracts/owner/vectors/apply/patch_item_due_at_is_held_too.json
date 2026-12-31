@@ -1,0 +1,90 @@
+{
+  "about": "due_at belongs to the dates: its from held, and it stays because starts_at lost.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": [],
+  "answered": [],
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {
+          "all_day": false,
+          "ends_at": "2026-03-05T03:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 2,
+          "schema_version": 1,
+          "starts_at": "2026-03-05T02:00:00.000Z",
+          "title": "보고서 쓰기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000003",
+      "set": {"starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": "2026-03-06T01:00:00.000Z"}, "due_at": {"from": null, "to": "2026-03-09T01:00:00.000Z"}}
+    }
+  ],
+  "results": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "result": "conflict",
+      "applied_fields": [],
+      "conflicted_fields": ["starts_at", "due_at"],
+      "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+    }
+  ],
+  "after": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 2,
+        "data": {
+          "all_day": false,
+          "ends_at": "2026-03-05T03:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 2,
+          "schema_version": 1,
+          "starts_at": "2026-03-05T02:00:00.000Z",
+          "title": "보고서 쓰기"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 3,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000003",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"due_at": {"from": null, "to": "2026-03-09T01:00:00.000Z"}, "starts_at": {"from": "2026-03-05T01:00:00.000Z", "to": "2026-03-06T01:00:00.000Z"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "534280ade43043f78f710b263f2e67a09cf5d12fec6af47951236efa2cf444f0"}],
+    "answered": [
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["starts_at", "due_at"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
+  }
+}

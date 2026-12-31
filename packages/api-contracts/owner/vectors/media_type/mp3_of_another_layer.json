@@ -1,0 +1,7 @@
+{
+  "about": "The first eleven bits say MPEG audio, whatever its version and layer.",
+  "bytes": [{"hex": "fff39064"}],
+  "original_filename": "강의.mp3",
+  "declared_mime": null,
+  "detected_mime": "audio/mpeg"
+}

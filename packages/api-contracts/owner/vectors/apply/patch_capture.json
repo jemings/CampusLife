@@ -16,12 +16,13 @@
           "device_id": "d0000000-0000-4000-8000-000000000001",
           "id": "c0000000-0000-4000-8000-000000000001",
           "origin": {"type": "share"},
-          "url": "https://example.edu/notice/42"
+          "url": "https://example.edu/notice/42",
+          "user_note": "장학금 공지"
         }
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "aa054600778054b629b1b9b492c0844bf8cf451d08bf81693e15b28620186913"}]
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "810b8e049227d6609297be13bfdda5d79e9d15414e94e3457f14b61771efa961"}]
   },
   "batch": [
     {
@@ -62,7 +63,8 @@
           "device_id": "d0000000-0000-4000-8000-000000000001",
           "id": "c0000000-0000-4000-8000-000000000001",
           "origin": {"type": "share"},
-          "url": "https://example.edu/notice/42"
+          "url": "https://example.edu/notice/42",
+          "user_note": "장학금 공지"
         }
       },
       {
@@ -73,6 +75,16 @@
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "aa054600778054b629b1b9b492c0844bf8cf451d08bf81693e15b28620186913"}]
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "810b8e049227d6609297be13bfdda5d79e9d15414e94e3457f14b61771efa961"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["cloud_policy"]},
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["cloud_policy"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
   }
 }

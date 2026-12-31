@@ -106,6 +106,7 @@
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"},
       {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"},
       {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "content_sha256": "d2af93b1ae456ac7e675d7b347297185ef94788faa7c0a7db613a7aad94c473b"}
-    ]
+    ],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "applied"}, {"mutation_id": "f0000000-0000-4000-8000-000000000008", "result": "applied"}]
   }
 }

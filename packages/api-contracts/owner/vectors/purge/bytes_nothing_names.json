@@ -1,0 +1,10 @@
+{
+  "about": "The bytes are there and no Attachment holds them: they go, and no row changes.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "before": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "purge": {"blob_sha256": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "item_ids": []},
+  "result": "purged",
+  "removed_blobs": ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"],
+  "after": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []}
+}

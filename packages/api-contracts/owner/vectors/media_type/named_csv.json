@@ -1,0 +1,7 @@
+{
+  "about": "A text file whose name ends in .csv.",
+  "bytes": [{"text": "a\n"}],
+  "original_filename": "3주차.csv",
+  "declared_mime": null,
+  "detected_mime": "text/csv"
+}

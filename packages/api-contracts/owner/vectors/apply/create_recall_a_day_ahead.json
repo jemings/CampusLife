@@ -54,6 +54,10 @@
     "created_content": [
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "f5b6f3ac13a1fdb42420b2653f5830b9d1d267c364e39fa179a51ebb3392f68d"},
       {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "6b37650e05c4f8cca7c6a800e91c1cd268060dbf99fcacda54d69812cfa46d47"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "rejected", "reason": "schema"}
     ]
   }
 }

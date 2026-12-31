@@ -133,6 +133,20 @@
     "created_content": [
       {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "bc592164017f8d5c3029232b27a0aea16d73ded96bcce19c7171c1b2d100ef24"},
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000001", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied"},
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": [],
+        "conflicted_fields": ["title"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      },
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}
     ]
   }
 }

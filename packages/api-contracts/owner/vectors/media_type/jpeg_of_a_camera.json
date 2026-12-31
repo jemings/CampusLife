@@ -1,0 +1,7 @@
+{
+  "about": "The fourth byte is E1 where a camera wrote it, and any other elsewhere.",
+  "bytes": [{"hex": "ffd8ffe1"}],
+  "original_filename": "IMG_0002.jpg",
+  "declared_mime": null,
+  "detected_mime": "image/jpeg"
+}

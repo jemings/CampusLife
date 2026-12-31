@@ -170,6 +170,7 @@
       {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "fd092c2c4b95e7064731f4f4bc7b10a141b59be7d1f9303982209d4b7c493011"},
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
       {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"}
-    ]
+    ],
+    "answered": [{"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied"}]
   }
 }

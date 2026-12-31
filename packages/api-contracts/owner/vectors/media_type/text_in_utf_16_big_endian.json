@@ -1,0 +1,7 @@
+{
+  "about": "The other byte order mark of UTF-16 (본문).",
+  "bytes": [{"hex": "feffbcf8bb38"}],
+  "original_filename": "메모.txt",
+  "declared_mime": null,
+  "detected_mime": "text/plain"
+}

@@ -7,7 +7,11 @@
 --                    processing_summary, and rev the change_seq of its last write (repeated in data where the entity's
 --                    schema has a rev). A row in the trash is here, with its deleted_at.
 --   mutation_outbox  the owner's own Mutations, each with its result. A mutation_id that has a result here is answered
---                    duplicate; a retry is no result.
+--                    duplicate; a retry is no result. When a purge takes a row, and when a row leaves the trash after its
+--                    thirty days, the body of every answered Mutation that names it loses its content in the same
+--                    transaction and keeps mutation_id, op, entity and id: what was purged is in no body either, and the
+--                    result still answers. A conflict.resolve names a row through its ConflictRecord, so it is found
+--                    before that record goes; a capture.commit names its Attachments (D50).
 --   meta             empty. It says where a device stands against an owner that is another device.
 -- An (entity, id) is in entity_cache or in tombstone, never in both. Every write gives one of the two the next
 -- change_seq, so no two of them have the same rev and the largest rev is the change_seq.
@@ -41,7 +45,9 @@ CREATE TABLE tombstone (
 
 -- The first content of every Item, Tag, recall and Capture ever created, deleted or not: the sha256 of the canonical JSON
 -- of a create's data or a capture.commit's capture. The same content again is applied without a write, other content under
--- the id is id_reuse. A Relation has none, as its id is its content.
+-- the id is id_reuse. A Relation has none, as its id is its content. It has no rev: a backup that reads what is newer than
+-- a change_seq takes the content of an (entity, id) with that id's row or tombstone, and a restore needs it, as a row does
+-- not say what it was created from.
 CREATE TABLE created_content (
     entity TEXT NOT NULL,
     id TEXT NOT NULL,

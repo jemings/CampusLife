@@ -64,6 +64,15 @@
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "8fbd28e4cc3a49a864dbc862dfd9c633aa4f435afe081b8139a8e5a8335c5fe2"}]
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "8fbd28e4cc3a49a864dbc862dfd9c633aa4f435afe081b8139a8e5a8335c5fe2"}],
+    "answered": [
+      {
+        "mutation_id": "f0000000-0000-4000-8000-000000000003",
+        "result": "conflict",
+        "applied_fields": ["fields.priority"],
+        "conflicted_fields": ["title", "due_at"],
+        "conflict_record_ids": ["f0000000-0000-4000-8000-000000000003"]
+      }
+    ]
   }
 }

@@ -1,5 +1,5 @@
 {
-  "about": "A set for an Item in the trash is refused, keeps nothing and leaves the record open; without set the record is resolved.",
+  "about": "A set for an Item in the trash is refused, keeps nothing and leaves the record open, a carriage return being said first; without set the record is resolved.",
   "now": "2026-03-02T01:00:00.000Z",
   "device_id": "d0000000-0000-4000-8000-000000000001",
   "stored_blobs": [],
@@ -44,9 +44,20 @@
       "entity": "item",
       "set": {"body": {"from_hash": "c7d2b84687f81544845f0992249adf1f65e9a1b7e79153eba696ba01e81af9fe", "to": "후위 순회"}}
     },
-    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "op": "conflict.resolve", "conflict_record_id": "f0000000-0000-4000-8000-000000000003", "entity": "item"}
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000006",
+      "op": "conflict.resolve",
+      "conflict_record_id": "f0000000-0000-4000-8000-000000000003",
+      "entity": "item",
+      "set": {"body": {"from_hash": "c7d2b84687f81544845f0992249adf1f65e9a1b7e79153eba696ba01e81af9fe", "to": "후위\r\n"}}
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000007", "op": "conflict.resolve", "conflict_record_id": "f0000000-0000-4000-8000-000000000003", "entity": "item"}
   ],
-  "results": [{"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "deleted"}, {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "applied"}],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "deleted"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "not_canonical"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "applied"}
+  ],
   "after": {
     "change_seq": 5,
     "entity_cache": [
@@ -72,11 +83,16 @@
         "data": {
           "entity_ref": "item:10000000-0000-4000-8000-000000000004",
           "id": "f0000000-0000-4000-8000-000000000003",
-          "resolved": {"at": "2026-03-02T01:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000006"}
+          "resolved": {"at": "2026-03-02T01:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000007"}
         }
       }
     ],
     "tombstone": [],
-    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}]
+    "created_content": [{"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "deleted"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000006", "result": "rejected", "reason": "not_canonical"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000007", "result": "applied"}
+    ]
   }
 }
