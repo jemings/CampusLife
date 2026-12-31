@@ -99,6 +99,16 @@ data class CreatedRow(
     @ColumnInfo(name = "content_sha256") val contentSha256: String,
 )
 
+/**
+ * purged_blob: an original that a purge took the rows of and whose file, [writtenMs], is still to be deleted ([OwnerDevice.purge]).
+ * Nothing else is a reason to delete one.
+ */
+@Entity(tableName = "purged_blob")
+data class PurgedBlob(
+    @PrimaryKey val sha256: String,
+    @ColumnInfo(name = "written_ms") val writtenMs: Long,
+)
+
 /** owner_look: how far the owner had written once it had seen [steadyMs] of time pass ([OwnerDevice.look]). */
 @Entity(tableName = "owner_look")
 data class LookRow(

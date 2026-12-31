@@ -111,6 +111,8 @@
     <string name="settings_only_here">기록과 녹음·사진 원본은 이 휴대폰에만 있습니다. 앱을 삭제하거나 앱 데이터를 지우면 함께 없어집니다.</string>
     <string name="settings_damaged">손상된 기록</string>
     <string name="settings_damaged_at">%1$s에 발견해 따로 두었습니다.</string>
+    <string name="settings_unnamed">기록이 없는 원본</string>
+    <string name="settings_unnamed_count">녹음·사진·파일 원본 %1$d개에는 이어진 기록이 없습니다. 지우지 않고 이 휴대폰에 그대로 둡니다. 아직 앱에서 열 수 없습니다.</string>
     <string name="damaged_kept">기록을 담은 데이터베이스가 손상되어 빈 기록으로 다시 시작했습니다. 손상된 기록과 녹음·사진 원본은 지우지 않고 이 휴대폰에 두었지만, 지금 앱에서는 다시 열 수 없습니다. 앱을 삭제하거나 앱 데이터를 지우지 마세요.</string>
     <string name="damaged_read">확인</string>
     <string name="tab_capture">수집</string>

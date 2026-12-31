@@ -46,6 +46,8 @@ class DyingTest {
             if (!watching || Thread.currentThread() != writer) return
             val to = File(folder.root, "died-${copies.size}")
             alive.copyRecursively(to)
+            // The disk of a dead process keeps when each file was written.
+            for (file in alive.walk().filter { it.isFile }) File(to, file.relativeTo(alive).path).setLastModified(file.lastModified())
             to.walk().filter { it.name.endsWith("-shm") }.forEach { it.delete() }
             copies += to
         }
@@ -64,8 +66,11 @@ class DyingTest {
     }
 
     private inner class Deaths(val old: Rows, val new: Rows, val oldFiles: Set<String>, val copies: List<File>) {
-        /** Each start finds the rows [old] or [new], and both are found; then it looks, and the files are those its rows name. */
-        fun areWhole(files: (Phone) -> Set<String> = ::named) {
+        /**
+         * Each start finds the rows [old] or [new], and both are found; then it looks. The files its rows name are there, and the
+         * others are those that came as the process died, [came] of them at most: they stay, as their rows may be lost.
+         */
+        fun areWhole(came: Int = 0) {
             assertTrue("the write changed nothing", old != new)
             val found = copies.map { copy ->
                 Phone(copy, time).use { phone ->
@@ -78,7 +83,9 @@ class DyingTest {
                     assertEquals("$copy", emptyList<String>(), phone.db.broken() + contentOfWhatIsGone(RoomSeededStore(phone.db).state()))
                     if (which == "none") assertTrue("$copy lost an original", phone.stored().containsAll(oldFiles))
                     phone.owner.look()
-                    assertEquals("$copy, after the look", files(phone), phone.stored())
+                    assertEquals("$copy, after the look", emptySet<String>(), named(phone) - phone.stored())
+                    val others = phone.stored() - named(phone)
+                    assertTrue("$copy keeps $others", others.size <= came && (others intersect oldFiles).isEmpty())
                     which
                 }
             }
@@ -87,7 +94,7 @@ class DyingTest {
     }
 
     @Test
-    fun `a Capture taken in one step is there whole or not at all`() = dyingIn { photos("새 사진", "또 새 사진") }.areWhole()
+    fun `a Capture taken in one step is there whole or not at all`() = dyingIn { photos("새 사진", "또 새 사진") }.areWhole(came = 2)
 
     @Test
     fun `a Capture finished after its files came is there whole, or still open with every file`() {
@@ -99,9 +106,9 @@ class DyingTest {
     }
 
     @Test
-    fun `a file added to an open Capture is of it or is not kept`() {
+    fun `a file added to an open Capture is of it, or is not and stays`() {
         lateinit var open: String
-        dyingIn({ open = captures.open(Origin(OriginType.RECORD)) }) { captures.addFile(open, "구간".byteInputStream(), PHOTO) }.areWhole()
+        dyingIn({ open = captures.open(Origin(OriginType.RECORD)) }) { captures.addFile(open, "구간".byteInputStream(), PHOTO) }.areWhole(came = 1)
     }
 
     @Test

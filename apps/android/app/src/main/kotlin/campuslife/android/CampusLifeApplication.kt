@@ -26,11 +26,11 @@ import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Captures
 import campuslife.android.data.CardMaker
 import campuslife.android.data.DocumentWriter
+import campuslife.android.data.EveryCommitSynced
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles
 import campuslife.android.data.MaterialShelf
-import campuslife.android.data.OriginalsGuard
 import campuslife.android.data.OwnerDevice
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
@@ -122,7 +122,7 @@ class AppGraph(
     internal val db by lazy {
         Room.databaseBuilder(context, CampusLifeDatabase::class.java, store.database.path)
             .openHelperFactory(store.openHelperFactory())
-            .addCallback(OriginalsGuard(files))
+            .addCallback(EveryCommitSynced)
             .build()
     }
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
@@ -288,6 +288,7 @@ class AppGraph(
                 store.damaged()
             },
             store::markRead,
+            owner::unnamed,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }

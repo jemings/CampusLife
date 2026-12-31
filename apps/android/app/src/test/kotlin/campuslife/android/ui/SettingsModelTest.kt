@@ -18,8 +18,8 @@ class SettingsModelTest {
     private var damaged = listOf<Damaged>()
     private var read = 0
 
-    private fun model(secure: () -> Boolean = { true }, damaged: () -> List<Damaged> = { this.damaged }) =
-        SettingsModel(secure, damaged, { read++; this.damaged = this.damaged.map { it.copy(read = true) } }, CoroutineScope(Dispatchers.Unconfined))
+    private fun model(secure: () -> Boolean = { true }, damaged: () -> List<Damaged> = { this.damaged }, unnamed: () -> Int = { 0 }) =
+        SettingsModel(secure, damaged, { read++; this.damaged = this.damaged.map { it.copy(read = true) } }, unnamed, CoroutineScope(Dispatchers.Unconfined))
 
     @Test
     fun `a phone with no screen lock and a database moved aside are both told`() {
@@ -58,11 +58,11 @@ class SettingsModelTest {
 
     @Test
     fun `what cannot be read leaves the rest told`() {
-        val model = model(secure = { false }, damaged = { throw IOException("unreadable") })
+        val model = model(secure = { false }, damaged = { throw IOException("unreadable") }, unnamed = { 2 })
 
         model.load()
 
-        assertEquals(SettingsModel.State(deviceSecure = false), model.state.value)
+        assertEquals(SettingsModel.State(deviceSecure = false, unnamed = 2), model.state.value)
     }
 
     private companion object {

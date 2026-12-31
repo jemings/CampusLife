@@ -106,6 +106,10 @@ interface CacheDao {
     @Query("SELECT * FROM entity_cache WHERE entity IN (:entities)")
     fun rowsOfAny(entities: List<String>): List<CachedRow>
 
+    /** Whether a row of [entities] holds [text] somewhere in its JSON. */
+    @Query("SELECT EXISTS (SELECT 1 FROM entity_cache WHERE entity IN (:entities) AND instr(data, :text) > 0)")
+    fun anyHolds(entities: List<String>, text: String): Boolean
+
     /** The cached rows of [entity] whose JSON holds [text] somewhere: a narrowing a caller checks on the decoded rows. */
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND instr(data, :text) > 0")
     fun holding(entity: String, text: String): List<CachedRow>
@@ -314,6 +318,10 @@ interface CaptureDao {
     @Query("SELECT sha256 FROM local_attachment")
     fun blobs(): List<String>
 
+    /** Whether [sha256] is a file of an unfinished Capture. */
+    @Query("SELECT EXISTS (SELECT 1 FROM local_attachment WHERE sha256 = :sha256)")
+    fun hasBlob(sha256: String): Boolean
+
     @Query("DELETE FROM local_attachment WHERE sha256 = :sha256")
     fun forgetBlob(sha256: String)
 }
@@ -366,4 +374,13 @@ interface OwnerDao {
 
     @Query("DELETE FROM owner_look WHERE steady_ms = :steadyMs")
     fun removeLook(steadyMs: Long)
+
+    @Upsert
+    fun put(purged: PurgedBlob)
+
+    @Query("SELECT * FROM purged_blob")
+    fun purgedBlobs(): List<PurgedBlob>
+
+    @Query("DELETE FROM purged_blob WHERE sha256 = :sha256")
+    fun removePurged(sha256: String)
 }

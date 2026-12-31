@@ -11,13 +11,14 @@ import kotlinx.coroutines.launch
 
 /**
  * What the settings screen, and home while it is news, say of how safe the user's data is: whether the phone has a screen
- * lock (decision 12), and the damaged databases that were moved aside, as [damaged] gives them once the database is open.
- * [markRead] keeps that the user read of them. The work runs in [scope], off the main thread in the app.
+ * lock (decision 12), the damaged databases that were moved aside, as [damaged] gives them once the database is open, and how
+ * many originals no row names, as [unnamed] counts them. [markRead] keeps that the user read of them. The work runs in [scope], off the main thread in the app.
  */
 class SettingsModel(
     private val deviceSecure: () -> Boolean,
     private val damaged: () -> List<StoreFolder.Damaged>,
     private val markRead: () -> Unit,
+    private val unnamed: () -> Int,
     private val scope: CoroutineScope,
 ) {
     data class State(
@@ -25,6 +26,8 @@ class SettingsModel(
         val deviceSecure: Boolean = true,
         /** The latest first. */
         val damaged: List<StoreFolder.Damaged> = emptyList(),
+        /** The originals here that no row names: they stay, and no screen shows them yet. */
+        val unnamed: Int = 0,
     ) {
         /** Whether a database was moved aside that the user was not told of yet. */
         val damagedIsNews: Boolean get() = damaged.any { !it.read }
@@ -37,6 +40,7 @@ class SettingsModel(
     fun load() {
         work { deviceSecure().let { secure -> current.update { it.copy(deviceSecure = secure) } } }
         work(::readDamaged)
+        work { unnamed().let { count -> current.update { it.copy(unnamed = count) } } }
     }
 
     /** The user read that a database was moved aside. */

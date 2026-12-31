@@ -92,7 +92,7 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
     val files = Originals(blobs)
     val db: CampusLifeDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java, store.database.path)
         .openHelperFactory(store.openHelperFactory())
-        .addCallback(OriginalsGuard(files))
+        .addCallback(EveryCommitSynced)
         .setQueryCallback({ _, _ -> onStatement() }, Runnable::run)
         .allowMainThreadQueries()
         .build()

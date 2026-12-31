@@ -4,6 +4,8 @@ import campuslife.android.campus.Campus
 import campuslife.android.capture.PHOTO_MIME
 import campuslife.android.data.Captures
 import campuslife.android.data.Captures.Seal
+import campuslife.android.data.syncDirectory
+import campuslife.android.data.writeWhole
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CaptureLink
 import campuslife.wire.CaptureLinkType
@@ -20,14 +22,11 @@ import campuslife.wire.isUuid
 import campuslife.wire.wireJson
 import android.util.Log
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.channels.FileChannel
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
-import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -403,7 +402,7 @@ class Recordings(
         } catch (_: NoSuchFileException) {
             null
         }
-        return paired?.takeIf(::isUuid) ?: Captures.newId().also { replace(pair, it) }
+        return paired?.takeIf(::isUuid) ?: Captures.newId().also { writeWhole(pair, it) }
     }
 
     /** The segment files in [dir] that hold sound, in order. */
@@ -499,7 +498,7 @@ class Recordings(
             )
         }
         try {
-            replace(File(root, RECOVERED), JsonArray(rows).toString())
+            writeWhole(File(root, RECOVERED), JsonArray(rows).toString())
         } catch (failure: Exception) {
             // As on a full disk: the list is shown for now, and the recordings it names are sealed either way.
             Log.w(TAG, "the recovered recordings cannot be kept on disk", failure)
@@ -591,7 +590,7 @@ class Recordings(
             }
         }
 
-        fun write() = replace(File(dir, JOURNAL), journal.text())
+        fun write() = writeWhole(File(dir, JOURNAL), journal.text())
 
         fun nextFile(): File = File(dir, String.format(Locale.ROOT, "seg-%05d.m4a", next++))
 
@@ -636,21 +635,5 @@ class Recordings(
         const val AUDIO_MIME = "audio/mp4"
         const val NANOS_PER_MS = 1_000_000L
         val SEGMENT = Regex("seg-\\d{5}\\.m4a")
-
-        /**
-         * Writes [text] to [file] whole or not at all, and on disk before it returns, as the Blob store does: a process
-         * or a device that dies mid-write leaves the one before.
-         */
-        fun replace(file: File, text: String) {
-            val partial = File(file.parentFile, "${file.name}.partial")
-            FileOutputStream(partial).use {
-                it.write(text.toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            check(partial.renameTo(file)) { "cannot replace $file" }
-            syncDirectory(file.parentFile!!)
-        }
-
-        fun syncDirectory(dir: File) = FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
 }

@@ -5,11 +5,8 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 private val SHA256 = Regex("[0-9a-f]{64}")
@@ -17,18 +14,9 @@ private val SHA256 = Regex("[0-9a-f]{64}")
 /** Whether [text] is a sha256 as the contract writes one. */
 fun isSha256(text: String): Boolean = SHA256.matches(text)
 
-/**
- * The originals, one file per sha256 (D2). They are the only copies there are (D50), and [sweep] is the one place that
- * deletes one.
- */
+/** The originals, one file per sha256 (D2). They are the only copies there are (D50), and [delete] alone deletes one. */
 open class BlobFiles(private val dir: File) {
     data class Kept(val sha256: String, val size: Long)
-
-    /**
-     * The names whose delete failed in a [sweep], with why, and why the list of [keepUnnamed] could not be read, if it
-     * could not: no copy went then.
-     */
-    data class Swept(val left: Map<String, IOException>, val listUnread: IOException?)
 
     private class Part(val file: File, val kept: Kept)
 
@@ -41,10 +29,16 @@ open class BlobFiles(private val dir: File) {
 
     fun has(sha256: String): Boolean = file(sha256).isFile
 
+    /** The sha256 of every original here. */
+    fun all(): Set<String> = names().filterTo(HashSet(), ::isSha256)
+
+    /** When the file of [sha256] was written, which tells it from one put here later; null when there is none. */
+    fun writtenMs(sha256: String): Long? = file(sha256).takeIf { it.isFile }?.lastModified()
+
     /**
      * Copies each of [sources] in, hashing it on the way, then puts the copies in place of any under the same sha256
-     * and runs [record], which writes the rows that name them, while no [sweep] runs (#136): a row [record] writes
-     * never names a copy [sweep] deletes. The copies are on disk under their sha256 before [record] runs.
+     * and runs [record], which writes the rows that name them, while nothing is deleted (#136). The copies are on disk under
+     * their sha256 before [record] runs.
      */
     fun <T> put(sources: List<() -> InputStream>, record: (List<Kept>) -> T): T {
         val parts = mutableListOf<Part>()
@@ -54,7 +48,7 @@ open class BlobFiles(private val dir: File) {
                 for (part in parts) {
                     Files.move(part.file.toPath(), file(part.kept.sha256).toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
-                if (parts.isNotEmpty()) syncDirectory()
+                if (parts.isNotEmpty()) syncDirectory(dir)
                 record(parts.map { it.kept })
             }
         } finally {
@@ -69,89 +63,38 @@ open class BlobFiles(private val dir: File) {
     val held: Boolean get() = Thread.holdsLock(lock)
 
     /**
-     * Deletes the copies that no row names and [keepUnnamed] does not keep, of [among] alone if it is given; without it also
-     * the parts no [put] is writing. [named] reads the sha256 of every copy a row names, once nothing here changes any more;
-     * when it throws, nothing goes. A file with any other name stays. What could not be deleted, the next sweep finds again.
-     * The list of those kept is read after [named], which may open the database and so write it.
+     * Deletes the original [sha256] that was [writtenMs], and has that on disk; one put here later under the same sha256
+     * stays, and none is no failure. A delete that fails throws.
      */
-    fun sweep(among: Set<String>? = null, named: () -> Set<String>): Swept = synchronized(lock) {
-        val owned = named()
-        val stored = dir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
-        val abandoned = if (among == null) stored.filter { isPart(it) && it !in writing } else emptyList()
-        try {
-            val kept = keptUnnamed()
-            val unnamed = stored.filter { isSha256(it) && (among == null || it in among) && it !in owned && it !in kept }
-            Swept(dropEach(abandoned + unnamed), listUnread = null)
-        } catch (unread: IOException) {
-            Swept(dropEach(abandoned), unread)
+    fun delete(sha256: String, writtenMs: Long) = hold {
+        require(isSha256(sha256)) { "$sha256 names no original" }
+        if (writtenMs(sha256) == writtenMs) {
+            drop(sha256)
+            syncDirectory(dir)
         }
     }
 
-    /**
-     * Has [sweep] keep every copy here now for good, whatever the rows name: called as the database is made, when the
-     * rows that named them may have been lost with a corrupt one (#209). Returns how many; a list that cannot be
-     * written throws. It takes no lock, as a [put] may hold it while it waits for the database to open. The list holds
-     * every copy here, so it replaces an earlier one.
-     */
-    fun keepUnnamed(): Int {
-        if (!dir.exists()) return 0
-        val copies = Files.newDirectoryStream(dir.toPath()).use { files -> files.map { it.fileName.toString() }.filter(::isSha256) }
-        if (copies.isNotEmpty()) writeKept(copies)
-        return copies.size
-    }
-
-    /** Has [sweep] keep the copy of [sha256] no longer for its own sake, but only while a row names it. */
-    fun disown(sha256: String) {
-        synchronized(lock) {
-            val kept = keptUnnamed()
-            if (sha256 !in kept) return
-            if (kept.size > 1) {
-                writeKept(kept - sha256)
-            } else {
-                Files.delete(File(dir, KEPT_UNNAMED).toPath())
-                syncDirectory()
-            }
-        }
-    }
-
-    private fun writeKept(copies: Collection<String>) {
-        val next = File(dir, "$KEPT_UNNAMED.next")
-        FileOutputStream(next).use { out ->
-            out.write(copies.joinToString("\n").toByteArray())
-            out.fd.sync()
-        }
-        Files.move(next.toPath(), File(dir, KEPT_UNNAMED).toPath(), StandardCopyOption.ATOMIC_MOVE)
-        syncDirectory()
-    }
-
-    /** The copies [keepUnnamed] listed; a list that is there and cannot be read whole throws. */
-    private fun keptUnnamed(): Set<String> {
-        val list = File(dir, KEPT_UNNAMED).toPath()
-        val names = try {
-            Files.readAllLines(list)
-        } catch (_: NoSuchFileException) {
-            return emptySet()
-        }
-        if (names.isEmpty() || !names.all(::isSha256)) throw IOException("$list is no list of copies")
-        return names.toSet()
-    }
-
-    /** Holding [lock]: deletes each of [names]; returns those whose delete failed, with why. */
-    private fun dropEach(names: Collection<String>): Map<String, IOException> {
+    /** Deletes the parts no [put] is writing, which a process that died while copying left; returns those that failed, with why. */
+    fun dropParts(): Map<String, IOException> = hold {
         val left = mutableMapOf<String, IOException>()
-        for (name in names) {
+        for (name in names().filter { isPart(it) && it !in writing }) {
             try {
                 drop(name)
             } catch (failure: IOException) {
                 left[name] = failure
             }
         }
-        return left
+        left
     }
 
-    /** Deletes the copy or part [name], if there is one; a delete that fails throws. */
+    /** Deletes the file [name], if there is one; a delete that fails throws. */
     protected open fun drop(name: String) {
         Files.deleteIfExists(File(dir, name).toPath())
+    }
+
+    private fun names(): List<String> {
+        if (!dir.exists()) return emptyList()
+        return (dir.listFiles() ?: throw IOException("cannot list $dir")).filter { it.isFile }.map { it.name }
     }
 
     private fun copyIn(source: InputStream): Part {
@@ -171,7 +114,7 @@ open class BlobFiles(private val dir: File) {
         File.createTempFile(PART_PREFIX, PART_SUFFIX, dir).also { writing += it.name }
     }
 
-    /** Deletes [part] unless it was put in place; one whose delete fails is abandoned to [sweep]. */
+    /** Deletes [part] unless it was put in place; one whose delete fails is abandoned to [dropParts]. */
     private fun endPart(part: File) = synchronized(lock) {
         part.delete()
         writing -= part.name
@@ -194,12 +137,9 @@ open class BlobFiles(private val dir: File) {
     private fun hex(digest: MessageDigest): String =
         digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
-    private fun syncDirectory() = FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
-
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
         const val PART_PREFIX = "incoming-"
         const val PART_SUFFIX = ".part"
-        const val KEPT_UNNAMED = "kept-unnamed"
     }
 }

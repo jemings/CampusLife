@@ -180,14 +180,17 @@ class AppGraphTest {
 
     /** What a process that died while a capture came in left, a copy and a part. */
     @Test
-    fun `the upkeep drops the originals no row names and the abandoned parts, and no other`() {
+    fun `the upkeep drops the abandoned parts and no original, and the settings say how many no row names`() {
         val named = offMain { photographed("칠판") }
-        blob("ab".repeat(32)).writeText("사본")
+        val unnamed = "ab".repeat(32)
+        blob(unnamed).writeText("사본")
         blob("incoming-123.part").writeText("사")
 
         assertTrue(offMain { graph.upkeep.run() })
 
-        assertEquals(listOf(named), blob(".").list().orEmpty().toList())
+        assertEquals(setOf(named, unnamed), blob(".").list().orEmpty().toSet())
+        graph.settingsModel.load()
+        waitFor { graph.settingsModel.state.value.unnamed == 1 }
     }
 
     /** The platform deletes the files of a database it finds damaged, and they may be all there is of the user's data. */
@@ -235,46 +238,6 @@ class AppGraphTest {
         assertFalse(revived.open)
         assertEquals(1, offMain { graph.db.cache().rowsOf("attachment") }.size)
         assertFalse(File(folder, lost).exists())
-    }
-
-    /** A first share makes the database; its files have rows, so they are none a lost database left. */
-    @Test
-    fun `the originals of the capture that first opens the store are not listed as kept`() {
-        asNew()
-        val file = Captures.NewFile(AttachmentRole.FILE, CloudPolicy.LOCAL_ONLY)
-
-        offMain { graph.captures.capture(Origin(OriginType.SHARE), listOf(Captures.Incoming({ "공유".byteInputStream() }, file))) }
-
-        assertFalse("the originals of a first capture are kept for good", blob(KEPT_UNNAMED).exists())
-    }
-
-    @Test
-    fun `no original goes while the list of those kept cannot be read, and the abandoned parts do`() {
-        offMain { graph.owner.identity() }
-        val unnamed = "ab".repeat(32)
-        File(app.filesDir, AppGraph.BLOBS).mkdirs()
-        blob(unnamed).writeText("사본")
-        blob("incoming-123.part").writeText("사")
-        blob(KEPT_UNNAMED).writeText("no list")
-
-        offMain { graph.owner.look() }
-
-        assertTrue("an original went", blob(unnamed).isFile)
-        assertFalse("the abandoned part stayed", blob("incoming-123.part").exists())
-    }
-
-    @Test
-    fun `a database made anew does not open while the originals there cannot be listed as kept`() {
-        asNew()
-        val unnamed = "ab".repeat(32)
-        assertTrue(File(blob(KEPT_UNNAMED), "in the way").mkdirs())
-        blob(unnamed).writeText("사본")
-
-        assertThrows(IOException::class.java) { offMain { graph.owner.identity() } }
-
-        assertTrue(blob(KEPT_UNNAMED).deleteRecursively())
-        offMain { graph.owner.identity() }
-        assertEquals(setOf(unnamed, KEPT_UNNAMED), blob(".").list().orEmpty().toSet())
     }
 
     /** #209: in WAL the platform's own setting syncs no commit, so a power cut may take the rows and leave the originals. */
@@ -480,6 +443,5 @@ class AppGraphTest {
 
     private companion object {
         const val EXPORTED = "00000000-0000-4000-8000-000000000051"
-        const val KEPT_UNNAMED = "kept-unnamed"
     }
 }

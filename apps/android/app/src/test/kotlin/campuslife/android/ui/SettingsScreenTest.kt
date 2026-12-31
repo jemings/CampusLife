@@ -31,6 +31,16 @@ class SettingsScreenTest {
         compose.onNodeWithText("이 휴대폰에만", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.device_not_secure)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings_damaged)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.settings_unnamed)).assertDoesNotExist()
+    }
+
+    /** Nothing deletes them, and no screen shows them: without a word they would only be space that is gone. */
+    @Test
+    fun `how many originals no row names is told, and that they stay`() {
+        show(unnamed = 3)
+
+        compose.onNodeWithText("원본 3개", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("지우지 않고 이 휴대폰에 그대로 둡니다", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -48,8 +58,8 @@ class SettingsScreenTest {
         for (at in listOf("2026-03-05 00:30", "2026-03-02 10:00")) compose.onNodeWithText(at, substring = true).performScrollTo().assertIsDisplayed()
     }
 
-    private fun show(secure: Boolean = true, damaged: List<Damaged> = emptyList()) {
-        val model = SettingsModel({ secure }, { damaged }, {}, CoroutineScope(Dispatchers.Unconfined)).also { it.load() }
+    private fun show(secure: Boolean = true, damaged: List<Damaged> = emptyList(), unnamed: Int = 0) {
+        val model = SettingsModel({ secure }, { damaged }, {}, { unnamed }, CoroutineScope(Dispatchers.Unconfined)).also { it.load() }
         compose.setContent { SettingsScreen(model) }
     }
 

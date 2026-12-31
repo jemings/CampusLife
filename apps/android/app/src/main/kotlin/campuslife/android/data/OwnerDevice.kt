@@ -9,6 +9,7 @@ import campuslife.wire.MutationOutcome
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.wireJson
+import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -17,8 +18,8 @@ import java.util.UUID
 class NotApplied(val result: MutationResult) : IllegalStateException("the owner answered ${result.result} for ${result.reason}")
 
 /**
- * This phone as the owner of the data (D50): every write of a row is a [write] or a [purge] here, and nothing else deletes
- * an original.
+ * This phone as the owner of the data (D50): every write of a row is a [write] or a [purge] here, and an original goes for a
+ * [purge] alone.
  *
  * [elapsed] is how long the phone has run since it started, asleep too, in ms (SystemClock.elapsedRealtime). It goes on
  * while the user sets [clock], which is why [look] trusts it with what goes for good.
@@ -54,7 +55,15 @@ class OwnerDevice(
      */
     fun <T> write(work: Writing.() -> T): T {
         check(files.held || !db.inTransaction()) { "a write began within a transaction that does not hold the files" }
-        return files.hold { db.inTransaction { writing.work() } }
+        return files.hold { db.inTransaction { writing.work().also { keepNamed() } } }
+    }
+
+    /**
+     * A Blob a row names again is no more to go, from the transaction that names it on: were its row lost later, what an
+     * earlier purge wrote down would take the new original.
+     */
+    private fun keepNamed() {
+        for ((sha256) in db.owner().purgedBlobs()) if (isNamed(sha256)) db.owner().removePurged(sha256)
     }
 
     /** Who this owner is. The first to ask makes it, once for the database. */
@@ -63,21 +72,45 @@ class OwnerDevice(
     }
 
     /**
-     * Removes every trace of the Blob [sha256]: its rows in one transaction, then its file. If the process dies between them,
-     * the next [look] finds a file no row names. The Items written from it stay but for [itemIds] ([Owner.purge]).
+     * Removes every trace of the Blob [sha256]: its rows in one transaction, which writes down that its file is to go, then the
+     * file. If the process dies between them, the next [look] goes on from what was written down. The Items written from it stay
+     * but for [itemIds] ([Owner.purge]).
+     *
+     * This is the only thing an original goes for. That no row names one is no reason: rows may be lost with nothing said, and
+     * the original is then all there is.
      */
-    fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge = files.hold {
-        // An original only the list of BlobFiles keeps is one whose rows were lost, and no screen shows it to be purged.
-        if (sha256 !in named()) return@hold Purge.Refused(Purge.Why.NOTHING_HELD)
-        files.disown(sha256)
-        val purge = owner.purge(sha256, itemIds)
-        if (purge is Purge.Purged) told(files.sweep(among = purge.removedBlobs.toSet(), ::named))
-        purge
+    fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge {
+        check(!db.inTransaction()) { "a purge began within a transaction, whose failure would bring back its rows and not its file" }
+        return files.hold {
+            // No screen shows an original no row names, to be purged.
+            if (!isNamed(sha256)) return@hold Purge.Refused(Purge.Why.NOTHING_HELD)
+            val purge = db.inTransaction {
+                owner.purge(sha256, itemIds).also { if (it is Purge.Purged) it.removedBlobs.forEach(::writeDown) }
+            }
+            if (purge is Purge.Purged) finishPurges()
+            purge
+        }
+    }
+
+    private fun writeDown(removed: String) {
+        files.writtenMs(removed)?.let { db.owner().put(PurgedBlob(removed, it)) }
+    }
+
+    /** Deletes the files the purges wrote down. What fails stays written down for the next time. */
+    private fun finishPurges() = files.hold {
+        for ((sha256, writtenMs) in db.owner().purgedBlobs()) {
+            try {
+                if (!isNamed(sha256)) files.delete(sha256, writtenMs)
+                db.owner().removePurged(sha256)
+            } catch (failure: IOException) {
+                Log.w(TAG, "$sha256 was not deleted; the next look tries again", failure)
+            }
+        }
     }
 
     /**
      * What is looked at once a day and as the app starts: the Items whose thirty days in the trash are over go, and so do the
-     * originals no row names and the answers older than sixty days (D24, D50).
+     * answers older than sixty days (D24, D50); the purges and copies a process that died left are ended.
      *
      * What goes here is gone for good, so no time the user set is enough. An Item goes when [clock] says that it was deleted
      * thirty days ago and this phone has also run for thirty days since: a clock set ahead and back lets nothing go early,
@@ -89,7 +122,18 @@ class OwnerDevice(
         fun last(before: Duration): LookRow? = marks.firstOrNull { it.steadyMs <= now - before.toMillis() }
         last(TRASH)?.let { owner.expireTrash(writtenUpTo = it.changeSeq) }
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
-        told(files.sweep(named = ::named))
+        finishPurges()
+        for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
+    }
+
+    /**
+     * How many originals no row names, as when a damaged database took their rows along or the app died before it wrote them.
+     * They stay.
+     */
+    fun unnamed(): Int = files.hold {
+        val named = HashSet(db.captures().blobs())
+        for (row in db.cache().rowsOfAny(NAMING)) SHA256.findAll(row.data).mapTo(named) { it.value }
+        (files.all() - named - db.owner().purgedBlobs().map { it.sha256 }.toSet()).size
     }
 
     /** Notes how far the owner has written by now, and returns these notes, the last first. */
@@ -109,23 +153,10 @@ class OwnerDevice(
     }
 
     /**
-     * The sha256 of every Blob a row names: the files of the Captures, those of one not finished yet, and all an Artifact or
-     * a layer of handwriting names in any place. A Locator in an Item is no name: a purge leaves it there, marked, once
-     * the Blob is gone. A row that should name a Blob and does not is not understood, so then this throws.
+     * Whether a row names the Blob [sha256]: a file of a Capture, one not finished yet too, or what an Artifact or a layer of
+     * handwriting names in any place. A Locator in an Item is no name: a purge leaves it there, marked, once the Blob is gone.
      */
-    private fun named(): Set<String> = buildSet {
-        addAll(db.captures().blobs())
-        for (row in db.cache().rowsOfAny(NAMING)) {
-            val names = SHA256.findAll(row.data).map { it.value }.toList()
-            check(names.isNotEmpty() || row.entity != EntityName.ATTACHMENT.value) { "attachment ${row.id} names no Blob" }
-            addAll(names)
-        }
-    }
-
-    private fun told(swept: BlobFiles.Swept) {
-        for ((name, failure) in swept.left) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
-        swept.listUnread?.let { Log.w(TAG, "no original went, as those to be kept could not be listed", it) }
-    }
+    private fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
 
     private companion object {
         const val TAG = "OwnerDevice"

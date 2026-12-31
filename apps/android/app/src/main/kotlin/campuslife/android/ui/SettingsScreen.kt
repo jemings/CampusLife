@@ -21,7 +21,10 @@ import campuslife.android.campus.Campus
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Where the user's data is and how safe: no screen lock (decision 12), no backup yet (#312), and databases found damaged. */
+/**
+ * Where the user's data is and how safe: no screen lock (decision 12), no backup yet (#312), databases found damaged, and
+ * originals that no row names.
+ */
 @Composable
 fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
     val state by model.state.collectAsState()
@@ -40,6 +43,10 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier) {
             Heading(R.string.settings_damaged)
             Text(stringResource(R.string.damaged_kept))
             for (each in state.damaged) Text(stringResource(R.string.settings_damaged_at, FOUND_AT.format(each.at)))
+        }
+        if (state.unnamed > 0) {
+            Heading(R.string.settings_unnamed)
+            Text(stringResource(R.string.settings_unnamed_count, state.unnamed))
         }
     }
 }

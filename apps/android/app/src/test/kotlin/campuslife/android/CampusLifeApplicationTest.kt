@@ -26,7 +26,7 @@ class CampusLifeApplicationTest {
         awaitUpkeep()
         val id = offMain { app.graph.captures.open(Origin(OriginType.RECORD)) }
         File(app.filesDir, "${AppGraph.RECORDINGS}/$id").apply { mkdirs() }.resolve("seg-00000.m4a").writeText("abc")
-        val unnamed = File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, "ab".repeat(32)).apply { writeText("사본") }
+        val abandoned = File(File(app.filesDir, AppGraph.BLOBS).apply { mkdirs() }, "incoming-123.part").apply { writeText("사") }
 
         // The process starts again, woken by WorkManager, an alarm or the boot, not by the user.
         app.onCreate()
@@ -34,7 +34,7 @@ class CampusLifeApplicationTest {
         waitFor { offMain { app.graph.captures.sealOf(id) } == Captures.Seal.SEALED }
         // Sealed with its segment, not dropped as a recording that left nothing.
         assertEquals(1, offMain { app.graph.db.cache().rowsOf("attachment") }.size)
-        waitFor { !unnamed.exists() }
+        waitFor { !abandoned.exists() }
         waitFor { WorkManager.getInstance(app).getWorkInfosForUniqueWork("upkeep").get().size == 1 }
     }
 
