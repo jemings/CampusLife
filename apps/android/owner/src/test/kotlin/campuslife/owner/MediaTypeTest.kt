@@ -178,6 +178,24 @@ class MediaTypeTest {
         assertNull(mediaType(Counted(listing(byteArrayOf('a'.code.toByte()), named(2049))), null, null))
     }
 
+    /** No vector: the Hub refuses it since its Python looks at where the record is said to be. That of 3.12.10 takes it for a ZIP. */
+    @Test
+    fun `the end record of a large archive has to be where its list ends`() {
+        fun large(listAt: Long, recordAt: Long): ByteArray {
+            val list = 46 + 1L
+            val file = ByteBuffer.allocate(4 + list.toInt() + 56 + 20 + 22).order(ByteOrder.LITTLE_ENDIAN)
+            file.putInt(0x04034B50).putInt(0x02014B50).putShort(20).putShort(20).position(4 + 28)
+            file.putShort(1).position(4 + 46)
+            file.put('a'.code.toByte()).putInt(0x06064B50).putLong(44).putShort(45).putShort(45).putInt(0).putInt(0)
+            file.putLong(1).putLong(1).putLong(list).putLong(listAt).putInt(0x07064B50).putInt(0).putLong(recordAt).putInt(1)
+            return file.putInt(0x06054B50).putInt(0).putInt(-1).putLong(-1).putShort(0).array()
+        }
+
+        assertEquals("application/zip", mediaType(Counted(large(listAt = 4, recordAt = 51)), null, null))
+        assertNull(mediaType(Counted(large(listAt = 5, recordAt = 51)), null, null))
+        assertNull(mediaType(Counted(large(listAt = -10, recordAt = 37)), null, null))
+    }
+
     @Test
     fun `a mimetype that says to be millions of bytes long is read at its start`() {
         val name = "mimetype".toByteArray()
