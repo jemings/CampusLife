@@ -130,7 +130,7 @@ class AppGraph(
     /** This phone as the owner of the data (D50). */
     val owner: OwnerDevice by lazy { OwnerDevice(db, files, clock, elapsed) }
 
-    /** The recordings and photos a process that died left come first, as what they become has files the look must find named. */
+    /** The recordings and photos a process that died left come first: the user looks for them as the app opens. */
     val upkeep: Upkeep by lazy {
         Upkeep(
             listOf(
