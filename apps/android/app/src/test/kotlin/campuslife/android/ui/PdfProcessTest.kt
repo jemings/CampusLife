@@ -108,6 +108,8 @@ class PdfProcessTest {
 
         val pdf = RemotePdf(file(), Drawing({ Pages() }, dies = { it == PdfBinder.DRAW })::link)
         assertThrows(RendererDied::class.java) { pdf.render(0, Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888)) }
+        // The pages beside it were asked for before the screen knew.
+        assertThrows(RendererDied::class.java) { pdf.pageSize(1) }
         assertEquals(2, begun)
     }
 

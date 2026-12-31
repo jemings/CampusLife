@@ -114,7 +114,7 @@ internal class PdfBinder(
 
 /**
  * The document [file] drawn by a [PdfBinder] that [connect] reaches. [file] stays open until [close], so one deleted meanwhile
- * still reads. When the process there ends within a call, that throws [RendererDied]. One the system ended between two
+ * still reads. When the process there ends within a call, that and each call after throws [RendererDied]. One the system ended between two
  * calls did not end for the document, and is begun again.
  */
 internal class RemotePdf(private val file: ParcelFileDescriptor, private val connect: () -> Link) : PdfDocument {
@@ -122,6 +122,7 @@ internal class RemotePdf(private val file: ParcelFileDescriptor, private val con
     class Link(val binder: IBinder, val end: () -> Unit)
 
     private var link: Link = connect()
+    private var died = false
 
     override val pageCount: Int = try {
         begin()
@@ -146,6 +147,7 @@ internal class RemotePdf(private val file: ParcelFileDescriptor, private val con
     }
 
     private fun <T> asked(code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): T {
+        if (died) throw RendererDied()
         if (!link.binder.isBinderAlive) {
             link.end()
             link = connect()
@@ -164,8 +166,9 @@ internal class RemotePdf(private val file: ParcelFileDescriptor, private val con
                 PdfBinder.LOCKED -> throw SecurityException("a password locks the PDF")
                 else -> if (code == PdfBinder.OPEN) throw IOException("the PDF cannot be read") else throw IllegalStateException("the page cannot be drawn")
             }
-        } catch (died: RemoteException) {
-            throw RendererDied(died)
+        } catch (ended: RemoteException) {
+            died = true
+            throw RendererDied(ended)
         } finally {
             data.recycle()
             reply.recycle()
