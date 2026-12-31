@@ -1038,6 +1038,28 @@ class RecordingsTest {
         }
     }
 
+    /** What a deletion for good asks (D53): the folder of the Capture or the one it was revived from, and no other recording's. */
+    @Test
+    fun `what is left of a recording to be deleted goes, and a recording not stored yet stays`() {
+        val lost = twoSegmentsWithoutCapture()
+        whileNoCopyFits { nextProcess().recover() }
+        val left = folder.newFolder("left")
+        File(root, lost).copyRecursively(left, overwrite = true)
+        val next = nextProcess()
+        next.recover()
+        val revived = captures.listed().single().id
+        for (name in listOf(lost, revived)) left.copyRecursively(File(root, name), overwrite = true)
+        val going = next.start(campus.addCourse("다른 과목", CourseFields()))
+
+        fun folders() = root.listFiles { file -> file.isDirectory }.orEmpty().map { it.name }.toSet()
+
+        next.forget(setOf("another"))
+        assertEquals(setOf(lost, revived, going), folders())
+
+        next.forget(setOf(revived, going))
+        assertEquals(setOf(going), folders())
+    }
+
     @Test
     fun `a recording whose folder cannot be listed is not taken for an empty one`() {
         val lost = twoSegmentsWithoutCapture()
