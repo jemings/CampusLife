@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.beginningOf
+import campuslife.android.lectures.Citable
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.OpensAs
 import campuslife.android.lectures.Thing
@@ -79,6 +80,13 @@ internal fun titlesOf(things: List<Thing>): Map<String, String> {
         id to name
     }
 }
+
+/** Every original of these rows. */
+internal val Citable.originals: List<Thing> get() = files.map(Thing::File) + photos.map(Thing::Photo) + recordings.map(Thing::Sound)
+
+/** What [original], one of these rows, is called beside the others of its Capture. */
+@Composable
+internal fun Citable.nameOf(original: Thing): String = titlesOf(originals.filter { it.capture == original.capture }).getValue(original.id)
 
 /**
  * [thing] in a list, with what can be done with it there. The one [open] shows as selected, and while an original is being saved

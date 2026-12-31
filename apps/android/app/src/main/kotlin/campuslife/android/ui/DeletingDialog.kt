@@ -44,9 +44,12 @@ internal fun DeletesThing(thing: Thing, name: String, enabled: Boolean = true) {
     ) { Text(stringResource(R.string.for_good)) }
 }
 
-/** The original open under [key] as these rows have it; null when none of them is of it. */
-internal fun Citable.thingOpen(key: String): Thing? =
-    (files.map(Thing::File) + photos.map(Thing::Photo) + recordings.map(Thing::Sound)).firstOrNull { it.isOpen(key) }
+/** The button that asks to delete the original open under [key], when it is one of [found]. */
+@Composable
+internal fun DeletesOpen(found: Citable?, key: String) {
+    val open = found?.originals?.firstOrNull { it.isOpen(key) } ?: return
+    DeletesThing(open, found.nameOf(open))
+}
 
 /** The question [model] asks, over whatever screen shows. [damagedKept] when copies of an older database are kept, which nothing deletes from. */
 @Composable

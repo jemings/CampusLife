@@ -189,14 +189,15 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
     }
     val on = actions.onThing(binding)
     val of = listOfNotNull(detail.lecture)
-    items(detail.files, key = { "file:${it.attachment.id}" }) { ThingRow(Thing.File(it), on, material, of = of) }
+    val row = @Composable { thing: Thing -> ThingRow(thing, on, material, of = of, name = detail.nameOf(thing)) }
+    items(detail.files, key = { "file:${it.attachment.id}" }) { row(Thing.File(it)) }
     if (detail.recordings.isNotEmpty()) {
         item(key = "recordings") { LectureHeading(stringResource(R.string.lectures_recordings)) }
-        items(detail.recordings, key = { "recording:${it.capture}" }) { ThingRow(Thing.Sound(it), on, material, of = of) }
+        items(detail.recordings, key = { "recording:${it.capture}" }) { row(Thing.Sound(it)) }
     }
     if (detail.photos.isNotEmpty()) {
         item(key = "photos") { LectureHeading(stringResource(R.string.lectures_photos)) }
-        items(detail.photos, key = { "photo:${it.id}" }) { ThingRow(Thing.Photo(it), on, material, of = of) }
+        items(detail.photos, key = { "photo:${it.id}" }) { row(Thing.Photo(it)) }
     }
     if (detail.words.isNotEmpty()) {
         item(key = "words") { LectureHeading(stringResource(R.string.lectures_words)) }
