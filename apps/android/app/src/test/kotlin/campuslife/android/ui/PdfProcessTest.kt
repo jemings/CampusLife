@@ -124,6 +124,37 @@ class PdfProcessTest {
         assertEquals(2 to listOf(0), begun to ends)
     }
 
+    /** The screen says what it says of a process that died; an exception it does not know would end the app. */
+    @Test
+    fun `a document that is not opened again in the next process is given up like one that ended it`() {
+        val next = listOf<() -> RemotePdf.Link>(
+            Drawing({ throw IOException("no PDF") })::link,
+            Drawing({ throw SecurityException("password") })::link,
+            Drawing({ Pages() }, dies = { true })::link,
+            { throw IllegalStateException("no process is to be had") },
+        )
+        for (again in next) {
+            val first = Drawing({ Pages() })
+            val links = ArrayDeque(listOf(first::link, again))
+            val pdf = RemotePdf(file()) { links.removeFirst()() }
+            first.alive = false
+
+            assertFalse(assertThrows(RendererDied::class.java) { pdf.pageSize(0) }.ofPage)
+            assertThrows(RendererDied::class.java) { pdf.pageSize(0) }
+        }
+    }
+
+    @Test
+    fun `the file of a document is let go with it`() {
+        val file = file()
+        val pdf = RemotePdf(file, Drawing({ Pages() })::link)
+        assertTrue(file.fileDescriptor.valid())
+
+        pdf.close()
+
+        assertFalse(file.fileDescriptor.valid())
+    }
+
     @Test
     fun `a page that never ends drawing ends the process`() {
         val ended = CountDownLatch(1)

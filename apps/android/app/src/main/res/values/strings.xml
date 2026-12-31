@@ -194,6 +194,7 @@
     <string name="materials_saved">저장했습니다.</string>
     <string name="materials_not_saved">저장하지 못했습니다.</string>
     <string name="pdf_unreadable">이 PDF를 표시할 수 없습니다.</string>
+    <string name="pdf_died_at">%1$d쪽을 그리는 중에 문제가 생겨 멈췄습니다. 다시 열면 그 쪽은 그리지 않고 나머지를 보여 줍니다.</string>
     <string name="pdf_died">이 PDF를 그리는 중에 문제가 생겨 멈췄습니다. 파일이 상했을 수 있습니다.</string>
     <string name="pdf_page">%1$d쪽</string>
     <string name="pdf_page_ink">%1$d쪽, 필기 있음</string>

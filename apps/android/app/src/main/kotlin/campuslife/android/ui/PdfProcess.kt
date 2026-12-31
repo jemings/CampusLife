@@ -38,8 +38,11 @@ class PdfService : Service() {
     private fun end() = Process.killProcess(Process.myPid())
 }
 
-/** The process that drew a PDF ended while it did: the document is not to be tried again but by the user. */
-class RendererDied(cause: Throwable? = null) : IllegalStateException("the process that draws the PDF ended", cause)
+/**
+ * The process that drew a PDF ended while it did, or there is none that does: the document is not to be tried again but by the
+ * user. [ofPage] unless it was not the page asked for that ended it.
+ */
+class RendererDied(cause: Throwable? = null, val ofPage: Boolean = true) : IllegalStateException("the process that draws the PDF ended", cause)
 
 /** A document of the process this is in, as [RemotePdf] asks for it. A call that takes [limitMs] never ends, and [end]s the process. */
 internal class PdfBinder(
@@ -114,8 +117,8 @@ internal class PdfBinder(
 
 /**
  * The document [file] drawn by a [PdfBinder] that [connect] reaches. [file] stays open until [close], so one deleted meanwhile
- * still reads. When the process there ends within a call, that and each call after throws [RendererDied]. One the system ended between two
- * calls did not end for the document, and is begun again.
+ * still reads. When the process there ends within a call, that and each call after throws [RendererDied]. One the system ended
+ * between two calls did not end for the document, and is begun again; when the document does not open there, that is the same end.
  */
 internal class RemotePdf(private val file: ParcelFileDescriptor, private val connect: () -> Link) : PdfDocument {
     /** A process that draws; [end] lets it go, and is called again to no effect. */
@@ -150,8 +153,13 @@ internal class RemotePdf(private val file: ParcelFileDescriptor, private val con
         if (died) throw RendererDied()
         if (!link.binder.isBinderAlive) {
             link.end()
-            link = connect()
-            begin()
+            try {
+                link = connect()
+                begin()
+            } catch (failure: Exception) {
+                died = true
+                throw RendererDied(failure, ofPage = false)
+            }
         }
         return ask(code, write, read)
     }
