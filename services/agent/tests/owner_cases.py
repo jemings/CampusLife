@@ -4,6 +4,8 @@
 
 Writes <operation>.jsonl under directory, a vector a line, in the form of packages/api-contracts/owner/vectors, and prints the
 seed and how often each answer came. The android workflow has apps/android/owner replay the lines (OwnerComparisonTest).
+The seed is SEED unless another is given: the same cases on every run of the workflow, so a red one is of the change it ran on.
+Another is tried by hand, here or as owner_seed of a run of the workflow by hand.
 A case is made from the seed and its number alone, so `--only apply/123` with the same seed writes that one again.
 
 A line that is answered otherwise is a rule no vector shows: cut it down and add it to owner_scenarios.py.
@@ -42,6 +44,9 @@ from campuslife_hub.extract import formats
 from campuslife_hub.lock import HubLock
 
 SCHEMAS = contract_root() / "schemas"
+SEED = 311_002
+"""Of the cases a pull request and main are held to. Take another when the rules change, after trying some hundred."""
+
 SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05}
 """How the cases are divided."""
 
@@ -533,7 +538,8 @@ def purge_case(rng: random.Random) -> dict:
     items = case.some(reached, 0) if reached else []
     if case.chance(0.15):
         items.append(case.id("item"))
-    return {"now": NOW, "stored_blobs": case.stored, "before": case.before(), "purge": {"blob_sha256": blob, "item_ids": sorted(set(items))}}
+    before = case.before()
+    return {"now": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch(), "purge": {"blob_sha256": blob, "item_ids": sorted(set(items))}}
 
 
 HEADS = (
@@ -729,7 +735,7 @@ def answers_of(operation: str, vector: dict) -> Iterator[tuple[str, ...]]:
             entity = mutation.get("entity")
             yield operation, mutation["op"], entity if entity in list(store.Entity) else "-", result["result"], result.get("reason", "")
     elif operation == "purge":
-        yield operation, vector["result"]
+        yield operation, vector["result"], vector["why"] or ""
     elif operation == "media_type":
         yield operation, str(vector["detected_mime"])
     else:
@@ -745,7 +751,10 @@ def written(seed: int, asked: Sequence[tuple[str, int]]) -> tuple[list[tuple[str
         try:
             for operation, number in asked:
                 vector = {"about": f"seed {seed}, {operation}/{number}"} | CASES[operation](random.Random(f"{seed}/{operation}/{number}"))
-                vector |= getattr(hub, operation)(vector)
+                try:
+                    vector |= getattr(hub, operation)(vector)
+                except Exception as error:
+                    raise RuntimeError(f"the Hub gave no answer to {operation}/{number} of seed {seed}") from error
                 counts.update(answers_of(operation, vector))
                 lines.append((operation, json.dumps(vector, ensure_ascii=False, separators=(",", ":"))))
         finally:
@@ -756,12 +765,12 @@ def written(seed: int, asked: Sequence[tuple[str, int]]) -> tuple[list[tuple[str
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seed", type=int, default=None, help="by default another each time")
+    parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--cases", type=int, default=6000)
     parser.add_argument("--processes", type=int, default=4)
     parser.add_argument("--only", help="one case, as apply/123")
     said = parser.parse_args()
-    seed = said.seed if said.seed is not None else random.SystemRandom().randrange(10**9)
+    seed = said.seed
     print(f"seed {seed}", flush=True)
     asked = numbers(said.cases)
     if said.only:
