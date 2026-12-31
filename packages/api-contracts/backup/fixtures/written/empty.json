@@ -1,0 +1,7 @@
+{
+  "about": "The first backup of an app that holds nothing yet.",
+  "store": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "files": {
+    "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:00:00.000Z\",\"change_seq\":0,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":0}"
+  }
+}

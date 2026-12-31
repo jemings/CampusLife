@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/backup/manifest.json",
+  "title": "Backup manifest",
+  "description": "campuslife/backup.json of a backup (D54): whose rows the commit holds, up to where, and what the restore screen shows. It is written with every commit that changes a row and with no other. It names no commit, no asset, no account and no repository by name. Open: a reader ignores members it does not know; a change a reader must not ignore is a new format.",
+  "type": "object",
+  "required": ["format", "hub_id", "epoch", "change_seq", "rows", "backed_up_at", "device_name"],
+  "properties": {
+    "format": { "description": "The version of the backup's shape. A reader looks at it before anything else and refuses one it does not know.", "$ref": "../common/int64.json", "minimum": 1, "maximum": 1 },
+    "hub_id": { "description": "owner.hub_id. The restored owner keeps it.", "$ref": "../common/uuid.json" },
+    "epoch": { "description": "owner.epoch of the owner that wrote the commit. An owner of another epoch does not write over it; a restore gives out a new one (D24).", "$ref": "../common/uuid.json" },
+    "change_seq": { "description": "owner.change_seq when the rows were read: the largest rev among them, 0 when there is none. The next backup sends the rows above it, and the restored owner counts on from it.", "$ref": "../common/int64.json#/$defs/non_negative" },
+    "rows": { "description": "How many files campuslife/rows holds, deletion records among them, so that a missing one shows.", "$ref": "../common/int64.json#/$defs/non_negative" },
+    "backed_up_at": { "description": "When the rows were read, by the phone's clock. Shown before a restore.", "$ref": "../common/instant.json" },
+    "device_name": { "description": "The name of the phone that wrote it. Shown before a restore.", "$ref": "../device/pair_request.json#/$defs/one_line", "minLength": 1, "maxLength": 64 },
+    "made_repository_id": { "description": "GitHub's number of the repository when the app itself made it for the backup; absent when the user chose one that was there. Erasing the history is offered only where it is the number of the repository it was read from, so a folder copied into another repository does not offer it.", "$ref": "../common/int64.json", "minimum": 1 }
+  }
+}

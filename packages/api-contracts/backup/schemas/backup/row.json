@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campuslife.invalid/contracts/schemas/backup/row.json",
+  "title": "Backup row",
+  "description": "campuslife/rows/<entity>/<first 2 characters of id>/<id>.json of a backup (D54): a row or a deletion record as the changes feed has it, with the two things the owner's tables know of it beside that. The file is its canonical_json. Every known entity's data is held to its schema; a row of an unknown entity is kept as it is. A reader ignores a member it does not know here, and keeps one in data.",
+  "type": "object",
+  "allOf": [
+    { "$ref": "../sync/changes_page.json#/$defs/change" },
+    { "if": { "properties": { "entity": { "const": "relation" } } }, "then": { "properties": { "id": { "$ref": "#/$defs/relation_id" } } }, "else": { "properties": { "id": { "$ref": "../common/uuid.json" } } } },
+    { "if": { "properties": { "entity": { "enum": ["capture", "item", "tag", "recall"] } } }, "then": { "required": ["content_sha256"] } },
+    { "if": { "properties": { "deleted": { "const": false } } }, "then": { "properties": { "purged_at": { "not": {} } } } }
+  ],
+  "properties": {
+    "purged_at": { "description": "tombstone.purged_at: when a purge took the row; absent when something else did.", "$ref": "../common/instant.json" },
+    "content_sha256": { "description": "created_content.content_sha256, there or deleted. Without it a create that comes again would write over the row.", "$ref": "../common/sha256.json" }
+  },
+  "$defs": {
+    "relation_id": {
+      "description": "from|type|to, as relation/relation has it. Said here as a deletion record has no data to hold it to, and the id becomes the name of a file.",
+      "type": "string",
+      "pattern": "^[a-z][a-z_]*:[0-9a-f-]{36,64}\\|[a-z][a-z_]*\\|[a-z][a-z_]*:[0-9a-f-]{36,64}$",
+      "maxLength": 250
+    }
+  }
+}

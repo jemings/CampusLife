@@ -1,0 +1,254 @@
+{
+  "about": "An Item with a member this app does not know can be deleted and restored and not changed: the change is refused, and nothing of it is lost.",
+  "backup": "read/from_a_newer_app",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000002",
+  "stored_blobs": [
+    "3632bbae2ead57bd1d017db644df73b4406f0ba6b598e2f0dfe657915060b8b1",
+    "ab9179f412d61fa89c1febcb557c2171f861a815512e253c471fa5a2a6c62ff9",
+    "7c5f7621eaa92e9477476cebe1eacc6beaaa24e7f28f5432628680e645b2997b"
+  ],
+  "answered": [],
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000061",
+      "op": "patch",
+      "entity": "item",
+      "id": "10000000-0000-4000-8000-000000000004",
+      "set": {"title": {"from": "트리 순회", "to": "새 제목"}}
+    },
+    {"mutation_id": "f0000000-0000-4000-8000-000000000062", "op": "delete", "entity": "item", "id": "10000000-0000-4000-8000-000000000004"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000063", "op": "restore", "entity": "item", "id": "10000000-0000-4000-8000-000000000004"}
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000061", "result": "rejected", "reason": "schema"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000062", "result": "applied"},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000063", "result": "applied"}
+  ],
+  "after": {
+    "change_seq": 32,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000002",
+        "rev": 5,
+        "data": {
+          "fields": {"course_id": "10000000-0000-4000-8000-000000000001", "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}},
+          "id": "10000000-0000-4000-8000-000000000002",
+          "kind": "lecture_session",
+          "rev": 5,
+          "schema_version": 1,
+          "title": "3주차"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 6,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 6, "schema_version": 1, "title": "알고리즘"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 7,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 8,
+        "data": {
+          "blob_sha256": "3632bbae2ead57bd1d017db644df73b4406f0ba6b598e2f0dfe657915060b8b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "original_filename": "비밀 칠판.jpg",
+          "original_filename_raw": "\u1107\u1175\u1106\u1175\u11af \u110e\u1175\u11af\u1111\u1161\u11ab.jpg",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000002",
+        "rev": 9,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000001",
+          "id": "attachment:a0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000002",
+          "to": "item:10000000-0000-4000-8000-000000000002",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000008",
+        "rev": 10,
+        "data": {
+          "body": "암호 4815162342",
+          "fields": {"refs": [{"key": "1", "locators": [{"blob": "3632bbae2ead57bd1d017db644df73b4406f0ba6b598e2f0dfe657915060b8b1", "kind": "document", "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000008",
+          "kind": "note",
+          "rev": 10,
+          "schema_version": 1,
+          "title": "칠판에서 옮긴 글"
+        }
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000002",
+        "rev": 11,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000002",
+          "origin": {"type": "share"},
+          "user_note": "강의실이 바뀜"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 12,
+        "data": {
+          "blob_sha256": "ab9179f412d61fa89c1febcb557c2171f861a815512e253c471fa5a2a6c62ff9",
+          "capture_id": "c0000000-0000-4000-8000-000000000002",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000003",
+        "rev": 13,
+        "data": {
+          "blob_sha256": "7c5f7621eaa92e9477476cebe1eacc6beaaa24e7f28f5432628680e645b2997b",
+          "capture_id": "c0000000-0000-4000-8000-000000000002",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000003",
+          "role": "audio_segment",
+          "seq": 1
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000002",
+        "rev": 14,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000002",
+          "id": "attachment:a0000000-0000-4000-8000-000000000002|about|item:10000000-0000-4000-8000-000000000002",
+          "to": "item:10000000-0000-4000-8000-000000000002",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "attachment:a0000000-0000-4000-8000-000000000003|about|item:10000000-0000-4000-8000-000000000002",
+        "rev": 15,
+        "data": {
+          "from": "attachment:a0000000-0000-4000-8000-000000000003",
+          "id": "attachment:a0000000-0000-4000-8000-000000000003|about|item:10000000-0000-4000-8000-000000000002",
+          "to": "item:10000000-0000-4000-8000-000000000002",
+          "type": "about"
+        }
+      },
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "rev": 16, "data": {"color": "#ff8800", "id": "70000000-0000-4000-8000-000000000001", "name": "시험"}},
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|tagged|tag:70000000-0000-4000-8000-000000000001",
+        "rev": 19,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|tagged|tag:70000000-0000-4000-8000-000000000001",
+          "to": "tag:70000000-0000-4000-8000-000000000001",
+          "type": "tagged"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 21,
+        "data": {"body": "나중에 넣은 것이 먼저 나온다", "fields": {}, "id": "10000000-0000-4000-8000-000000000005", "kind": "flashcard", "rev": 21, "schema_version": 1, "title": "스택은 무엇인가?"}
+      },
+      {
+        "entity": "recall",
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "rev": 22,
+        "data": {"at": "2026-03-02T00:00:00.000Z", "id": "e0000000-0000-4000-8000-000000000001", "item_id": "10000000-0000-4000-8000-000000000005", "rating": "good"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000014",
+        "rev": 23,
+        "data": {"entity_ref": "item:10000000-0000-4000-8000-000000000004", "id": "f0000000-0000-4000-8000-000000000014", "set": {"title": {"from": "다른 제목", "to": "순회 셋"}}}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000015",
+        "rev": 25,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000005",
+          "id": "f0000000-0000-4000-8000-000000000015",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000016"}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 27,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 27,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      },
+      {"entity": "quiz", "id": "10000000-0000-4000-8000-000000000099", "rev": 30, "data": {"id": "10000000-0000-4000-8000-000000000099", "asks": ["스택", 1.5]}},
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 32,
+        "data": {
+          "body": "전위 순회\n중위 순회",
+          "fields": {"mood": "좋음", "refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000002", "end_ms": 1000, "kind": "media_time", "start_ms": 0, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 32,
+          "schema_version": 1,
+          "starred": true,
+          "title": "트리 순회"
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "rev": 3, "purged_at": null},
+      {"entity": "relation", "id": "item:10000000-0000-4000-8000-000000000004|tagged|tag:70000000-0000-4000-8000-000000000002", "rev": 28, "purged_at": null},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "rev": 29, "purged_at": null}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "1743175815c542eed4f6363bfaa85e8db5aec0be61486ff7a64d802171620f62"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "content_sha256": "57ce4e2d0185b63e72bc7e05f8cc789742e1553f56779e8c57c0457316038845"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "921878ee433a0f0c07ccde5917bf1d4f81e1581afd5283b3f9f9af6203b04575"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "267006f691a48f7af7df76cd16bea64aacc48c464fa4b4764e489acf0b9aafe4"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "cd6d9eb84137b02cd2d5ea9833c05499439042197a3687f0f0a98888ccb48ddd"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000008", "content_sha256": "b1bc68d72b64aa25e708ffe25c58e9c5bcc5ff536f644cc3fb6715becf344ec3"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "48f7a8ad34ebe3e26ed455d8ec3ed52ed915ec77e41fc1e4ca016b0336c105d6"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000001", "content_sha256": "dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0"},
+      {"entity": "tag", "id": "70000000-0000-4000-8000-000000000002", "content_sha256": "d2af93b1ae456ac7e675d7b347297185ef94788faa7c0a7db613a7aad94c473b"}
+    ],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000061", "result": "rejected", "reason": "schema"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000062", "result": "applied"},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000063", "result": "applied"}
+    ]
+  }
+}
