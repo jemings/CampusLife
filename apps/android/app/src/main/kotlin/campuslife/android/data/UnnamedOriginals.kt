@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * The originals no row names (#311, [OwnerDevice.unnamed]), as files to open and to save. Of each only its bytes are left: they
- * give its type, and its name is when it was stored and how its hash begins. A recording of the app's own is an MPEG-4 file, which
+ * give its type, and its name is when it was stored, unless it is gone, and how its hash begins. A recording of the app's own is an MPEG-4 file, which
  * without a name to tell by has the type of a film too: of these alone the tracks are read.
  */
 class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFiles) {
@@ -39,14 +39,14 @@ class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFi
 
     private fun fileOf(sha256: String): Thing.File {
         val type = types[sha256] ?: typeOf(sha256)?.also { types[sha256] = it }
-        val at = Instant.ofEpochMilli(files.file(sha256).lastModified())
+        val at = files.file(sha256).lastModified().takeIf { it > 0 }?.let(Instant::ofEpochMilli)
         val ending = type?.let { ENDINGS[it] ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         val attachment = Attachment(
             id = sha256,
             captureId = sha256,
             blobSha256 = sha256,
             role = AttachmentRole.FILE,
-            originalFilename = "${STORED.format(at)} ${sha256.take(8)}${ending?.let { ".$it" }.orEmpty()}",
+            originalFilename = "${at?.let { "${STORED.format(it)} " }.orEmpty()}${sha256.take(8)}${ending?.let { ".$it" }.orEmpty()}",
             detectedMime = type,
             cloudPolicy = CloudPolicy.LOCAL_ONLY,
         )
