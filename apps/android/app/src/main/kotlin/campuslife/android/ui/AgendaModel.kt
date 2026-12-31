@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import campuslife.android.agenda.AgendaList
 import campuslife.android.data.EntityRef
+import campuslife.android.data.Review
 import campuslife.android.data.UserData
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
@@ -37,6 +38,8 @@ class AgendaModel(
     private val scope: CoroutineScope,
     /** The day the list is bucketed by: anew on a new day with no data change. */
     private val today: Today = Today(clock),
+    /** What the Capture an Item was made of says beyond its body ([Review.beyondBody]). */
+    val beyondBody: (itemId: String) -> String? = { null },
 ) {
     /**
      * The check "되돌리기" takes back. It is "right after" it (decision 4) until [until] on the injected clock, the tab left,

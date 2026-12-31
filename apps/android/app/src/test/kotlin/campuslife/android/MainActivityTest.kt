@@ -111,7 +111,7 @@ class MainActivityTest {
         }
 
         compose.waitUntil(10_000) { badge() == "1" }
-        graph.inbox.type(CAPTURE) { InboxModel.Make("3주차 판서", "note") }
+        graph.inbox.type(CAPTURE) { InboxModel.Make("3주차 판서", "task") }
         graph.inbox.makeItem(CAPTURE)
         compose.waitUntil(10_000) { badge() == null }
     }

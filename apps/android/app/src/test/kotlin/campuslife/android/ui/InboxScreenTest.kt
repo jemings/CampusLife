@@ -6,23 +6,30 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
+import campuslife.android.capture.Shares
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.Phone
 import campuslife.android.data.Review
 import campuslife.android.data.applied
 import campuslife.android.data.memoryDatabase
@@ -32,6 +39,8 @@ import campuslife.wire.CreateRelation
 import campuslife.wire.Inbox
 import campuslife.wire.ItemKind
 import campuslife.wire.Mutation
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import campuslife.wire.RelationType
 import campuslife.wire.Snapshot
 import campuslife.wire.Suggestion
@@ -49,8 +58,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
@@ -59,6 +70,9 @@ import org.robolectric.annotation.Config
 class InboxScreenTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val store = ModelStore(memoryDatabase())
@@ -144,12 +158,12 @@ class InboxScreenTest {
 
         compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
         compose.onNodeWithText(text(R.string.inbox_make_title)).performTextReplacement("선형대수 3주차 판서")
-        compose.onNodeWithText(text(R.string.kind_note)).performClick()
+        compose.onNodeWithText(text(R.string.kind_task)).performClick()
         compose.onNodeWithText(text(R.string.inbox_make)).performClick()
 
         compose.waitUntil(5_000) { compose.onAllNodesWithText("칠판 사진").fetchSemanticsNodes().isEmpty() }
         val (item, relation) = db.applied()
-        assertEquals("선형대수 3주차 판서" to ItemKind.NOTE, (item as CreateItem).data.let { it.title to it.kind })
+        assertEquals("선형대수 3주차 판서" to ItemKind.TASK, (item as CreateItem).data.let { it.title to it.kind })
         assertEquals(RelationType.EVIDENCE, (relation as CreateRelation).data.type)
     }
 
@@ -267,6 +281,76 @@ class InboxScreenTest {
         compose.runOnIdle { assertFalse(back!!.hasEnabledCallbacks()) }
     }
 
+    /** Another app's text is an original, and nothing else of the Capture says what it is (D2). */
+    @Test
+    fun `a text another app shared is read on its card, a long one whole when it is asked for`() {
+        val lines = (1..4_000).map { "%04d번째 줄입니다.".format(it) }
+        sharing("동아리 모집 마감 3월 9일", lines.joinToString("\n")) { _, model ->
+            compose.setContent { InboxScreen(ONE_PANE, model) }
+            waitFor(text(R.string.words_whole))
+            compose.onNode(hasText(lines[0], substring = true)).assertExists()
+            compose.onNode(hasText(lines[200], substring = true)).assertDoesNotExist()
+
+            compose.onNodeWithText(text(R.string.words_whole)).performScrollTo().performClick()
+
+            compose.onNodeWithTag(WHOLE_TEXT).performScrollToNode(hasText(lines.last(), substring = true))
+            compose.onNode(hasText(lines.last(), substring = true)).assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.capture_close)).performClick()
+            compose.onNodeWithTag(WHOLE_TEXT).assertDoesNotExist()
+
+            compose.onNodeWithTag(INBOX_LIST).performScrollToIndex(2)
+            waitFor("동아리 모집 마감 3월 9일")
+        }
+    }
+
+    @Test
+    fun `a shared text whose original cannot be read says so, and no Item is made without it`() {
+        sharing("동아리 모집 마감 3월 9일") { phone, model ->
+            compose.setContent { InboxScreen(ONE_PANE, model) }
+            waitFor("동아리 모집 마감 3월 9일")
+            assertTrue(phone.files.file(phone.files.all().single()).delete())
+            type("동아리")
+            compose.onNodeWithText(text(R.string.inbox_make)).performClick()
+
+            waitFor(text(R.string.inbox_make_unread, "동아리"))
+            assertEquals(emptyList<String>(), phone.items.items().map { it.title })
+        }
+    }
+
+    @Test
+    fun `a shared text that is gone says so on its card`() {
+        sharing("동아리 모집 마감 3월 9일") { phone, model ->
+            assertTrue(phone.files.file(phone.files.all().single()).delete())
+            compose.setContent { InboxScreen(ONE_PANE, model) }
+
+            waitFor(text(R.string.words_unreadable))
+        }
+    }
+
+    @Test
+    fun `a title longer than a row may hold is said so, stays as typed and makes nothing`() {
+        val row = capture("칠판 사진")
+        cached(wireJson.encodeToString(Capture.serializer(), row), entity = "capture")
+        val model = model()
+        compose.setContent { InboxScreen(ONE_PANE, model) }
+        waitFor("칠판 사진")
+        type("판서")
+        compose.onNodeWithText(text(R.string.inbox_make)).assertIsEnabled()
+
+        compose.runOnIdle { model.type(row.id) { it.copy(title = "가".repeat(100_001)) } }
+
+        compose.onNodeWithText(text(R.string.words_too_long)).assertExists()
+        compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
+    }
+
+    /** The Inbox over a phone another app shared [texts] with, whose originals are files. */
+    private fun sharing(vararg texts: String, test: (Phone, InboxModel) -> Unit) {
+        Phone(folder.root).use { phone ->
+            for (text in texts) Shares(phone.captures).keep(Origin(OriginType.SHARE), text, emptyList())
+            ModelStore(phone.db).use { live -> test(phone, InboxModel(Review(phone.owner, phone.files), live.scope(Dispatchers.IO))) }
+        }
+    }
+
     /** A dispatcher that runs on IO, or while [holding] keeps what it is given until the block ends. */
     private class Gate : CoroutineDispatcher() {
         @Volatile
@@ -290,7 +374,7 @@ class InboxScreenTest {
 
     private fun type(title: String) {
         compose.onNodeWithText(text(R.string.inbox_make_title)).performScrollTo().performTextReplacement(title)
-        compose.onNodeWithText(text(R.string.kind_note)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.kind_task)).performScrollTo().performClick()
     }
 
     private fun cachedItem(title: String) = cached(

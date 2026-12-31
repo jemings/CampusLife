@@ -1,7 +1,9 @@
 package campuslife.android.ui
 
 import campuslife.android.data.Review
+import campuslife.android.data.isTooLong
 import campuslife.wire.ItemKind
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,18 +38,29 @@ interface InboxActions {
  */
 class InboxModel(private val review: Review, private val scope: CoroutineScope) : InboxActions {
     /** An Item being made of a Capture; [kind] is one of [Review.MADE_KINDS]. */
-    data class Make(val title: String = "", val kind: String? = null)
+    data class Make(val title: String = "", val kind: String? = null) {
+        /** Whether [title] is one an Item can have. */
+        val titled: Boolean get() = title.isNotBlank() && !isTooLong(title)
+    }
 
     /** What the user began on the Inbox and the store has not taken, by the id of its Capture. */
     data class Begun(
         val makes: Map<String, Make> = emptyMap(),
         /** Pressed, and the store has not answered: they take no typing. */
         val storing: Set<String> = emptySet(),
-        /** Those whose last press the store failed, as on a full disk. */
-        val failed: Set<String> = emptySet(),
+        /** Those whose last press made nothing, and why. */
+        val failed: Map<String, Failure> = emptyMap(),
         /** What the process before this one was [storing] as it was saved: the Inbox, once read, tells which were stored. */
         val asked: Set<String> = emptySet(),
     )
+
+    enum class Failure {
+        /** The store failed it, as on a full disk. */
+        NOT_STORED,
+
+        /** A text another app shared cannot be read now, and an Item made without it would leave it out. */
+        TEXT_UNREADABLE,
+    }
 
     private val pressedNow = MutableStateFlow<Set<String>>(emptySet())
     private val beginning = MutableStateFlow(Begun())
@@ -68,21 +81,30 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     /** The Captures pressed: they take no other press. */
     val pressed: StateFlow<Set<String>> = pressedNow.asStateFlow()
 
+    /** The text of the original [sha256] of a Capture; throws an IOException when it cannot be read. */
+    fun textOf(sha256: String): String = review.textOf(sha256)
+
     /** Stores what is typed as it is pressed, which the screen may not have drawn yet. */
     override fun makeItem(captureId: String) {
         pressedNow.update { it + captureId }
         val held = beginning.getAndUpdate { it.copy(storing = it.storing + captureId, failed = it.failed - captureId) }
         scope.launch {
             var taken = false
+            var why = Failure.NOT_STORED
             val stored = written {
                 val make = held.makes[captureId]
                 val kind = make?.kind
-                taken = kind != null && make.title.isNotBlank() && review.makeItem(captureId, make.title.trim(), ItemKind(kind)) != null
+                try {
+                    taken = kind != null && make.titled && review.makeItem(captureId, make.title.trim(), ItemKind(kind)) != null
+                } catch (unread: IOException) {
+                    why = Failure.TEXT_UNREADABLE
+                    throw unread
+                }
             } == Written.STORED
             if (!taken) pressedNow.update { it - captureId }
             beginning.update { now ->
                 val after = now.copy(storing = now.storing - captureId)
-                if (taken) after.without(captureId) else if (stored) after else after.copy(failed = now.failed + captureId)
+                if (taken) after.without(captureId) else if (stored) after else after.copy(failed = now.failed + (captureId to why))
             }
         }
     }

@@ -3,17 +3,21 @@ package campuslife.android.data
 import android.database.SQLException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
+import campuslife.android.agenda.AgendaList
 import campuslife.wire.CreateItem
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import campuslife.wire.Mutation
+import campuslife.wire.Progress
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.Snapshot
+import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -45,35 +49,40 @@ class ReviewTest {
         val capture = held(capture())
         assertEquals(listOf(capture), shown().captures.map { it.id })
 
-        val item = review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT)!!
-        assertNull(review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT))
+        val item = review.makeItem(capture, "학생회 공지", ItemKind.TASK)!!
+        assertNull(review.makeItem(capture, "학생회 공지", ItemKind.TASK))
 
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
         val (create, relate) = db.applied()
         assertEquals(item, (create as CreateItem).id)
-        assertEquals(ItemData(kind = ItemKind.ANNOUNCEMENT, title = "학생회 공지", fields = JsonObject(emptyMap())), create.data)
+        assertEquals(ItemData(kind = ItemKind.TASK, title = "학생회 공지", fields = TaskFields(Progress.PLANNED).toJson()), create.data)
         assertEquals("item:$item|evidence|capture:$capture", (relate as CreateRelation).id)
         assertEquals(RelationData("item:$item", RelationType.EVIDENCE, "capture:$capture"), relate.data)
     }
 
     @Test
-    fun `an Item is made only of the six kinds a capture can become, and with a title`() {
+    fun `an Item is made only of the kinds a capture can become, and with a title`() {
         val capture = held(capture())
 
         assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "과제 2", ItemKind.ASSIGNMENT) }
-        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "", ItemKind.NOTE) }
+        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "메모", ItemKind.NOTE) }
+        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "", ItemKind.TASK) }
         assertEquals(emptyList<Mutation>(), db.applied())
     }
 
+    /** An Item no list shows would take what was captured out of the user's sight. */
     @Test
-    fun `a capture is made into an Item of each of the six kinds`() {
-        val kinds = listOf(ItemKind.ANNOUNCEMENT, ItemKind.COURSE, ItemKind.EVENT, ItemKind.NOTE, ItemKind.OPPORTUNITY, ItemKind.ORGANIZATION)
+    fun `a capture is made into an Item of each kind offered, and the list of the "할 일" tab shows it`() {
+        val kinds = Review.MADE_KINDS.toList()
+        assertEquals(listOf(ItemKind.TASK, ItemKind.OPPORTUNITY), kinds)
         val captures = kinds.map { held(capture()) }
 
         val made = kinds.zip(captures).map { (kind, capture) -> kind to review.makeItem(capture, "항목", kind) }
 
         val created = db.applied().filterIsInstance<CreateItem>()
         assertEquals(made.map { (kind, id) -> id to kind }, created.map { it.id to it.data.kind })
+        val listed = AgendaList.of(UserData(db).items(), emptySet(), LocalDate.parse("2026-03-02")).rows
+        assertEquals(made.map { (_, id) -> id }.toSet(), listed.map { it.itemId }.toSet())
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
     }
 
@@ -81,7 +90,7 @@ class ReviewTest {
     fun `a title of spaces alone makes no Item`() {
         val capture = held(capture())
 
-        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "  ", ItemKind.NOTE) }
+        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "  ", ItemKind.TASK) }
         assertEquals(emptyList<Mutation>(), db.applied())
     }
 
@@ -91,7 +100,7 @@ class ReviewTest {
         val capture = held(capture())
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER second BEFORE INSERT ON mutation_outbox WHEN NEW.entity = 'relation' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
 
-        assertThrows(SQLException::class.java) { review.makeItem(capture, "학생회 공지", ItemKind.ANNOUNCEMENT) }
+        assertThrows(SQLException::class.java) { review.makeItem(capture, "학생회 공지", ItemKind.TASK) }
 
         assertEquals(listOf(capture), shown().captures.map { it.id })
         assertEquals(emptyList<Mutation>(), db.applied())
@@ -177,8 +186,8 @@ class ReviewTest {
         cache("relation", "capture:$viaFrom|about|$other", """{"id":"capture:$viaFrom|about|$other","from":"capture:$viaFrom","type":"about","to":"$other"}""")
 
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
-        assertNull(review.makeItem(viaBlob, "메모", ItemKind.NOTE))
-        assertNull(review.makeItem(viaFrom, "메모", ItemKind.NOTE))
+        assertNull(review.makeItem(viaBlob, "메모", ItemKind.TASK))
+        assertNull(review.makeItem(viaFrom, "메모", ItemKind.TASK))
     }
 
     @Test
@@ -257,13 +266,13 @@ class ReviewTest {
 
         val checks = (1..5).map {
             val started = System.nanoTime()
-            assertNull(review.makeItem(uuid(2 * it, 1), "메모", ItemKind.NOTE))
+            assertNull(review.makeItem(uuid(2 * it, 1), "메모", ItemKind.TASK))
             (System.nanoTime() - started) / 1_000_000
         }
 
         val makes = (1..5).map {
             val started = System.nanoTime()
-            assertNotNull(review.makeItem(uuid(2 * it + 1, 1), "메모", ItemKind.NOTE))
+            assertNotNull(review.makeItem(uuid(2 * it + 1, 1), "메모", ItemKind.TASK))
             (System.nanoTime() - started) / 1_000_000
         }
 

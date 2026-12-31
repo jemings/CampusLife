@@ -163,10 +163,12 @@ class AppGraph(
     /** The day the "할 일" list, home and the cards are of: looked at again on one, it is on each. */
     private val today = Today(clock)
 
+    private val review: Review by lazy { Review(owner, files) }
+
     /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
     val agenda: AgendaModel by lazy {
         // The list's day turns at once (#117).
-        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today).also { onTimeSet(it::lookAgain) }
+        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today, review::beyondBody).also { onTimeSet(it::lookAgain) }
     }
 
     /** Home (#15 decision 5), and the quick note typed there (decision 6). */
@@ -273,7 +275,7 @@ class AppGraph(
     val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context), File(context.filesDir, PHOTOS)) }
 
     /** The Inbox tab (#64). */
-    val inbox: InboxModel by lazy { InboxModel(Review(owner), CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+    val inbox: InboxModel by lazy { InboxModel(review, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
 
     val capture: CaptureModel by lazy {
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))

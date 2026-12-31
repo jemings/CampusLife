@@ -44,7 +44,7 @@ internal fun Recalls(db: CampusLifeDatabase) = Recalls(ownerOf(db), UserData(db)
 
 internal fun CardMaker(db: CampusLifeDatabase) = CardMaker(ownerOf(db), UserData(db))
 
-internal fun Review(db: CampusLifeDatabase) = Review(ownerOf(db))
+internal fun Review(db: CampusLifeDatabase, files: BlobFiles = BlobFiles(emptyFolder())) = Review(ownerOf(db, files), files)
 
 /** The time on a phone as a test sets it: what the user's clock says, and how long the phone has run since it started. */
 internal class PhoneTime(@Volatile var now: Instant = Instant.parse("2026-03-02T01:00:00Z")) : Clock() {

@@ -220,6 +220,11 @@
     <string name="inbox_unknown_item">알 수 없는 항목</string>
     <string name="inbox_none_open">근거 열기를 누르면 여기에 보입니다.</string>
     <string name="inbox_make_lost">‘%1$s’ 항목을 저장하지 못했습니다. 다시 누르세요.</string>
+    <string name="inbox_make_unread">담은 글의 원본을 읽지 못해 ‘%1$s’ 항목을 만들지 않았습니다. 수집은 그대로 있습니다.</string>
+    <string name="words_beginning">%1$s…</string>
+    <string name="words_whole">전체 보기</string>
+    <string name="words_original">담은 글 전체 보기</string>
+    <string name="words_unreadable">담은 글의 원본을 읽지 못했습니다.</string>
     <string name="words_too_long">글이 너무 깁니다. 한글로 10만 자가 넘지 않게 줄여 주세요.</string>
     <string name="inbox_capture_gone">제목을 적던 수집이 이미 정리되었거나 사라져 ‘%1$s’ 항목을 만들지 않았습니다.</string>
     <string name="inbox_relation">관계 추가: %1$s → %2$s (%3$s)</string>

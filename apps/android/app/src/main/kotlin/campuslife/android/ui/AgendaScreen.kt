@@ -110,6 +110,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                         conflicted = id in conflicted,
                         onClose = model::close,
                         editor = model.editor,
+                        beyondBody = model.beyondBody,
                     )
                 }
                 else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))
@@ -246,11 +247,19 @@ internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, d
 }
 
 /**
- * The Item [shown]: its kind, progress, dates and reminders in Seoul, and its body; with an [editor], its progress, its
- * reminders and its due time change here (#117 decision 6). Null while the Items are read.
+ * The Item [shown]: its kind, progress, dates and reminders in Seoul, its body and what the Capture it was made of says
+ * [beyondBody]; with an [editor], its progress, its reminders and its due time change here (#117 decision 6). Null while the
+ * Items are read.
  */
 @Composable
-fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier, editor: ItemEditor? = null) {
+fun ItemScreen(
+    shown: ItemShown?,
+    conflicted: Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    editor: ItemEditor? = null,
+    beyondBody: (itemId: String) -> String? = { null },
+) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(ITEM_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -259,13 +268,13 @@ fun ItemScreen(shown: ItemShown?, conflicted: Boolean, onClose: () -> Unit, modi
         when (shown) {
             null -> Text(stringResource(R.string.agenda_loading))
             ItemShown.Missing -> Text(stringResource(R.string.item_missing))
-            is ItemShown.Here -> ItemDetails(shown.view, conflicted, editor)
+            is ItemShown.Here -> ItemDetails(shown.view, conflicted, editor, beyondBody)
         }
     }
 }
 
 @Composable
-private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: ItemEditor?) {
+private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: ItemEditor?, beyondBody: (String) -> String?) {
     val item = AgendaList.itemOf(view)
     Text(view.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     Text(kindName(view.kind))
@@ -311,7 +320,8 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     if (remindersEdited != null) ReminderAdd(view, remindersEdited)
     Refusal(view.id, editor)
     Failed(view.id, editor)
-    item.body?.let { Text(it) }
+    item.body?.let { Words(it) }
+    BeyondBody(view.id, beyondBody)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

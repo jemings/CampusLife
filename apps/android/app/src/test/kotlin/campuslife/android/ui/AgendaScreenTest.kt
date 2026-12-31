@@ -5,11 +5,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
@@ -22,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -197,6 +202,25 @@ class AgendaScreenTest {
         compose.onNodeWithText(text(R.string.agenda_conflict)).assertExists()
         compose.onNodeWithText(text(R.string.item_back)).performClick()
         assertEquals(1, closed)
+    }
+
+    /** What the Capture said is read from the Item made of it, as the Inbox shows it no more. */
+    @Test
+    fun `a long body is read whole when it is asked for, and so is what the Capture said beyond it`() {
+        val (body, whole) = listOf("본문의", "원본의").map { which -> (1..2_000).joinToString("\n") { "$which %04d번째 줄".format(it) } }
+        val report = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T14:59:00.000Z\"")
+        val item = report.copy(row = JsonObject(report.row + ("body" to JsonPrimitive(body))))
+        compose.setContent { ItemScreen(ItemShown.of(item), conflicted = false, onClose = {}, beyondBody = { id -> whole.takeIf { id == REPORT } }) }
+
+        for ((button, last) in listOf(R.string.words_whole to "본문의 2000번째 줄", R.string.words_original to "원본의 2000번째 줄")) {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(text(button)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(last, substring = true).assertDoesNotExist()
+            compose.onNodeWithText(text(button)).performScrollTo().performClick()
+
+            compose.onNodeWithTag(WHOLE_TEXT).performScrollToNode(hasText(last, substring = true))
+            compose.onNodeWithText(last, substring = true).assertExists()
+            compose.onNodeWithText(text(R.string.capture_close)).performClick()
+        }
     }
 
     @Test

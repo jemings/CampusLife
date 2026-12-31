@@ -126,7 +126,7 @@ class InboxPanesTest {
         show { ONE_PANE }
         typed(HubRows.id(3), "판서")
 
-        Review(store.db).makeItem(HubRows.id(3), "다른 이름", ItemKind.NOTE)
+        Review(store.db).makeItem(HubRows.id(3), "다른 이름", ItemKind.TASK)
 
         val line = context.getString(R.string.inbox_capture_gone, "판서")
         waitFor(line)
@@ -140,8 +140,8 @@ class InboxPanesTest {
     @Test
     fun `an Item being stored as the process went is told of no more when it was stored, and is there to press when it was not`() {
         val (stored, not) = HubRows.id(3) to HubRows.id(4)
-        Review(store.db).makeItem(stored, "판서", ItemKind.NOTE)
-        val makes = mapOf(stored to InboxModel.Make("판서", "note"), not to InboxModel.Make("공지", "announcement"))
+        Review(store.db).makeItem(stored, "판서", ItemKind.TASK)
+        val makes = mapOf(stored to InboxModel.Make("판서", "task"), not to InboxModel.Make("공지", "opportunity"))
         model.restore(InboxModel.Begun(makes = makes, asked = makes.keys))
 
         compose.setContent { InboxScreen(ONE_PANE, model) }
@@ -153,7 +153,7 @@ class InboxPanesTest {
     }
 
     private fun typed(capture: String, title: String, model: InboxModel = this.model) {
-        compose.runOnIdle { model.type(capture) { InboxModel.Make(title, "note") } }
+        compose.runOnIdle { model.type(capture) { InboxModel.Make(title, "task") } }
         compose.waitForIdle()
     }
 

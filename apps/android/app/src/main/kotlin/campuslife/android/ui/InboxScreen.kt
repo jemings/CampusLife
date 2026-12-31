@@ -46,6 +46,7 @@ import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
+import campuslife.android.data.isTooLong
 import campuslife.android.lectures.Playing
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.wire.Capture
@@ -58,6 +59,7 @@ import campuslife.wire.LocatorWords
 import campuslife.wire.Proposal
 import campuslife.wire.Snapshot
 import campuslife.wire.text
+import java.io.FileNotFoundException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -99,7 +101,7 @@ fun InboxScreen(
     }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
-        else -> InboxPanes(layout, now, model, modifier, begun, pressed, sources, list)
+        else -> InboxPanes(layout, now, model, modifier, begun, pressed, sources, list, model::textOf)
     }
 }
 
@@ -117,6 +119,7 @@ fun InboxPanes(
     pressed: Set<String> = emptySet(),
     sources: EvidenceSources? = null,
     list: LazyListState = rememberLazyListState(),
+    textOf: (String) -> String = { throw FileNotFoundException(it) },
 ) {
     val cited = sources?.cited
     val now = cited?.state?.collectAsStateWithLifecycle()?.value
@@ -131,7 +134,7 @@ fun InboxPanes(
             Column(Modifier.fillMaxSize()) {
                 val lines = toldOf(shown, begun, actions)
                 StatusArea(if (cited == null) lines else lines + notOpened(cited), each = true)
-                Cards(shown, actions, begun, pressed, sources, session, list, Modifier.weight(1f))
+                Cards(shown, actions, begun, pressed, sources, session, list, textOf, Modifier.weight(1f))
             }
         },
         detail = {
@@ -160,8 +163,14 @@ private fun toldOf(shown: Review.Shown, begun: InboxModel.Begun, actions: InboxA
         for ((id, make) in begun.makes) {
             if (id in begun.storing || make.title.isBlank()) continue
             val gone = !shown.takes(id)
-            if (!gone && id !in begun.failed) continue
-            val text = stringResource(if (gone) R.string.inbox_capture_gone else R.string.inbox_make_lost, make.title)
+            val why = begun.failed[id]
+            val told = when {
+                gone -> R.string.inbox_capture_gone
+                why == InboxModel.Failure.NOT_STORED -> R.string.inbox_make_lost
+                why == InboxModel.Failure.TEXT_UNREADABLE -> R.string.inbox_make_unread
+                else -> continue
+            }
+            val text = stringResource(told, make.title)
             val end = if (gone) actions::forget else actions::dismissFailed
             add(StatusLine("make:$id:$gone") { ToldLine(text, make.title, { end(id) }, line) })
         }
@@ -181,6 +190,7 @@ private fun Cards(
     sources: EvidenceSources?,
     session: Session?,
     list: LazyListState,
+    textOf: (String) -> String,
     modifier: Modifier,
 ) {
     val words = locatorWords()
@@ -203,7 +213,9 @@ private fun Cards(
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
             items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
-                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed)
+                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed) {
+                    for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
+                }
             }
             more(shown.captures.size, "more:captures")
         }
@@ -342,10 +354,13 @@ internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
     OutlinedButton(onOpen, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(label)) }
 }
 
-/** An unclassified Capture, and [making] an Item of it: a title and one of the six kinds (decision 5). */
+/**
+ * An unclassified Capture with all it says, the [texts] another app shared too, and [making] an Item of it: a title and one of
+ * [Review.MADE_KINDS] (decision 5).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean) {
+private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean, texts: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -353,13 +368,15 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
                 style = MaterialTheme.typography.labelMedium,
             )
             capture.url?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            capture.userNote?.let { Text(it) }
+            capture.userNote?.let { Words(it) }
+            texts()
             DraftField(
                 value = making.title,
                 onValueChange = { title -> actions.type(capture.id) { it.copy(title = title) } },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.inbox_make_title)) },
                 enabled = !pressed,
+                supportingText = if (isTooLong(making.title)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
                 singleLine = true,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,7 +391,7 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
             }
             Button(
                 onClick = { actions.makeItem(capture.id) },
-                enabled = making.title.isNotBlank() && making.kind != null && !pressed,
+                enabled = making.titled && making.kind != null && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }
     }

@@ -3,6 +3,7 @@ package campuslife.android.data
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
 import campuslife.wire.Attachment
+import campuslife.wire.AttachmentRole
 import campuslife.wire.CachedEntity
 import campuslife.wire.Capture
 import campuslife.wire.CreateRelation
@@ -10,15 +11,18 @@ import campuslife.wire.EntityName
 import campuslife.wire.Inbox
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.Progress
 import campuslife.wire.Proposal
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.Snapshot
 import campuslife.wire.Suggestion
 import campuslife.wire.SuggestionState
+import campuslife.wire.TaskFields
 import campuslife.wire.currentArtifact
 import campuslife.wire.snapshotsOf
 import campuslife.wire.wireJson
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -31,9 +35,10 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The review seam (#64): the Inbox as shown, computed from the rows and never stored (D1), and the Item made of a Capture.
- * A Suggestion is shown and not decided here: the owner has no part yet that makes or takes one (#315).
+ * A Suggestion is shown and not decided here: the owner has no part yet that makes or takes one (#315). [files] holds the texts
+ * other apps shared.
  */
-class Review(private val owner: OwnerDevice) {
+class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
     private val db = owner.db
 
     /**
@@ -60,10 +65,16 @@ class Review(private val owner: OwnerDevice) {
     data class Carry(val from: String?, val to: String?, val pages: Int, val met: Int)
 
     /**
-     * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written first.
-     * A value: it reads no database, and any thread may read it.
+     * The Inbox as shown: the [cards] of the open Suggestions and the unclassified [captures], each the last written first,
+     * and by the id of each Capture that holds texts another app shared, their sha256 ([textOf]). A value: it reads no
+     * database, and any thread may read it.
      */
-    class Shown internal constructor(val cards: List<Card>, val captures: List<Capture>, private val held: Set<String> = emptySet()) {
+    class Shown internal constructor(
+        val cards: List<Card>,
+        val captures: List<Capture>,
+        private val held: Set<String> = emptySet(),
+        val texts: Map<String, List<String>> = emptyMap(),
+    ) {
         /** Whether the Capture [id] waits for an Item to be made of it. */
         fun takes(id: String): Boolean = captures.any { it.id == id }
 
@@ -76,28 +87,51 @@ class Review(private val owner: OwnerDevice) {
 
     /**
      * Makes an Item of [kind] titled [title] from an unclassified Capture: the Item and an evidence Relation from it to the
-     * Capture, which leaves the Inbox at once (decision 5). Returns the Item's id, or null when the Capture is not
-     * unclassified, as after the first of two presses.
+     * Capture, which leaves the Inbox at once (decision 5). Its body is what the Capture says in words ([wordsOf]), as no list
+     * shows the Capture's any more. Returns the Item's id, or null when the Capture is not unclassified, as after the first of
+     * two presses. Makes nothing and throws an IOException while one of those texts cannot be read.
      */
     fun makeItem(captureId: String, title: String, kind: ItemKind): String? {
         require(kind in MADE_KINDS) { "a Capture is not made a ${kind.value}" }
         require(title.isNotBlank()) { "an Item has a title" }
         return owner.write {
             if (!unclassified(captureId)) return@write null
-            val item = createItem(ItemData(kind = kind, title = title, fields = JsonObject(emptyMap())))
+            val words = wordsOf(captureId).ifEmpty { null }?.let(::bodyOf)
+            val item = createItem(ItemData(kind = kind, title = title, body = words, fields = MADE.getValue(kind)))
             val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
             apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|${relation.type.value}|${relation.to}", relation))
             item
         }
     }
 
+    /** The text of the original [sha256]; an IOException when it cannot be read. */
+    fun textOf(sha256: String): String =
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(files.file(sha256).readBytes())).toString()
+
+    /**
+     * What the Capture an Item was made of says, when it is more than its body took ([bodyOf]); null when the body has all of it,
+     * and for an Item made of none.
+     */
+    fun beyondBody(itemId: String): String? = db.cache().relationsFrom("item:$itemId").map { it.split('|') }
+        .filter { (_, type, to) -> type == RelationType.EVIDENCE.value && to.startsWith(CAPTURE_REF) }
+        .firstNotNullOfOrNull { (_, _, to) -> wordsOf(to.removePrefix(CAPTURE_REF)).takeIf(::isTooLong) }
+
+    /** All that a Capture says in words: what the user noted, the texts another app shared, and the address, a blank line apart. */
+    private fun wordsOf(captureId: String): String {
+        val row = db.cache().get(EntityName.CAPTURE.value, captureId) ?: return ""
+        val capture = wireJson.decodeFromString(Capture.serializer(), row.data)
+        val texts = attachmentsOf(captureId).filter { it.role == AttachmentRole.TEXT }.map { textOf(it.blobSha256) }
+        return (listOfNotNull(capture.userNote) + texts + listOfNotNull(capture.url)).joinToString("\n\n")
+    }
+
+    private fun attachmentsOf(captureId: String): List<Attachment> = db.cache().holding(EntityName.ATTACHMENT.value, captureId)
+        .map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
+        .filter { it.captureId == captureId }
+
     /** Whether [captureId] is here and unclassified, as the Inbox decides it, read from that Capture's anchors alone. */
     private fun unclassified(captureId: String): Boolean {
         if (db.cache().get(EntityName.CAPTURE.value, captureId) == null) return false
-        val attachments = db.cache().holding(EntityName.ATTACHMENT.value, captureId)
-            .map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
-            .filter { it.captureId == captureId }
-        return Inbox.anchors(captureId, attachments).none(db.cache()::reaches)
+        return Inbox.anchors(captureId, attachmentsOf(captureId)).none(db.cache()::reaches)
     }
 
     /** Reads, by id, the Items the shown cards need besides [cached]: the one each patch changes. */
@@ -133,6 +167,10 @@ class Review(private val owner: OwnerDevice) {
             cards = inbox.suggestions.map(::card),
             captures = inbox.captures,
             held = rows.filter { it.entity == EntityName.CAPTURE }.mapTo(HashSet()) { it.id },
+            texts = rows.filter { it.entity == EntityName.ATTACHMENT }
+                .map { wireJson.decodeFromJsonElement(Attachment.serializer(), it.data) }
+                .filter { it.role == AttachmentRole.TEXT }
+                .groupBy({ it.captureId }, { it.blobSha256 }),
         )
     }
 
@@ -149,15 +187,16 @@ class Review(private val owner: OwnerDevice) {
         /** Under SQLite's least limit of bound variables, 999. */
         private const val IDS_PER_QUERY = 500
 
-        /** The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them. */
-        val MADE_KINDS: Set<ItemKind> = setOf(
-            ItemKind.ANNOUNCEMENT,
-            ItemKind.COURSE,
-            ItemKind.EVENT,
-            ItemKind.NOTE,
-            ItemKind.OPPORTUNITY,
-            ItemKind.ORGANIZATION,
+        /**
+         * The kinds an unclassified Capture is made into (decision 5) and the fields each begins with, in the order a screen offers
+         * them: those the "할 일" list shows with no date. An event needs a date and an assignment a course, which the Inbox does
+         * not ask for, and no list shows the rest yet.
+         */
+        private val MADE: Map<ItemKind, JsonObject> = mapOf(
+            ItemKind.TASK to TaskFields(Progress.PLANNED).toJson(),
+            ItemKind.OPPORTUNITY to JsonObject(emptyMap()),
         )
+        val MADE_KINDS: Set<ItemKind> get() = MADE.keys
     }
 }
 
@@ -181,3 +220,4 @@ internal fun extractionsOf(artifacts: List<JsonObject>): Map<String, Excerpts.Ex
         .toMap()
 
 private const val BLOB_REF = "blob:"
+private const val CAPTURE_REF = "capture:"

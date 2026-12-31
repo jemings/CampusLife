@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import android.os.Bundle
 import campuslife.android.data.Review
+import campuslife.android.data.isTooLong
 import campuslife.android.ui.InboxModel.Begun
 import campuslife.android.ui.InboxModel.Make
 import campuslife.wire.ItemKind
@@ -15,7 +16,8 @@ internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
     out.putBundle(
         MAKES,
         Bundle().also { all ->
-            for ((id, make) in makes) {
+            // A title no Item can have may be longer than the system keeps, and the app then dies as it is put away.
+            for ((id, make) in makes.filterValues { !isTooLong(it.title) }) {
                 all.putBundle(
                     id,
                     Bundle().apply {

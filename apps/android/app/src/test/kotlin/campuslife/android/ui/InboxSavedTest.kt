@@ -12,18 +12,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class InboxSavedTest {
     @Test
-    fun `a kind this build does not know is left out, and the rest is there`() {
-        val saved = Begun(makes = mapOf(FIRST to Make("3주차 판서", "note"), SECOND to Make("공지", "announcement"))).toBundle()
-        saved.getBundle("makes")!!.getBundle(FIRST)!!.putString("kind", "hologram")
+    fun `a kind this build does not offer is left out, and the rest is there`() {
+        for (kind in listOf("hologram", "note", "announcement", "assignment")) {
+            val saved = Begun(makes = mapOf(FIRST to Make("3주차 판서", kind), SECOND to Make("공지", "opportunity"))).toBundle()
 
-        assertEquals(Begun(makes = mapOf(FIRST to Make("3주차 판서"), SECOND to Make("공지", "announcement"))), begunOf(saved))
+            assertEquals(Begun(makes = mapOf(FIRST to Make("3주차 판서"), SECOND to Make("공지", "opportunity"))), begunOf(saved))
+        }
+    }
+
+    @Test
+    fun `a title no Item can have is not saved, and the rest is`() {
+        val makes = mapOf(FIRST to Make("가".repeat(100_001), "task"), SECOND to Make("가".repeat(100_000), "task"))
+
+        assertEquals(Begun(makes = makes - FIRST), begunOf(Begun(makes = makes).toBundle()))
     }
 
     @Test
     fun `what was being stored comes back as asked, and a failure told does not`() {
-        val makes = mapOf(FIRST to Make("3주차 판서", "note"))
+        val makes = mapOf(FIRST to Make("3주차 판서", "task"))
 
-        val back = begunOf(Begun(makes = makes, storing = setOf(FIRST), failed = setOf(SECOND)).toBundle())
+        val back = begunOf(Begun(makes = makes, storing = setOf(FIRST), failed = mapOf(SECOND to InboxModel.Failure.NOT_STORED)).toBundle())
 
         assertEquals(Begun(makes = makes, asked = setOf(FIRST)), back)
     }

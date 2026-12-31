@@ -103,7 +103,7 @@ class MainActivityRestoreTest {
         val capture = HubRows.id(2)
         cached(HubRows.capture(2, "칠판 사진"))
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        inbox.type(capture) { InboxModel.Make("3주차 판서", "note") }
+        inbox.type(capture) { InboxModel.Make("3주차 판서", "task") }
         val saved = first.stopped()
         inbox.makeItem(capture)
         runBlocking { withTimeout(TIMEOUT) { inbox.begun.first { it == InboxModel.Begun() } } }
@@ -120,7 +120,7 @@ class MainActivityRestoreTest {
         cached(HubRows.capture(2, "칠판 사진"))
         val inbox = app.graph.inbox
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        inbox.type(HubRows.id(2)) { InboxModel.Make("3주차 판서", "note") }
+        inbox.type(HubRows.id(2)) { InboxModel.Make("3주차 판서", "task") }
         lateinit var saved: Bundle
         app.graph.db.whileBusy {
             inbox.makeItem(HubRows.id(2))
@@ -143,7 +143,7 @@ class MainActivityRestoreTest {
         cached(capture)
         val inbox = app.graph.inbox
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        inbox.type(capture.id) { InboxModel.Make("3주차 판서", "note") }
+        inbox.type(capture.id) { InboxModel.Make("3주차 판서", "task") }
         val typed = inbox.begun.value
         lateinit var saved: Bundle
         app.graph.db.whileBusy {
@@ -167,7 +167,7 @@ class MainActivityRestoreTest {
     @Test
     fun `a notification after the process is gone opens what it names, and what was typed is there`() {
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
+        app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
         val typed = app.graph.inbox.begun.value
         val saved = first.stopped()
 
@@ -188,7 +188,7 @@ class MainActivityRestoreTest {
     fun `what was being typed on the Inbox comes back after the process is gone, and not over what a live one holds`() {
         val inbox = app.graph.inbox
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
-        inbox.type(OTHER) { InboxModel.Make("3주차 판서", "note") }
+        inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
         inbox.type(ITEM) { InboxModel.Make("장학금 신청") }
         val before = inbox.begun.value
         val saved = first.stopped()
@@ -205,7 +205,7 @@ class MainActivityRestoreTest {
         assertEquals(before, live.begun.value)
         again.pause().stop().destroy()
 
-        live.type(OTHER) { InboxModel.Make("4주차 판서", "note") }
+        live.type(OTHER) { InboxModel.Make("4주차 판서", "task") }
         val since = live.begun.value
         Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(kept).pause().stop().destroy()
         assertEquals(since, live.begun.value)
