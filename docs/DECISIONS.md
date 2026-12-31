@@ -2763,11 +2763,14 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
 - **주인의 표는 `packages/api-contracts/owner/owner.sql`입니다.** 행은 `client.sql`의 `entity_cache`에 있고, 여기에 `owner`(신원과 `change_seq`), `tombstone`(삭제 기록), `created_content`(처음 만든 내용)를 더합니다. **이 표는 주인 기기만 씁니다.** 주인이 아닌 기기에는 이 표가 없고, 백업(#312)은 읽기만 합니다. `client.sql`은 iPad와 함께 쓰므로 바꾸지 않습니다.
   - `tombstone.purged_at`은 purge로 지워진 때입니다(*구현자 판단*). 이것이 없으면 두 규칙을 지킬 수 없습니다: purge한 것에 온 patch는 기록을 남기지 않고(D24), purge한 Artifact로 쓴 글은 `evidence_purged_at`을 달고 들어옵니다(U2). Hub에서는 purge_journal이 답합니다.
 - **자기 쓰기는 같은 transaction에서 적용합니다.** Outbox의 행은 결과와 함께 `settled`로 남아, 같은 `mutation_id`의 재전송에 답하고 되돌리기가 씁니다.
+- **지운 것의 글은 Outbox에도 남지 않습니다.** `mutation_outbox.body`는 쓴 글을 모두 가지고 있습니다. purge가 행을 지울 때와 휴지통의 30일이 끝날 때, 그 행을 가리키는 Mutation 가운데 답을 받은 것의 body는, 거절된 것까지, 같은 transaction에서 내용을 잃습니다. id, op, entity, 결과는 남아 `duplicate`로 답합니다. 그 행의 ConflictRecord는 Hub에서처럼 함께 갑니다. 그래야 "지웠다"는 말이 휴대폰에서도 참이고, 백업(#312)이 그 글을 올리지 않습니다. 버린 안: Outbox의 행을 지우기(다시 온 Mutation이 또 적용됨). Hub는 body를 보관하지 않아 vector로 답할 수 없으므로 PR2와 PR3이 시험합니다.
+  - `conflict.resolve`는 ConflictRecord를 거쳐, `capture.commit`은 담은 Attachment로 그 행을 가리킵니다(*구현자 판단*). `conflict.resolve`의 `set`에도 글이 있는데 body에 행의 id가 없어서, 기록을 지우기 전에 찾아야 합니다.
+- **purge가 표시하는 Item은 id 순서로 rev를 받습니다.** Hub는 만든 순서로 주지만 주인의 표에는 그 순서가 없습니다.
 - **하나뿐인 사본을 저절로 지우지 않습니다.** 원본이 다른 기기에 있다고 믿고 지우는 곳(D14, D25)은 휴대폰이 주인이 되는 PR에서 막습니다.
 - **compare-and-set과 ConflictRecord는 그대로입니다.** 혼자 쓰면 충돌이 거의 없지만, 오래된 화면에서 온 쓰기는 남습니다.
 - **규칙은 `packages/api-contracts/owner/vectors`가 정합니다.** Windows Hub 프로그램이 답을 적었고, Hub의 시험과 Kotlin의 시험이 같은 파일을 다시 풉니다. 모양과 만드는 법, 덮지 않는 것은 [HARNESS.md](../packages/api-contracts/HARNESS.md#주인-기기-vector-311)에 있습니다. 버린 안: 시험이 부른 수천 번을 그대로 기록하기(사람이 읽을 수 없고, 무엇이 빠졌는지 보이지 않음).
 - **Windows Hub 프로그램의 코드는 얼립니다.** vector의 정답지이고 시험은 계속 돕니다. 첫 게시에는 넣지 않습니다. Tailscale과 QR 연결(D5, D6, D44~D46)은 휴대폰 혼자면 쓰지 않습니다.
-- **뒤로 미룬 것:** 백업은 #312, Google 계정 인증은 #309, 휴대폰의 AI와 글 뽑기는 #315, PC와 iPad를 더하는 일은 #316입니다. 그때까지 iPad 앱은 연결할 곳이 없고 빌드만 지킵니다.
+- **뒤로 미룬 것:** 백업은 #312, Google 계정 인증은 #309, 휴대폰의 AI와 글 뽑기는 #315, PC와 iPad를 더하는 일은 #316입니다. 휴대폰이 주인이 되는 PR(#311의 PR3)부터 #316까지 iPad 앱은 연결할 곳이 없고 빌드만 지킵니다.
 
 **대체한 것:** 불변식 1과 5, D1의 표, D3의 epoch 발급, D18의 결과 문장. D25의 "첫 릴리스"와 지우기 규칙은 #311의 PR3이 고칩니다.
 
