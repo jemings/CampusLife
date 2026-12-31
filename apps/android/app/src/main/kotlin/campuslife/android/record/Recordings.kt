@@ -249,6 +249,21 @@ class Recordings(
         }
     }
 
+    /**
+     * Deletes what is left of the folders of the Captures [captureIds], which hold all of it: a folder that could not be deleted as
+     * its recording was sealed, or as the one revived from it was. One that cannot be deleted now either throws.
+     */
+    @Synchronized
+    fun forget(captureIds: Set<String>) {
+        for (dir in root.listFiles { file -> file.isDirectory }.orEmpty()) {
+            val pair = File(dir, REVIVED_AS)
+            val of = if (captures.sealOf(dir.name) == null && pair.isFile) pair.readText() else dir.name
+            if (of !in captureIds || captures.sealOf(of) != Seal.SEALED) continue
+            delete(dir)
+            if (dir.exists()) throw IOException("the folder ${dir.name} of a recording to be deleted is there still")
+        }
+    }
+
     /** The user saw the recordings recovered; it does not wait for a seal going on. */
     fun dismissRecovered() = remember { emptyList() }
 

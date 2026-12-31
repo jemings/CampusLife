@@ -135,7 +135,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Place, Gone) 
             return Outcome.Changed(changed.answer)
         }
         check(purge is Purge.Purged) { "the owner refused to delete ${plan.originals}: $purge" }
-        for (place in Place.entries.filter { it > Place.DATABASE_FILE }) clear(place, gone)
+        for (place in Place.entries.filter { it > Place.DATABASE_FILE }) afterCommit { clear(place, gone) }
         return Outcome.Deleted(filesLeft = owner.holdsAny(plan.originals))
     }
 

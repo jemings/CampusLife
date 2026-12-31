@@ -102,6 +102,7 @@ class OwnerDevice(
                 return@hold refusal.why
             }
             finishPurges()
+            dropParts()
             emptyLog()
             Purge.Purged(removed)
         }
@@ -118,6 +119,10 @@ class OwnerDevice(
 
     private fun writeDown(removed: String) {
         files.writtenMs(removed)?.let { db.owner().put(PurgedBlob(removed, it)) }
+    }
+
+    private fun dropParts() {
+        for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
     }
 
     /**
@@ -158,7 +163,7 @@ class OwnerDevice(
         last(TRASH)?.let { owner.expireTrash(writtenUpTo = it.changeSeq) }
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
         finishPurges()
-        for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
+        dropParts()
         // Whatever went since the last look, here or in a process that died before it had emptied it.
         if (db.owner().endedSince(seen)) emptyLog()
     }

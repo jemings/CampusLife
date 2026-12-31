@@ -146,25 +146,28 @@ open class BlobFiles(private val dir: File) {
 
     private fun isPart(name: String): Boolean = name.startsWith(PART_PREFIX) && name.endsWith(PART_SUFFIX)
 
-    private fun pump(source: InputStream, digest: MessageDigest, out: OutputStream): Long {
-        val buffer = ByteArray(BUFFER_BYTES)
-        var size = 0L
-        while (true) {
-            val read = source.read(buffer)
-            if (read < 0) return size
-            digest.update(buffer, 0, read)
-            out.write(buffer, 0, read)
-            size += read
+    companion object {
+        /** The name [file] would have here. */
+        fun sha256Of(file: File): String = MessageDigest.getInstance("SHA-256").also { digest -> file.inputStream().use { pump(it, digest, out = null) } }.let(::hex)
+
+        private fun pump(source: InputStream, digest: MessageDigest, out: OutputStream?): Long {
+            val buffer = ByteArray(BUFFER_BYTES)
+            var size = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read < 0) return size
+                digest.update(buffer, 0, read)
+                out?.write(buffer, 0, read)
+                size += read
+            }
         }
-    }
 
-    private fun hex(digest: MessageDigest): String =
-        digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        private fun hex(digest: MessageDigest): String =
+            digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
-    private companion object {
-        const val BUFFER_BYTES = 64 * 1024
-        const val TAG = "BlobFiles"
-        const val PART_PREFIX = "incoming-"
-        const val PART_SUFFIX = ".part"
+        private const val BUFFER_BYTES = 64 * 1024
+        private const val TAG = "BlobFiles"
+        private const val PART_PREFIX = "incoming-"
+        private const val PART_SUFFIX = ".part"
     }
 }

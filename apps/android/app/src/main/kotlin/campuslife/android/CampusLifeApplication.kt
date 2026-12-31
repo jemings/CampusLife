@@ -29,11 +29,13 @@ import campuslife.android.data.Captures
 import campuslife.android.data.CardMaker
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.EveryCommitSynced
+import campuslife.android.data.Deleting
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OwnerDevice
+import campuslife.android.data.Place
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
@@ -240,6 +242,17 @@ class AppGraph(
     /** One for all screens that throw an Item away, and "휴지통". */
     val trash: TrashModel by lazy {
         TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    val deleting: Deleting by lazy { Deleting(owner, ::clear) }
+
+    /** Empties [place] of what is [gone]; those of the store the owner has emptied. */
+    private fun clear(place: Place, gone: Deleting.Gone): Unit = when (place) {
+        Place.RECORDING_FOLDER -> recordings.forget(gone.recordings)
+        Place.PHOTO_FOLDER -> photos.forget(gone.originals)
+        Place.ROWS, Place.OUTBOX, Place.FILE, Place.DATABASE_FILE -> Unit
+        Place.EXCERPTS -> excerpts.clear()
+        Place.NOTIFICATIONS -> alarms.replan()
     }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */
