@@ -10,6 +10,7 @@ import campuslife.android.campus.Campus
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
 import campuslife.android.data.applied
+import campuslife.android.data.everything
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
@@ -261,6 +262,23 @@ class CampusModelTest {
 
         model.saveCourse(id, draft)
 
+        assertEquals(CampusModel.Notice.BROKEN, notice())
+    }
+
+    /** Each text is short enough, and what the edit goes over and what it sets are in one row of the Outbox. */
+    @Test
+    fun `an edit too long for the Outbox is not stored, and what was typed stays on the form`() {
+        fun long(letter: String) = COURSE.copy(title = letter.repeat(300_000), instructor = letter.repeat(300_000), room = letter.repeat(300_000))
+        model.saveCourse(null, long("\""))
+        val course = shown().courses.single()
+        val typed = CampusModel.Editing.Course(course.id, long("\\").copy(original = course))
+        val rows = db.everything()
+
+        model.edit(typed)
+        model.save()
+
+        assertEquals(rows, db.everything())
+        assertEquals(typed, model.forms.value.shown?.typed)
         assertEquals(CampusModel.Notice.BROKEN, notice())
     }
 

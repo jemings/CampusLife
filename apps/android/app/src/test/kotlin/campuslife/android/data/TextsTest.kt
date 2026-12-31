@@ -60,6 +60,24 @@ class TextsTest {
         }
     }
 
+    /** An edit is in a row of the Outbox with the value it goes over, and that row is over the limit before the Item's is. */
+    @Test
+    fun `an edit whose row of the Outbox alone would be too long is refused`() {
+        Phone(folder.root).use { phone ->
+            val (long, other) = listOf("가".repeat(380_000), "나".repeat(380_000))
+            val id = phone.items.create(ItemData(ItemKind.TASK, long, fields = TaskFields(Progress.PLANNED).toJson()))
+            val drawn = UserData.Drawn(mapOf("title" to JsonPrimitive(long)), phone.items.item(id)!!.mark)
+            val rows = phone.db.everything()
+
+            assertThrows(IllegalStateException::class.java) {
+                phone.items.patch(EntityRef(MutableEntity.ITEM, id), drawn) { mapOf("title" to JsonPrimitive(other)) }
+            }
+
+            assertEquals(rows, phone.db.everything())
+            assertEquals(long, phone.items.items().single().title)
+        }
+    }
+
     /** As long as each may be: the title before and after an edit are in one row of the Outbox. */
     @Test
     fun `an Item whose texts are all as long as they may be is written, edited and read`() {
