@@ -40,7 +40,7 @@ Tailscale은 장치 간 사설 연결과 TLS 인증서를 제공합니다. 파�
 - Android 공유 메뉴·Storage Access Framework에서 URL, 텍스트, 다중 파일 수집
 - 원본 파일을 앱 전용 저장소에 복사하면서 크기·SHA-256 계산
 - 사진·공유·녹음을 끝나는 transaction에서 Capture와 Attachment의 행으로 기록
-- 원본을 저절로 지우지 않음. 어느 행도 말하지 않는 파일만 정리(D51)
+- 원본을 저절로 지우지 않음. 사용자가 완전히 지운 것만 지움(D51)
 - 하루 한 번의 정리와 휴지통 30일, 네트워크 없이
 
 Android 제약:

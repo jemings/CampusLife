@@ -181,7 +181,7 @@ iPad(#16)는 앱이 앞에 있는 동안 이 시점(네트워크·충전 변화�
 ### Android
 - **데이터의 주인입니다(D50, D51).** Mutation 적용기, `change_seq`, epoch이 앱 안에 있고, 자기 쓰기는 같은 transaction에서 적용합니다. 연결, 로그인, 네트워크가 필요 없고 `INTERNET` 권한이 없습니다.
 - 로컬 저장은 Room 하나입니다. 표는 `owner/owner.sql`과, 그 파일이 주인에게 있다고 적은 `ddl/client.sql`의 표(`entity_cache`, `mutation_outbox`, `local_capture`, `local_attachment`)이고, 단위 시험이 비교합니다. `meta`와 `blob_transfer`는 없습니다.
-- 원본은 app-private 저장소에 sha256마다 하나이고, 하나뿐인 사본입니다. 어느 행도 말하지 않는 파일만 하루 한 번의 정리가 지웁니다. 백업이나 다른 기기에 있다는 이유로는 지우지 않습니다.
+- 원본은 app-private 저장소에 sha256마다 하나이고, 하나뿐인 사본입니다. 사용자가 완전히 지운 것만 지웁니다. 어느 행도 말하지 않는다는 것은 지울 까닭이 아닙니다(D51). 백업이나 다른 기기에 있다는 이유로는 지우지 않습니다.
 - 녹음은 마이크 foreground service(`START_NOT_STICKY`)에서 세그먼트 + 단조 시계 타임라인으로 기록합니다(D15). 프로세스가 죽은 녹음은 다음에 프로세스가 시작될 때 남은 것으로 봉인합니다.
 - Share Intent(`SEND`, `SEND_MULTIPLE`)의 `content://` 권한은 일시적이므로 받는 즉시 app-private 저장소로 복사하면서 sha256을 계산합니다. 복사는 화면이 아니라 앱 프로세스의 작업이라 사용자가 화면을 떠나도 끝납니다. URL 하나뿐인 텍스트는 Capture의 `url`, 그 밖의 텍스트는 `text` Attachment입니다(D25).
 - 알림은 각 기기의 AlarmManager에 예약합니다. 수업 전 알림의 리드 시간은 장치 설정이고, 정확 알람 권한이 없으면 근사 알람 두 개를 겁니다(D19, D25). 완료한 Item의 리마인더는 걸지 않습니다(D39).
