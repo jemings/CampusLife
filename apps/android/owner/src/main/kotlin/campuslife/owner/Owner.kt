@@ -1,0 +1,91 @@
+package campuslife.owner
+
+import campuslife.wire.isUuid
+import java.time.Instant
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** A Mutation no result can describe: it is not a JSON object, or has no UUIDv4 mutation_id. */
+class UnreadableMutation(message: String) : IllegalArgumentException(message)
+
+/** An op of the contract the owner does not apply yet: suggestion.* (#315) and layer.* (#316). */
+class UnsupportedOp(op: String) : IllegalArgumentException("the owner does not apply $op yet")
+
+/** What [Owner.purge] did. */
+sealed interface Purge {
+    /**
+     * The rows are gone. [removedBlobs] are the Blobs no row names any more: the caller deletes their files now, after the
+     * transaction. If the process dies before that, nothing names them, and the daily sweep takes them.
+     */
+    data class Purged(val removedBlobs: List<String>) : Purge
+
+    /** Nothing was written, and no file may go. */
+    data class Refused(val why: Why) : Purge
+
+    enum class Why {
+        /** The owner has no Attachment of the Blob and no file of it. */
+        NOTHING_HELD,
+
+        /** An Item chosen to go was not written from the Blob, or is not there. */
+        ITEM_NOT_REACHED,
+
+        /** An Artifact or a layer names the Blob. This module cannot take one yet (#315, #316), and its Blob stays with it. */
+        STILL_NAMED,
+    }
+}
+
+/**
+ * The device that owns the data (D50): the only writer of user data (D1). It answers as the Windows Hub program's applier
+ * does; packages/api-contracts/owner/vectors shows its rules.
+ *
+ * What it does not know itself comes from the caller. [now] is the clock. [holdsFile] says whether the file of a Blob is
+ * there. It is asked within a transaction, so it only looks. The caller keeps the file of a Blob from being
+ * deleted between that question and the end of the transaction: what deletes files (a purge's, the sweep) and [apply] take
+ * turns. No new id is needed: a ConflictRecord has the mutation_id of its Mutation.
+ */
+class Owner(private val store: OwnerStore, private val now: () -> Instant, private val holdsFile: (sha256: String) -> Boolean) {
+    /**
+     * One result (mutation/result) for each Mutation, in order, each in a transaction of its own; after the first retry the
+     * rest are not_attempted. [device] is the device that sent them. Every answer but these two is stored with the Mutation, and
+     * a Mutation answered before gets duplicate.
+     *
+     * @throws UnreadableMutation or [UnsupportedOp] before anything is written
+     */
+    fun apply(batch: List<String>, device: String): List<String> {
+        val mutations = batch.map(::readable)
+        val results = mutableListOf<JsonObject>()
+        for (mutation in mutations) {
+            results += if (results.lastOrNull()?.outcome in STOPPING) {
+                resultOf(mutation.id, "not_attempted")
+            } else {
+                store.transaction { tables -> Applier(Rows(tables), now(), device, holdsFile).apply(mutation) }
+            }
+        }
+        return results.map(JsonObject::toString)
+    }
+
+    /**
+     * Removes every trace of a Blob: its Attachments, the Relations of what goes, its row in the tables of a transfer, and the
+     * content of what goes in the Outbox. The Items written from it stay and are marked, but for those of [itemIds], which
+     * the user chose to have go with it.
+     */
+    fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge =
+        store.transaction { tables -> purge(Rows(tables), sha256, itemIds, instantText(now()), holdsFile(sha256)) }
+
+    private fun readable(body: String): SentMutation {
+        val json = readJsonObject(body) ?: throw UnreadableMutation("a Mutation is a JSON object")
+        val id = json["mutation_id"].textOrNull()?.takeIf(::isUuid) ?: throw UnreadableMutation("a Mutation has a UUIDv4 mutation_id")
+        json["op"].textOrNull()?.takeIf { it in NOT_APPLIED }?.let { throw UnsupportedOp(it) }
+        return SentMutation(id, json, body)
+    }
+
+    private companion object {
+        val STOPPING = setOf("retry", "not_attempted")
+        val NOT_APPLIED = setOf("suggestion.accept", "suggestion.dismiss", "layer.save", "layer.adopt", "layer.resolve")
+
+        val JsonObject.outcome: String get() = getValue("result").jsonPrimitive.content
+    }
+}
+
+/** A Mutation as it was sent: [body] is the text, [json] what it says. Nothing of it is checked but the [id]. */
+internal class SentMutation(val id: String, val json: JsonObject, val body: String)
