@@ -164,12 +164,9 @@ class OwnerDevice(
         fun last(before: Duration): LookRow? = marks.firstOrNull { it.steadyMs <= now - before.toMillis() }
         last(TRASH)?.let { owner.expireTrash(writtenUpTo = it.changeSeq) }
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
-        try {
-            finishPurges()
-            dropParts()
-        } finally {
-            emptyLog()
-        }
+        finishPurges()
+        dropParts()
+        emptyLog()
     }
 
     /**
