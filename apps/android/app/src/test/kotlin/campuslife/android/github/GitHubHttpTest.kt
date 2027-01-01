@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
 import javax.net.ssl.SSLHandshakeException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -141,10 +142,57 @@ class GitHubHttpTest {
         assertTrue(opened.single().connectTimeout in 1..60_000 && opened.single().readTimeout in 1..60_000)
     }
 
+    /** A byte now and then keeps the platform's own time from ever being over. */
+    @Test
+    fun `a request as a whole has an end`() {
+        val drips = object : InputStream() {
+            var closed = false
+
+            override fun read(): Int = if (closed) throw IOException("closed") else 1.also { Thread.sleep(20) }
+
+            override fun read(into: ByteArray, off: Int, len: Int): Int = read().let { 1 }
+        }
+        answers += {
+            says(200, "")
+            stream = drips
+            ends = { drips.closed = true }
+        }
+        val begun = System.nanoTime()
+
+        assertThrows(GitHubTrouble.Slow::class.java) { http.send(Ask("GET", GitHubUrl.api("/user"), withinMs = 300)) }
+
+        assertTrue((System.nanoTime() - begun) / 1_000_000 in 300..5_000)
+        assertTrue("the connection is closed", drips.closed)
+        assertTrue(Ask("GET", GitHubUrl.api("/user")).withinMs <= 60_000)
+    }
+
+    /** The name was looked up for longer than the request had. */
+    @Test
+    fun `a request that was given up is not sent after all`() {
+        val found = CountDownLatch(1)
+        val looked = CountDownLatch(1)
+        val slow = PlatformHttp { url ->
+            found.await()
+            FakeConnection(url).also {
+                opened += it
+                it.says(200, "{}")
+                looked.countDown()
+            }
+        }
+
+        assertThrows(GitHubTrouble.Slow::class.java) { slow.send(Ask("POST", GitHubUrl.api("/user/repos"), "ghu_synthetic", Payload("application/json", ByteArray(2)), withinMs = 100)) }
+        found.countDown()
+        looked.await()
+        Thread.sleep(200)
+
+        assertEquals(0, opened.single().taken.size())
+    }
+
     private class FakeConnection(url: URL) : HttpURLConnection(url) {
         val sent = mutableMapOf<String, String>()
         val taken = ByteArrayOutputStream()
         var fails: IOException? = null
+        var ends: () -> Unit = {}
         var stream: InputStream = ByteArrayInputStream(ByteArray(0))
         val length: Long get() = fixedContentLengthLong
         private var told = emptyMap<String?, List<String>>()
@@ -157,7 +205,7 @@ class GitHubHttpTest {
 
         override fun connect() = Unit
 
-        override fun disconnect() = Unit
+        override fun disconnect() = ends()
 
         override fun usingProxy() = false
 

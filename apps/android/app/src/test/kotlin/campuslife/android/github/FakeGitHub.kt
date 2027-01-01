@@ -42,7 +42,8 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
 
     class Installation(val id: Long, val account: Account, val repositories: MutableList<Repo>, var all: Boolean = false, var suspended: Boolean = false)
 
-    private class Grant(val access: String, val refresh: String, val accessUntilMs: Long)
+    /** Each of the two ends by itself when it is revoked; a refresh ends both. */
+    private class Grant(val access: String, val refresh: String, var accessUntilMs: Long, var refreshes: Boolean = true)
 
     private class Code(val challenge: String?)
 
@@ -109,14 +110,15 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
     // What the app asks.
 
     /** Ends every access token, as after 8 hours. */
-    fun expire() = grants.replaceAll { Grant(it.access, it.refresh, 0) }
+    fun expire() = grants.forEach { it.accessUntilMs = 0 }
 
     /** Ends every approval, as the user can on GitHub. */
     fun revokeAll() = grants.clear()
 
-    fun works(token: String): Boolean = grants.any { (it.access == token && it.accessUntilMs > clock.millis()) || it.refresh == token }
+    fun works(token: String): Boolean = grants.any { (it.access == token && it.accessUntilMs > clock.millis()) || (it.refresh == token && it.refreshes) }
 
-    val valid: Int get() = grants.size
+    /** Of how many approvals GitHub still takes one token or the other. */
+    val valid: Int get() = grants.count { works(it.access) || works(it.refresh) }
 
     @Synchronized
     override fun send(ask: Ask): Answer {
@@ -135,7 +137,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         val given = formOf(body)
         if (given["client_id"] != CLIENT_ID || given["client_secret"] != secret) return error("incorrect_client_credentials")
         if (given["grant_type"] == "refresh_token") {
-            val spent = grants.firstOrNull { it.refresh == given["refresh_token"] } ?: return error("bad_refresh_token")
+            val spent = grants.firstOrNull { it.refresh == given["refresh_token"] && it.refreshes } ?: return error("bad_refresh_token")
             grants -= spent
             return granted()
         }
@@ -162,7 +164,8 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         if (ask.method == "POST" && uri.path == "/credentials/revoke") {
             if (ask.token != null) return answer(403, message("Must not be authenticated"))
             val ended = json(body).getValue("credentials").jsonArray.map { it.jsonPrimitive.content }
-            grants.removeAll { it.access in ended || it.refresh in ended }
+            grants.filter { it.access in ended }.forEach { it.accessUntilMs = 0 }
+            grants.filter { it.refresh in ended }.forEach { it.refreshes = false }
             return answer(202, JsonObject(emptyMap()))
         }
         if (grants.none { it.access == ask.token && it.accessUntilMs > clock.millis() }) return answer(401, message("Bad credentials"))
@@ -174,6 +177,9 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
             path == listOf("user", "installations") -> paged(uri, "installations", installations.map(::installationJson))
             path.size == 4 && path.take(2) == listOf("user", "installations") && path[3] == "repositories" ->
                 installations.firstOrNull { it.id.toString() == path[2] }?.let { found -> paged(uri, "repositories", found.repositories.map(::repoJson)) } ?: missing()
+            path.size == 3 && path[0] == "repos" ->
+                installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.fullName.equals("${path[1]}/${path[2]}", ignoreCase = true) }
+                    ?.let { repository(ask, it.id, emptyList()) } ?: missing()
             path[0] == "repositories" && path.size >= 2 -> repository(ask, path[1].toLong(), path.drop(2))
             else -> unknown(ask)
         }
@@ -241,34 +247,12 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         })
     }
 
-    private fun accountJson(account: Account) = buildJsonObject {
-        put("login", account.login)
-        put("id", account.id)
-        put("html_url", "https://github.com/${account.login}")
-    }
-
     private fun installationJson(installation: Installation) = buildJsonObject {
         put("id", installation.id)
         put("account", accountJson(installation.account))
         put("repository_selection", if (installation.all) "all" else "selected")
         put("html_url", "https://github.com/settings/installations/${installation.id}")
         put("suspended_at", if (installation.suspended) "2027-01-01T00:00:00Z" else null)
-    }
-
-    private fun repoJson(repo: Repo) = buildJsonObject {
-        put("id", repo.id)
-        put("name", repo.name)
-        put("full_name", repo.fullName)
-        put("owner", accountJson(repo.owner))
-        put("private", repo.visibility != "public")
-        put("visibility", repo.visibility)
-        put("archived", repo.archived)
-        put("disabled", repo.disabled)
-        put("default_branch", repo.branch)
-        putJsonObject("permissions") {
-            put("pull", true)
-            put("push", repo.push)
-        }
     }
 
     private fun missing() = answer(404, message("Not Found"))
@@ -285,6 +269,28 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         private const val REDIRECT = "campuslife://github"
 
         fun answer(status: Int, body: JsonElement, vararg headers: Pair<String, String>) = Answer(status, mapOf(*headers), body.toString().encodeToByteArray())
+
+        fun repoJson(repo: Repo) = buildJsonObject {
+            put("id", repo.id)
+            put("name", repo.name)
+            put("full_name", repo.fullName)
+            put("owner", accountJson(repo.owner))
+            put("private", repo.visibility != "public")
+            put("visibility", repo.visibility)
+            put("archived", repo.archived)
+            put("disabled", repo.disabled)
+            put("default_branch", repo.branch)
+            putJsonObject("permissions") {
+                put("pull", true)
+                put("push", repo.push)
+            }
+        }
+
+        private fun accountJson(account: Account) = buildJsonObject {
+            put("login", account.login)
+            put("id", account.id)
+            put("html_url", "https://github.com/${account.login}")
+        }
 
         fun message(text: String): JsonObject = buildJsonObject { put("message", text) }
 

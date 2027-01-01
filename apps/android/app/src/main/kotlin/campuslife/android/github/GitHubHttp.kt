@@ -8,7 +8,11 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
+import kotlin.concurrent.thread
 
 /**
  * An address the app may send a request to or open in the browser. There is no other way to make one than these, so nothing
@@ -56,10 +60,15 @@ class Payload(val type: String, val length: Long, val open: () -> InputStream) {
     constructor(type: String, bytes: ByteArray) : this(type, bytes.size.toLong(), { bytes.inputStream() })
 }
 
-/** One request. The [token] is the user's, and goes to the API alone. */
-class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null) {
+/** One request, given up when its answer is not whole [withinMs] later. The [token] is the user's, and goes to the API alone. */
+class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null, val withinMs: Long = LONGEST_MS) {
     init {
         require(token == null || url.host == GitHubUrl.API) { "a token for ${url.host}" }
+    }
+
+    companion object {
+        /** For a question and its short answer. */
+        const val LONGEST_MS = 45_000L
     }
 }
 
@@ -74,12 +83,53 @@ fun interface GitHubHttp {
     fun send(ask: Ask): Answer
 }
 
-/** The platform's client. A redirect is followed only where it stays on its host and the request changes nothing. */
+/**
+ * The platform's client. A redirect is followed only where it stays on its host and the request changes nothing. The platform counts
+ * its own time for each read alone, and none for a name that is looked up, so a thread of its own does the asking and is left behind
+ * when the time of the whole request is over.
+ */
 class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : GitHubHttp {
     override fun send(ask: Ask): Answer {
+        val asking = Asking(ask)
+        thread(isDaemon = true, name = "github", block = asking::run)
+        return asking.await()
+    }
+
+    /** One request, from the thread that asks to the one that waits. */
+    private inner class Asking(private val ask: Ask) {
+        private val done = CompletableFuture<Result<Answer>>()
+        private var connection: HttpURLConnection? = null
+        private var over = false
+
+        fun run() {
+            done.complete(runCatching { asked(ask, this) })
+        }
+
+        fun await(): Answer = try {
+            done.get(ask.withinMs, TimeUnit.MILLISECONDS).getOrThrow()
+        } catch (_: TimeoutException) {
+            giveUp()
+            throw GitHubTrouble.Slow()
+        }
+
+        /** Nothing is sent any more once it was given up. */
+        @Synchronized
+        fun opened(connection: HttpURLConnection) {
+            if (over) throw IOException("given up")
+            this.connection = connection
+        }
+
+        @Synchronized
+        private fun giveUp() {
+            over = true
+            connection?.disconnect()
+        }
+    }
+
+    private fun asked(ask: Ask, asking: Asking): Answer {
         var url = ask.url
         repeat(MOST_REDIRECTS + 1) {
-            val answer = once(ask, url)
+            val answer = once(ask, url, asking)
             if (answer.status !in REDIRECTS) return answer
             val next = answer.header("location")?.let { url.sentTo(it) }
             if (ask.method != "GET" || next == null || next.host != url.host) throw GitHubTrouble.Strange("sent elsewhere by ${url.host}")
@@ -88,8 +138,8 @@ class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openCo
         throw GitHubTrouble.Strange("sent round by ${url.host}")
     }
 
-    private fun once(ask: Ask, url: GitHubUrl): Answer = try {
-        val connection = connect(URI(url.text).toURL())
+    private fun once(ask: Ask, url: GitHubUrl, asking: Asking): Answer = try {
+        val connection = connect(URI(url.text).toURL()).also(asking::opened)
         try {
             connection.apply {
                 requestMethod = ask.method

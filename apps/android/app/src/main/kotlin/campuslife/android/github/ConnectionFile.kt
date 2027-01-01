@@ -35,8 +35,15 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
 
     private fun read(kept: JsonObject): Connection {
         val chosen = (kept[CHOSEN] as? JsonObject)?.let(::chosenOf)
-        val secret = kept.textOrNull(SEALED)?.let(::opened) ?: return Connection.MustRenew(chosen)
-        if (STATE in secret) return Connection.UnderWay(Attempt(secret.text(STATE), secret.text(VERIFIER), secret.number(AT)), chosen)
+        val ended = kept.flagOrNull(LOOSE)?.let { Connection.MustRenew(chosen, it) }
+        val sealed = kept.textOrNull(SEALED) ?: return ended ?: throw GitHubTrouble.Strange("a connection of no known kind")
+        val secret = opened(sealed)
+        if (kept.flagOrNull(UNDER_WAY) == true) {
+            // An attempt that no longer opens is given up: no tokens are lost with it.
+            if (secret == null) return ended ?: Connection.None
+            return Connection.UnderWay(Attempt(secret.text(STATE), secret.text(VERIFIER), secret.number(AT)), ended)
+        }
+        if (secret == null) return Connection.MustRenew(chosen, loose = true)
         val tokens = Tokens(secret.text(ACCESS), secret.numberOrNull(ACCESS_UNTIL), secret.textOrNull(REFRESH), secret.numberOrNull(REFRESH_UNTIL))
         return approved(tokens, chosen)
     }
@@ -55,13 +62,15 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
         val kept = buildJsonObject {
             connection.chosen?.let { chosen ->
                 putJsonObject(CHOSEN) {
-                    put(ACCOUNT, chosen.account)
+                    chosen.account?.let { put(ACCOUNT, it) }
                     put(ID, chosen.repository.id)
                     put(OWNER_ID, chosen.repository.ownerId)
                     put(NAME, chosen.repository.name)
                     put(MADE, chosen.repository.made)
                 }
             }
+            connection.ended?.let { put(LOOSE, it.loose) }
+            if (connection is Connection.UnderWay) put(UNDER_WAY, true)
             secret?.let { put(SEALED, Base64.getEncoder().encodeToString(sealed(it.toString().encodeToByteArray()))) }
         }
         try {
@@ -109,11 +118,11 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
 
     private fun unreadable(failure: Exception): Connection {
         Log.w(TAG, "the GitHub connection cannot be read: ${failure.javaClass.simpleName}")
-        return Connection.MustRenew(null)
+        return Connection.MustRenew(null, loose = true)
     }
 
     private fun chosenOf(kept: JsonObject) =
-        Chosen(kept.text(ACCOUNT), Repository(kept.number(ID), kept.number(OWNER_ID), kept.text(NAME), kept.flag(MADE)))
+        Chosen(kept.textOrNull(ACCOUNT), Repository(kept.number(ID), kept.number(OWNER_ID), kept.text(NAME), kept.flag(MADE)))
 
     private fun plain(attempt: Attempt): JsonObject = buildJsonObject {
         put(STATE, attempt.state)
@@ -136,6 +145,8 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
         const val OWNER_ID = "owner_id"
         const val NAME = "name"
         const val MADE = "made"
+        const val LOOSE = "loose"
+        const val UNDER_WAY = "under_way"
         const val SEALED = "sealed"
         const val STATE = "state"
         const val VERIFIER = "verifier"

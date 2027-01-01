@@ -20,12 +20,14 @@ class ReleasedGround(private val context: Context) : GitHubGround {
     override val sealer: Sealer = GcmSealer({ KeystoreKey.forget(KEY) }) { KeystoreKey.get(KEY) }
 
     override fun secret(): String? = try {
-        context.assets.open("github-app-secret").use { it.readBytes() }.decodeToString().trim().ifEmpty { null }
+        context.assets.open(SECRET).use { it.readBytes() }.decodeToString().trim().ifEmpty { null }
     } catch (_: FileNotFoundException) {
         null
     }
 
-    private companion object {
-        const val KEY = "github-connection"
+    companion object {
+        /** Where among the assets the secret of a release is. */
+        const val SECRET = "github-app-secret"
+        private const val KEY = "github-connection"
     }
 }

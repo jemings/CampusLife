@@ -57,11 +57,11 @@ class ConnectionFileTest {
     fun `a lost key ends the connection, and leaves the repository known`() {
         file.write(Connection.Connected(TOKENS, CHOSEN))
         key.lose()
-        assertEquals(Connection.MustRenew(CHOSEN), file.read())
+        assertEquals(Connection.MustRenew(CHOSEN, loose = true), file.read())
 
         file.write(Connection.Unchosen(TOKENS))
         key.lose()
-        assertEquals(Connection.MustRenew(null), file.read())
+        assertEquals(Connection.MustRenew(null, loose = true), file.read())
         // The tokens may open again, as after a Keystore that only failed once: reading has not touched them.
         assertTrue(at.readText().contains("sealed"))
     }
@@ -70,11 +70,11 @@ class ConnectionFileTest {
     fun `a file that is damaged is a connection that has to be made again`() {
         for (text in listOf("", "{", "[]", "{}", "{\"chosen\":{}}", "{\"chosen\":{\"id\":\"x\"},\"sealed\":\"AAAA\"}", "{\"sealed\":\"%%\"}", "\u0000\u0001")) {
             at.writeText(text)
-            assertEquals(text, Connection.MustRenew(null), file.read())
+            assertEquals(text, Connection.MustRenew(null, loose = true), file.read())
         }
         at.delete()
         at.mkdirs()
-        assertEquals(Connection.MustRenew(null), file.read())
+        assertEquals(Connection.MustRenew(null, loose = true), file.read())
     }
 
     /** A parser's own words hold what it read. */
@@ -123,12 +123,15 @@ class ConnectionFileTest {
         val CHOSEN = Chosen("someone", Repository(7, 8, "someone/notes", made = true))
         val EVERY = listOf(
             Connection.UnderWay(Attempt("the-state", "the-verifier", 9), null),
-            Connection.UnderWay(Attempt("the-state", "the-verifier", 9), CHOSEN),
+            Connection.UnderWay(Attempt("the-state", "the-verifier", 9), Connection.MustRenew(CHOSEN, loose = false)),
+            Connection.UnderWay(Attempt("the-state", "the-verifier", 9), Connection.MustRenew(null, loose = true)),
             Connection.Unchosen(TOKENS),
             Connection.Unchosen(Tokens("ghu_a", null, null, null)),
             Connection.Connected(TOKENS, CHOSEN),
-            Connection.MustRenew(CHOSEN),
-            Connection.MustRenew(null),
+            Connection.Connected(TOKENS, CHOSEN.copy(account = null)),
+            Connection.MustRenew(CHOSEN, loose = false),
+            Connection.MustRenew(CHOSEN, loose = true),
+            Connection.MustRenew(null, loose = false),
         )
     }
 }

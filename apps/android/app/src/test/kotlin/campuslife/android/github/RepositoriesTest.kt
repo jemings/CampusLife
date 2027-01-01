@@ -6,6 +6,8 @@ import campuslife.android.github.Repositories.Standing
 import campuslife.android.ui.TestClock
 import java.io.File
 import java.time.Instant
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,7 +44,7 @@ class RepositoriesTest {
 
     @Test
     fun `an account with the app installed nowhere shows none`() {
-        assertEquals(Reach(me, emptyList(), installed = false, makes = false, narrow = null, more = false), repositories.reach())
+        assertEquals(Reach(me, emptyList(), installed = false, makes = false, narrow = null, more = false, unread = false), repositories.reach())
     }
 
     @Test
@@ -177,7 +179,7 @@ class RepositoriesTest {
 
         fun refused(why: Unfit, change: () -> Unit, back: () -> Unit) {
             change()
-            assertEquals(Standing.Refused(why), repositories.standing())
+            assertEquals(why, (repositories.standing() as Standing.Refused).why)
             back()
             assertTrue(repositories.standing() is Standing.Fit)
         }
@@ -202,9 +204,9 @@ class RepositoriesTest {
     }
 
     @Test
-    fun `no answer, or one that says nothing of who can read it, is no yes`() {
+    fun `no answer, or one that is no repository, is no yes`() {
         val repo = chosenRepo()
-        for (said in listOf("{}", "{\"id\":${repo.id},\"full_name\":\"a/b\",\"owner\":{\"id\":1}}", "{\"id\":${repo.id},\"private\":\"true\",\"full_name\":\"a/b\",\"owner\":{\"id\":1}}", "[]", "no")) {
+        for (said in listOf("{}", "[]", "no")) {
             gitHub.instead = { Answer(200, emptyMap(), said.encodeToByteArray()) }
             assertThrows(said, GitHubTrouble.Strange::class.java) { repositories.standing() }
         }
@@ -215,12 +217,105 @@ class RepositoriesTest {
         assertThrows(GitHubTrouble.Ended::class.java) { repositories.standing() }
     }
 
+    /** Of `permissions` and `visibility` the schema of "Get a repository" does not say that they are always there; the others it marks as required. */
+    @Test
+    fun `a repository GitHub says too little of is not fit`() {
+        val repo = chosenRepo()
+        val whole = FakeGitHub.repoJson(repo)
+        fun standingOf(said: JsonObject): Standing {
+            gitHub.instead = { FakeGitHub.answer(200, said) }
+            return repositories.standing()
+        }
+        for (name in listOf("private", "archived", "disabled", "permissions")) {
+            assertEquals(name, Unfit.UNSAID, (standingOf(JsonObject(whole - name)) as Standing.Refused).why)
+            assertEquals(name, Unfit.UNSAID, (standingOf(JsonObject(whole + (name to JsonPrimitive("yes")))) as Standing.Refused).why)
+        }
+        assertEquals(Unfit.UNSAID, (standingOf(JsonObject(whole + ("permissions" to JsonObject(emptyMap())))) as Standing.Refused).why)
+        assertEquals(Unfit.UNSAID, (standingOf(JsonObject(whole + ("visibility" to JsonPrimitive("some-new-word")))) as Standing.Refused).why)
+        assertTrue(standingOf(JsonObject(whole - "visibility")) is Standing.Fit)
+    }
+
+    @Test
+    fun `an answer about another repository is no answer`() {
+        val repo = chosenRepo()
+        val other = gitHub.repo()
+        gitHub.instead = { if (it.url.text.endsWith("/${repo.id}")) FakeGitHub.answer(200, FakeGitHub.repoJson(other)) else null }
+
+        assertThrows(GitHubTrouble.Strange::class.java) { repositories.standing() }
+        assertThrows(GitHubTrouble.Strange::class.java) { repositories.choose(me, repo.id) }
+    }
+
+    @Test
+    fun `a list as long as is read says that there are more`() {
+        gitHub.install(*Array(1000) { gitHub.repo("r%04d".format(it)) })
+
+        assertEquals(1000 to true, repositories.reach().let { it.repositories.size to it.more })
+    }
+
+    @Test
+    fun `one installation that GitHub refuses to list does not hide the others`() {
+        val org = gitHub.account()
+        val mine = gitHub.repo()
+        gitHub.install(mine)
+        gitHub.install(gitHub.repo(owner = org), account = org)
+        val theirs = gitHub.installations.last().id
+        for (status in listOf(403, 404)) {
+            gitHub.instead = { if ("/$theirs/" in it.url.text) FakeGitHub.answer(status, FakeGitHub.message("no")) else null }
+            assertEquals(listOf(mine.id) to true, repositories.reach().let { reach -> reach.repositories.map { it.id } to reach.unread })
+        }
+        gitHub.instead = { if ("/$theirs/" in it.url.text) throw GitHubTrouble.Offline() else null }
+        assertThrows(GitHubTrouble.Offline::class.java) { repositories.reach() }
+    }
+
+    @Test
+    fun `contents that cannot be read are not an empty repository`() {
+        val repo = gitHub.repo(files = arrayOf("diary.md"))
+        gitHub.install(repo)
+        gitHub.instead = { if ("/contents" in it.url.text) FakeGitHub.answer(200, JsonObject(emptyMap())) else null }
+
+        assertThrows(GitHubTrouble.Strange::class.java) { repositories.choose(me, repo.id) }
+
+        assertNull(connection.now().chosen)
+    }
+
+    @Test
+    fun `a folder by the name of a new repository's file holds other things`() {
+        for (file in listOf("license/scan-1.pdf", "readme/diary.md", ".gitignore/a")) {
+            val repo = gitHub.repo(files = arrayOf(file))
+            gitHub.install(repo)
+            assertTrue(file, repositories.choose(me, repo.id) is Choice.HoldsOther)
+        }
+    }
+
+    /** A worker asks as the user chooses another one. */
+    @Test
+    fun `asking how it stands does not undo a choice made meanwhile, and answers for that one`() {
+        val first = chosenRepo()
+        gitHub.chosen = null
+        val second = gitHub.repo()
+        gitHub.install(second)
+        first.name = FakeGitHub.word("renamed")
+        var changed = false
+        gitHub.onTheWayBack = {
+            if (!changed) {
+                changed = true
+                repositories.choose(me, second.id)
+            }
+        }
+
+        val standing = repositories.standing() as Standing.Fit
+
+        assertEquals(second.id to second.id, standing.chosen.repository.id to connection.now().chosen?.repository?.id)
+    }
+
     @Test
     fun `a renewal with another account is shown as that account's`() {
         val repo = chosenRepo()
-        connection.choose(Chosen("someone-before", connection.now().chosen!!.repository))
+        gitHub.revokeAll()
+        rig.approved(connection.also { assertThrows(GitHubTrouble.Ended::class.java) { repositories.standing() } })
+        assertNull("not the name of the approval before", connection.now().chosen?.account)
 
-        repositories.recheckAccount()
+        connection.account()
 
         assertEquals(me, connection.now().chosen?.account)
         assertEquals(repo.id, connection.now().chosen?.repository?.id)

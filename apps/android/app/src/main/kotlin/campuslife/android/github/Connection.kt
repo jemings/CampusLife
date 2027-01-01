@@ -8,16 +8,19 @@ import java.util.Base64
 sealed interface Connection {
     data object None : Connection
 
-    /** The user is at GitHub to approve [attempt]. [chosen] is the repository of a connection this one renews. */
-    data class UnderWay(val attempt: Attempt, val chosen: Chosen?) : Connection
+    /** The user is at GitHub to approve [attempt], in place of the connection that ended, [renews], if there was one. */
+    data class UnderWay(val attempt: Attempt, val renews: MustRenew?) : Connection
 
     /** Approved, and no repository chosen yet. */
     data class Unchosen(val tokens: Tokens) : Connection
 
     data class Connected(val tokens: Tokens, val chosen: Chosen) : Connection
 
-    /** The approval ended or can no longer be read: only the user can give another. */
-    data class MustRenew(val chosen: Chosen?) : Connection
+    /**
+     * The approval ended or can no longer be read: only the user can give another. [loose] is that GitHub may still take the
+     * tokens this phone no longer has, as nobody could tell it that they ended.
+     */
+    data class MustRenew(val chosen: Chosen?, val loose: Boolean) : Connection
 }
 
 /** What the user approved with [tokens], for the repository [chosen] if there is one yet. */
@@ -26,7 +29,7 @@ fun approved(tokens: Tokens, chosen: Chosen?): Connection = if (chosen == null) 
 /** What an approval renews, whatever became of the one before. */
 val Connection.chosen: Chosen?
     get() = when (this) {
-        is Connection.UnderWay -> chosen
+        is Connection.UnderWay -> renews?.chosen
         is Connection.Connected -> chosen
         is Connection.MustRenew -> chosen
         Connection.None, is Connection.Unchosen -> null
@@ -39,8 +42,12 @@ val Connection.tokens: Tokens?
         Connection.None, is Connection.UnderWay, is Connection.MustRenew -> null
     }
 
-/** The [repository] backed up to, and the name of the [account] that chose it. */
-data class Chosen(val account: String, val repository: Repository)
+/** The connection that ended and was not made again yet. */
+val Connection.ended: Connection.MustRenew?
+    get() = this as? Connection.MustRenew ?: (this as? Connection.UnderWay)?.renews
+
+/** The [repository] backed up to, and the name of the [account] the present tokens are of: null until they have been asked for it. */
+data class Chosen(val account: String?, val repository: Repository)
 
 /**
  * A repository as the app remembers it: by [id], as a [name] (with its owner's) changes. [made] is that the app made it, which a

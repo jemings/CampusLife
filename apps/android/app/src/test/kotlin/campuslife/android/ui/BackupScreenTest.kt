@@ -40,6 +40,7 @@ import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -198,7 +199,109 @@ class BackupScreenTest {
         gitHub.instead = { throw GitHubTrouble.Offline() }
         press(R.string.backup_look)
         reads(R.string.backup_trouble_offline)
+        reads(R.string.backup_standing_not_told)
         compose.onNode(hasText(text(R.string.backup_chosen_private))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a transferred repository is chosen again from there, and from the list, its new owner named before`() {
+        val repo = gitHub.repo()
+        gitHub.install(repo)
+        for (again in listOf<() -> Unit>(
+            { press("${repo.fullName} 계속 쓰기") },
+            {
+                press(R.string.backup_change)
+                press(repo.fullName)
+            },
+        )) {
+            if (model.connected.value !is Connection.Connected) approved()
+            repo.owner = gitHub.account()
+            press(R.string.backup_look)
+            reads("다른 계정(${repo.owner.login})으로")
+            again()
+            assertEquals(repo.owner.id, model.connected.value?.chosen?.repository?.ownerId)
+            reads(R.string.backup_chosen_private)
+        }
+    }
+
+    @Test
+    fun `with no repository but the one chosen it says that there is no other, and what can be done`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        press(R.string.backup_change)
+
+        reads(R.string.backup_none_other)
+        find(text(R.string.backup_make_press)).assertIsEnabled()
+        find(text(R.string.backup_more)).assertIsEnabled()
+        compose.onNode(hasText(text(R.string.backup_none_seen))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `where none of those seen can be used it says so`() {
+        gitHub.install(gitHub.repo().apply { visibility = "public" }, gitHub.repo().apply { archived = true })
+        approved()
+
+        reads(R.string.backup_seen_unfit)
+        compose.onNode(hasText(text(R.string.backup_seen))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a part GitHub did not show is told of, and not that there is none`() {
+        gitHub.install()
+        val own = gitHub.installations.single().id
+        gitHub.instead = { if ("/$own/" in it.url.text) FakeGitHub.answer(403, FakeGitHub.message("no")) else null }
+        approved()
+
+        reads(R.string.backup_unread)
+        compose.onNode(hasText(text(R.string.backup_none_seen))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `before connecting no answer of GitHub's is waited for`() {
+        val waits = BackupModel(rig.process(), Repositories(rig.process()), CoroutineScope(StandardTestDispatcher()))
+        compose.setContent { BackupScreen(waits, {}) }
+
+        assertTrue(waits.state.value.busy)
+        compose.onNode(hasText(text(R.string.backup_busy))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `where the browser does not come back by itself the ways on show after a moment`() {
+        show()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { model.connect() }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasText(text(R.string.backup_under_way)))
+        compose.onNode(hasText("GitHub 다시 열기")).assertDoesNotExist()
+        val first = browser()!!.dataString!!
+
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.mainClock.autoAdvance = true
+        press("GitHub 다시 열기")
+        val second = browser()!!.dataString!!
+        compose.runOnIdle { model.returned(gitHub.approve(GitHubUrl.of(first)!!)) }
+        reads(R.string.backup_said_not_this_one)
+        press("취소")
+        compose.runOnIdle { model.returned(gitHub.approve(GitHubUrl.of(second)!!)) }
+
+        assertEquals(Connection.None, model.connected.value)
+        assertEquals(emptyList<String>(), gitHub.asked)
+        find(text(R.string.backup_connect)).assertIsEnabled()
+    }
+
+    @Test
+    fun `an approval that was not kept says so, and the way to end it at GitHub where that was not told`() {
+        show()
+        press(R.string.backup_connect)
+        val page = GitHubUrl.of(browser()!!.dataString!!)!!
+        gitHub.onTheWayBack = { File(folder.root, "connection.partial").mkdirs() }
+        gitHub.instead = { if (it.url.text.endsWith("/credentials/revoke")) throw GitHubTrouble.Offline() else null }
+        compose.runOnIdle { model.returned(gitHub.approve(page)) }
+
+        reads(R.string.backup_trouble_not_kept)
+        reads("2027-07-05 12:00까지")
+        press(R.string.backup_valid_open)
+        assertEquals("https://github.com/settings/apps/authorizations", browser()?.dataString)
     }
 
     @Test
@@ -311,8 +414,10 @@ class BackupScreenTest {
 
     private fun reads(id: Int) = reads(text(id))
 
-    private fun press(id: Int) {
-        find(hasText(text(id)) and hasClickAction()).performClick()
+    private fun press(id: Int) = press(text(id))
+
+    private fun press(words: String) {
+        find(hasText(words) and hasClickAction()).performClick()
         compose.waitForIdle()
     }
 

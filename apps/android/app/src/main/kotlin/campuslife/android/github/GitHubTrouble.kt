@@ -32,6 +32,9 @@ sealed class GitHubTrouble(said: String) : Exception(said) {
     /** The approval no longer holds: the user has to connect again. */
     class Ended : GitHubTrouble("the approval has ended")
 
+    /** The phone did not store a new approval, and it was given up; [left] is what of it still holds at GitHub. Ends the connection too. */
+    class NotKept(val left: GitHubConnection.Left) : GitHubTrouble("the new approval was not stored")
+
     /** GitHub does not take the app's own credentials: a newer version of the app has others. */
     class AppRefused : GitHubTrouble("GitHub does not take this app")
 
