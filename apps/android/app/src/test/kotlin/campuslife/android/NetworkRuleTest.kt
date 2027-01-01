@@ -12,6 +12,7 @@ import campuslife.android.github.GitHubUrl
 import campuslife.android.github.PlatformHttp
 import campuslife.android.github.ReleasedGround
 import campuslife.android.github.RigGround
+import campuslife.android.ui.BackupState
 import campuslife.android.ui.TestClock
 import java.io.File
 import java.time.Instant
@@ -32,8 +33,10 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NetworkRuleTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
-    private val sources = listOf("src/main/kotlin", "../wire/src/main", "../owner/src/main").map(::File)
-        .flatMap { root -> root.walk().filter { it.extension == "kt" } }
+
+    /** Everything that is compiled into the app, in whatever folder the build would take it from. */
+    private val sources = MODULES.map { File(it, "src") }
+        .flatMap { root -> root.walk().onEnter { it != File(root, "test") && it != File(root, "testFixtures") }.filter { it.extension in setOf("kt", "java") } }
 
     @get:Rule
     val folder = TemporaryFolder()
@@ -44,18 +47,21 @@ class NetworkRuleTest {
     /** Everything the app names that can reach a network, and everything from a library it is not known to have, by file. */
     @Test
     fun `only these files name anything of the network`() {
-        val network = """(?:java\.net|javax\.net|java\.rmi|java\.nio\.channels|android\.net|android\.webkit|sun|com\.android|org\.apache)\.[\w.]+"""
-        val known = """campuslife|androidx|android|kotlin|kotlinx\.(?:coroutines|serialization)|java\.(?:io|math|nio|security|text|time|util)|javax\.crypto"""
+        val network = """(?:java\.net|javax\.net|java\.rmi|java\.nio\.channels|java\.util\.logging|android|sun|com\.android|org\.apache)\.[\w.]+"""
+        val known = """campuslife|androidx\.(?:activity|annotation|camera|compose|core|lifecycle|room|sqlite|work)|android|kotlin|""" +
+            """kotlinx\.(?:coroutines|serialization)|java\.(?:io|math|nio|security|text|time|util)|javax\.crypto"""
         val named = sources.flatMap { file ->
             val text = file.readText()
-            val strange = Regex("""^import (?!(?:$known)\.)([\w.]+)""", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }
-            val reaching = Regex("""(?<![\w.])$network""").findAll(text).map { it.value }
-            // A java.io.File is a URI and so a URL with no import at all.
-            val made = Regex("""\btoURL\(|\.openConnection\(|\.openStream\(|\bsetDataSource\((?!it\.fd\))""").findAll(text).map { it.value }
+            val strange = Regex("""^import (?:static )?(?!(?:$known)\.)([\w.]+)""", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }
+            val reaching = Regex("""(?<![\w.])$network""").findAll(text).map { it.value }.filter { name -> ON_THE_PHONE.none { name == it || name.startsWith("$it.") } }
+            // What needs no import: a java.io.File is a URI and so a URL, a player fetches what it is given, and another program or library is none of ours.
+            val made = Regex("""\btoURL\(|\.openConnection\(|\.openStream\(|\bsetDataSource\((?!it\.fd\))|\bMediaPlayer\.create\(|\bProcessBuilder\b|\bgetRuntime\b|\bforName\(|\bloadClass\(|\bloadLibrary\(""")
+                .findAll(text).map { it.value }
             (strange + reaching + made).map { file.name to it }
         }.toSet()
 
         assertTrue(sources.size > 100)
+        for (module in MODULES) assertTrue(module, sources.any { it.startsWith(File(module, "src/main")) })
         assertEquals(
             setOf(
                 "GitHubHttp.kt" to "java.net.HttpURLConnection",
@@ -76,6 +82,37 @@ class NetworkRuleTest {
                 "UnnamedOriginals.kt" to "android.webkit.MimeTypeMap",
             ) + URIS.map { it to "android.net.Uri" },
             named,
+        )
+    }
+
+    /** A library can send by itself, and none of those here does. One that is new is looked at for that, and then named. */
+    @Test
+    fun `the app is built from these libraries alone`() {
+        val built = MODULES.flatMap { module ->
+            val blocks = Regex("""^dependencies \{\n(.*?)^\}""", setOf(RegexOption.MULTILINE, RegexOption.DOT_MATCHES_ALL)).findAll(File(module, "build.gradle.kts").readText())
+            blocks.flatMap { it.groupValues[1].lines() }.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") && !it.startsWith("test") }
+        }.toSet()
+
+        assertEquals(
+            setOf(
+                "implementation(project(\":wire\"))",
+                "implementation(project(\":owner\"))",
+                "api(libs.kotlinx.serialization.json)",
+                "implementation(libs.kotlinx.coroutines.core)",
+                "implementation(platform(libs.compose.bom))",
+                "implementation(libs.compose.material3)",
+                "implementation(libs.compose.material3.adaptive)",
+                "implementation(libs.compose.material3.adaptive.navigation.suite)",
+                "implementation(libs.activity.compose)",
+                "implementation(libs.room.runtime)",
+                "ksp(libs.room.compiler)",
+                "implementation(libs.work.runtime)",
+                "implementation(libs.camera.camera2)",
+                "implementation(libs.camera.lifecycle)",
+                "implementation(libs.camera.compose)",
+                "debugImplementation(libs.compose.ui.test.manifest)",
+            ),
+            built,
         )
     }
 
@@ -124,7 +161,7 @@ class NetworkRuleTest {
         }.toSet()
 
         // The GitHub App's own page, the name that is offered, the tag of an alarm, and an address that is filled in.
-        assertEquals(setOf("GitHubConnection.kt: campuslife-backup", "BackupModel.kt: campuslife-backup", "AlarmScheduler.kt: campuslife-alarm", "Repositories.kt: /repos/\$account/\$name"), quoted)
+        assertEquals(setOf("GitHubConnection.kt: campuslife-backup", "BackupState.kt: campuslife-backup", "AlarmScheduler.kt: campuslife-alarm", "Repositories.kt: /repos/\${account.login}/\${wish.name}"), quoted)
     }
 
     /** The app's own wiring, not a test's: [Unhurried][campuslife.android.github.Unhurried] stands before GitHub, and the connection is where no backup goes. */
@@ -135,9 +172,9 @@ class NetworkRuleTest {
         val main = Thread.currentThread()
         gitHub.install(gitHub.repo(), gitHub.repo())
         backup.connect()
-        await { backup.state.value.open != null }
-        backup.returned(gitHub.approve(backup.state.value.open!!))
-        await { backup.state.value.reach != null && !backup.state.value.busy }
+        await { backup.state.value.page != null }
+        backup.returned(gitHub.approve(backup.state.value.page!!))
+        await { backup.state.value is BackupState.Choosing.Listed && !backup.state.value.asks }
         assertTrue(File(app.noBackupFilesDir, "github-connection").isFile)
         assertEquals(emptyList<File>(), app.dataDir.walk().filter { "github" in it.name && !it.startsWith(app.noBackupFilesDir) }.toList())
 
@@ -147,17 +184,17 @@ class NetworkRuleTest {
             FakeGitHub.answer(429, FakeGitHub.message("limit"), "retry-after" to "60")
         }
         backup.look()
-        await { backup.state.value.said != null && !backup.state.value.busy }
+        await { backup.state.value.said != null }
         gitHub.asked.clear()
         gitHub.instead = { null }
         backup.look()
-        await { !backup.state.value.busy }
+        await { !backup.state.value.asks }
         assertEquals(emptyList<String>(), gitHub.asked)
         assertFalse(onMain)
 
         elapsed += 60_000
         backup.look()
-        await { !backup.state.value.busy }
+        await { !backup.state.value.asks }
         assertTrue(gitHub.asked.isNotEmpty())
     }
 
@@ -184,6 +221,21 @@ class NetworkRuleTest {
     }
 
     private companion object {
+        /** The app and the two modules it is built from. */
+        val MODULES = listOf(".", "../wire", "../owner")
+
+        /**
+         * What of Android's sends nothing: packages in which nothing does, and single classes of those in which something does, as
+         * `android.app.DownloadManager`, `android.webkit.WebView` and `android.media.MediaDrm`.
+         */
+        val ON_THE_PHONE = listOf(
+            "android.Manifest", "android.R", "android.content", "android.database", "android.graphics", "android.icu", "android.os", "android.security.keystore", "android.text", "android.util",
+        ) + listOf(
+            "Activity", "AlarmManager", "Application", "KeyguardManager", "Notification", "NotificationChannel", "NotificationManager", "PendingIntent", "Service",
+        ).map { "android.app.$it" } + listOf(
+            "AudioAttributes", "AudioFocusRequest", "AudioManager", "AudioRecordingConfiguration", "MediaPlayer", "MediaRecorder",
+        ).map { "android.media.$it" } + listOf("DocumentsContract", "OpenableColumns", "Settings").map { "android.provider.$it" } + "android.widget.Toast"
+
         /** An address of the system's own content, or one for another app to open. */
         val URIS = listOf(
             "AlarmScheduler.kt", "BackupScreen.kt", "CampusScreen.kt", "CaptureModel.kt", "ContentFiles.kt", "DocumentWriter.kt", "EvidenceModel.kt",
