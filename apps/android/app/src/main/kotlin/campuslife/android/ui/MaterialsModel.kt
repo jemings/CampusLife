@@ -327,6 +327,19 @@ class MaterialsModel(
             feed.purged(held(blob)).filter { it }.map { blob }
         }
 
+    /** The open of [key] has no name any more. */
+    fun forgetName(key: String) {
+        synchronized(lock) {
+            val now = current.value?.takeIf { it.subject.key == key } ?: return
+            current.value = now.copy(
+                subject = when (val of = now.subject) {
+                    is Subject.Shelved -> Subject.Shelved(of.entry.copy(attachment = of.entry.attachment.copy(title = null, originalFilename = null)))
+                    is Subject.Cited -> of.copy(name = null)
+                },
+            )
+        }
+    }
+
     private fun closePurged(blob: String) {
         synchronized(lock) {
             val now = current.value ?: return

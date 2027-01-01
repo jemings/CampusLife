@@ -62,10 +62,12 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
     val state by model.state.collectAsStateWithLifecycle()
     val asked = state.asked ?: return
     val plan = asked.plan
-    ForGood(stringResource(R.string.deleting_ask, asked.name), onClose = model::close, onConfirm = model::confirm) {
+    val isCapture = plan.whole != null
+    val question = if (isCapture) R.string.deleting_ask_capture else R.string.deleting_ask
+    ForGood(stringResource(question, asked.name), onClose = model::close, onConfirm = model::confirm) {
         if (asked.again) Text(stringResource(R.string.deleting_again), color = MaterialTheme.colorScheme.error)
-        Text(stringResource(R.string.deleting_goes))
-        if (plan.whole != null) Text(stringResource(R.string.deleting_whole_capture))
+        Text(stringResource(if (isCapture) R.string.deleting_goes_capture else R.string.deleting_goes))
+        if (isCapture) Text(stringResource(R.string.deleting_whole_capture))
         if (plan.withPhotos > 0) Text(stringResource(R.string.deleting_with_photos, plan.withPhotos))
         if (plan.withFiles > 0) Text(stringResource(R.string.deleting_with_files, plan.withFiles))
         if (plan.recordings.isNotEmpty()) Text(stringResource(R.string.deleting_whole_recording))
@@ -75,7 +77,8 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
         if (plan.staysElsewhere > 0) Text(stringResource(R.string.deleting_stays_elsewhere, plan.staysElsewhere))
         val (held, made) = plan.made.partition { it.isHeld }
         val (holding, beside) = made.partition { it.mayHoldIt }
-        for ((items, why) in listOf(holding to R.string.deleting_made, beside to R.string.deleting_made_beside)) {
+        val ofIt = if (isCapture) R.string.deleting_made_capture else R.string.deleting_made
+        for ((items, why) in listOf(holding to ofIt, beside to R.string.deleting_made_beside)) {
             if (items.isNotEmpty()) Text(stringResource(why))
             for (item in items) Together(item, item.id in asked.together) { model.choose(item.id, it) }
         }
@@ -112,11 +115,11 @@ internal fun deletingLine(model: DeletingModel): StatusLine? {
     val told = state.told ?: return null
     return StatusLine("deleting:$told") {
         val text = when (told.why) {
-            DeletingModel.Why.UNFINISHED -> R.string.deleting_unfinished
-            DeletingModel.Why.GONE -> R.string.deleting_gone
+            DeletingModel.Why.UNFINISHED -> if (told.isCapture) R.string.deleting_unfinished_capture else R.string.deleting_unfinished
+            DeletingModel.Why.GONE -> if (told.isCapture) R.string.deleting_gone_capture else R.string.deleting_gone
             DeletingModel.Why.FILES_LEFT -> R.string.deleting_files_left
-            DeletingModel.Why.FAILED -> R.string.deleting_failed
+            DeletingModel.Why.FAILED -> if (told.isCapture) R.string.deleting_failed_capture else R.string.deleting_failed
         }
-        ToldLine(stringResource(text, told.name), stringResource(R.string.for_good), model::dismissTold, Modifier.padding(horizontal = 16.dp))
+        ToldLine(stringResource(text, told.name.orEmpty()), stringResource(R.string.for_good), model::dismissTold, Modifier.padding(horizontal = 16.dp))
     }
 }

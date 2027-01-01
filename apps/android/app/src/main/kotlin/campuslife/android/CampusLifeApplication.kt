@@ -59,11 +59,13 @@ import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.DeletingModel
+import campuslife.android.ui.EvidenceModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.ItemCreator
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.RenamingModel
@@ -76,6 +78,7 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.time.Clock
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -152,7 +155,10 @@ class AppGraph(
             listOf(
                 "taking in the recordings left" to { recordings.recover() },
                 "taking in the photos left" to { photos.recover() },
-                "the look at what goes for good" to { owner.look() },
+                "the look at what goes for good" to {
+                    owner.look()
+                    forgetWords()
+                },
             ),
         )
     }
@@ -184,7 +190,10 @@ class AppGraph(
     /** The "할 일" tab (#117); a check goes through [items], whose write hook plans the alarms again at once (decision 1). */
     val agenda: AgendaModel by lazy {
         // The list's day turns at once (#117).
-        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today, review::beyondBody).also { onTimeSet(it::lookAgain) }
+        AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today, review::beyondBody).also {
+            onTimeSet(it::lookAgain)
+            forgets += { it.creator.forget(::hasItem) }
+        }
     }
 
     /** Home (#15 decision 5), and the quick note typed there (decision 6). */
@@ -205,7 +214,11 @@ class AppGraph(
     /** "카드 복습" (#66). */
     val cards: CardsModel by lazy {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        CardsModel(Recalls(owner, items), clock, scope, ItemCreator(items::createAll, scope, blank = ItemCreate.CARD), today).also { onTimeSet(it::lookAgain) }
+        val writer = ItemCreator(items::createAll, scope, blank = ItemCreate.CARD, hasCourse = agenda::hasCourse)
+        CardsModel(Recalls(owner, items), clock, scope, writer, today).also {
+            onTimeSet(it::lookAgain)
+            forgets += { writer.forget(::hasItem) }
+        }
     }
 
     /** The evidence open over a review of "카드 복습", only of the card whose answer shows (#236 decision 9). */
@@ -213,6 +226,7 @@ class AppGraph(
 
     val campus: CampusModel by lazy {
         CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), thrown = trash::thrown)
+            .also { forgets += { it.forget(::hasItem) } }
     }
 
     /** The files screens open for a Blob: the original here. */
@@ -223,6 +237,7 @@ class AppGraph(
         val lectures = Lectures(db, items)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         StockModel(lectures.observeStock(), lectures, materials::open, MaterialShelf(db)::named, materialsModel(MaterialShelf(db).observe()), player, scope)
+            .also { forgetsMaterial(it.evidence) }
     }
 
     /** The evidence open in the Inbox (#76 PR3, #236). */
@@ -237,31 +252,51 @@ class AppGraph(
         val stock = originals.observe()
         val opener = materialsModel(stock.map { it.files }, originals::named, originals::observeHeld)
         StockModel(stock, Lectures(db, items), materials::open, originals::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            .also { forgetsMaterial(it.evidence) }
     }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
         BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            .also { forgets += { it.forget(::hasItem) } }
     }
 
     /** One for all screens that throw an Item away, and "휴지통". */
     val trash: TrashModel by lazy {
-        TrashModel(items, Trash(owner) { forgetForms(); alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        TrashModel(items, Trash(owner) { forgetWords(); alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            .also { forgets += { it.forget(::hasItem) } }
     }
 
     /** One for all screens that name a lecture or a file. */
-    val renaming: RenamingModel by lazy { RenamingModel(items, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+    val renaming: RenamingModel by lazy {
+        RenamingModel(items, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { forgets += it::forgetGone }
+    }
 
     /** One for all screens that show an original. "설정" counts those no row names. */
     val deleting: DeletingModel by lazy {
         DeletingModel(Deleting(owner, ::clear), CoroutineScope(SupervisorJob() + Dispatchers.IO), deleted = settingsModel::load)
     }
 
-    /** Ends what is typed over the Items that are gone for good. */
-    private fun forgetForms() {
-        val here = { id: String -> db.cache().get(EntityName.ITEM.value, id) != null }
-        agenda.creator.forget(here)
-        cards.writer.forget(here)
+    /** What each model made so far that keeps words, typed or shown, of a thing does as that thing may be gone for good. */
+    private val forgets = CopyOnWriteArrayList<() -> Unit>()
+
+    /** The key of an original no row names, which is its sha256 ([UnnamedOriginals]). */
+    private val sha256 = Regex("[0-9a-f]{64}")
+
+    /** Has every model let go of the words of what is gone for good, which would be saved with the screen too. */
+    private fun forgetWords() = forgets.forEach { it() }
+
+    /** Whether the Item [id] is here, in the trash or not. */
+    private fun hasItem(id: String): Boolean = db.cache().get(EntityName.ITEM.value, id) != null
+
+    /** Whether the material open under [key] is deleted: its Attachment is gone, or no row names the Blob it is of. */
+    private fun isGone(key: String): Boolean {
+        val blob = Subject.Cited.blobOf(key) ?: key.takeIf(sha256::matches) ?: return db.cache().get(EntityName.ATTACHMENT.value, key) == null
+        return !owner.isNamed(blob) && !owner.isUnnamed(blob)
+    }
+
+    private fun forgetsMaterial(evidence: EvidenceModel) {
+        forgets += { evidence.forget(::isGone) }
     }
 
     /** Empties [trace] of what is [gone]; those of the store the owner has emptied. */
@@ -270,7 +305,7 @@ class AppGraph(
         Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
         Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
         Trace.EXCERPTS -> excerpts.clear()
-        Trace.FORMS -> forgetForms()
+        Trace.FORMS -> forgetWords()
         Trace.NOTIFICATIONS -> alarms.replan()
     }
 
@@ -285,7 +320,10 @@ class AppGraph(
             CardMaker(owner, items),
             clock,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        )
+        ).also {
+            forgets += { it.forgetGone(::hasItem) }
+            forgetsMaterial(it.evidence)
+        }
     }
 
     /** The app's one player, whatever destination plays (#236 decision 10); nothing plays while [recordings] records, a paused recording too. */
@@ -306,7 +344,7 @@ class AppGraph(
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
             cites,
             turns,
-        )
+        ).also { forgetsMaterial(it.evidence) }
     }
 
     /** What opens the originals of [files], as long as each is [held]; an export writes one where the user chose, through the system's picker. */
@@ -343,7 +381,7 @@ class AppGraph(
     val photos: Photos by lazy { Photos(captures, recordings, AndroidRecordingClock(context), File(context.filesDir, PHOTOS)) }
 
     /** The Inbox tab (#64). */
-    val inbox: InboxModel by lazy { InboxModel(review, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+    val inbox: InboxModel by lazy { InboxModel(review, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { forgets += it::forgetGone } }
 
     val capture: CaptureModel by lazy {
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))

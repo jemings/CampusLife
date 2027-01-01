@@ -252,6 +252,12 @@ class LecturesModel(
         synchronized(lock) { if (!evidence.saving()) forget() }
     }
 
+    /** Leaves the lecture open when it is not [here] any more: its title is the user's. */
+    fun forgetGone(here: (lectureId: String) -> Boolean) {
+        val gone = now.value?.session?.takeIf { !here(it) } ?: return
+        synchronized(lock) { if (now.value?.session == gone) leave() }
+    }
+
     /** Drops all that is open. */
     private fun forget() = synchronized(lock) {
         evidence.drop()

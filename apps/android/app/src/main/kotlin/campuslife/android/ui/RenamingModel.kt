@@ -57,6 +57,12 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
         now.value = null
     }
 
+    /** Closes the name of what is not here any more: it is of what was deleted for good. */
+    fun forgetGone() = inOrder.add {
+        val asked = now.value ?: return@add
+        if (data.drawn(asked.of, setOf(TITLE)) == null) now.update { if (it?.of == asked.of) null else it }
+    }
+
     fun save() {
         val asked = now.value?.takeIf { it.isSavable } ?: return
         inOrder.add {
@@ -89,10 +95,11 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
 
     private fun textOf(row: UserData.Drawn, key: String): String? = (row.values.getValue(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    /** The dot and what is after it, as of a file's type; none of a name that is only that. */
-    private fun endingOf(name: String): String = name.lastIndexOf('.').let { if (it > 0) name.substring(it) else "" }
+    /** The dot and what is after it, as of a file's type ([ENDING]); none where a dot is a part of the name, as in "3. 트리". */
+    private fun endingOf(name: String): String = ENDING.find(name)?.value.orEmpty()
 
     private companion object {
+        val ENDING = Regex("(?<=.)\\.[A-Za-z0-9]{1,8}$")
         const val TITLE = "title"
         const val RECEIVED = "original_filename"
         const val SAVED_CHARS = 10_000

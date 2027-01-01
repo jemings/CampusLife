@@ -231,7 +231,7 @@ private fun Cards(
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
             items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
-                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, courses, pressed = capture.id in pressed) {
+                CaptureCard(capture, (begun.makes[capture.id] ?: InboxModel.Make()).of(courses), actions, courses, pressed = capture.id in pressed) {
                     for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
                     // What it says is on the card already.
                     val (texts, held) = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words }.partition { it is Thing.File && it.entry.isSharedText }
@@ -417,6 +417,7 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
             }
             if (making.kind != null && ItemKind(making.kind) in ItemCreate.OF_COURSE) {
                 CourseChoice(courses, making.course, enabled = !pressed) { id -> actions.type(capture.id) { it.copy(course = id) } }
+                if (making.lacksCourse && courses.isNotEmpty()) Text(stringResource(R.string.create_refused_no_course), style = MaterialTheme.typography.bodySmall)
             }
             Button(
                 onClick = { actions.makeItem(capture.id) },

@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import campuslife.android.agenda.ItemCreate
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.Review
 import campuslife.android.data.isTooLong
 import campuslife.wire.ItemKind
@@ -43,8 +44,14 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
         /** Whether [title] is one an Item can have. */
         val titled: Boolean get() = title.isNotBlank() && !isTooLong(title)
 
+        /** Whether it is of a course, and none is chosen. */
+        val lacksCourse: Boolean get() = kind != null && course == null && ItemKind(kind) in ItemCreate.OF_COURSE
+
         /** Whether it is all an Item needs. */
-        val isWhole: Boolean get() = titled && kind != null && (course != null || ItemKind(kind) !in ItemCreate.OF_COURSE)
+        val isWhole: Boolean get() = titled && kind != null && !lacksCourse
+
+        /** Without a course that is not one of [courses], as it went to the trash since it was chosen. */
+        fun of(courses: List<StudyCourse>): Make = if (courses.any { it.id == course }) this else copy(course = null)
     }
 
     /** What the user began on the Inbox and the store has not taken, by the id of its Capture. */
@@ -122,6 +129,12 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     override fun dismissFailed(id: String) = beginning.update { it.copy(failed = it.failed - id) }
 
     override fun forget(id: String) = beginning.update { it.without(id) }
+
+    /** Ends what is typed on the Captures that have nothing of theirs here any more: it may be their words. */
+    fun forgetGone() {
+        val gone = beginning.value.run { makes.keys + failed.keys + asked }.filterNot(review::hasWords)
+        beginning.update { gone.fold(it) { begun, id -> begun.without(id) } }
+    }
 
     /**
      * Takes up what a process the system killed had begun, as the screen saved it. Only a process that begins is given one:

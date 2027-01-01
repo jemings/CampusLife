@@ -204,7 +204,7 @@ class OwnerDevice(
      * Whether a row names the Blob [sha256]: a file of a Capture, one not finished yet too, or what an Artifact or a layer of
      * handwriting names in any place. A Locator in an Item is no name: a purge leaves it there, marked, once the Blob is gone.
      */
-    private fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
+    fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
 
     internal companion object {
         /** How long an Item stays in the trash. */

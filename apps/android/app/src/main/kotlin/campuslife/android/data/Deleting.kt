@@ -187,7 +187,8 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
                 val (going, staying) = plan.made.partition { it.id in together && !it.isHeld }
                 for (each in going) if (!each.isTrashed) apply(Delete(newId(), MutableEntity.ITEM, each.id))
                 check(letGo(going.mapTo(HashSet()) { it.id }).size == going.size) { "an Item chosen to go stayed" }
-                val shortened = madeOfWords(attachments(blobs = plan.originals))
+                // With the Capture goes the way to its text, though another has the same.
+                val shortened = if (plan.whole != null) evidencedBy(listOf("capture:${plan.whole}")) else madeOfWords(attachments(blobs = plan.originals))
                 for (each in staying) if (each.id in shortened) noLongerWhole(each)
             }
             if (plan.whole == null) owner.purge(plan.originals, first) else owner.purgeCapture(plan.whole, first)

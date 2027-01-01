@@ -477,6 +477,15 @@ class EvidenceModel(
         kept.on(LectureEvent.MaterialClosed)
     }
 
+    /** Lets go of the name of the material open when it [isGone], by its key: what says that it is deleted does not say its words. */
+    fun forget(isGone: (key: String) -> Boolean) {
+        val key = kept.material?.key?.takeIf(isGone) ?: return
+        synchronized(lock) {
+            kept.material?.takeIf { it.key == key }?.let { kept.on(LectureEvent.MaterialOpened(it.copy(name = null))) }
+            opener.forgetName(key)
+        }
+    }
+
     override fun placed(place: Place.InPages, pages: Int) = kept.on(
         when (place) {
             is Place.Slide -> LectureEvent.SlidePlaced(place, pages)

@@ -245,6 +245,12 @@ class CampusModel(
     /** Ends what is typed on a term or a course that is gone. */
     fun forget(form: Form) = editors.update { it.without(form.began.key) }
 
+    /** Ends what is typed on the terms and the courses that are not [here] any more, in the trash neither. */
+    fun forget(here: (id: String) -> Boolean) {
+        val gone = editors.value.all.filterValues { form -> form.began.id?.let { !here(it) } == true }.keys
+        editors.update { now -> gone.fold(now) { forms, key -> forms.without(key) } }
+    }
+
     /** Stores what is typed on the editor open and closes it, or says there why not. */
     fun save() = store(Notice.SAVED) { typed ->
         when (typed) {
