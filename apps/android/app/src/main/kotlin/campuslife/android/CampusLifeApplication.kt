@@ -52,6 +52,7 @@ import campuslife.android.record.AndroidRecordingClock
 import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
+import campuslife.android.search.sharedWords
 import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.BindingModel
 import campuslife.android.ui.CampusModel
@@ -263,7 +264,7 @@ class AppGraph(
 
     /** The search, over every destination. */
     val search: SearchModel by lazy {
-        SearchModel({ db.cache().observeSearchRows() }, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        SearchModel({ db.cache().observeSearchRows() }, CoroutineScope(SupervisorJob() + Dispatchers.Default)) { sharedWords(files, it) }
     }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */

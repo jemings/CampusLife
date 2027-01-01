@@ -99,7 +99,7 @@ class SearchPlaces(
         }
     }
 
-    /** A file, or what a Capture says itself, as "자료" has it. */
+    /** A file, a shared text, or what a Capture says itself, as "자료" has it. */
     @Composable
     private fun TakenFound(hit: Hit, search: SearchModel) {
         val taken by stock.stock.collectAsStateWithLifecycle()
@@ -146,7 +146,7 @@ class SearchPlaces(
 
     private fun Stock.find(hit: Hit): Thing? = things.firstOrNull {
         when (hit.what) {
-            Hit.What.FILE -> it is Thing.File && it.id == hit.id
+            Hit.What.FILE, Hit.What.SHARED -> it is Thing.File && it.id == hit.id
             else -> it is Thing.Words && it.capture == hit.id
         }
     }

@@ -34,7 +34,7 @@ data class Hit(
     /** What else of it is searched. */
     val others: List<String>,
 ) {
-    enum class What { ITEM, FILE, QUICK_NOTE, ADDRESS, NOTE }
+    enum class What { ITEM, FILE, QUICK_NOTE, ADDRESS, NOTE, SHARED }
 
     companion object {
         fun keyOf(what: What, id: String): String = "${what.name}:$id"
@@ -46,10 +46,15 @@ data class Hit(
 }
 
 /** How many things of each sort were looked through. */
-data class Looked(val items: Int = 0, val files: Int = 0, val words: Int = 0)
+data class Looked(val items: Int = 0, val files: Int = 0, val words: Int = 0, val shared: Int = 0)
 
 /** What there is to search, ready to be scanned: in the order it is shown in. */
-class Index internal constructor(private val entries: List<Entry>, val looked: Looked) {
+class Index internal constructor(
+    private val entries: List<Entry>,
+    val looked: Looked,
+    /** Whether shared texts are still to be read ([IndexReader.readShared]): their words are not among these yet. */
+    val pending: Boolean,
+) {
     internal class Entry(val hit: Hit, val title: String, val all: String)
 
     /**
@@ -81,9 +86,11 @@ class Index internal constructor(private val entries: List<Entry>, val looked: L
 
 /**
  * Makes an [Index] of the rows of items, captures, attachments and relations. What was read of a row is kept for the next
- * time the rows are given, for as long as its rev is the same and it is among them.
+ * time the rows are given, for as long as its rev is the same and it is among them. The words of a shared text are in no row:
+ * [wordsIn] gives them from its original, which never changes under its sha256, so they are kept by it while a row here names
+ * it. Only one call at a time.
  */
-class IndexReader {
+class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
     private sealed interface Read {
         class Item(
             val kind: ItemKind,
@@ -95,7 +102,8 @@ class IndexReader {
             val isTrashed: Boolean,
         ) : Read
 
-        class Attachment(val captureId: String, val name: Text?, val cameAs: Text?) : Read
+        /** [shared] is the sha256 of a text another app shared, null for a file. */
+        class Attachment(val captureId: String, val name: Text?, val cameAs: Text?, val shared: String?) : Read
 
         class Capture(val note: Text?, val url: Text?, val day: LocalDate?) : Read
     }
@@ -105,7 +113,31 @@ class IndexReader {
 
     private class Kept(val rev: Long, val read: Read?)
 
+    /** What was read of the rows given last. */
+    private class Rows(
+        val items: Map<String, Read.Item>,
+        val attachments: Map<String, Read.Attachment>,
+        val captures: Map<String, Read.Capture>,
+        val about: Map<String, List<String>>,
+    ) {
+        val shared: Set<String> = attachments.values.mapNotNullTo(HashSet()) { it.shared }
+    }
+
     private var kept = HashMap<String, Kept>()
+    private var last = Rows(emptyMap(), emptyMap(), emptyMap(), emptyMap())
+
+    /** The words of the shared texts read so far, by sha256; null for one that could not be. */
+    private val words = HashMap<String, Text?>()
+
+    /** Reads the shared texts of the rows given last that were not read yet, and makes their [Index] anew. [check] as [Index.find]'s. */
+    fun readShared(check: () -> Unit = {}): Index {
+        for (sha256 in last.shared) {
+            if (sha256 in words) continue
+            check()
+            words[sha256] = wordsIn(sha256)?.let(::textOf)
+        }
+        return indexOf(last)
+    }
 
     fun read(rows: List<CachedRow>): Index {
         val items = HashMap<String, Read.Item>()
@@ -130,15 +162,17 @@ class IndexReader {
             }
         }
         kept = now
-        return indexOf(items, attachments, captures, about)
+        last = Rows(items, attachments, captures, about)
+        words.keys.retainAll(last.shared)
+        return indexOf(last)
     }
 
-    private fun indexOf(
-        items: Map<String, Read.Item>,
-        attachments: Map<String, Read.Attachment>,
-        captures: Map<String, Read.Capture>,
-        about: Map<String, List<String>>,
-    ): Index {
+    private fun indexOf(rows: Rows): Index {
+        val items = rows.items
+        val attachments = rows.attachments
+        val captures = rows.captures
+        val about = rows.about
+
         fun courseNamed(id: String?): String? =
             items[id]?.takeIf { it.kind == ItemKind.COURSE && !it.isTrashed }?.title?.shown
 
@@ -156,6 +190,7 @@ class IndexReader {
         var ofItems = 0
         var ofFiles = 0
         var ofWords = 0
+        var ofShared = 0
         for ((id, item) in items) {
             if (item.isTrashed) continue
             val course = courseNamed(item.courseId) ?: courseAbout("item:$id").takeIf { item.kind != ItemKind.COURSE }
@@ -163,11 +198,14 @@ class IndexReader {
             ofItems++
         }
         for ((id, file) in attachments) {
-            val name = file.name ?: continue
-            val came = listOfNotNull(file.cameAs?.takeIf { it.shown != name.shown })
+            val content = file.shared?.let { words[it] }
+            // Without a name there is nothing to find until its words are read.
+            val name = file.name ?: if (content != null) NONE else continue
+            val others = listOfNotNull(file.cameAs?.takeIf { it.shown != name.shown }, content)
             val course = courseAbout("attachment:$id", "capture:${file.captureId}")
-            entries += entry(Hit.What.FILE, id, null, name, course, captures[file.captureId]?.day, null, came)
-            ofFiles++
+            val what = if (file.shared == null) Hit.What.FILE else Hit.What.SHARED
+            entries += entry(what, id, null, name, course, captures[file.captureId]?.day, null, others)
+            if (file.shared == null) ofFiles++ else if (content != null) ofShared++
         }
         val filled = attachments.values.mapTo(HashSet()) { it.captureId }
         for ((id, capture) in captures) {
@@ -182,7 +220,7 @@ class IndexReader {
             ofWords++
         }
         entries.sortWith(SHOWN)
-        return Index(entries, Looked(ofItems, ofFiles, ofWords))
+        return Index(entries, Looked(ofItems, ofFiles, ofWords, ofShared), pending = rows.shared.any { it !in words })
     }
 
     private fun entry(
@@ -223,7 +261,7 @@ class IndexReader {
             .mapNotNull { (it as? JsonPrimitive)?.takeIf { choice -> choice.isString }?.content?.let(::textOf) }
         val day = dayOf(fields["date"]) ?: dayOf(json["due_at"]) ?: dayOf(json["starts_at"])
         val progress = fields["progress"]?.let { wireJson.decodeFromJsonElement(Progress.serializer(), it) }
-        val others = listOfNotNull(json.text("body")) + choices + listOfNotNull(fields.text("url"))
+        val others = listOfNotNull(json.text("body")) + TYPED.mapNotNull { fields.text(it) } + choices + listOfNotNull(fields.text("url"))
         return Read.Item(kind, title, others, fields.string("course_id"), day, progress, isTrashed = json.string("deleted_at") != null)
     }
 
@@ -231,7 +269,8 @@ class IndexReader {
         val role = wireJson.decodeFromJsonElement(AttachmentRole.serializer(), json["role"] ?: return null)
         if (role != AttachmentRole.FILE && role != AttachmentRole.TEXT) return null
         val came = json.text("original_filename")
-        return Read.Attachment(json.string("capture_id") ?: return null, json.text("title") ?: came, came)
+        val shared = if (role == AttachmentRole.TEXT) json.string("blob_sha256") ?: return null else null
+        return Read.Attachment(json.string("capture_id") ?: return null, json.text("title") ?: came, came, shared)
     }
 
     /** The day of an instant, as it is in Korea, or of a local_date; null for neither. */
@@ -256,6 +295,11 @@ class IndexReader {
 
     private companion object {
         const val TAG = "IndexReader"
+
+        /** The members of the fields of an Item that are whatever was typed (FreeTextTest reads them off the schemas). */
+        val TYPED = listOf(
+            "instructor", "room", "place_text", "scope_text", "submission", "eligibility_text", "documents_text", "due_text",
+        )
         val ZONE: ZoneId = ZoneId.of(DISPLAY_ZONE)
         val NONE = Text("", "")
 

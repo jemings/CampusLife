@@ -8,6 +8,7 @@ import campuslife.android.search.IndexReader
 import campuslife.android.search.Looked
 import campuslife.android.search.wordsOf
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ensureActive
@@ -18,20 +19,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * The search over all that is on this phone (#311 decision 11). The [rows] are read and folded when it starts, followed while
- * it goes on, and let go as it is left: nothing of them is written anywhere. The words typed and the thing open are all that
+ * it goes on, and let go as it is left: nothing of them is written anywhere. The shared texts, which [wordsIn] reads from their
+ * originals, join what is found after the rows. The words typed and the thing open are all that
  * is kept for the process after this one ([saved]). The work runs in [scope], off the main thread in the app.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: CoroutineScope) {
+class SearchModel(
+    private val rows: () -> Flow<List<CachedRow>>,
+    scope: CoroutineScope,
+    private val wordsIn: (sha256: String) -> String? = { null },
+) {
     /** What there is to [query]: the things found, and how many were looked through. */
-    data class Found(val query: String, val hits: List<Hit>, val looked: Looked)
+    data class Found(val query: String, val hits: List<Hit>, val looked: Looked, val pending: Boolean = false)
 
     /** A turn of reading the rows; it begins anew with each. */
     private data class Reading(val on: Boolean = false, val turn: Int = 0)
@@ -66,11 +72,17 @@ class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: Coroutin
         scope.launch {
             reading.collectLatest { turn ->
                 if (!turn.on) return@collectLatest
-                val reader = IndexReader()
-                combine(rows().conflate().map(reader::read), typed, ::Pair)
+                val reader = IndexReader(wordsIn)
+                val indexes = rows().conflate().transformLatest { rows ->
+                    val context = currentCoroutineContext()
+                    val first = reader.read(rows)
+                    emit(first)
+                    if (first.pending) emit(reader.readShared { context.ensureActive() })
+                }
+                combine(indexes, typed, ::Pair)
                     .mapLatest { (read, query) ->
                         val context = coroutineContext
-                        read to Found(query, read.find(wordsOf(query)) { context.ensureActive() }, read.looked)
+                        read to Found(query, read.find(wordsOf(query)) { context.ensureActive() }, read.looked, read.pending)
                     }
                     .collect { (read, found) -> publish(turn, read, found) }
             }
@@ -81,9 +93,11 @@ class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: Coroutin
         if (reading.value != turn) return
         index = read
         shown.value = found
-        // As the rows have it now: it may be renamed, and one in the trash or deleted is there no more.
-        chosen.value = (chosen.value?.key ?: wanted)?.let(read::hit)
-        wanted = null
+        // As the rows have it now: it may be renamed, and one in the trash or deleted is there no more. A shared text is not
+        // there either until it is read.
+        val key = chosen.value?.key ?: wanted
+        chosen.value = key?.let(read::hit) ?: chosen.value?.takeIf { read.pending }
+        wanted = key.takeIf { chosen.value == null && read.pending }
     }
 
     fun start() = synchronized(lock) {
@@ -120,6 +134,8 @@ class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: Coroutin
     fun forget() = synchronized(lock) {
         if (!on.value) return
         reading.update { it.copy(turn = it.turn + 1) }
+        // What is open stays open until the rows are read anew, without the words it came with.
+        chosen.value = chosen.value?.copy(title = "", others = emptyList())
         drop()
     }
 
@@ -129,7 +145,8 @@ class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: Coroutin
     }
 
     /** Every text of the rows held now, for the test that nothing of what is deleted stays. */
-    internal fun holding(): List<String> = index?.texts().orEmpty() + shown.value?.hits.orEmpty().flatMap { listOf(it.title) + it.others }
+    internal fun holding(): List<String> =
+        index?.texts().orEmpty() + (shown.value?.hits.orEmpty() + listOfNotNull(chosen.value)).flatMap { listOf(it.title) + it.others }
 
     fun saved(): Bundle? = synchronized(lock) {
         if (!on.value) return null

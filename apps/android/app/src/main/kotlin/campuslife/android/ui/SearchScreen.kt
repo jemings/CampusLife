@@ -154,6 +154,8 @@ private fun Told(found: SearchModel.Found?, sought: List<String>) {
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             found == null -> Text(stringResource(R.string.search_reading))
+            // Until they are read nothing can be said not to be there.
+            found.pending && sought.isNotEmpty() && found.hits.isEmpty() -> Text(stringResource(R.string.search_reading_shared))
             sought.isEmpty() -> {
                 Text(stringResource(R.string.search_what))
                 NotSearched()
@@ -163,13 +165,16 @@ private fun Told(found: SearchModel.Found?, sought: List<String>) {
                 Text(lookedThrough(found.looked))
                 NotSearched()
             }
-            else -> Text(stringResource(R.string.search_count, found.hits.size), style = MaterialTheme.typography.bodySmall)
+            else -> {
+                Text(stringResource(R.string.search_count, found.hits.size), style = MaterialTheme.typography.bodySmall)
+                if (found.pending) Text(stringResource(R.string.search_reading_shared), style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
 
 @Composable
-private fun lookedThrough(looked: Looked): String = stringResource(R.string.search_looked, looked.items, looked.files, looked.words)
+private fun lookedThrough(looked: Looked): String = stringResource(R.string.search_looked, looked.items, looked.files, looked.words, looked.shared)
 
 @Composable
 private fun NotSearched() = Text(stringResource(R.string.search_not_searched), style = MaterialTheme.typography.bodySmall)
@@ -219,6 +224,7 @@ internal fun sortOf(hit: Hit): String = when (hit.what) {
     Hit.What.QUICK_NOTE -> stringResource(R.string.search_quick_note)
     Hit.What.ADDRESS -> stringResource(R.string.search_address)
     Hit.What.NOTE -> stringResource(R.string.search_note)
+    Hit.What.SHARED -> stringResource(R.string.search_shared)
 }
 
 @Composable
