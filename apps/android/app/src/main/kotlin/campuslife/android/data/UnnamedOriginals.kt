@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -28,7 +29,11 @@ import kotlinx.coroutines.flow.map
 class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFiles) {
     private val types = ConcurrentHashMap<String, String>()
 
-    fun observe(): Flow<Stock> = owner.db.cache().observeMaterialRows().conflate().map { stock() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    fun observe(): Flow<Stock> = combine(owner.db.cache().observeMaterialRows(), owner.db.owner().observePurges()) { _, _ -> }
+        .conflate().map { stock() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    /** Whether the original [sha256] is here, as originals go. */
+    fun observeHeld(sha256: String): Flow<Boolean> = owner.db.owner().observePurges().map { files.has(sha256) }
 
     private fun stock() = Stock(owner.unnamed().map(::fileOf).sortedWith(compareByDescending<Thing.File> { it.at }.thenBy { it.id }))
 

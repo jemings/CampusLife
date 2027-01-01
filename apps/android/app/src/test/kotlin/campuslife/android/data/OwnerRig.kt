@@ -2,7 +2,12 @@ package campuslife.android.data
 
 import android.content.Context
 import android.database.Cursor
+import android.database.CursorWrapper
+import android.database.sqlite.SQLiteFullException
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import campuslife.android.AppGraph
 import campuslife.wire.CaptureCommit
@@ -87,11 +92,34 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
         }
     }
 
+    /** The -wal cannot be emptied into the database's file, as on a full disk. */
+    @Volatile
+    var logFails = false
+
+    /** Runs once the -wal was emptied, before the owner does anything more. */
+    var afterLog: () -> Unit = {}
+
+    private inner class Filling(private val helper: SupportSQLiteOpenHelper) : SupportSQLiteOpenHelper by helper {
+        override val writableDatabase: SupportSQLiteDatabase
+            get() = object : SupportSQLiteDatabase by helper.writableDatabase {
+                override fun query(query: SupportSQLiteQuery): Cursor {
+                    if (logFails && "wal_checkpoint" in query.sql) throw SQLiteFullException("disk full")
+                    val answer = helper.writableDatabase.query(query)
+                    return if ("wal_checkpoint" !in query.sql) answer else object : CursorWrapper(answer) {
+                        override fun close() {
+                            super.close()
+                            afterLog()
+                        }
+                    }
+                }
+            }
+    }
+
     val blobs = File(folder, AppGraph.BLOBS)
     val store = StoreFolder(File(folder, AppGraph.STORE), File(folder, AppGraph.DAMAGED_STORES), time)
     val files = Originals(blobs)
     val db: CampusLifeDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java, store.database.path)
-        .openHelperFactory(store.openHelperFactory())
+        .openHelperFactory { Filling(store.openHelperFactory().create(it)) }
         .addCallback(EveryCommitSynced)
         .setQueryCallback({ _, _ -> onStatement() }, Runnable::run)
         .allowMainThreadQueries()
@@ -105,6 +133,9 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
 
     override fun close() = db.close()
 }
+
+/** A purge of one original with nothing asked first. */
+internal fun OwnerDevice.purge(sha256: String) = purge(setOf(sha256))
 
 /** Everything the rows of the owner say, table by table, but for the times of the answers and the looks. */
 internal fun CampusLifeDatabase.everything(): Map<String, List<List<String?>>> = mapOf(

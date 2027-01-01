@@ -248,6 +248,14 @@ interface CacheDao {
     @Query("SELECT id FROM entity_cache WHERE entity = 'relation' AND substr(id, 1, length(:end) + 1) = :end || '|' ORDER BY id")
     fun relationsFrom(end: String): List<String>
 
+    /** The Items in the trash, and what a conflict of any row left to choose, again each time the rows change; a narrowing its caller checks. */
+    @Query("SELECT * FROM entity_cache WHERE (entity = 'item' AND instr(data, '\"deleted_at\":\"') > 0) OR entity = 'conflict_record' ORDER BY id")
+    fun observeTrash(): Flow<List<CachedRow>>
+
+    /** The ids of the Relations that end at [end]. */
+    @Query("SELECT id FROM entity_cache WHERE entity = 'relation' AND substr(id, -length(:end) - 1) = '|' || :end ORDER BY id")
+    fun relationsTo(end: String): List<String>
+
     @Query(ALL_ITEMS)
     fun observeItems(): Flow<List<ItemRow>>
 
@@ -357,6 +365,13 @@ interface OwnerDao {
     @Query("SELECT * FROM tombstone")
     fun tombstones(): List<TombstoneRow>
 
+    /** Whether a row went for good since the -wal was last emptied, which may say then what the row said. */
+    @Query("SELECT EXISTS (SELECT 1 FROM tombstone WHERE rev > COALESCE((SELECT change_seq FROM emptied_log), 0))")
+    fun isLogToEmpty(): Boolean
+
+    @Upsert
+    fun put(emptied: EmptiedLog)
+
     @Query("DELETE FROM tombstone WHERE entity = :entity AND id = :id")
     fun removeTombstone(entity: String, id: String)
 
@@ -381,6 +396,10 @@ interface OwnerDao {
 
     @Upsert
     fun put(purged: PurgedBlob)
+
+    /** Again as an original goes, one no row names too. */
+    @Query("SELECT count(*) FROM purged_blob")
+    fun observePurges(): Flow<Int>
 
     @Query("SELECT * FROM purged_blob")
     fun purgedBlobs(): List<PurgedBlob>

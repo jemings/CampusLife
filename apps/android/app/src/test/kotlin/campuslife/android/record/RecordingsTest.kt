@@ -1038,6 +1038,77 @@ class RecordingsTest {
         }
     }
 
+    /** What a deletion for good asks (D53): the folder of the Capture or the one it was revived from, and no other recording's. */
+    @Test
+    fun `what is left of a recording to be deleted goes, and a recording not stored yet stays`() {
+        val lost = twoSegmentsWithoutCapture()
+        whileNoCopyFits { nextProcess().recover() }
+        val left = folder.newFolder("left")
+        File(root, lost).copyRecursively(left, overwrite = true)
+        val next = nextProcess()
+        next.recover()
+        val revived = captures.listed().single().id
+        for (name in listOf(lost, revived)) left.copyRecursively(File(root, name), overwrite = true)
+        val going = next.start(campus.addCourse("다른 과목", CourseFields()))
+
+        fun folders() = root.listFiles { file -> file.isDirectory }.orEmpty().map { it.name }.toSet()
+
+        next.forget(setOf("another"), emptySet())
+        assertEquals(setOf(lost, revived, going), folders())
+
+        next.forget(setOf(revived, going), emptySet())
+        assertEquals(setOf(going), folders())
+    }
+
+    /** As of an original no row names after the database was lost (D53): no Capture tells its folder, and [Recordings.recover] would revive it. */
+    @Test
+    fun `a sound to be deleted goes from a folder without a Capture by its bytes, and every other sound stays`() {
+        val lost = twoSegmentsWithoutCapture()
+        val next = nextProcess()
+        fun left() = File(root, lost).listFiles().orEmpty().filter { it.name.startsWith("seg-") && it.length() > 0 }.map(BlobFiles::sha256Of)
+
+        val silent = File(root, "without sound").apply { mkdirs() }
+
+        next.forget(emptySet(), setOf("ab".repeat(32)))
+        assertEquals(setOf(ABC_SHA, DE_SHA), left().toSet())
+        next.forget(emptySet(), setOf(ABC_SHA))
+        assertEquals(listOf(DE_SHA), left())
+        next.forget(emptySet(), setOf(DE_SHA))
+
+        assertFalse("its journal is left", File(root, lost).exists())
+        assertTrue("a folder that held none of it went", silent.exists())
+        next.recover()
+        assertEquals(emptyList<String>(), captures.listed().map { it.id })
+    }
+
+    @Test
+    fun `a recording not taken in again yet that lost a part of its sound is revived from the rest`() {
+        twoSegmentsWithoutCapture()
+        val next = nextProcess()
+
+        next.forget(emptySet(), setOf(ABC_SHA))
+        next.recover()
+
+        assertEquals(listOf(DE_SHA), db.commits().single().attachments.map { it.blobSha256 })
+    }
+
+    /** What is stored is not to be deleted then: the next start would take it in anew from here. */
+    @Test
+    fun `a sound that cannot be deleted from its folder is said not to be`() {
+        val lost = twoSegmentsWithoutCapture()
+        val sealed = captures.capture(Origin(OriginType.RECORD), listOf(Captures.Incoming({ "abc".byteInputStream() }, Captures.NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))))
+        File(root, lost).copyRecursively(File(root, sealed))
+        val next = nextProcess()
+        for (folder in listOf(lost, sealed)) assertTrue(File(root, folder).setWritable(false))
+
+        try {
+            assertThrows(IOException::class.java) { next.forget(emptySet(), setOf(ABC_SHA)) }
+            assertThrows(IOException::class.java) { next.forget(setOf(sealed), emptySet()) }
+        } finally {
+            for (folder in listOf(lost, sealed)) File(root, folder).setWritable(true)
+        }
+    }
+
     @Test
     fun `a recording whose folder cannot be listed is not taken for an empty one`() {
         val lost = twoSegmentsWithoutCapture()

@@ -65,8 +65,15 @@ sealed interface Thing {
     }
 }
 
-/** All that was taken in and is on this phone, the last first; [lectures] are those there are that show a thing, by its id. */
-data class Stock(val things: List<Thing>, private val lectures: Map<String, List<Lecture>> = emptyMap()) : Citable {
+/**
+ * All that was taken in and is on this phone, the last first; [lectures] are those there are that show a thing, by its id, and
+ * [captures] the ids of the Captures it was read from.
+ */
+data class Stock(
+    val things: List<Thing>,
+    private val lectures: Map<String, List<Lecture>> = emptyMap(),
+    private val captures: Set<String> = emptySet(),
+) : Citable {
     override val files: List<MaterialShelf.Entry> = things.filterIsInstance<Thing.File>().map { it.entry }
     override val photos: List<LecturePhoto> = things.filterIsInstance<Thing.Photo>().map { it.photo }
     override val recordings: List<LectureRecording> = things.filterIsInstance<Thing.Sound>().map { it.recording }
@@ -82,6 +89,9 @@ data class Stock(val things: List<Thing>, private val lectures: Map<String, List
 
     /** What came with the Capture [id]. */
     fun of(id: String): List<Thing> = byCapture[id].orEmpty()
+
+    /** What there is of the Capture [id], nothing once all was deleted; null of one taken in since this was read. */
+    fun leftOf(id: String): List<Thing>? = of(id).takeIf { id in captures }
 }
 
 /** Whether another app shared it as a text, which has no name of its own. */

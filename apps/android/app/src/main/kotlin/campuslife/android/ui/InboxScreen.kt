@@ -229,8 +229,9 @@ private fun Cards(
                 CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed) {
                     for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
                     // What it says is on the card already.
-                    val held = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words || it is Thing.File && it.entry.isSharedText }
-                    val titles = titlesOf(held)
+                    val (texts, held) = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words }.partition { it is Thing.File && it.entry.isSharedText }
+                    val titles = titlesOf(texts + held)
+                    for (text in texts) DeletesThing(text, titles.getValue(text.id), opens)
                     if (on != null) for (thing in held) ThingRow(thing, on, session, name = titles.getValue(thing.id))
                 }
             }

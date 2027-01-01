@@ -30,10 +30,7 @@ class ExcerptsTest {
     private val blobs by lazy { BlobFiles(File(folder.root, "blobs")) }
     private val materials by lazy { MaterialFiles(blobs) }
 
-    /** How many times what was read had to be forgotten. */
-    private var clears = 0L
-
-    private fun excerpts() = Excerpts(materials::open) { clears }
+    private fun excerpts() = Excerpts(materials::open)
 
     /** The current extraction of [SNAPSHOT], as Review puts it on a card. */
     private lateinit var current: Excerpts.Extraction
@@ -197,7 +194,7 @@ class ExcerptsTest {
         val of = Excerpts({ blob, large ->
             opened++
             materials.open(blob, large)
-        }) { clears }
+        })
 
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(Excerpt.Shown("본문", cut = false), of.kept(head))
@@ -216,7 +213,7 @@ class ExcerptsTest {
         var opened = 0
         val of = Excerpts({ blob, large ->
             if (opened++ == 0) flowOf(Opened.Ready(File(folder.root, "gone"))) else materials.open(blob, large)
-        }) { clears }
+        })
 
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
         assertEquals(2, opened)
@@ -229,7 +226,7 @@ class ExcerptsTest {
         val of = Excerpts({ _, _ ->
             opened++
             flowOf(Opened.Ready(File(folder.root, "gone")))
-        }) { clears }
+        })
 
         assertEquals(Excerpt.Unavailable(Reason.CLEARED), excerpt(head, of))
         assertEquals(2, opened)
@@ -273,10 +270,24 @@ class ExcerptsTest {
         val of = excerpts()
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
 
-        clears++
+        of.clear()
 
         assertNull(of.kept(head))
         assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+    }
+
+    @Test
+    fun `what is being read as all is forgotten is not kept after`() {
+        val sha256 = extracted(body(block("본문", listOf(), 0)))
+        lateinit var of: Excerpts
+        of = Excerpts { _, _ ->
+            of.clear()
+            flowOf(Opened.Ready(blobs.file(sha256)))
+        }
+
+        assertEquals(Excerpt.Shown("본문", cut = false), excerpt(head, of))
+
+        assertNull(of.kept(head))
     }
 
     @Test

@@ -143,6 +143,7 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
         val snapshots = snapshotsOf(artifacts)
         val extractions = extractionsOf(artifacts)
         val inbox = Inbox.of(rows)
+        val files = rows.filter { it.entity == EntityName.ATTACHMENT }.map { wireJson.decodeFromJsonElement(Attachment.serializer(), it.data) }.groupBy { it.captureId }
         val suggestions = rows.filter { it.entity == EntityName.SUGGESTION }.associateBy { it.id }
         val wanted = inbox.suggestions.mapNotNull { (it.proposal() as? Proposal.ItemPatch)?.id }
         val items = wanted.distinct().chunked(IDS_PER_QUERY)
@@ -165,12 +166,10 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
         }
         return Shown(
             cards = inbox.suggestions.map(::card),
-            captures = inbox.captures,
+            // One whose originals were deleted for good says nothing any more, and nothing is made of it (D53).
+            captures = inbox.captures.filter { it.id in files || it.userNote != null || it.url != null },
             held = rows.filter { it.entity == EntityName.CAPTURE }.mapTo(HashSet()) { it.id },
-            texts = rows.filter { it.entity == EntityName.ATTACHMENT }
-                .map { wireJson.decodeFromJsonElement(Attachment.serializer(), it.data) }
-                .filter { it.role == AttachmentRole.TEXT }
-                .groupBy({ it.captureId }, { it.blobSha256 }),
+            texts = files.mapValues { (_, of) -> of.filter { it.role == AttachmentRole.TEXT }.map { it.blobSha256 } }.filterValues { it.isNotEmpty() },
         )
     }
 

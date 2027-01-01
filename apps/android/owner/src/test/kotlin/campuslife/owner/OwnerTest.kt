@@ -13,6 +13,7 @@ import org.junit.Test
 
 private const val NOTE = "10000000-0000-4000-8000-000000000001"
 private const val OTHER_NOTE = "10000000-0000-4000-8000-000000000002"
+private const val THIRD_NOTE = "10000000-0000-4000-8000-000000000003"
 private const val CAPTURE = "c0000000-0000-4000-8000-000000000001"
 private const val PHOTO = "a0000000-0000-4000-8000-000000000001"
 private const val OTHER_PHOTO = "a0000000-0000-4000-8000-000000000002"
@@ -261,6 +262,19 @@ class OwnerTest {
 
         assertEquals("a look, and one for each Item", 3, begun)
         assertEquals(listOf("item:$OTHER_NOTE"), store.state().rows.map { "${it.ref}" })
+    }
+
+    /** The user deleted them for good a moment after: what a [monthLater] would do is done now, for all of them or none. */
+    @Test
+    fun `what the user lets go of leaves the trash in one transaction, and its words the Outbox`() {
+        applied(note(1, NOTE), note(2, OTHER_NOTE, "남는 글"), note(3, THIRD_NOTE), delete(4, "item", NOTE), delete(5, "item", THIRD_NOTE))
+        val before = store.transactions.size
+
+        assertEquals(listOf(NOTE, THIRD_NOTE), owner.letGo(setOf(THIRD_NOTE, OTHER_NOTE, NOTE)))
+
+        assertEquals(1, store.transactions.size - before)
+        assertNothingLeftOf(SECRET)
+        assertTrue("남는 글" in body(2))
     }
 
     // Purge

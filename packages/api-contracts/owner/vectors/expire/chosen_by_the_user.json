@@ -1,0 +1,174 @@
+{
+  "about": "The user lets the card and the note go a moment after they came to the trash: each goes with all that hangs on it, by id. The task beside them in the trash was not chosen. The lecture was, and is not in the trash; and of the last one chosen there is no row.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "before": {
+    "change_seq": 13,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 4,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 4, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000002",
+        "rev": 5,
+        "data": {
+          "fields": {"course_id": "10000000-0000-4000-8000-000000000001", "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}},
+          "id": "10000000-0000-4000-8000-000000000002",
+          "kind": "lecture_session",
+          "rev": 5,
+          "schema_version": 1,
+          "title": "3주차"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000005",
+        "rev": 6,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000005",
+          "to": "item:10000000-0000-4000-8000-000000000005",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000002",
+        "rev": 7,
+        "data": {
+          "from": "item:10000000-0000-4000-8000-000000000004",
+          "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000002",
+          "to": "item:10000000-0000-4000-8000-000000000002",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "recall",
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "rev": 8,
+        "data": {"at": "2026-03-02T00:00:00.000Z", "id": "e0000000-0000-4000-8000-000000000001", "item_id": "10000000-0000-4000-8000-000000000005", "rating": "again"}
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000009",
+        "rev": 10,
+        "data": {
+          "entity_ref": "item:10000000-0000-4000-8000-000000000005",
+          "id": "f0000000-0000-4000-8000-000000000009",
+          "resolved": {"at": "2026-03-02T00:00:00.000Z", "mutation_id": "f0000000-0000-4000-8000-000000000010"}
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000005",
+        "rev": 11,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {},
+          "id": "10000000-0000-4000-8000-000000000005",
+          "kind": "flashcard",
+          "rev": 11,
+          "schema_version": 1,
+          "title": "이 그림은?"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 12,
+        "data": {
+          "body": "전위 순회\n중위 순회",
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 12,
+          "schema_version": 1,
+          "title": "트리 순회"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 13,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 13,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "6552b87a561df0e137cf7acb74dbfa1e1126d1c81fd492731a91dbca6e369da1"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "6cc239a5cc47a01ec8f7eee7ed5c5c4b8f1781fa7a51f0c1d861f98cc71c04a2"}
+    ]
+  },
+  "item_ids": ["10000000-0000-4000-8000-000000000005", "10000000-0000-4000-8000-000000000004", "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000099"],
+  "expired": ["10000000-0000-4000-8000-000000000004", "10000000-0000-4000-8000-000000000005"],
+  "after": {
+    "change_seq": 19,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 4,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 4, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000002",
+        "rev": 5,
+        "data": {
+          "fields": {"course_id": "10000000-0000-4000-8000-000000000001", "date": {"date": "2026-03-02", "tz": "Asia/Seoul"}},
+          "id": "10000000-0000-4000-8000-000000000002",
+          "kind": "lecture_session",
+          "rev": 5,
+          "schema_version": 1,
+          "title": "3주차"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000003",
+        "rev": 13,
+        "data": {
+          "deleted_at": "2026-03-02T00:00:00.000Z",
+          "fields": {"progress": "planned"},
+          "id": "10000000-0000-4000-8000-000000000003",
+          "kind": "task",
+          "rev": 13,
+          "schema_version": 1,
+          "title": "복습하기"
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "relation", "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000002", "rev": 14, "purged_at": null},
+      {"entity": "relation", "id": "item:10000000-0000-4000-8000-000000000004|about|item:10000000-0000-4000-8000-000000000005", "rev": 15, "purged_at": null},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "rev": 16, "purged_at": null},
+      {"entity": "conflict_record", "id": "f0000000-0000-4000-8000-000000000009", "rev": 17, "purged_at": null},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "rev": 18, "purged_at": null},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "rev": 19, "purged_at": null}
+    ],
+    "created_content": [
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000002", "content_sha256": "985dd873f0b427fffcc15f95cc34aeb6301151e19ef4c0634c8850ce037a659b"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000003", "content_sha256": "a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "24fbda40d47151f5a35a1884d5644cc1097832063d08ae1702e6cc89c0c54699"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000005", "content_sha256": "6552b87a561df0e137cf7acb74dbfa1e1126d1c81fd492731a91dbca6e369da1"},
+      {"entity": "recall", "id": "e0000000-0000-4000-8000-000000000001", "content_sha256": "6cc239a5cc47a01ec8f7eee7ed5c5c4b8f1781fa7a51f0c1d861f98cc71c04a2"}
+    ]
+  }
+}

@@ -182,7 +182,8 @@ private fun pendingWrite(subject: String, to: Uri): String = "$subject\n$to"
 
 /**
  * An open (#76 decision 2), beside the list it was opened from or in its place: Back closes it, except while an original is
- * being written, which a close would leave unsaid. [removed] tells that its file is no longer among those of the shelf.
+ * being written, which a close would leave unsaid. [removed] tells that its file is no longer among those of the shelf, and
+ * [beside] is what stands beside the button that closes it.
  */
 @Composable
 fun MaterialOpen(
@@ -192,9 +193,10 @@ fun MaterialOpen(
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
     title: String = titleOf(session),
+    beside: @Composable () -> Unit = {},
 ) {
     BackHandler(enabled = session.step != Step.Saving, onBack = actions::close)
-    MaterialSessionView(session, actions, modifier, viewer, removed, title)
+    MaterialSessionView(session, actions, modifier, viewer, removed, title, beside)
 }
 
 /** What an open is called: its file's name. */
@@ -211,6 +213,7 @@ fun MaterialSessionView(
     viewer: MaterialViewer = PlatformViewer,
     removed: Boolean = false,
     title: String = titleOf(session),
+    beside: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     // The viewer scrolls its own pages in the room there is; what is said instead of it may need more.
@@ -220,6 +223,7 @@ fun MaterialSessionView(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             if (session.step !is Step.Fetching && session.step !is Step.Large && session.step != Step.Saving) {
+                beside()
                 OutlinedButton(onClick = actions::close) { Text(stringResource(R.string.materials_close)) }
             }
         }

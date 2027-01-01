@@ -27,6 +27,7 @@ draft release campuslife-originals-<n> 의 첨부            원본. <sha256>, �
 | `owner` | `id`, `epoch`, `device_id` | 새로 만듦: `id`는 늘 0. 되살린 것은 새 epoch이고(D24) 다른 기기. 매니페스트의 epoch은 쓰는 쪽이 견주는 값 |
 | `owner_look` | `steady_ms`, `elapsed_ms`, `change_seq`, `outbox_seq` | 두고 감: 그 휴대폰이 켜져 있던 시간. 빈 채로 시작하므로 휴지통의 30일을 다시 셈 |
 | `purged_blob` | `sha256`, `written_ms` | 두고 감: 그 휴대폰의 파일 이야기 |
+| `emptied_log` | `id`, `change_seq` | 두고 감: 그 휴대폰의 `owner.db-wal`을 어디까지 비웠는지. 되살린 것은 빈 채로 시작해, 삭제 기록이 있으면 첫 정리가 한 번 비움 |
 | `mutation_outbox` | `seq`, `mutation_id`, `op`, `entity`, `entity_id`, `body`, `state`, `result`, `answered_at_ms`, `retries` | 두고 감: 결과는 이미 행에 있고, 다시 보낼 기기가 없음 |
 | `local_capture` | `id`, `seal`, `draft` | 두고 감: 아직 녹음하는 것. 멈추면 행이 되어 다음 백업에 듦 |
 | `local_attachment` | `id`, `capture_id`, `position`, `sha256`, `body` | 두고 감: 위와 같음 |

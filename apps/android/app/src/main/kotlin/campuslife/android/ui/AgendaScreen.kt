@@ -59,7 +59,7 @@ import java.time.format.DateTimeFormatter
  * beside it or in its place the Item [AgendaModel.openItem] names or the create form. Back closes whichever is open (#15).
  */
 @Composable
-fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Modifier) {
+fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Modifier, onThrowAway: ((UserData.ItemView) -> Unit)? = null) {
     val open by model.openItem.collectAsStateWithLifecycle()
     val items by model.items.collectAsStateWithLifecycle()
     val conflicted by model.conflicted.collectAsStateWithLifecycle()
@@ -117,6 +117,12 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                         onClose = model::close,
                         editor = model.editor,
                         beyondBody = model.beyondBody,
+                        onThrowAway = onThrowAway?.let {
+                            { view ->
+                                model.close()
+                                it(view)
+                            }
+                        },
                     )
                 }
                 else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))
@@ -265,8 +271,9 @@ internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, d
 /**
  * The Item [shown]: its kind, progress, dates and reminders in Seoul, its body and what the Capture it was made of says
  * [beyondBody]; with an [editor], its progress, its reminders and its due time change here (#117 decision 6). Null while the
- * Items are read.
+ * Items are read. [onThrowAway] throws it away.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ItemScreen(
     shown: ItemShown?,
@@ -275,12 +282,16 @@ fun ItemScreen(
     modifier: Modifier = Modifier,
     editor: ItemEditor? = null,
     beyondBody: (itemId: String) -> String? = { null },
+    onThrowAway: ((UserData.ItemView) -> Unit)? = null,
 ) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(ITEM_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        TextButton(onClick = onClose) { Text(stringResource(R.string.item_back)) }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onClose) { Text(stringResource(R.string.item_back)) }
+            if (onThrowAway != null && shown is ItemShown.Here) TextButton({ onThrowAway(shown.view) }) { Text(stringResource(R.string.trash_throw)) }
+        }
         when (shown) {
             null -> Text(stringResource(R.string.agenda_loading))
             ItemShown.Missing -> Text(stringResource(R.string.item_missing))

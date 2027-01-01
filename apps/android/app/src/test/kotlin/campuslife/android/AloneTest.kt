@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -38,6 +40,7 @@ import campuslife.android.ui.CREATE_SAVE
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.HOME_RECORD
 import campuslife.android.ui.INBOX_LIST
+import campuslife.android.ui.LECTURE_PAGE
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PHOTO_TAG
 import campuslife.android.ui.Photo
@@ -58,6 +61,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -211,6 +215,101 @@ class AloneTest {
             // No player plays it, with its records or without: what tells where its sounds are was never written.
             assertArrayEquals(cut, written(hasContentDescription(".mp4", substring = true) and hasText(app.getString(R.string.materials_save)), screen))
         }
+    }
+
+    @Test
+    fun `a task thrown away is taken back, is restored from the trash, and once deleted for good is nowhere`() {
+        awaitUpkeep()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            add("비밀 보고서")
+            throwAway("비밀 보고서")
+            press(hasText(app.getString(R.string.agenda_undo)))
+            throwAway("비밀 보고서")
+            compose.goTo(Destination.TRASH)
+            press(hasContentDescription(app.getString(R.string.trash_restore_named, "비밀 보고서")))
+            waitFor(hasText(app.getString(R.string.trash_empty)))
+            throwAway("비밀 보고서")
+            compose.goTo(Destination.TRASH)
+            press(hasContentDescription(app.getString(R.string.for_good_named, "비밀 보고서")))
+            sayYes()
+            waitFor(hasText(app.getString(R.string.trash_empty)))
+            // The list shows the rows before their log is emptied.
+            val words = String("비밀 보고서".toByteArray(), Charsets.ISO_8859_1)
+            compose.waitUntil(TIMEOUT) { app.dataDir.walk().none { it.isFile && words in it.readText(Charsets.ISO_8859_1) } }
+        }
+    }
+
+    private fun throwAway(task: String) {
+        compose.goTo(Destination.AGENDA)
+        press(hasText(task))
+        press(hasText(app.getString(R.string.trash_throw)))
+        waitFor(hasText(app.getString(R.string.trash_thrown, task)))
+    }
+
+    private fun sayYes() = press(hasText(app.getString(R.string.for_good)) and hasAnyAncestor(isDialog()))
+
+    /** Each from where it is open: a text with the task made of it, a recording as it plays, and an original no row names. */
+    @Test
+    fun `an original deleted for good is closed, stops, and is not back in the next process, and nothing else goes`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        awaitUpkeep()
+        // With the sound this test hears.
+        startProcessAgain()
+        val unnamed = listOf("5c", "6d").map { File(app.filesDir, "${AppGraph.BLOBS}/${it.repeat(32)}").apply { parentFile!!.mkdirs() }.also { file -> file.writeText("이름 없음 $it") } }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
+            record("앞 강의".toByteArray(), photo = board)
+            share("동아리 모집, 3월 9일까지")
+            compose.goTo(Destination.INBOX)
+            val card = hasAnyAncestor(hasTestTag(INBOX_LIST))
+            waitFor(hasSetTextAction() and card)
+            compose.onNode(hasSetTextAction() and card).performScrollTo().performTextInput("동아리 지원")
+            press(hasText(app.getString(R.string.tab_agenda)) and card)
+            press(hasText(app.getString(R.string.inbox_make)) and card)
+            waitFor(hasText(app.getString(R.string.inbox_empty)))
+
+            compose.goTo(Destination.CAPTURE)
+            press(named(R.string.materials_open_named, R.string.things_text) and hasAnyAncestor(hasTestTag(THINGS_LIST)))
+            waitFor(hasText("동아리 모집, 3월 9일까지"))
+            press(named(R.string.for_good_named, R.string.things_text))
+            waitFor(hasText("동아리 지원 (할 일)"))
+            sayYes()
+            waitFor(hasText(app.getString(R.string.materials_purged)))
+            press(hasText(app.getString(R.string.materials_close)))
+            waitFor(hasText(app.getString(R.string.capture_deleted)))
+            assertTrue(store { app.graph.items.items() }.none { it.title == "동아리 지원" })
+
+            compose.goTo(Destination.LECTURES)
+            press(hasText("자료구조", substring = true))
+            press(hasText(app.getString(R.string.lectures_to_materials)))
+            press(named(R.string.lectures_listen_named, R.string.lectures_recording))
+            compose.waitUntil(TIMEOUT) { sounds.sounding() != null }
+            press(named(R.string.for_good_named, R.string.lectures_recording))
+            waitFor(hasText(app.getString(R.string.deleting_photos_stay, 1)))
+            sayYes()
+            waitFor(hasText(app.getString(R.string.materials_purged)))
+            assertNull(sounds.sounding())
+            press(hasText(app.getString(R.string.materials_close)))
+            compose.onNodeWithTag(LECTURE_PAGE).performScrollToIndex(0)
+            press(hasText(app.getString(R.string.trash_throw)))
+            waitFor(hasText(app.getString(R.string.agenda_undo)))
+            compose.goTo(Destination.TRASH)
+            press(hasContentDescription("자료구조", substring = true) and hasText(app.getString(R.string.trash_restore)))
+            waitFor(hasText(app.getString(R.string.trash_empty)))
+
+            compose.goTo(Destination.SETTINGS)
+            press(hasText(app.getString(R.string.settings_unnamed_open)))
+            press(hasContentDescription("5c5c5c5c", substring = true) and hasText(app.getString(R.string.for_good)))
+            sayYes()
+            compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasContentDescription("5c5c5c5c", substring = true)).fetchSemanticsNodes().isEmpty() }
+            press(hasText(app.getString(R.string.settings_back)))
+            waitFor(hasText("원본 1개", substring = true))
+        }
+        startProcessAgain()
+
+        val left = File(app.filesDir, AppGraph.BLOBS).listFiles().orEmpty()
+        assertEquals(setOf(board.toList(), unnamed.last().readBytes().toList()), left.map { it.readBytes().toList() }.toSet())
+        assertEquals("the record of each stays", 2, store { app.graph.captures.listed() }.size)
     }
 
     /** The photo taken outside a recording opens among the materials, and is bound to the lecture there is on the tab. */

@@ -1,5 +1,6 @@
 package campuslife.android.capture
 
+import campuslife.android.data.BlobFiles
 import campuslife.android.data.Captures
 import campuslife.android.record.RecordingClock
 import campuslife.android.record.Recordings
@@ -10,6 +11,7 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.time.Instant
 import java.util.Locale
 
@@ -79,6 +81,7 @@ class Photos(
      * died comes a second time. A folder whose name is not a shot's stays as it is, and so does a photo that cannot be stored
      * now: it holds up no other, and why is thrown once all were tried.
      */
+    @Synchronized
     fun recover() {
         val failures = folder.listFiles().orEmpty().sortedBy { it.name }.mapNotNull { left ->
             val (at, id, during, policy) = SHOT.matchEntire(left.name)?.destructured ?: return@mapNotNull null
@@ -91,6 +94,19 @@ class Photos(
             }.exceptionOrNull()
         }
         failures.firstOrNull()?.let { first -> throw first.also { failures.drop(1).forEach(it::addSuppressed) } }
+    }
+
+    /**
+     * Deletes what is left here of the photos [sha256s], which are stored and are to be deleted for good: [recover] would take them
+     * in anew. One that cannot be deleted throws.
+     */
+    @Synchronized
+    fun forget(sha256s: Set<String>) {
+        for (left in folder.listFiles().orEmpty()) {
+            if (!SHOT.matches(left.name) || synchronized(taking) { left.name in taking }) continue
+            for (picture in left.listFiles().orEmpty()) if (BlobFiles.sha256Of(picture) in sha256s) Files.delete(picture.toPath())
+            left.delete()
+        }
     }
 
     /**

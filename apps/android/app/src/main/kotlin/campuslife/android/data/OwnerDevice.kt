@@ -45,9 +45,15 @@ class OwnerDevice(
             if (result.result != MutationOutcome.APPLIED && result.result != MutationOutcome.CONFLICT) throw NotApplied(result)
             return result
         }
+
+        /** Lets go for good of those of [itemIds] that are in the trash, with their words; returns the ids of those that went ([Owner.letGo]). */
+        fun letGo(itemIds: Set<String>): Set<String> = owner.letGo(itemIds).toSet()
     }
 
     private val writing = Writing()
+
+    /** Lets go for good of those of [itemIds] that are in the trash; returns the ids of those that went. */
+    fun letGo(itemIds: Set<String>): Set<String> = write { letGo(itemIds) }.also { afterCommit(::emptyLog) }
 
     /**
      * Runs [work] in one transaction: all it applied and wrote is stored, or, when it throws, none. No original goes meanwhile,
@@ -72,28 +78,64 @@ class OwnerDevice(
     }
 
     /**
-     * Removes the Blob [sha256]: its rows in one transaction, which writes down that its file is to go, then the file. If the
-     * process dies between them, the next [look] goes on from what was written down. The Items written from it stay but for
-     * [itemIds] ([Owner.purge]), and so do the words [Review.makeItem] copied into an Item (PR5 of #311 decides on them).
+     * Removes the Blobs [sha256s]: their rows in one transaction, which writes down that their files are to go, then the files. If
+     * the process dies between them, the next [look] goes on from what was written down. What [first] writes is of the same
+     * transaction and before it. What the user is told and what else goes is of [Deleting], which asks for this.
      *
      * This is the only thing an original goes for. That no row names one is no reason: rows may be lost with nothing said, and
-     * the original is then all there is.
+     * the original is then all there is. It goes when the user names it.
      */
-    fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge {
+    fun purge(sha256s: Set<String>, first: Writing.() -> Unit = {}): Purge {
         check(!db.inTransaction()) { "a purge began within a transaction, whose failure would bring back its rows and not its file" }
         return files.hold {
-            // No screen shows an original no row names, to be purged.
-            if (!isNamed(sha256)) return@hold Purge.Refused(Purge.Why.NOTHING_HELD)
-            val purge = db.inTransaction {
-                owner.purge(sha256, itemIds).also { if (it is Purge.Purged) it.removedBlobs.forEach(::writeDown) }
+            val removed = try {
+                db.inTransaction {
+                    writing.first()
+                    sha256s.sorted().flatMap { sha256 ->
+                        when (val purge = owner.purge(sha256)) {
+                            is Purge.Purged -> purge.removedBlobs.onEach(::writeDown)
+                            is Purge.Refused -> throw Refusal(purge)
+                        }
+                    }
+                }
+            } catch (refusal: Refusal) {
+                return@hold refusal.why
             }
-            if (purge is Purge.Purged) finishPurges()
-            purge
+            // Gone they are by now: what fails here is done by the next look, and is no failure of the purge.
+            afterCommit(::finishPurges)
+            dropParts()
+            afterCommit(::emptyLog)
+            Purge.Purged(removed)
         }
     }
 
+    /** Ends the transaction of a purge the owner refused. */
+    private class Refusal(val why: Purge.Refused) : RuntimeException()
+
+    /** Whether the file of one of [sha256s] is here. */
+    fun holdsAny(sha256s: Set<String>): Boolean = sha256s.any(files::has)
+
+    /** Whether [sha256] is an original here that no row names ([unnamed]). */
+    fun isUnnamed(sha256: String): Boolean = files.has(sha256) && !isNamed(sha256) && db.owner().purgedBlobs().none { it.sha256 == sha256 }
+
     private fun writeDown(removed: String) {
         files.writtenMs(removed)?.let { db.owner().put(PurgedBlob(removed, it)) }
+    }
+
+    private fun dropParts() {
+        for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
+    }
+
+    /**
+     * Has the -wal, which holds rows as they were, emptied into the database's file, where what goes is written over
+     * ([inTransaction]), and writes down how far it was. Until it is, as while another thread reads for long, every look tries again.
+     */
+    private fun emptyLog() {
+        if (!db.owner().isLogToEmpty()) return
+        // What goes meanwhile may be in the log again once it was emptied.
+        val upTo = db.owner().changeSeq()
+        val busy = db.query("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() && it.getInt(0) != 0 }
+        if (busy) Log.w(TAG, "what was deleted is in the -wal still; it was being read") else db.owner().put(EmptiedLog(changeSeq = upTo))
     }
 
     /** Deletes the files the purges wrote down. What fails stays written down for the next time. */
@@ -123,7 +165,8 @@ class OwnerDevice(
         last(TRASH)?.let { owner.expireTrash(writtenUpTo = it.changeSeq) }
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
         finishPurges()
-        for ((name, failure) in files.dropParts()) Log.w(TAG, "$name was not deleted; the next look tries again", failure)
+        dropParts()
+        emptyLog()
     }
 
     /**
@@ -158,14 +201,16 @@ class OwnerDevice(
      */
     private fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
 
-    private companion object {
-        const val TAG = "OwnerDevice"
+    internal companion object {
+        /** How long an Item stays in the trash. */
         val TRASH: Duration = Duration.ofDays(30)
-        val ANSWERS: Duration = Duration.ofDays(60)
-        val DAY: Duration = Duration.ofDays(1)
-        val NAMING = listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value, EntityName.ANNOTATION_LAYER.value)
-        val SHA256 = Regex("\\b[0-9a-f]{64}\\b")
 
-        fun newId(): String = UUID.randomUUID().toString()
+        private const val TAG = "OwnerDevice"
+        private val ANSWERS: Duration = Duration.ofDays(60)
+        private val DAY: Duration = Duration.ofDays(1)
+        private val NAMING = listOf(EntityName.ATTACHMENT.value, EntityName.ARTIFACT.value, EntityName.ANNOTATION_LAYER.value)
+        private val SHA256 = Regex("\\b[0-9a-f]{64}\\b")
+
+        private fun newId(): String = UUID.randomUUID().toString()
     }
 }

@@ -82,7 +82,7 @@ class HubPanesWindowsTest(private val window: String, private val twoPanes: Bool
             open(Destination.CAMPUS)
             detail(text(R.string.campus_add_slot)).performScrollTo().assertIsDisplayed()
             detail(text(R.string.campus_save)).performScrollTo().assertIsDisplayed()
-            detail(text(R.string.campus_delete)).performScrollTo().assertIsDisplayed()
+            detail(text(R.string.trash_throw)).performScrollTo().assertIsDisplayed()
         }
     }
 

@@ -71,7 +71,7 @@ def test_a_file_the_hub_has_no_memory_for_is_refused(tmp_path, monkeypatch):
 def test_the_trash_lets_none_go_and_some_and_more_than_one():
     _, counts = owner_cases.written(SEED, [("expire", number) for number in range(60)])
 
-    assert {("expire", "0"), ("expire", "1"), ("expire", "2")} <= counts.keys()
+    assert {("expire", how, count) for how in ("over", "chosen") for count in "012"} <= counts.keys()
 
 
 def test_every_operation_has_its_share():

@@ -23,13 +23,17 @@ class ModelStore(val db: CampusLifeDatabase) : AutoCloseable {
     fun scope(dispatcher: CoroutineDispatcher = Dispatchers.Unconfined, context: CoroutineContext = EmptyCoroutineContext): CoroutineScope =
         CoroutineScope(SupervisorJob() + dispatcher + context).also { scopes += it }
 
-    /** Makes each write the Outbox takes fail, as a full disk does, until [freeDisk]. */
-    fun fillDisk() = db.openHelper.writableDatabase.execSQL("CREATE TRIGGER disk_full BEFORE INSERT ON mutation_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    /** Makes each write the Outbox takes, and each end of a row, fail, as a full disk does, until [freeDisk]. */
+    fun fillDisk() = WRITTEN.forEach { db.openHelper.writableDatabase.execSQL("CREATE TRIGGER disk_full_$it BEFORE INSERT ON $it BEGIN SELECT RAISE(ABORT, 'disk full'); END") }
 
-    fun freeDisk() = db.openHelper.writableDatabase.execSQL("DROP TRIGGER disk_full")
+    fun freeDisk() = WRITTEN.forEach { db.openHelper.writableDatabase.execSQL("DROP TRIGGER disk_full_$it") }
 
     override fun close() {
         runBlocking { for (scope in scopes) scope.coroutineContext.job.cancelAndJoin() }
         db.close()
+    }
+
+    private companion object {
+        val WRITTEN = listOf("mutation_outbox", "tombstone")
     }
 }

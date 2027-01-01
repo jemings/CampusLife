@@ -91,10 +91,18 @@ class Owner(
      * to be thirty days old by something other than that clock: an Item written after it, which a delete is, stays.
      */
     fun expireTrash(writtenUpTo: Long): List<String> {
-        val end = TrashEnd(now(), writtenUpTo)
+        val end = TrashEnd.after30Days(now(), writtenUpTo)
         return store.transaction { tables -> end.due(Rows(tables)) }
             .filter { item -> store.transaction { tables -> end.expire(Rows(tables), item) } }
             .map(Ref::id)
+    }
+
+    /**
+     * Lets go now of those of [itemIds] that are in the trash, as the user says: no clock is asked, and all go in one transaction.
+     * Returns the ids of those that went. One with an open ConflictRecord stays, as at the end of the thirty days.
+     */
+    fun letGo(itemIds: Set<String>): List<String> = store.transaction { tables ->
+        byId(itemIds.map { Ref(Entity.ITEM, it) }).filter { TrashEnd.NOW.expire(Rows(tables), it) }.map(Ref::id)
     }
 
     private fun readable(body: String): SentMutation {

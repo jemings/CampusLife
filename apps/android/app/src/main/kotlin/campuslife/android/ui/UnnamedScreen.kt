@@ -27,7 +27,7 @@ internal fun SettingsPages(layout: AppLayout, model: SettingsModel, unnamed: Sto
     if (listed) UnnamedList(layout, unnamed, viewer) { listed = false } else SettingsScreen(model, modifier.besideHinge(layout.hinge)) { listed = true }
 }
 
-/** The originals no row names, each to open, hand to another app or save, and none to delete (#311). */
+/** The originals no row names, each to open, hand to another app or save, and to delete one at a time, never all at once (D53). */
 @Composable
 private fun UnnamedList(layout: AppLayout, model: StockModel, viewer: MaterialViewer, onBack: () -> Unit) {
     val stock by model.stock.collectAsStateWithLifecycle()

@@ -3,6 +3,7 @@ package campuslife.android.capture
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.AppGraph
 import campuslife.android.campus.Campus
+import campuslife.android.data.BlobFiles
 import campuslife.android.data.Phone
 import campuslife.android.data.PhoneTime
 import campuslife.android.data.commits
@@ -17,6 +18,7 @@ import campuslife.wire.CommitAttachment
 import campuslife.wire.CourseFields
 import campuslife.wire.OriginType
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 import org.junit.After
@@ -110,6 +112,32 @@ class PhotosTest {
         assertEquals(listOf(taken, CapturedAtPrecision.EXACT, CloudPolicy.LOCAL_ONLY), listOf(photo.capturedAt, photo.capturedAtPrecision, photo.cloudPolicy))
         assertEquals(listOf("칠판"), kept())
         assertEquals("the photo is there twice", 0, camera.list().orEmpty().size)
+    }
+
+    /** A deletion for good asks it (D53): the rows of the photo are gone after, and the next start would take it in as a new one. */
+    @Test
+    fun `what is left of a photo to be deleted goes, and no other photo`() {
+        val shots = listOf("칠판", "다른 칠판").map(::shoot)
+        startAgain()
+        val going = shoot("칠판")
+        val gone = BlobFiles.sha256Of(shots.first().file)
+
+        photos.forget(setOf(gone))
+
+        assertEquals("the one not stored yet and the other one", setOf(shots.last().file, going.file), left().toSet())
+    }
+
+    @Test
+    fun `a photo that cannot be deleted from its folder is said not to be`() {
+        val left = shoot("칠판")
+        startAgain()
+        assertTrue(left.file.parentFile!!.setWritable(false))
+
+        try {
+            assertThrows(IOException::class.java) { photos.forget(setOf(BlobFiles.sha256Of(left.file))) }
+        } finally {
+            left.file.parentFile!!.setWritable(true)
+        }
     }
 
     @Test
