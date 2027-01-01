@@ -62,7 +62,7 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 | Settings → Collaborators | main에 쓸 수 있는 사람은 소유자뿐 | 아무도 보지 못합니다. main을 바꿀 수 있는 사람은 서명하는 코드도 바꿀 수 있습니다 |
 | Settings → Actions → General | Actions 허용. Workflow permissions는 Read repository contents | 아무도 보지 못합니다. `release.yml`은 필요한 권한을 job마다 따로 적습니다 |
 
-위의 셋은 `signing_key.py`가 맞춥니다. `GH_APP_CLIENT_SECRET`만은 소유자가 직접 넣습니다. GitHub App의 설정에서 만든 값을 붙여 넣으며, 서명 job이 APK에 넣습니다. environment가 없는 채로 서명 job이 돌면 GitHub가 승인자 없는 environment를 스스로 만들기 때문에 첫 job이 먼저 확인합니다.
+위의 셋은 `signing_key.py`가 맞춥니다. `GH_APP_CLIENT_SECRET`만은 소유자가 직접 넣습니다. GitHub App의 설정에서 만든 값을 붙여 넣으며, 서명 job이 APK에 넣습니다. **새로 만들 때 옛 secret은 바로 지우지 않습니다.** 설치한 앱에는 옛 값이 들어 있어, 지우면 업데이트할 때까지 GitHub에 연결하지도 승인을 새로 받지도 못합니다. 모든 휴대폰이 새 버전이 된 뒤에 지웁니다. environment가 없는 채로 서명 job이 돌면 GitHub가 승인자 없는 environment를 스스로 만들기 때문에 첫 job이 먼저 확인합니다.
 
 ## 릴리스 내기
 
@@ -92,7 +92,7 @@ draft에는 파일 셋이 들어갑니다. 안내 페이지가 이 이름으로 
 | tested | 건너뛴 job이 있음 | 그 job이 왜 돌지 않았는지 고침 |
 | tested, draft | 실행 도중 main의 workflow 파일이 바뀜 | main에서 새로 실행. **Re-run failed jobs**로는 풀리지 않음 |
 | sign | 승인하지 않음 | 새로 실행 |
-| sign | `GH_APP_CLIENT_SECRET`이 비었음 | GitHub App의 설정에서 client secret을 새로 만들어 environment `release`에 넣고 **Re-run failed jobs** |
+| sign | `GH_APP_CLIENT_SECRET`이 비었음 | GitHub App의 설정에서 client secret을 새로 만들어 environment `release`에 넣고 **Re-run failed jobs**. 옛 secret은 모든 휴대폰을 업데이트한 뒤에 지움 |
 | sign | 키의 secret이 비었거나 틀림, 다른 키로 서명됨 | `python3 tools/signing_key.py upload 키_폴더` 뒤 **Re-run failed jobs**. 시험은 다시 하지 않음 |
 | sign, check | 받은 파일이 시험한 파일이 아님, 버전이나 라이선스 글이 다름 | 처음부터 다시 실행. 되풀이되면 코드 문제 |
 | attest | 증명을 만들지 못함 | **Re-run failed jobs** |

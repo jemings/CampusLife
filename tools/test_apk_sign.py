@@ -214,6 +214,12 @@ exec "{real}/apksigner" "$@"
         self.assertStops(self.program("check", self.by_hand("right", apk=without), "1.2.3"), "Apache License", *apk_check.LICENCES)
 
 
+class ClientSecretTest(unittest.TestCase):
+    def test_the_app_reads_the_secret_where_it_is_put(self):
+        ground = (TOOLS.parent / "apps/android/app/src/main/kotlin/campuslife/android/github/GitHubGround.kt").read_text(encoding="utf-8")
+        self.assertIn(f'const val SECRET = "{apk_sign.CLIENT_SECRET_ENTRY.removeprefix("assets/")}"', ground)
+
+
 class RecordedCertificateTest(unittest.TestCase):
     def read(self, text: str) -> str | None:
         with tempfile.TemporaryDirectory() as folder:

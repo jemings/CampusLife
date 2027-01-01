@@ -34,7 +34,8 @@ KEY_VARIABLES = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD")
 CLIENT_SECRET = "GH_APP_CLIENT_SECRET"
 CLIENT_SECRET_ENTRY = "assets/github-app-secret"  # ReleasedGround in the app reads it
 PUT_THE_SECRET_AGAIN = (
-    "GitHub App의 설정에서 client secret을 새로 만들어 environment `release`에 넣은 뒤(docs/RELEASE.md), Re-run failed jobs를 누르세요."
+    "GitHub App의 설정에서 client secret을 새로 만들어 environment `release`에 넣은 뒤(docs/RELEASE.md), Re-run failed jobs를 누르세요. "
+    "옛 client secret은 아직 지우지 마세요. 이미 설치한 앱이 GitHub에 연결하지 못하게 됩니다."
 )
 PUT_THE_KEY_AGAIN = (
     "키를 보관한 폴더로 `python3 tools/signing_key.py upload 폴더`를 실행한 뒤, 이 실행 화면에서 Re-run failed jobs를 누르세요."
