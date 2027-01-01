@@ -3,6 +3,7 @@ package campuslife.android.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -204,9 +205,9 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `an all-day due date is typed as a date in its own zone, and the shape is the Hub's to change`() {
-        pull(item(EXAM, "중간고사", "exam", OF_COURSE, """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
-        show(EXAM)
+    fun `an all-day due date is typed as a date in its own zone, and its shape is changed on the form`() {
+        pull(item(ASSIGNMENT, "보고서", "assignment", OF_COURSE, """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
+        show(ASSIGNMENT)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
         compose.onNodeWithTag(ITEM_DUE_TIME).assertDoesNotExist()
@@ -806,6 +807,110 @@ class ItemScreenEditTest {
 
     /** Has the owner hold [rows], written by another device. */
     private fun pull(vararg rows: String) = rows.forEach { store.db.hold(it) }
+
+    @Test
+    fun `an Item's title, body and date are changed on one form, and only what was typed otherwise is written, in one patch`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains("보고서")
+        compose.onNodeWithTag(CREATE_DATE).assertTextContains("2026-03-05")
+        compose.onNodeWithText(text(R.string.kind_exam)).assertDoesNotExist()
+        compose.onNodeWithTag(CREATE_REPEAT).assertDoesNotExist()
+
+        type(CREATE_TITLE, "고친 보고서")
+        type(CREATE_BODY, "세 쪽")
+        type(CREATE_TIME, "")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+
+        assertEquals(
+            mapOf(
+                "title" to SetEntry(Seen.Value(JsonPrimitive("보고서")), JsonPrimitive("고친 보고서")),
+                DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), json("""{"date":"2026-03-05","tz":"Asia/Seoul"}""")),
+                "all_day" to SetEntry(Seen.Value(JsonNull), JsonPrimitive(true)),
+            ),
+            sentPatches().single().set - "body",
+        )
+        assertEquals(JsonPrimitive("세 쪽"), sentPatches().single().set["body"]?.to)
+        // Back on the Item, as it is now.
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("고친 보고서").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(CREATE_TITLE).assertDoesNotExist()
+        assertEquals(TASK, model.openItem.value)
+    }
+
+    @Test
+    fun `the form left as it opened writes nothing and closes, and back leaves it for the Item`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { model.creator.form.value == null }
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        model.creator.change(view(TASK))
+        model.close()
+        assertEquals(listOf(null, TASK), listOf(model.creator.form.value, model.openItem.value))
+        model.close()
+        assertEquals(null, model.openItem.value)
+    }
+
+    /** Another Item, or a new one, is opened beside a form half written. */
+    @Test
+    fun `what was typed over an Item is there when it is changed again, and not over another`() {
+        pull(item(OTHER, "다른 일", "task", """{"progress":"planned"}""", ""))
+        model.open(TASK)
+        model.creator.change(view(TASK))
+        model.creator.type { it.copy(title = "고친 보고서") }
+
+        model.open(OTHER)
+        model.creator.change(view(OTHER))
+        assertEquals("다른 일", model.creator.form.value?.draft?.title)
+        model.creator.start()
+        assertEquals("", model.creator.form.value?.draft?.title)
+
+        model.open(TASK)
+        model.creator.change(view(TASK))
+        assertEquals("고친 보고서", model.creator.form.value?.draft?.title)
+    }
+
+    @Test
+    fun `a change the store fails keeps the form as typed and says so, and the next save stores it`() {
+        show(TASK)
+        model.creator.change(view(TASK))
+        model.creator.type { it.copy(title = "고친 보고서") }
+        store.fillDisk()
+
+        model.creator.save()
+        compose.waitUntil(TIMEOUT) { model.creator.form.value?.failed == true }
+        assertEquals("고친 보고서", model.creator.form.value?.draft?.title)
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        store.freeDisk()
+        model.creator.save()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+    }
+
+    /** The due time typed on the Item's screen would be lost under the form, which has it too. */
+    @Test
+    fun `while the due time is typed the form is not opened`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        compose.onNodeWithText(text(R.string.item_edit)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `an event has its start and end on the form, and no due time to move on its screen`() {
+        pull("""{"id":"$EXAM","kind":"event","schema_version":1,"title":"세미나","starts_at":"2026-03-05T01:00:00.000Z","fields":{},"rev":1}""")
+        show(EXAM)
+        compose.onNodeWithText(text(R.string.item_due_move)).assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        type(CREATE_END, "11:00")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+
+        assertEquals(mapOf("ends_at" to SetEntry(Seen.Value(JsonNull), JsonPrimitive("2026-03-05T02:00:00.000Z"))), sentPatches().single().set)
+    }
 
     private companion object {
         const val COURSE = "00000000-0000-4000-8000-000000000099"

@@ -41,7 +41,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.campus.Campus
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
@@ -90,7 +92,7 @@ class EvidenceSources(
 /**
  * The Inbox (#64): the open Suggestions, which take no decision here, and the unclassified Captures, each of which an Item can
  * be made of. With [sources], evidence shows its excerpt or opens in place, and what is open is saved as from the materials.
- * [list] is where the list is scrolled; the caller keeps it while another tab shows, as evidence stays open meanwhile.
+ * [courses] are those an assignment may be of. [list] is where the list is scrolled; the caller keeps it while another tab shows, as evidence stays open meanwhile.
  */
 @Composable
 fun InboxScreen(
@@ -98,6 +100,7 @@ fun InboxScreen(
     model: InboxModel,
     modifier: Modifier = Modifier,
     sources: EvidenceSources? = null,
+    courses: List<StudyCourse> = emptyList(),
     list: LazyListState = rememberLazyListState(),
 ) {
     val shown by model.shown.collectAsStateWithLifecycle()
@@ -112,7 +115,7 @@ fun InboxScreen(
     }
     when (val now = shown) {
         null -> Text(stringResource(R.string.inbox_loading), modifier.besideHinge(layout.hinge).padding(16.dp))
-        else -> InboxPanes(layout, now, model, modifier, begun, pressed, sources, list, model::textOf)
+        else -> InboxPanes(layout, now, model, modifier, begun, pressed, sources, courses, list, model::textOf)
     }
 }
 
@@ -129,6 +132,7 @@ fun InboxPanes(
     begun: InboxModel.Begun = InboxModel.Begun(),
     pressed: Set<String> = emptySet(),
     sources: EvidenceSources? = null,
+    courses: List<StudyCourse> = emptyList(),
     list: LazyListState = rememberLazyListState(),
     textOf: (String) -> String = { throw FileNotFoundException(it) },
 ) {
@@ -145,7 +149,7 @@ fun InboxPanes(
             Column(Modifier.fillMaxSize()) {
                 val lines = toldOf(shown, begun, actions)
                 StatusArea(if (cited == null) lines else lines + notOpened(cited), each = true)
-                Cards(shown, actions, begun, pressed, sources, session, list, textOf, Modifier.weight(1f))
+                Cards(shown, actions, begun, pressed, sources, session, courses, list, textOf, Modifier.weight(1f))
             }
         },
         detail = {
@@ -200,6 +204,7 @@ private fun Cards(
     pressed: Set<String>,
     sources: EvidenceSources?,
     session: Session?,
+    courses: List<StudyCourse>,
     list: LazyListState,
     textOf: (String) -> String,
     modifier: Modifier,
@@ -226,7 +231,7 @@ private fun Cards(
         if (shown.captures.isNotEmpty()) {
             item(key = "captures") { Heading(stringResource(R.string.inbox_captures, shown.captures.size)) }
             items(shown.captures.take(Inbox.ROWS), key = { captureKey(it.id) }) { capture ->
-                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, pressed = capture.id in pressed) {
+                CaptureCard(capture, begun.makes[capture.id] ?: InboxModel.Make(), actions, courses, pressed = capture.id in pressed) {
                     for (sha256 in shown.texts[capture.id].orEmpty()) SharedWords(sha256, textOf)
                     // What it says is on the card already.
                     val (texts, held) = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words }.partition { it is Thing.File && it.entry.isSharedText }
@@ -377,11 +382,11 @@ internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
 
 /**
  * An unclassified Capture with all it says and [holds], the texts another app shared too, and [making] an Item of it: a title and one of
- * [Review.MADE_KINDS] (decision 5).
+ * [Review.MADE_KINDS] (decision 5), and for an assignment one of [courses].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, pressed: Boolean, holds: @Composable () -> Unit) {
+private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, courses: List<StudyCourse>, pressed: Boolean, holds: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -410,9 +415,12 @@ private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: Inbo
                     )
                 }
             }
+            if (making.kind != null && ItemKind(making.kind) in ItemCreate.OF_COURSE) {
+                CourseChoice(courses, making.course, enabled = !pressed) { id -> actions.type(capture.id) { it.copy(course = id) } }
+            }
             Button(
                 onClick = { actions.makeItem(capture.id) },
-                enabled = making.titled && making.kind != null && !pressed,
+                enabled = making.isWhole && !pressed,
             ) { Text(stringResource(R.string.inbox_make)) }
         }
     }

@@ -59,6 +59,8 @@ internal object HubRows {
     }
 
     /** An exam of the course numbered [course], at [startsAt], an instant, or with no date yet. */
+    fun task(at: Int, title: String) = item(at, "task", title, """{"progress":"planned"}""", deleted = false)
+
     fun exam(at: Int, title: String, course: Int, startsAt: String? = null) =
         item(at, "exam", title, """{"course_id":"${id(course)}"}""", deleted = false, startsAt?.let { ""","starts_at":"$it"""" }.orEmpty())
 

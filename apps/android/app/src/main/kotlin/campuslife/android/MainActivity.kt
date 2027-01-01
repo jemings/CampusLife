@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         // killed lost.
         if (graph.beginsProcess() && savedInstanceState != null) {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
+            savedInstanceState.getBundle(AGENDA)?.let { graph.agenda.restore(it) }
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
@@ -143,6 +144,7 @@ class MainActivity : ComponentActivity() {
                                 layout,
                                 graph.inbox,
                                 sources = EvidenceSources(graph.citations, graph.excerpts, stock = graph.stock.stock),
+                                courses = graph.agenda.courses.collectAsStateWithLifecycle().value,
                                 list = inboxList,
                             )
                             Destination.AGENDA -> AgendaScreen(layout, graph.agenda, onThrowAway = { graph.trash.throwAway(it.id, it.title) })
@@ -234,6 +236,7 @@ class MainActivity : ComponentActivity() {
         outState.putString(DESTINATION, tab.name)
         val graph = (application as CampusLifeApplication).graph
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
+        graph.agenda.saved()?.let { outState.putBundle(AGENDA, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
@@ -264,6 +267,7 @@ class MainActivity : ComponentActivity() {
         private const val DESTINATION = "destination"
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
+        private const val AGENDA = "agenda"
         private const val CARDS = "cards"
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"

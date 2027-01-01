@@ -1,0 +1,132 @@
+package campuslife.android.agenda
+
+import campuslife.android.agenda.ItemChange.Checked
+import campuslife.android.agenda.ItemCreate.Refusal
+import campuslife.android.data.UserData
+import campuslife.wire.ItemKind
+import campuslife.wire.wireJson
+import java.time.Instant
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** An Item changed on the form that makes one: what it is drawn as, and that only what was typed otherwise is written. */
+class ItemChangeTest {
+    private fun item(kind: String, fields: String = "{}", columns: String = "") = UserData.ItemView(
+        ID, ItemKind(kind), wireJson.parseToJsonElement("""{"id":"$ID","kind":"$kind","title":"보고서","fields":$fields$columns}""").jsonObject,
+    )
+
+    private fun changed(view: UserData.ItemView, type: ItemCreate.Draft.() -> ItemCreate.Draft): Map<String, String> =
+        (ItemChange.check(view, ItemChange.draftOf(view).type()) as Checked.Ok).values.mapValues { "${it.value}" }
+
+    private fun refused(view: UserData.ItemView, type: ItemCreate.Draft.() -> ItemCreate.Draft): Refusal =
+        (ItemChange.check(view, ItemChange.draftOf(view).type()) as Checked.Refused).why
+
+    private val assignment = item(
+        "assignment", """{"course_id":"$COURSE","reminders":["2026-03-04T23:00:00.000Z"]}""", ""","body":"세 쪽","due_at":"2026-03-05T14:59:30.000Z"""",
+    )
+    private val exam = item(
+        "exam", """{"course_id":"$COURSE"}""",
+        ""","all_day":true,"starts_at":{"date":"2026-04-20","tz":"Asia/Seoul"},"ends_at":{"date":"2026-04-21","tz":"Asia/Seoul"}""",
+    )
+
+    @Test
+    fun `the form shows an Item as it stands, and left so it writes nothing`() {
+        assertEquals(
+            ItemCreate.Draft(
+                ItemKind.ASSIGNMENT, "보고서", body = "세 쪽", courseId = COURSE, date = "2026-03-05", time = "23:59", reminders = listOf(Instant.parse("2026-03-04T23:00:00Z")),
+                dates = ItemCreate.Dates.DUE,
+            ),
+            ItemChange.draftOf(assignment),
+        )
+        assertEquals(listOf("2026-04-20", "", "2026-04-21", ""), ItemChange.draftOf(exam).run { listOf(date, time, endDate, endTime) })
+        for (view in listOf(assignment, exam, item("note"), item("task", """{"progress":"planned"}"""), item("event"))) assertEquals(emptyMap<String, String>(), changed(view) { this })
+    }
+
+    @Test
+    fun `each field typed otherwise is written alone`() {
+        assertEquals(mapOf("title" to "\"고친 보고서\""), changed(assignment) { copy(title = " 고친 보고서 ") })
+        assertEquals(mapOf("body" to "\"네 쪽\""), changed(assignment) { copy(body = "네 쪽") })
+        assertEquals(mapOf("body" to "null"), changed(assignment) { copy(body = "") })
+        assertEquals(mapOf("fields.course_id" to "\"$OTHER\""), changed(assignment) { copy(courseId = OTHER) })
+        assertEquals(mapOf("fields.reminders" to "null"), changed(assignment) { copy(reminders = emptyList()) })
+        assertEquals(mapOf("due_at" to "\"2026-03-05T15:00:00.000Z\""), changed(assignment) { copy(date = "2026-03-06", time = "00:00") })
+    }
+
+    /** What an exam is known by first is its day; its hour comes later. */
+    @Test
+    fun `a day gets its hours and loses them, and a due time goes`() {
+        assertEquals(
+            mapOf("starts_at" to "\"2026-04-20T01:00:00.000Z\"", "ends_at" to "\"2026-04-20T02:15:00.000Z\"", "all_day" to "null"),
+            changed(exam) { copy(time = "10:00", endDate = "", endTime = "11:15") },
+        )
+        assertEquals(mapOf("due_at" to """{"date":"2026-03-05","tz":"Asia/Seoul"}""", "all_day" to "true"), changed(assignment) { copy(time = "") })
+        assertEquals(mapOf("due_at" to "null"), changed(assignment) { copy(date = "", time = "") })
+        assertEquals(mapOf("ends_at" to "null"), changed(exam) { copy(endDate = "") })
+    }
+
+    /** One made by a weekly repeat is a task with a start and an end. */
+    @Test
+    fun `a task with a start and an end is asked for them, and one with a start and a due time for neither`() {
+        val lab = item("task", """{"progress":"planned"}""", ""","starts_at":"2026-03-05T01:00:00.000Z","ends_at":"2026-03-05T02:00:00.000Z"""")
+        assertEquals(mapOf("ends_at" to "\"2026-03-05T03:00:00.000Z\""), changed(lab) { copy(endTime = "12:00") })
+
+        val both = item("task", """{"progress":"planned"}""", ""","starts_at":"2026-03-05T01:00:00.000Z","due_at":"2026-03-06T02:00:00.000Z"""")
+        assertEquals(ItemCreate.Dates.NONE, ItemChange.draftOf(both).dates)
+        assertEquals(mapOf("title" to "\"x\""), changed(both) { copy(title = "x") })
+    }
+
+    /** The form asks a start of an exam, and this one has none: its due time is moved on its screen alone. */
+    @Test
+    fun `an exam with a due time and no start keeps it, and has its words alone`() {
+        val due = item("exam", """{"course_id":"$COURSE"}""", ""","due_at":"2026-03-06T02:00:00.000Z"""")
+
+        assertEquals(ItemCreate.Dates.NONE, ItemChange.draftOf(due).dates)
+        assertEquals(mapOf("title" to "\"x\""), changed(due) { copy(title = "x") })
+    }
+
+    /** Two screens change one Item: what the form did not type is as the other left it. */
+    @Test
+    fun `what was typed is put over an Item changed since, and the rest is as it is now`() {
+        val typed = ItemChange.draftOf(assignment).copy(title = "고친 보고서", reminders = emptyList())
+        val moved = item("assignment", """{"course_id":"$OTHER","reminders":["2026-03-05T23:00:00.000Z"]}""", ""","body":"네 쪽","due_at":"2026-03-06T14:59:30.000Z"""")
+
+        assertEquals(
+            ItemChange.draftOf(moved).copy(title = "고친 보고서", reminders = emptyList()),
+            ItemChange.retyped(typed, drawn = ItemChange.draftOf(assignment), now = ItemChange.draftOf(moved)),
+        )
+    }
+
+    @Test
+    fun `an Item of another kind has its words alone, and one with no day yet keeps none`() {
+        assertEquals(mapOf("title" to "\"2주차\"", "body" to "\"큐\""), changed(item("note")) { copy(title = "2주차", body = "큐") })
+        assertEquals(ItemCreate.Dates.NONE, ItemChange.draftOf(item("lecture_session", """{"course_id":"$COURSE"}""")).dates)
+        assertEquals(mapOf("title" to "\"중간\""), changed(item("exam", """{"course_id":"$COURSE"}""")) { copy(title = "중간") })
+    }
+
+    @Test
+    fun `what the owner would refuse is refused on the form`() {
+        assertEquals(Refusal.NO_TITLE, refused(assignment) { copy(title = " ") })
+        assertEquals(Refusal.BODY_TOO_LONG, refused(assignment) { copy(body = "가".repeat(100_001)) })
+        assertEquals(Refusal.NO_COURSE, refused(assignment) { copy(courseId = null) })
+        assertEquals(Refusal.NOT_A_TIME, refused(assignment) { copy(time = "24:00") })
+        assertEquals(Refusal.NO_START, refused(exam) { copy(date = "", endDate = "") })
+        assertEquals(Refusal.ENDS_BEFORE_START, refused(exam) { copy(endDate = "2026-04-19") })
+    }
+
+    /** They stay as they are: written from what this build reads of them, the rest would be lost. */
+    @Test
+    fun `reminders this build cannot read are neither shown nor written`() {
+        val odd = item("task", """{"progress":"planned","reminders":["later",{"at":1}]}""")
+
+        assertEquals(mapOf("title" to "\"x\""), changed(odd) { copy(title = "x", reminders = listOf(Instant.parse("2026-03-04T23:00:00Z"))) })
+        assertEquals(false, ItemChange.takesReminders(odd))
+        assertEquals(true, ItemChange.takesReminders(assignment))
+    }
+
+    private companion object {
+        const val ID = "10000000-0000-4000-8000-000000000001"
+        const val COURSE = "10000000-0000-4000-8000-000000000002"
+        const val OTHER = "10000000-0000-4000-8000-000000000003"
+    }
+}

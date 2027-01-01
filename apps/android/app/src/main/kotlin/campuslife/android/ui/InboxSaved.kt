@@ -23,6 +23,7 @@ internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
                     Bundle().apply {
                         putString(TITLE, make.title)
                         putString(KIND, make.kind)
+                        putString(COURSE, make.course)
                     },
                 )
             }
@@ -39,9 +40,11 @@ internal fun begunOf(saved: Bundle): Begun {
     )
 }
 
-private fun makeOf(saved: Bundle) = Make(saved.getString(TITLE).orEmpty(), saved.getString(KIND)?.takeIf { ItemKind(it) in Review.MADE_KINDS })
+private fun makeOf(saved: Bundle) =
+    Make(saved.getString(TITLE).orEmpty(), saved.getString(KIND)?.takeIf { ItemKind(it) in Review.MADE_KINDS }, saved.getString(COURSE))
 
 private const val ASKED = "asked"
 private const val MAKES = "makes"
 private const val TITLE = "name"
 private const val KIND = "kind"
+private const val COURSE = "course"

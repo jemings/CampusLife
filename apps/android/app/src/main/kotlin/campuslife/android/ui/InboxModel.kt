@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.Review
 import campuslife.android.data.isTooLong
 import campuslife.wire.ItemKind
@@ -37,10 +38,13 @@ interface InboxActions {
  * [begun], here and not on the screen, so a Capture pressed beside it, a fold or another tab leaves it as it was (#15 decision 9).
  */
 class InboxModel(private val review: Review, private val scope: CoroutineScope) : InboxActions {
-    /** An Item being made of a Capture; [kind] is one of [Review.MADE_KINDS]. */
-    data class Make(val title: String = "", val kind: String? = null) {
+    /** An Item being made of a Capture; [kind] is one of [Review.MADE_KINDS], and [course] that of an assignment, by its id. */
+    data class Make(val title: String = "", val kind: String? = null, val course: String? = null) {
         /** Whether [title] is one an Item can have. */
         val titled: Boolean get() = title.isNotBlank() && !isTooLong(title)
+
+        /** Whether it is all an Item needs. */
+        val isWhole: Boolean get() = titled && kind != null && (course != null || ItemKind(kind) !in ItemCreate.OF_COURSE)
     }
 
     /** What the user began on the Inbox and the store has not taken, by the id of its Capture. */
@@ -95,7 +99,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
                 val make = held.makes[captureId]
                 val kind = make?.kind
                 try {
-                    taken = kind != null && make.titled && review.makeItem(captureId, make.title.trim(), ItemKind(kind)) != null
+                    taken = kind != null && make.isWhole && review.makeItem(captureId, make.title.trim(), ItemKind(kind), make.course) != null
                 } catch (unread: IOException) {
                     why = Failure.TEXT_UNREADABLE
                     throw unread

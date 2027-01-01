@@ -148,7 +148,7 @@ class AgendaScreenTest {
         creator.start()
         creator.type { it.copy(title = "보고서") }
         creator.save()
-        compose.setContent { ItemCreateScreen(creator) }
+        compose.setContent { ItemCreateScreen(creator, courses = emptyList()) }
 
         for (tag in listOf(CREATE_TITLE, CREATE_REPEAT, CREATE_DATE, CREATE_TIME, CREATE_REMINDER_DATE, CREATE_REMINDER_TIME, CREATE_SAVE)) {
             compose.onNodeWithTag(tag).assertIsNotEnabled()
@@ -175,7 +175,7 @@ class AgendaScreenTest {
         creator.cancel()
         held.runAll()
         creator.start()
-        compose.setContent { ItemCreateScreen(creator) }
+        compose.setContent { ItemCreateScreen(creator, courses = emptyList()) }
 
         compose.onNodeWithText(text(R.string.create_lost, "보고서", 1)).assertExists()
         compose.onNodeWithText(text(R.string.create_failed)).assertDoesNotExist()

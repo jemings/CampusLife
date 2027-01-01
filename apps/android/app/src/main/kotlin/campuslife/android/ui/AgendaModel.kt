@@ -1,6 +1,9 @@
 package campuslife.android.ui
 
+import android.os.Bundle
 import campuslife.android.agenda.AgendaList
+import campuslife.android.agenda.ItemEdits
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.EntityRef
 import campuslife.android.data.Review
 import campuslife.android.data.UserData
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 
 /**
  * The "할 일" tab (#117): the list of decision 3, the check of decision 4, and the Item [openItem], which the list reports
@@ -78,8 +82,14 @@ class AgendaModel(
     /** The Item screen's edits of progress, reminders and the due time (#117 decisions 6, 9). */
     val editor = ItemEditor(data, writes, onProgress = ::endUndo)
 
-    /** The tab's create form (#117 decision 7). It open means no Item open, and an Item opened ends it (#15 decision 15). */
-    val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem)
+    /**
+     * The tab's form (#117 decision 7). That of a new Item open means no Item open, and an Item opened ends it (#15 decision
+     * 15); that which changes the Item open is over it.
+     */
+    val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem, store = ::change, onChangeLost = editor::tellFailed)
+
+    /** The courses an assignment or an exam may be of. */
+    val courses: StateFlow<List<StudyCourse>> = data.observeCourses().stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The list as shown today in Seoul; null until the first read. */
     val list: StateFlow<AgendaList?> = combine(items, conflicted, today.days) { shown, lost, today ->
@@ -100,10 +110,10 @@ class AgendaModel(
     }
 
     /**
-     * Closes what is open, the Item or the create form, as the back key does (#15 decision 19). An Item closed leaves the
+     * Closes what is open, the form or the Item under it, as the back key does (#15 decision 19). An Item closed leaves the
      * form it was opened over set aside, as does a second press that comes before the screen shows the first.
      */
-    fun close() = if (opened.value != null) closeItem() else creator.cancel()
+    fun close() = if (opened.value != null && creator.form.value?.of == null) closeItem() else creator.cancel()
 
     private fun closeItem() {
         editor.clear()
@@ -115,6 +125,20 @@ class AgendaModel(
         forgetUndo()
         editor.clear()
         creator.clear()
+    }
+
+    /** What is typed on the forms and not saved, for a process the system kills to leave behind ([restore]); null for nothing. */
+    fun saved(): Bundle? = creator.typed().toBundle(open = creator.form.value)
+
+    /** Takes up what [saved] gave; over an Item that is gone since, nothing. */
+    fun restore(saved: Bundle) {
+        for (form in typedOf(saved)) {
+            if (form.of == null) {
+                creator.restore(form.draft, form.reminder, view = null, form.isOpen)
+            } else {
+                scope.launch { data.item(form.of)?.let { creator.restore(form.over(it), form.reminder, it, form.isOpen) } }
+            }
+        }
     }
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */
@@ -180,6 +204,10 @@ class AgendaModel(
     private fun set(row: AgendaList.Row, to: Progress): UserData.Wrote? {
         val value = wireJson.encodeToJsonElement(Progress.serializer(), to)
         return data.patch(item(row.itemId), UserData.Drawn(mapOf(PROGRESS to row.shownProgress), row.mark)) { mapOf(PROGRESS to value) }
+    }
+
+    private fun change(view: UserData.ItemView, values: Map<String, JsonElement>) {
+        data.patch(item(view.id), UserData.Drawn(values.mapValues { (key) -> ItemEdits.valueOf(view.row, key) }, view.mark)) { values }
     }
 
     private fun item(id: String) = EntityRef(MutableEntity.ITEM, id)

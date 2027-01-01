@@ -2,6 +2,7 @@ package campuslife.android.data
 
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
+import campuslife.wire.AssignmentFields
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CachedEntity
@@ -89,15 +90,21 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
      * Makes an Item of [kind] titled [title] from an unclassified Capture: the Item and an evidence Relation from it to the
      * Capture, which leaves the Inbox at once (decision 5). Its body is what the Capture says in words ([wordsOf]), as no list
      * shows the Capture's any more. Returns the Item's id, or null when the Capture is not unclassified, as after the first of
-     * two presses. Makes nothing and throws an IOException while one of those texts cannot be read.
+     * two presses. Makes nothing and throws an IOException while one of those texts cannot be read. An assignment is of
+     * [courseId].
      */
-    fun makeItem(captureId: String, title: String, kind: ItemKind): String? {
-        require(kind in MADE_KINDS) { "a Capture is not made a ${kind.value}" }
+    fun makeItem(captureId: String, title: String, kind: ItemKind, courseId: String? = null): String? {
+        val fields = when (kind) {
+            ItemKind.TASK -> TaskFields(Progress.PLANNED).toJson()
+            ItemKind.ASSIGNMENT -> AssignmentFields(requireNotNull(courseId) { "an assignment has a course" }).toJson()
+            ItemKind.OPPORTUNITY -> JsonObject(emptyMap())
+            else -> throw IllegalArgumentException("a Capture is not made a ${kind.value}")
+        }
         require(title.isNotBlank()) { "an Item has a title" }
         return owner.write {
             if (!unclassified(captureId)) return@write null
             val words = wordsOf(captureId).ifEmpty { null }?.let(::bodyOf)
-            val item = createItem(ItemData(kind = kind, title = title, body = words, fields = MADE.getValue(kind)))
+            val item = createItem(ItemData(kind = kind, title = title, body = words, fields = fields))
             val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
             apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|${relation.type.value}|${relation.to}", relation))
             item
@@ -187,15 +194,10 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
         private const val IDS_PER_QUERY = 500
 
         /**
-         * The kinds an unclassified Capture is made into (decision 5) and the fields each begins with, in the order a screen offers
-         * them: those the "할 일" list shows with no date. An event needs a date and an assignment a course, which the Inbox does
-         * not ask for, and no list shows the rest yet.
+         * The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them: those the "할 일" list
+         * shows with no date. An event and an exam need a date, which the Inbox does not ask for, and no list shows the rest.
          */
-        private val MADE: Map<ItemKind, JsonObject> = mapOf(
-            ItemKind.TASK to TaskFields(Progress.PLANNED).toJson(),
-            ItemKind.OPPORTUNITY to JsonObject(emptyMap()),
-        )
-        val MADE_KINDS: Set<ItemKind> get() = MADE.keys
+        val MADE_KINDS: Set<ItemKind> = setOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY)
     }
 }
 

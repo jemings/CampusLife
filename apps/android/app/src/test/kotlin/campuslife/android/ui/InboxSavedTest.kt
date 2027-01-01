@@ -13,11 +13,18 @@ import org.junit.runner.RunWith
 class InboxSavedTest {
     @Test
     fun `a kind this build does not offer is left out, and the rest is there`() {
-        for (kind in listOf("hologram", "note", "announcement", "assignment")) {
+        for (kind in listOf("hologram", "note", "announcement", "exam")) {
             val saved = Begun(makes = mapOf(FIRST to Make("3주차 판서", kind), SECOND to Make("공지", "opportunity"))).toBundle()
 
             assertEquals(Begun(makes = mapOf(FIRST to Make("3주차 판서"), SECOND to Make("공지", "opportunity"))), begunOf(saved))
         }
+    }
+
+    @Test
+    fun `the course chosen for an assignment is there`() {
+        val begun = Begun(makes = mapOf(FIRST to Make("보고서", "assignment", course = SECOND)))
+
+        assertEquals(begun, begunOf(begun.toBundle()))
     }
 
     @Test

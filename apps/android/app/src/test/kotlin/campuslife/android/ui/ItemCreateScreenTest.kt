@@ -3,6 +3,7 @@ package campuslife.android.ui
 import android.content.Context
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,6 +17,7 @@ import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
 import campuslife.android.data.applied
+import campuslife.android.data.hold
 import campuslife.wire.CreateItem
 import campuslife.wire.DateValue
 import campuslife.wire.ItemKind
@@ -65,12 +67,50 @@ class ItemCreateScreenTest {
     fun close() = store.close()
 
     @Test
-    fun `the form makes a task or an event, and no other kind`() {
-        compose.onNodeWithText(text(R.string.kind_task)).assertExists()
-        compose.onNodeWithText(text(R.string.kind_event)).assertExists()
-        for (other in listOf(R.string.kind_assignment, R.string.kind_exam, R.string.kind_note)) {
+    fun `the form makes what has a time, and no other kind`() {
+        for (kind in listOf(R.string.kind_task, R.string.kind_assignment, R.string.kind_exam, R.string.kind_event)) {
+            compose.onNodeWithText(text(kind)).assertExists()
+        }
+        for (other in listOf(R.string.kind_note, R.string.kind_lecture_session, R.string.kind_course)) {
             compose.onNodeWithText(text(other)).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun `an assignment is made for the course chosen, with its body, and not without a course`() {
+        store.db.hold("""{"id":"$COURSE","kind":"course","schema_version":1,"title":"자료구조","fields":{},"rev":1}""")
+        compose.onNodeWithText(text(R.string.kind_assignment)).performClick()
+        compose.onNodeWithTag(CREATE_REPEAT).assertDoesNotExist()
+        type(CREATE_TITLE, "보고서")
+        type(CREATE_BODY, "세 쪽 이내")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.create_refused_no_course)).assertExists()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("자료구조").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("자료구조").performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentCreates().size == 1 }
+
+        val made = sentCreates().single().data
+        assertEquals(listOf(ItemKind.ASSIGNMENT, "보고서", "세 쪽 이내"), listOf(made.kind, made.title, made.body))
+        assertEquals(Json.parseToJsonElement("""{"course_id":"$COURSE"}"""), made.fields)
+    }
+
+    @Test
+    fun `with no course to choose, an exam's form says where one is made`() {
+        compose.onNodeWithText(text(R.string.kind_exam)).performClick()
+
+        compose.onNodeWithText(text(R.string.create_no_course)).assertExists()
+    }
+
+    /** The repeat of a task is hidden as the form turns to an assignment, and holds nothing of it back. */
+    @Test
+    fun `a repeat chosen for a task and left as the form turns to an assignment takes no reminder from it`() {
+        model.creator.type { it.copy(repeat = true, kind = ItemKind.ASSIGNMENT) }
+        model.creator.typeReminder("2026-03-05", "08:00")
+        model.creator.addReminder()
+
+        assertEquals(listOf(Instant.parse("2026-03-04T23:00:00Z")), model.creator.form.value?.draft?.reminders)
     }
 
     @Test
@@ -211,6 +251,7 @@ class ItemCreateScreenTest {
     private fun sentCreates(): List<CreateItem> = store.db.applied().map { it as CreateItem }
 
     private companion object {
+        const val COURSE = "00000000-0000-4000-8000-000000000099"
         const val TIMEOUT = 10_000L
     }
 }

@@ -1,5 +1,6 @@
 package campuslife.android.data
 
+import campuslife.android.cards.StudyCourse
 import campuslife.wire.CreateItem
 import campuslife.wire.Delete
 import campuslife.wire.ItemData
@@ -16,6 +17,7 @@ import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -184,6 +186,11 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.cache().observeItems().map { rows -> rows.mapNotNull { heldOf(it).item } }
 
+    /** The courses shown, by title, as what has a course chooses it. */
+    fun observeCourses(): Flow<List<StudyCourse>> = observeItems().map { items ->
+        items.filter { it.kind == ItemKind.COURSE }.map { StudyCourse(it.id, it.title) }.sortedWith(compareBy({ it.title }, { it.id }))
+    }.distinctUntilChanged()
+
     /** One Item: as [observeItems] shows it, and null when it is not here or, as [trashed] tells, is deleted. */
     data class Held(val item: ItemView?, val trashed: Boolean)
 
@@ -248,7 +255,9 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
 }
 
 /** The keys the "할 일" tab and its Item screen show and edit, which a conflict line speaks for (#117). */
-internal val CONFLICT_KEYS: Set<String> = setOf("fields.progress", "fields.reminders", "due_at")
+internal val CONFLICT_KEYS: Set<String> = setOf(
+    "title", "body", "starts_at", "due_at", "ends_at", "all_day", "fields.course_id", "fields.progress", "fields.reminders",
+)
 
 /** The per-key rule of the conflict line, over [answers] in their Outbox order: the latest answer for a key decides it. */
 internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {

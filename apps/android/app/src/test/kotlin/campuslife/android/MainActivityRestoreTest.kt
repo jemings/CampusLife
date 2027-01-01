@@ -20,6 +20,7 @@ import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.lectureOf
 import campuslife.android.ui.materialOf
 import campuslife.android.ui.toBundle
+import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import java.io.File
 import java.time.Instant
@@ -214,6 +215,68 @@ class MainActivityRestoreTest {
     }
 
     /** A phone call in the middle of forty cards: the card asked about is there, turned as it was. */
+    /** The form of a new Item was left for an Item beside it, whose own is open (#15 decision 15): both are half written. */
+    @Test
+    fun `the forms half written on the 할 일 tab come back after the process is gone, each over its Item`() {
+        cached(HubRows.task(4, "보고서"))
+        val agenda = app.graph.agenda
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        agenda.creator.start()
+        agenda.creator.type { it.copy(kind = ItemKind.EXAM, title = "중간고사", body = "1~6장", courseId = OTHER, date = "2026-04-20", endTime = "11:15") }
+        agenda.creator.typeReminder("2026-04-19", "08:00")
+        agenda.creator.addReminder()
+        agenda.creator.typeReminder("2026-04-20", "")
+        val new = agenda.creator.form.value
+        first.get().openItem(HubRows.id(4))
+        agenda.creator.change(runBlocking { withTimeout(TIMEOUT) { agenda.items.first { it != null } } }!!.single { it.id == HubRows.id(4) })
+        agenda.creator.type { it.copy(title = "고친 보고서") }
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        val after = app.graph.agenda
+
+        val changed = runBlocking { withTimeout(TIMEOUT) { after.creator.form.first { it != null } } }
+        assertEquals(listOf(HubRows.id(4), "고친 보고서"), listOf(changed?.of?.id, changed?.draft?.title))
+        assertEquals(HubRows.id(4), after.openItem.value)
+        after.creator.start()
+        assertEquals(new?.draft to new?.reminder, after.creator.form.value?.run { draft to reminder })
+        again.pause().stop().destroy()
+    }
+
+    /** Else the same Items would be made a second time. */
+    @Test
+    fun `a form being stored as the state was saved does not come back`() {
+        val creator = app.graph.agenda.creator
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        creator.start()
+        creator.type { it.copy(title = "보고서") }
+        lateinit var saved: Bundle
+        app.graph.db.whileBusy {
+            creator.save()
+            saved = first.stopped()
+        }
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertNull(app.graph.agenda.creator.form.value)
+        again.pause().stop().destroy()
+    }
+
+    /** A state too long ends the app as it is put away. */
+    @Test
+    fun `a form that says more than the system keeps is left out of what it saves`() {
+        val agenda = app.graph.agenda
+        agenda.creator.start()
+        agenda.creator.type { it.copy(title = "보고서", body = "가".repeat(100_001)) }
+        assertNull(agenda.saved())
+
+        agenda.creator.type { it.copy(body = "가".repeat(1_000)) }
+        assertEquals(1, agenda.saved()?.size())
+        agenda.leave()
+    }
+
     @Test
     fun `a review going on comes back after the process is gone, and not over the one a live process holds`() {
         cached(HubRows.flashcard(1, "스택은?"))

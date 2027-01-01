@@ -27,6 +27,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
 import campuslife.android.capture.Shares
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Phone
@@ -174,6 +175,27 @@ class InboxScreenTest {
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
 
         assertEquals(1, runBlocking { withTimeout(5_000) { model().awaiting.first { it > 0 } } })
+    }
+
+    @Test
+    fun `an assignment is made of a capture once its course is chosen, and no other kind asks for one`() {
+        db.cache().put(HubRows.capture(2, "보고서 안내"))
+        val model = model()
+        val courses = listOf(StudyCourse(HubRows.id(8), "자료구조"), StudyCourse(HubRows.id(9), "선형대수"))
+        compose.setContent { InboxScreen(ONE_PANE, model, courses = courses) }
+        waitFor("보고서 안내")
+        model.type(HubRows.id(2)) { it.copy(title = "보고서") }
+        compose.onNodeWithText(text(R.string.kind_task)).performScrollTo().performClick()
+        compose.onNodeWithText("선형대수").assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.kind_assignment)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
+        compose.onNodeWithText("선형대수").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { db.applied().size == 2 }
+        val made = db.applied().filterIsInstance<CreateItem>().single().data
+        assertEquals(listOf("보고서", """{"course_id":"${HubRows.id(9)}"}"""), listOf(made.title, "${made.fields}"))
     }
 
     @Test
