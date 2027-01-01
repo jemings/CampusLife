@@ -1,0 +1,19 @@
+{
+  "about": "The rows go up before the originals do, so this is no fault of the backup.",
+  "sha256": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1",
+      "assets": [
+        {
+          "name": "3632bbae2ead57bd1d017db644df73b4406f0ba6b598e2f0dfe657915060b8b1",
+          "state": "uploaded",
+          "size": 21,
+          "digest": "sha256:3632bbae2ead57bd1d017db644df73b4406f0ba6b598e2f0dfe657915060b8b1",
+          "bytes": [{"text": "가짜 칠판 사진\n"}]
+        }
+      ]
+    }
+  ],
+  "answer": "not_there"
+}
