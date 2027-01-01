@@ -1,5 +1,6 @@
 package campuslife.android.data
 
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteFullException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
@@ -441,6 +442,26 @@ class DeletingTest {
         assertTrue("the log was emptied, so this shows nothing", filesWith("비밀 하나").isNotEmpty())
         phone.logFails = false
 
+        phone.owner.look()
+
+        assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+    }
+
+    /** SQLite says so of a log that is being read, and fails nothing. */
+    @Test
+    fun `a log that was being read at the deletion and at the look after it is emptied by the next`() {
+        val capture = text("비밀 하나를 적은 글")
+        val made = task(capture, "비밀 하나")
+        SQLiteDatabase.openDatabase(phone.store.database.path, null, SQLiteDatabase.OPEN_READONLY).use { reader ->
+            reader.execSQL("SAVEPOINT reading")
+            reader.rawQuery("SELECT count(*) FROM entity_cache", null).use { it.moveToFirst() }
+            deleting.delete(thing(capture), asked(thing(capture)), setOf(made))
+            phone.time.pass(Duration.ofDays(1))
+            phone.owner.look()
+        }
+        assertTrue("the log was emptied, so this shows nothing", filesWith("비밀 하나").isNotEmpty())
+
+        phone.time.pass(Duration.ofDays(1))
         phone.owner.look()
 
         assertEquals(emptyList<String>(), filesWith("비밀 하나"))

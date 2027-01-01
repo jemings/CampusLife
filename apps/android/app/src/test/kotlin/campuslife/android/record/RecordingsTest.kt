@@ -1067,6 +1067,8 @@ class RecordingsTest {
         val next = nextProcess()
         fun left() = File(root, lost).listFiles().orEmpty().filter { it.name.startsWith("seg-") && it.length() > 0 }.map(BlobFiles::sha256Of)
 
+        val silent = File(root, "without sound").apply { mkdirs() }
+
         next.forget(emptySet(), setOf("ab".repeat(32)))
         assertEquals(setOf(ABC_SHA, DE_SHA), left().toSet())
         next.forget(emptySet(), setOf(ABC_SHA))
@@ -1074,8 +1076,20 @@ class RecordingsTest {
         next.forget(emptySet(), setOf(DE_SHA))
 
         assertFalse("its journal is left", File(root, lost).exists())
+        assertTrue("a folder that held none of it went", silent.exists())
         next.recover()
         assertEquals(emptyList<String>(), captures.listed().map { it.id })
+    }
+
+    @Test
+    fun `a recording not taken in again yet that lost a part of its sound is revived from the rest`() {
+        twoSegmentsWithoutCapture()
+        val next = nextProcess()
+
+        next.forget(emptySet(), setOf(ABC_SHA))
+        next.recover()
+
+        assertEquals(listOf(DE_SHA), db.commits().single().attachments.map { it.blobSha256 })
     }
 
     /** What is stored is not to be deleted then: the next start would take it in anew from here. */
