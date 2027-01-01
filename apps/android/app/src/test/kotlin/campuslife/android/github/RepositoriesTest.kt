@@ -310,6 +310,24 @@ class RepositoriesTest {
     }
 
     @Test
+    fun `the new name of one is not put on another chosen meanwhile, where GitHub says no more`() {
+        val first = chosenRepo()
+        gitHub.chosen = null
+        val second = gitHub.repo()
+        gitHub.install(second)
+        first.name = FakeGitHub.word("renamed")
+        gitHub.onTheWayBack = {
+            gitHub.onTheWayBack = {}
+            repositories.choose(me, second.id)
+            gitHub.instead = { throw GitHubTrouble.Offline() }
+        }
+
+        assertThrows(GitHubTrouble.Offline::class.java) { repositories.standing() }
+
+        assertEquals(second.id to second.fullName, connection.now().chosen!!.repository.let { it.id to it.name })
+    }
+
+    @Test
     fun `a renewal with another account is shown as that account's`() {
         val repo = chosenRepo()
         gitHub.revokeAll()
