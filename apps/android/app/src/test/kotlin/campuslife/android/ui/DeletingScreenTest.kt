@@ -37,6 +37,7 @@ import campuslife.android.data.listed
 import campuslife.android.data.lose
 import campuslife.android.lectures.Stock
 import campuslife.android.lectures.Thing
+import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
@@ -152,6 +153,25 @@ class DeletingScreenTest {
 
     /** Answers the question with the button [id] of it. */
     private fun press(id: Int) = compose.onNode(hasText(text(id)) and hasAnyAncestor(isDialog())).performClick()
+
+    /** Its recalls are in the answer of no other question (#325 review, row 13). */
+    @Test
+    fun `it says that the recalls of a card that goes along go too, and not of one kept or of what is no card`() {
+        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        task(capture, "읽기")
+        val row = phone.db.cache().attachmentsOf(emptySet(), setOf(capture), emptySet()).single()
+        val blob = wireJson.decodeFromString(Attachment.serializer(), row.data).blobSha256
+        val cited = wireJson.parseToJsonElement("""{"refs":[{"key":"1","locators":[{"v":1,"kind":"document","blob":"$blob"}]}]}""").jsonObject
+        phone.items.create(ItemData(ItemKind.FLASHCARD, "공지의 마감은?", fields = cited))
+        show()
+
+        ask("공지.txt")
+        waitFor(hasText(text(R.string.deleting_recalls)))
+        compose.onNode(hasText("공지의 마감은?", substring = true)).performScrollTo().performClick()
+
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.deleting_recalls)).assertDoesNotExist()
+    }
 
     @Test
     fun `it says all that goes and all that stays, and deletes along what is still checked`() {

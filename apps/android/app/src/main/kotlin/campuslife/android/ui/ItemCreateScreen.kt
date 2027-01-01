@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
 /**
  * The form of decision 7: what has a time, once, or of a task or an event each week. Once, it takes reminders; repeating, its
  * dates and times come from the repeat and it takes none, as on the Hub's repeat form. Over an Item it changes that (D55),
- * whose kind stays. While its save is stored it takes no typing and its cancel still closes it (#205). [courses] are those an
+ * whose kind stays; and it is the form of a card, which has no time. While its save is stored it takes no typing and its cancel still closes it (#205). [courses] are those an
  * assignment or an exam is of.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -55,7 +55,8 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
     ) {
         TextButton(onClick = creator::cancel) { Text(stringResource(if (form.of == null) R.string.item_back else R.string.item_cancel)) }
         lost?.let { LostSave(it, creator::dismissLost) }
-        if (form.of != null) Text(kindName(draft.kind)) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val isCard = draft.kind == ItemKind.FLASHCARD
+        if (form.of != null || isCard) Text(kindName(draft.kind)) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in ItemCreate.KINDS) {
                 FilterChip(
                     selected = draft.kind == kind,
@@ -65,8 +66,11 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
                 )
             }
         }
-        Field(draft.title, R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
-        if (draft.kind in ItemCreate.OF_COURSE) CourseChoice(courses, draft.courseId, typable) { id -> creator.type { it.copy(courseId = id) } }
+        draft.lecture?.let { Text(stringResource(R.string.cards_of_lecture, it.title), style = MaterialTheme.typography.bodySmall) }
+        Field(draft.title, if (isCard) R.string.cards_front else R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
+        if (draft.kind in ItemCreate.TAKES_COURSE) {
+            CourseChoice(courses, draft.courseId, typable, canBeNone = draft.kind !in ItemCreate.OF_COURSE) { id -> creator.type { it.copy(courseId = id) } }
+        }
         val repeats = form.of == null && draft.kind in ItemCreate.REPEATED
         if (repeats) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -83,15 +87,16 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
             Repeat(draft, creator, typable)
         } else {
             if (draft.asks != ItemCreate.Dates.NONE) Dates(draft, creator, typable)
-            if (form.of?.let(ItemChange::takesReminders) != false) ReminderFields(draft, form.reminder, creator, typable)
+            if (form.of?.let(ItemChange::takesReminders) ?: !isCard) ReminderFields(draft, form.reminder, creator, typable)
         }
         DraftField(
             value = draft.body,
             onValueChange = { value -> creator.type { it.copy(body = value) } },
             modifier = Modifier.fillMaxWidth().testTag(CREATE_BODY),
-            label = { Text(stringResource(R.string.cell_body)) },
+            label = { Text(stringResource(if (isCard) R.string.cards_back else R.string.cell_body)) },
             enabled = typable,
         )
+        if (isCard && form.of != null) Text(stringResource(R.string.cards_changed_keeps), style = MaterialTheme.typography.bodySmall)
         form.refusal?.let { Text(stringResource(refusalText(it)), color = MaterialTheme.colorScheme.error) }
         if (form.failed) Text(stringResource(R.string.create_failed), color = MaterialTheme.colorScheme.error)
         TextButton(onClick = { creator.save() }, enabled = saving == null, modifier = Modifier.testTag(CREATE_SAVE)) {
@@ -105,13 +110,14 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
 fun LostSave(lost: ItemCreator.Lost, onDismiss: () -> Unit, modifier: Modifier = Modifier) =
     ToldLine(stringResource(R.string.create_lost, lost.title, lost.count), lost.title, onDismiss, modifier)
 
-/** The course chosen of [courses], of which there is always one. */
+/** The course chosen of [courses], or none where it [canBeNone]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CourseChoice(courses: List<StudyCourse>, chosen: String?, enabled: Boolean, onChoose: (String) -> Unit) {
+internal fun CourseChoice(courses: List<StudyCourse>, chosen: String?, enabled: Boolean, canBeNone: Boolean = false, onChoose: (String?) -> Unit) {
     Text(stringResource(R.string.kind_course), style = MaterialTheme.typography.titleSmall)
     if (courses.isEmpty()) return Text(stringResource(R.string.create_no_course))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (canBeNone) FilterChip(selected = chosen == null, onClick = { onChoose(null) }, label = { Text(stringResource(R.string.create_course_none)) }, enabled = enabled)
         for (course in courses) FilterChip(selected = course.id == chosen, onClick = { onChoose(course.id) }, label = { Text(course.title) }, enabled = enabled)
     }
 }

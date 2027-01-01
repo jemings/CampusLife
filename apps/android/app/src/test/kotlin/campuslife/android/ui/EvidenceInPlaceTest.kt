@@ -158,7 +158,7 @@ class EvidenceInPlaceTest {
             open(kind)
             compose.runOnIdle { cards.skip(id(1)) }
             compose.waitForIdle()
-            assertEquals(NEXT, cards.state.value.round?.front)
+            assertEquals(NEXT, cards.state.value.round?.card?.let { cards.deck.value?.card(it) }?.front)
             nothingShows()
             away()
             nothingShows()

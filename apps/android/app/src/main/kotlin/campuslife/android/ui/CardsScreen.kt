@@ -52,6 +52,7 @@ import campuslife.android.R
 import campuslife.android.cards.Deck
 import campuslife.android.cards.Exam
 import campuslife.android.cards.StudyCard
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
@@ -75,7 +76,7 @@ const val CARDS_ROUND = "cards-round"
 /**
  * "카드 복습" (#66): the cards due today, those often got wrong and the exams to come, of one course or of all, and beside
  * them or in their place the review going on. [sources] open what a card rests on over the review, once its answer shows
- * and never before (#236 decision 9). [list] is where the list is scrolled, and [place] is of the card asked about: the
+ * and never before (#236 decision 9). A card is made in the place of the review (D55), of one of [courses] or of none. [list] is where the list is scrolled, and [place] is of the card asked about: the
  * caller keeps both while another tab shows, as evidence stays open meanwhile.
  */
 @Composable
@@ -84,6 +85,7 @@ fun CardsScreen(
     model: CardsModel,
     sources: EvidenceSources,
     modifier: Modifier = Modifier,
+    courses: List<StudyCourse> = emptyList(),
     list: LazyListState = rememberLazyListState(),
     place: CardPlace = rememberCardPlace(model),
     onOpenItem: (String) -> Unit = {},
@@ -94,6 +96,8 @@ fun CardsScreen(
     val session by evidence.material.collectAsStateWithLifecycle()
     val heard by evidence.heard.collectAsStateWithLifecycle()
     val cited by sources.cited.state.collectAsStateWithLifecycle()
+    val writing by model.writer.form.collectAsStateWithLifecycle()
+    val lost by model.writer.lost.collectAsStateWithLifecycle()
     // Pressed for while another review goes on, and not begun yet.
     var wanted by rememberSaveable { mutableStateOf<Wanted?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
@@ -116,6 +120,7 @@ fun CardsScreen(
         if (model.start(it.course, it.every)) {
             wanted = null
             closeEvidence()
+            model.writer.setAside()
         }
     }
     val going = state.round?.takeIf { it.card != null }
@@ -124,19 +129,25 @@ fun CardsScreen(
         when {
             deck.next(asked.course, asked.every) == null -> NoneBegins(R.string.cards_quit_nothing, leave)
             going == null -> LaunchedEffect(asked, deck) { begin(asked) }
-            else -> AskToQuit(going.front, onQuit = { begin(asked) }, onKeep = leave)
+            else -> AskToQuit(going.card?.let(deck::card)?.front, onQuit = { begin(asked) }, onKeep = leave)
         }
     }
-    BackHandler(enabled = round != null && open == null, onBack = model::close)
+    BackHandler(enabled = round != null && open == null && writing == null, onBack = model::close)
+    BackHandler(enabled = writing != null, onBack = model.writer::cancel)
+    val front = round?.card?.let(deck::card)?.front
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
     if (answered != null) LaunchedEffect(place, rests, deck) { place.known = model.cited(rests) }
     Panes(
         layout,
-        detailOpen = open != null || round != null,
+        detailOpen = writing != null || open != null || round != null,
         modifier,
         detailTitle = when {
+            writing != null -> stringResource(R.string.cards_make)
             open != null -> titleOf(open, material)
-            round != null -> if (round.card == null) stringResource(R.string.cards_ended) else round.front
+            round != null -> when {
+                round.card == null -> stringResource(R.string.cards_ended)
+                else -> front ?: stringResource(R.string.cards_gone)
+            }
             else -> null
         },
         list = {
@@ -148,8 +159,11 @@ fun CardsScreen(
                 list,
                 Modifier.fillMaxSize(),
                 onStart = { if (going == null) begin(it) else wanted = it },
+                lost = lost?.let { { LostSave(it, model.writer::dismissLost) } },
+                onMake = model.writer::start,
                 onResume = {
                     closeEvidence()
+                    model.writer.setAside()
                     model.resume()
                 },
                 onOpenItem = onOpenItem,
@@ -157,10 +171,11 @@ fun CardsScreen(
         },
         detail = {
             when {
+                writing != null -> key(writing?.id) { ItemCreateScreen(model.writer, courses) }
                 open != null -> CitedPane(open, material, sources)
                 // Each card from its top.
                 round != null -> key(round.id, round.card) {
-                    Review(deck, round, answered, model, place, sources, back = !layout.twoPanes)
+                    Review(deck, round, answered, model, place, sources, back = !layout.twoPanes, onOpenItem)
                 }
                 else -> Text(stringResource(R.string.cards_none_open), Modifier.padding(16.dp))
             }
@@ -210,15 +225,15 @@ fun rememberCardPlace(model: CardsModel): CardPlace {
 /** A review pressed for: of the cards due of [course], or of all; with [every], of those not due too. */
 private data class Wanted(val course: String?, val every: Boolean) : Serializable
 
-/** Whether to lose the place at the card [front] to another review. */
+/** Whether to lose the place at the card [front], null for one that is gone, to another review. */
 @Composable
-private fun AskToQuit(front: String, onQuit: () -> Unit, onKeep: () -> Unit) {
+private fun AskToQuit(front: String?, onQuit: () -> Unit, onKeep: () -> Unit) {
     AlertDialog(
         onDismissRequest = onKeep,
         title = { Text(stringResource(R.string.cards_quit)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.cards_quit_loses, front))
+                Text(front?.let { stringResource(R.string.cards_quit_loses, it) } ?: stringResource(R.string.cards_quit_loses_place))
                 Text(stringResource(R.string.cards_quit_keeps))
             }
         },
@@ -247,9 +262,12 @@ private fun Listed(
     list: LazyListState,
     modifier: Modifier,
     onStart: (Wanted) -> Unit,
+    lost: (@Composable () -> Unit)?,
+    onMake: () -> Unit,
     onResume: () -> Unit,
     onOpenItem: (String) -> Unit,
 ) {
+    var allShown by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         modifier.fillMaxWidth().testTag(CARDS_LIST),
         state = list,
@@ -265,7 +283,9 @@ private fun Listed(
                         for (course in deck.courses) FilterChip(deck.course == course.id, { actions.choose(course.id) }, { Text(course.title) })
                     }
                 }
+                lost?.invoke()
                 Begin(deck, state, opens, onStart, onResume)
+                OutlinedButton(onMake, enabled = opens) { Text(stringResource(R.string.cards_make)) }
             }
         }
         rows(deck.due, R.string.cards_due, "due", onOpenItem) { card ->
@@ -278,6 +298,13 @@ private fun Listed(
             }
         }
         rows(deck.wrong, R.string.cards_wrong, "wrong", onOpenItem) { stringResource(R.string.cards_wrong_times, it.lapses) }
+        if (deck.size > 0) {
+            item(key = "all") {
+                val folded = stringResource(if (allShown) R.string.agenda_done_hide else R.string.agenda_done_show)
+                TextButton({ allShown = !allShown }) { Text("${stringResource(R.string.cards_all, deck.size)} · $folded") }
+            }
+            if (allShown) items(deck.all, key = { "all:${it.id}" }) { card -> CardRow(card, deck.courseTitle(card.courseId), onOpenItem) }
+        }
     }
 }
 
@@ -285,7 +312,7 @@ private fun Listed(
 @Composable
 private fun Begin(deck: Deck, state: CardsModel.State, opens: Boolean, onStart: (Wanted) -> Unit, onResume: () -> Unit) {
     if (state.round?.card != null && !state.open) {
-        Text(stringResource(R.string.cards_set_aside, state.round.front))
+        Text(deck.card(state.round.card)?.let { stringResource(R.string.cards_set_aside, it.front) } ?: stringResource(R.string.cards_set_aside_gone))
         Button(onClick = onResume, enabled = opens) { Text(stringResource(R.string.cards_resume)) }
     }
     val every = deck.course == null
@@ -320,12 +347,16 @@ private fun LazyListScope.rows(
     if (of.isEmpty()) return
     item(key = part) { Heading(title) }
     items(of, key = { "$part:${it.id}" }) { card ->
-        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpenItem(card.id) }.padding(vertical = 4.dp)) {
-            Text(card.front)
-            Text(said(card), style = MaterialTheme.typography.bodySmall)
-        }
+        CardRow(card, said(card), onOpenItem)
     }
 }
+
+@Composable
+private fun CardRow(card: StudyCard, said: String?, onOpenItem: (String) -> Unit) =
+    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpenItem(card.id) }.padding(vertical = 4.dp)) {
+        Text(card.front)
+        if (said != null) Text(said, style = MaterialTheme.typography.bodySmall)
+    }
 
 /** An exam to come, and the review of every card of its course, due or not (decision 8). */
 @Composable
@@ -358,6 +389,7 @@ private fun Review(
     place: CardPlace,
     sources: EvidenceSources,
     back: Boolean,
+    onOpenItem: (String) -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(place.scroll).padding(16.dp).testTag(CARDS_ROUND),
@@ -369,10 +401,10 @@ private fun Review(
         when {
             id == null -> Ended(deck, round, actions)
             card == null -> {
-                Text(stringResource(R.string.cards_gone, round.front), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.cards_gone), color = MaterialTheme.colorScheme.error)
                 Button(onClick = { actions.skip(id) }) { Text(stringResource(R.string.cards_next)) }
             }
-            else -> Asked(deck, card, round, answered, actions, place, sources)
+            else -> Asked(deck, card, round, answered, actions, place, sources, onOpenItem)
         }
     }
 }
@@ -400,6 +432,7 @@ private fun Asked(
     actions: CardsActions,
     place: CardPlace,
     sources: EvidenceSources,
+    onOpenItem: (String) -> Unit,
 ) {
     // Only of web pages is anything read: the rest of what a card rests on shows at once.
     val known = place.known ?: Recalls.Cited().takeIf { card.evidence.none { Excerpts.pageOf(it) != null } }
@@ -433,7 +466,10 @@ private fun Asked(
         }
         if (round.every) Text(stringResource(R.string.cards_every_note), style = MaterialTheme.typography.bodySmall)
     }
-    TextButton(onClick = { actions.skip(card.id) }, enabled = !round.storing) { Text(stringResource(R.string.cards_skip)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { actions.skip(card.id) }, enabled = !round.storing) { Text(stringResource(R.string.cards_skip)) }
+        TextButton(onClick = { onOpenItem(card.id) }, enabled = !round.storing) { Text(stringResource(R.string.cards_open_item)) }
+    }
 }
 
 /**

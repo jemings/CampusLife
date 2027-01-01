@@ -29,6 +29,7 @@ import campuslife.android.R
 import campuslife.android.data.Deleting
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.Thing
+import campuslife.wire.ItemKind
 
 /** What asks to delete a thing for good, by the name it is shown under; null where nothing is deleted. The question shows over any screen. */
 val LocalDeletion = staticCompositionLocalOf<((Thing, String) -> Unit)?> { null }
@@ -78,6 +79,7 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
             if (items.isNotEmpty()) Text(stringResource(why))
             for (item in items) Together(item, item.id in asked.together) { model.choose(item.id, it) }
         }
+        if (made.any { it.kind == ItemKind.FLASHCARD && it.id in asked.together }) Text(stringResource(R.string.deleting_recalls))
         for (item in held) Text(stringResource(R.string.deleting_held, item.title))
         if (plan.photosStay > 0) Text(stringResource(R.string.deleting_photos_stay, plan.photosStay))
         if (plan.othersStay > 0) Text(stringResource(R.string.deleting_others_stay, plan.othersStay))

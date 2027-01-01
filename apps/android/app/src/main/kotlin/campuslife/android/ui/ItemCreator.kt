@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import android.os.Bundle
 import campuslife.android.agenda.ItemChange
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.agenda.ItemEdits
@@ -28,13 +29,16 @@ import kotlinx.serialization.json.JsonElement
  * that form takes no typing ([savingForm]), and a form opened meanwhile does.
  */
 class ItemCreator(
-    private val create: (List<ItemData>) -> List<String>,
+    /** Stores the Items, about the lecture of that id when one is given. */
+    private val create: (List<ItemData>, about: String?) -> List<String>,
     private val scope: CoroutineScope,
     /** Told that the form of a new Item is opened, so that what may not be open with it closes. */
     private val onStart: () -> Unit = {},
     private val store: (UserData.ItemView, Map<String, JsonElement>) -> Unit = { _, _ -> },
     /** Told of an Item whose change the store failed after its form closed. */
     private val onChangeLost: (itemId: String) -> Unit = {},
+    /** A new form before anything is typed on it. */
+    private val blank: ItemCreate.Draft = ItemCreate.Draft(),
 ) {
     /** The reminder being typed into the form, on Seoul's clock. */
     data class Reminder(val date: String = "", val time: String = "")
@@ -49,9 +53,15 @@ class ItemCreator(
         val failed: Boolean = false,
         /** The Item it changes, as it was drawn; null for a new one. */
         val of: UserData.ItemView? = null,
+        /** What it opened with. */
+        private val began: ItemCreate.Draft = draft,
     ) {
+        /** What tells it from another set aside: the Item it changes, or the lecture its card is for; null for any other new one. */
+        val key: String? get() = of?.id ?: draft.lecture?.id
+
+
         /** Whether anything was typed on it. */
-        val isTyped: Boolean get() = reminder != Reminder() || draft != if (of == null) ItemCreate.Draft() else ItemChange.draftOf(of)
+        val isTyped: Boolean get() = reminder != Reminder() || draft != began
     }
 
     /** A save the store failed after its form closed: the title of its first Item, and how many it made. */
@@ -59,7 +69,7 @@ class ItemCreator(
 
     private val opened = MutableStateFlow<Form?>(null)
 
-    /** The forms an Item was opened over ([setAside]), by the Item each changes, null for the one of a new Item. */
+    /** The forms an Item was opened over ([setAside]), by [Form.key]. */
     private val aside = HashMap<String?, Form>()
     private val forms = AtomicLong()
     private val saving = MutableStateFlow<Long?>(null)
@@ -74,37 +84,58 @@ class ItemCreator(
     /** The last save that failed after its form closed; neither a form closed nor the tab left ends it, [dismissLost] does. */
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
-    /** Opens the form: the one an Item was opened over, as it was typed, or else a blank one. */
-    fun start() {
+    /** Opens the form: the one an Item was opened over, as it was typed, or else [from]. */
+    fun start(from: ItemCreate.Draft = blank) {
         onStart()
-        begin(null)
+        begin(Form(forms.incrementAndGet(), from))
     }
 
     /** Opens the form over [view] to change it, as it stands or as it was typed before. */
-    fun change(view: UserData.ItemView) = begin(view)
+    fun change(view: UserData.ItemView) = begin(Form(forms.incrementAndGet(), ItemChange.draftOf(view), of = view))
 
-    private fun begin(view: UserData.ItemView?) {
+    private fun begin(new: Form) {
         val open = opened.value
-        if (open != null && open.of?.id == view?.id) return
+        if (open != null && open.key == new.key) return
         setAside()
-        val kept = aside.remove(view?.id)
-        val drawn = if (view == null) ItemCreate.Draft() else ItemChange.draftOf(view)
-        val draft = when {
-            kept == null -> drawn
-            kept.of == null -> kept.draft
-            else -> ItemChange.retyped(kept.draft, ItemChange.draftOf(kept.of), drawn)
+        val kept = aside.remove(new.key)
+        opened.value = when {
+            kept == null -> new
+            kept.of == null || new.of == null -> kept
+            else -> new.copy(draft = ItemChange.retyped(kept.draft, drawn = ItemChange.draftOf(kept.of), now = new.draft), reminder = kept.reminder)
         }
-        opened.value = (kept ?: Form(forms.incrementAndGet(), draft)).copy(draft = draft, of = view)
     }
 
-    /** What is typed and not stored, for a process the system kills to leave behind: the form open first, and those set aside. */
-    fun typed(): List<Form> = (listOfNotNull(opened.value) + aside.values).filter { isUnsaved(it, saving.value) }
+    /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */
+    fun saved(): Bundle? = typed().toBundle(open = opened.value)
 
-    /** Takes up what [typed] of a process killed gave: [form], open or set aside, unless one was opened since. */
-    fun restore(draft: ItemCreate.Draft, reminder: Reminder, view: UserData.ItemView?, isOpen: Boolean) {
-        val form = Form(forms.incrementAndGet(), draft, reminder, of = view)
-        if (!isOpen || !opened.compareAndSet(null, form)) aside.putIfAbsent(view?.id, form)
+    /** Takes up what [saved] gave, over the Items as [find] has them; over one that is gone since, nothing. */
+    fun restore(saved: Bundle, find: (itemId: String) -> UserData.ItemView? = { null }) {
+        for (form in typedOf(saved)) {
+            if (form.of == null) restore(form, form.draft, view = null) else scope.launch { find(form.of)?.let { restore(form, form.over(it), it) } }
+        }
     }
+
+    /** One that was open is set aside when another was opened since. */
+    private fun restore(saved: TypedForm, draft: ItemCreate.Draft, view: UserData.ItemView?) {
+        val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = if (view == null) blank else ItemChange.draftOf(view))
+        if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.putIfAbsent(form.key, form)
+    }
+
+    /** Ends what is typed over an Item, and lets go of a lecture, that is not [here] any more: its words are to be nowhere. */
+    fun forget(here: (itemId: String) -> Boolean) {
+        fun Form.left(): Form? = when {
+            of != null && !here(of.id) -> null
+            draft.lecture != null && !here(draft.lecture.id) -> copy(draft = draft.copy(lecture = null))
+            else -> this
+        }
+        opened.update { it?.left() }
+        val left = aside.values.mapNotNull { it.left() }
+        aside.clear()
+        left.associateByTo(aside) { it.key }
+    }
+
+    /** What is typed and not stored: the form open first, and those set aside. */
+    internal fun typed(): List<Form> = (listOfNotNull(opened.value) + aside.values).filter { isUnsaved(it, saving.value) }
 
     private fun isUnsaved(form: Form, storing: Long?): Boolean = form.isTyped && (form.id != storing || form.failed)
 
@@ -117,7 +148,7 @@ class ItemCreator(
         // Read before the form is taken: a save that ends between the two has closed the form, or failed on it.
         val storing = saving.value
         val form = opened.getAndUpdate { null } ?: return
-        if (isUnsaved(form, storing)) aside[form.of?.id] = form else aside.remove(form.of?.id)
+        if (isUnsaved(form, storing)) aside[form.key] = form else aside.remove(form.key)
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -161,7 +192,7 @@ class ItemCreator(
     private fun saveOf(form: Form, refuse: (ItemCreate.Refusal) -> Unit): Save? {
         val view = form.of ?: return when (val checked = ItemCreate.check(form.draft)) {
             is ItemCreate.Checked.Refused -> null.also { refuse(checked.why) }
-            is ItemCreate.Checked.Ok -> Save({ create(checked.items) }) { losing.value = Lost(checked.items.first().title, checked.items.size) }
+            is ItemCreate.Checked.Ok -> Save({ create(checked.items, form.draft.lecture?.id) }) { losing.value = Lost(checked.items.first().title, checked.items.size) }
         }
         return when (val checked = ItemChange.check(view, form.draft)) {
             is ItemChange.Checked.Refused -> null.also { refuse(checked.why) }

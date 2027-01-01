@@ -88,6 +88,8 @@ data class CitedRows(
     val of: Set<Locator>,
 ) : Citable
 
+data class LectureCard(val id: String, val front: String)
+
 /** The page of one session, as far as the rows here tell. */
 data class LectureDetail(
     val id: String,
@@ -105,6 +107,8 @@ data class LectureDetail(
     override val recordings: List<LectureRecording> = emptyList(),
     /** The quick notes and the addresses about it. */
     val words: List<Thing.Words> = emptyList(),
+    /** The cards made for it by hand. */
+    val cards: List<LectureCard> = emptyList(),
     /** Whether a recording of the session is not finished yet: it goes on, or could not be stored. */
     val unfinished: Boolean = false,
     override val read: FeedRead,

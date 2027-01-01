@@ -6,6 +6,7 @@ import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.EventFields
 import campuslife.wire.ExamFields
+import campuslife.wire.FlashcardFields
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalDay
@@ -27,11 +28,14 @@ import kotlinx.serialization.json.JsonObject
  * what the owner takes. [ItemChange] changes an Item on the same form.
  */
 object ItemCreate {
-    /** The kinds made here. */
+    /** The kinds the form of "할 일" makes. */
     val KINDS: List<ItemKind> = listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.EXAM, ItemKind.EVENT)
 
     /** Those of a course, which the contract has them name. */
     val OF_COURSE: Set<ItemKind> = setOf(ItemKind.ASSIGNMENT, ItemKind.EXAM)
+
+    /** Those that may be of a course. */
+    val TAKES_COURSE: Set<ItemKind> = OF_COURSE + ItemKind.FLASHCARD
 
     /** Those a repeat makes. */
     val REPEATED: Set<ItemKind> = setOf(ItemKind.TASK, ItemKind.EVENT)
@@ -70,6 +74,12 @@ object ItemCreate {
         NO_DAY,
     }
 
+    /** A lecture a card is made for: it is about it. */
+    data class OfLecture(val id: String, val title: String)
+
+    /** A card not typed yet. */
+    val CARD = Draft(kind = ItemKind.FLASHCARD)
+
     /** The dates a form asks for. */
     enum class Dates {
         /** The moment or the day it is due. */
@@ -106,8 +116,9 @@ object ItemCreate {
         val from: String = "",
         val until: String = "",
         val body: String = "",
-        /** The course of an assignment or an exam, by its id. */
+        /** The course of what may be of one ([TAKES_COURSE]), by its id. */
         val courseId: String? = null,
+        val lecture: OfLecture? = null,
         /** What an Item being changed has; null for a new one, whose kind tells. */
         val dates: Dates? = null,
     ) {
@@ -124,7 +135,7 @@ object ItemCreate {
     }
 
     fun check(draft: Draft): Checked {
-        if (draft.kind !in KINDS) return Checked.Refused(Refusal.NOT_A_KIND)
+        if (draft.kind !in KINDS && draft.kind != ItemKind.FLASHCARD) return Checked.Refused(Refusal.NOT_A_KIND)
         refusalOfWords(draft)?.let { return Checked.Refused(it) }
         val shown = shown(draft)
         return if (shown.repeat) repeat(shown) else single(shown)
@@ -150,8 +161,12 @@ object ItemCreate {
         } else {
             draft.copy(repeat = false, weekdays = emptySet(), start = "", end = "", from = "", until = "")
         }
-        val ended = if (used.asks == Dates.SPAN) used else used.copy(endDate = "", endTime = "")
-        return if (ended.kind in OF_COURSE) ended else ended.copy(courseId = null)
+        val dated = when (used.asks) {
+            Dates.SPAN -> used
+            Dates.DUE -> used.copy(endDate = "", endTime = "")
+            Dates.NONE -> used.copy(date = "", time = "", endDate = "", endTime = "", reminders = emptyList())
+        }
+        return if (dated.kind in TAKES_COURSE) dated else dated.copy(courseId = null)
     }
 
     private fun single(draft: Draft): Checked {
@@ -182,6 +197,7 @@ object ItemCreate {
 
     /** The dates typed in [draft], as [shown] leaves it: an event or an exam has a day, and what is due may have none. */
     fun datesOf(draft: Draft): Dated {
+        if (draft.asks == Dates.NONE) return Dated.At()
         val isDue = draft.asks == Dates.DUE
         if (draft.date.isBlank()) {
             if (!isDue) return Dated.Refused(Refusal.NO_START)
@@ -247,6 +263,7 @@ object ItemCreate {
         ItemKind.TASK -> TaskFields(Progress.PLANNED, reminders = reminders).toJson()
         ItemKind.ASSIGNMENT -> AssignmentFields(checkNotNull(draft.courseId), reminders = reminders).toJson()
         ItemKind.EXAM -> ExamFields(checkNotNull(draft.courseId), reminders = reminders).toJson()
+        ItemKind.FLASHCARD -> FlashcardFields(draft.courseId).toJson()
         else -> EventFields(reminders = reminders).toJson()
     }
 

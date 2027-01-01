@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.data.lose
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -214,7 +216,6 @@ class MainActivityRestoreTest {
         assertEquals(since, live.begun.value)
     }
 
-    /** A phone call in the middle of forty cards: the card asked about is there, turned as it was. */
     /** The form of a new Item was left for an Item beside it, whose own is open (#15 decision 15): both are half written. */
     @Test
     fun `the forms half written on the 할 일 tab come back after the process is gone, each over its Item`() {
@@ -260,6 +261,44 @@ class MainActivityRestoreTest {
         again.pause().stop().destroy()
     }
 
+    @Test
+    fun `a card half made for a lecture comes back after the process is gone`() {
+        cached(HubRows.lecture(1, "트리", course = 5))
+        val writer = app.graph.cards.writer
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        writer.start(ItemCreate.CARD.copy(courseId = HubRows.id(5), lecture = ItemCreate.OfLecture(HubRows.id(1), "트리")))
+        writer.type { it.copy(title = "루트란?", body = "부모가 없는 노드") }
+        val typed = writer.form.value?.draft
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals(typed, app.graph.cards.writer.form.value?.draft)
+        again.pause().stop().destroy()
+    }
+
+    /** What a card says is the deck's: a state saved as the card was reviewed would keep it once the card is deleted for good. */
+    @Test
+    fun `a review put away saves nothing of what its card says`() {
+        cached(HubRows.flashcard(1, "스택은?"))
+        val cards = app.graph.cards
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        runBlocking {
+            val screen = launch(start = CoroutineStart.UNDISPATCHED) { cards.deck.collect {} }
+            withTimeout(TIMEOUT) { cards.deck.first { it != null } }
+            screen.cancel()
+        }
+        cards.start(course = null, every = false)
+        val saved = first.stopped()
+
+        val parcel = Parcel.obtain().apply { writeBundle(saved) }
+        val bytes = parcel.marshall()
+        parcel.recycle()
+        assertEquals(HubRows.id(1), cards.state.value.round?.card)
+        for (charset in listOf(Charsets.UTF_8, Charsets.UTF_16LE)) assertFalse("스택은?" in String(bytes, charset) + String(bytes.copyOfRange(2, bytes.size), charset))
+    }
+
     /** Else the same Items would be made a second time. */
     @Test
     fun `a form being stored as the state was saved does not come back`() {
@@ -286,13 +325,14 @@ class MainActivityRestoreTest {
         val agenda = app.graph.agenda
         agenda.creator.start()
         agenda.creator.type { it.copy(title = "보고서", body = "가".repeat(100_001)) }
-        assertNull(agenda.saved())
+        assertNull(agenda.creator.saved())
 
         agenda.creator.type { it.copy(body = "가".repeat(1_000)) }
-        assertEquals(1, agenda.saved()?.size())
+        assertEquals(1, agenda.creator.saved()?.size())
         agenda.leave()
     }
 
+    /** A phone call in the middle of forty cards: the card asked about is there, turned as it was. */
     @Test
     fun `a review going on comes back after the process is gone, and not over the one a live process holds`() {
         cached(HubRows.flashcard(1, "스택은?"))

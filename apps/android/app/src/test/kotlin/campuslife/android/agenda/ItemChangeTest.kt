@@ -105,6 +105,15 @@ class ItemChangeTest {
     }
 
     @Test
+    fun `a card's front, back and course are changed, and its choices and where it came from stay`() {
+        val card = item("flashcard", """{"course_id":"$COURSE","forked_from_artifact":"$OTHER","mcq":{"choices":["가","나"],"answer":1}}""", ""","body":"해설"""")
+
+        assertEquals(mapOf("title" to "\"앞\"", "body" to "\"뒤\""), changed(card) { copy(title = "앞", body = "뒤") })
+        assertEquals(mapOf("fields.course_id" to "null"), changed(card) { copy(courseId = null) })
+        assertEquals(mapOf("fields.course_id" to "\"$OTHER\""), changed(card) { copy(courseId = OTHER) })
+    }
+
+    @Test
     fun `what the owner would refuse is refused on the form`() {
         assertEquals(Refusal.NO_TITLE, refused(assignment) { copy(title = " ") })
         assertEquals(Refusal.BODY_TOO_LONG, refused(assignment) { copy(body = "가".repeat(100_001)) })

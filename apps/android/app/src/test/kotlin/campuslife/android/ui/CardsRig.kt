@@ -1,7 +1,9 @@
 package campuslife.android.ui
 
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.Recalls
+import campuslife.android.data.UserData
 import campuslife.wire.CreateRecall
 import campuslife.wire.MutationSerializer
 import campuslife.wire.RecallData
@@ -16,7 +18,7 @@ internal class CardsRig(private val db: CampusLifeDatabase) {
     var now: Instant = Instant.parse("2026-03-04T01:00:00Z")
     val clock = TestClock { now }
 
-    fun model(scope: CoroutineScope) = CardsModel(Recalls(db), clock, scope)
+    fun model(scope: CoroutineScope) = CardsModel(Recalls(db), clock, scope, ItemCreator(UserData(db)::createAll, scope, blank = ItemCreate.CARD))
 
     /** What the Outbox has of ratings, in the order made. */
     fun recorded(): List<RecallData> = db.outbox().all().filter { it.entity == "recall" }

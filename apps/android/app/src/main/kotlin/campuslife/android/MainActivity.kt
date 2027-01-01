@@ -21,12 +21,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.lectures.Lecture
 import campuslife.android.ui.AgendaScreen
 import campuslife.android.ui.AppLayout
 import campuslife.android.ui.AppShell
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
+import campuslife.android.ui.CardsOfLecture
 import campuslife.android.ui.CardsScreen
 import campuslife.android.ui.DeletingDialog
 import campuslife.android.ui.EvidenceSources
@@ -68,6 +71,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(RENAMING)?.let(graph.renaming::restore)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
+            savedInstanceState.getBundle(CARD_FORMS)?.let { graph.cards.writer.restore(it) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
             savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
             savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
@@ -159,12 +163,14 @@ class MainActivity : ComponentActivity() {
                                 page = lecturePage,
                                 binding = graph.binding,
                                 onThrowAway = { graph.trash.throwAway(it.id, it.title) },
+                                cardsOf = CardsOfLecture(::makeCard, ::openItem),
                             )
                             Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept, alone)
                             Destination.CARDS -> CardsScreen(
                                 layout,
                                 graph.cards,
                                 sources = EvidenceSources(graph.cardCitations, graph.excerpts),
+                                courses = graph.agenda.courses.collectAsStateWithLifecycle().value,
                                 list = cardsList,
                                 place = cardPlace,
                                 onOpenItem = ::openItem,
@@ -219,6 +225,13 @@ class MainActivity : ComponentActivity() {
         tab = Destination.AGENDA
     }
 
+    /** A card for [lecture], of its course, on "카드 복습". */
+    private fun makeCard(lecture: Lecture) {
+        val graph = (application as CampusLifeApplication).graph
+        graph.cards.writer.start(ItemCreate.CARD.copy(courseId = lecture.courseId, lecture = ItemCreate.OfLecture(lecture.id, lecture.title)))
+        tab = Destination.CARDS
+    }
+
     /** A pre-class notification names its course: the recording screen has it chosen, and the user taps start (D19). */
     private fun chooseCourse(intent: Intent?) {
         intent?.takeIf { it.action == AlarmScheduler.ACTION_RECORD }?.getStringExtra(AlarmScheduler.EXTRA_COURSE_ID)?.let {
@@ -240,10 +253,11 @@ class MainActivity : ComponentActivity() {
         outState.putString(DESTINATION, tab.name)
         val graph = (application as CampusLifeApplication).graph
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
-        graph.agenda.saved()?.let { outState.putBundle(AGENDA, it) }
+        graph.agenda.creator.saved()?.let { outState.putBundle(AGENDA, it) }
         graph.renaming.saved()?.let { outState.putBundle(RENAMING, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
+        graph.cards.writer.saved()?.let { outState.putBundle(CARD_FORMS, it) }
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
         graph.stock.saved()?.let { outState.putBundle(STOCK, it) }
         graph.unnamed.saved()?.let { outState.putBundle(UNNAMED, it) }
@@ -275,6 +289,7 @@ class MainActivity : ComponentActivity() {
         private const val AGENDA = "agenda"
         private const val RENAMING = "renaming"
         private const val CARDS = "cards"
+        private const val CARD_FORMS = "card_forms"
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"
         private const val UNNAMED = "unnamed"

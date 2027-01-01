@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.AlarmSettings
 import campuslife.android.campus.Campus
@@ -60,6 +61,7 @@ import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.DeletingModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
+import campuslife.android.ui.ItemCreator
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
@@ -69,6 +71,7 @@ import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
 import campuslife.android.ui.TrashModel
+import campuslife.wire.EntityName
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
@@ -201,7 +204,8 @@ class AppGraph(
 
     /** "카드 복습" (#66). */
     val cards: CardsModel by lazy {
-        CardsModel(Recalls(owner, items), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today).also { onTimeSet(it::lookAgain) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        CardsModel(Recalls(owner, items), clock, scope, ItemCreator(items::createAll, scope, blank = ItemCreate.CARD), today).also { onTimeSet(it::lookAgain) }
     }
 
     /** The evidence open over a review of "카드 복습", only of the card whose answer shows (#236 decision 9). */
@@ -242,7 +246,7 @@ class AppGraph(
 
     /** One for all screens that throw an Item away, and "휴지통". */
     val trash: TrashModel by lazy {
-        TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        TrashModel(items, Trash(owner) { forgetForms(); alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     /** One for all screens that name a lecture or a file. */
@@ -253,12 +257,20 @@ class AppGraph(
         DeletingModel(Deleting(owner, ::clear), CoroutineScope(SupervisorJob() + Dispatchers.IO), deleted = settingsModel::load)
     }
 
+    /** Ends what is typed over the Items that are gone for good. */
+    private fun forgetForms() {
+        val here = { id: String -> db.cache().get(EntityName.ITEM.value, id) != null }
+        agenda.creator.forget(here)
+        cards.writer.forget(here)
+    }
+
     /** Empties [trace] of what is [gone]; those of the store the owner has emptied. */
     private fun clear(trace: Trace, gone: Deleting.Gone): Unit = when (trace) {
         Trace.RECORDING_FOLDER -> recordings.forget(gone.recordings, gone.originals)
         Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
         Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
         Trace.EXCERPTS -> excerpts.clear()
+        Trace.FORMS -> forgetForms()
         Trace.NOTIFICATIONS -> alarms.replan()
     }
 

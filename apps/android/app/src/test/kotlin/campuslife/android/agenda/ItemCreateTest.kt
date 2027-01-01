@@ -26,7 +26,7 @@ class ItemCreateTest {
     @Test
     fun `what has a time is made here, and no other kind`() {
         assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.EXAM, ItemKind.EVENT), ItemCreate.KINDS)
-        for (kind in ItemFields.knownKinds - ItemCreate.KINDS.toSet() + ItemKind("club_meeting")) {
+        for (kind in ItemFields.knownKinds - ItemCreate.KINDS.toSet() - ItemKind.FLASHCARD + ItemKind("club_meeting")) {
             assertEquals(kind.value, refused(Refusal.NOT_A_KIND), ItemCreate.check(Draft(kind = kind, title = "x")))
         }
     }
@@ -56,6 +56,17 @@ class ItemCreateTest {
         assertEquals(refused(Refusal.NO_COURSE), ItemCreate.check(exam.copy(courseId = null)))
         assertEquals(refused(Refusal.NO_START), ItemCreate.check(exam.copy(date = "", time = "", endTime = "")))
         assertEquals(json("""{"progress":"planned"}"""), single(Draft(title = "할 일", courseId = COURSE)).fields)
+    }
+
+    /** "카드 복습" and the page of a lecture make one on the form of its own ([ItemCreate.KINDS] are those of "할 일"). */
+    @Test
+    fun `a card has its front and back, and a course or none`() {
+        val card = Draft(kind = ItemKind.FLASHCARD, title = " 스택은? ", body = "나중에 넣은 것이 먼저", courseId = COURSE)
+
+        assertEquals(ItemData(ItemKind.FLASHCARD, "스택은?", "나중에 넣은 것이 먼저", fields = json("""{"course_id":"$COURSE"}""")), single(card))
+        assertEquals(json("{}"), single(card.copy(courseId = null, date = "left", time = "over")).fields)
+        assertEquals(null, single(card.copy(body = "")).body)
+        assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(card.copy(title = " ")))
     }
 
     /** As on the Hub's form, whose repeat is of times: an assignment is due once, and an exam is held once. */

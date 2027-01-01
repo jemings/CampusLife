@@ -48,6 +48,9 @@ enum class Trace {
     /** The excerpts of originals the cards of "Inbox" and "카드 복습" showed. */
     EXCERPTS,
 
+    /** What is half typed over an Item, in memory until the form ends and in what the system keeps of a screen put away. */
+    FORMS,
+
     /** The alarms and the notifications that say the title of an Item. */
     NOTIFICATIONS,
 }

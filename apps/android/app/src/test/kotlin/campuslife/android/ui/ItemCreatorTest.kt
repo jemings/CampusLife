@@ -1,7 +1,10 @@
 package campuslife.android.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemCreate
+import campuslife.android.data.UserData
 import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
@@ -11,6 +14,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,7 +38,7 @@ class ItemCreatorTest {
     @Test
     fun `a save the store fails keeps the form as typed and says so, and the next one stores it`() {
         var full = true
-        val creator = ItemCreator({ items -> if (full) throw IllegalStateException("disk full", IOException()) else items.also { stored += it }.map { "id" } }, scope(Dispatchers.Unconfined))
+        val creator = ItemCreator({ items, _ -> if (full) throw IllegalStateException("disk full", IOException()) else items.also { stored += it }.map { "id" } }, scope(Dispatchers.Unconfined))
         typed(creator)
 
         creator.save()
@@ -52,7 +57,7 @@ class ItemCreatorTest {
     @Test
     fun `the form stays until its Items are stored, and a second press meanwhile stores nothing more`() {
         val held = Held()
-        val creator = ItemCreator({ items -> items.also { stored += it }.map { "id" } }, scope(held))
+        val creator = ItemCreator({ items, _ -> items.also { stored += it }.map { "id" } }, scope(held))
         typed(creator)
 
         assertEquals(true, creator.save())
@@ -69,7 +74,7 @@ class ItemCreatorTest {
     @Test
     fun `a form started anew while one is being stored is not closed by that save, and takes typing`() {
         val held = Held()
-        val creator = ItemCreator({ items -> items.also { stored += it }.map { "id" } }, scope(held))
+        val creator = ItemCreator({ items, _ -> items.also { stored += it }.map { "id" } }, scope(held))
         typed(creator)
         creator.save()
         creator.cancel()
@@ -117,7 +122,7 @@ class ItemCreatorTest {
     @Test
     fun `what is typed while the form's save is stored is not taken, and the form closes once it is stored`() {
         val held = Held()
-        val creator = ItemCreator({ items -> items.also { stored += it }.map { "id" } }, scope(held))
+        val creator = ItemCreator({ items, _ -> items.also { stored += it }.map { "id" } }, scope(held))
         typed(creator)
         creator.typeReminder("2026-03-05", "08:00")
         creator.addReminder()
@@ -191,6 +196,26 @@ class ItemCreatorTest {
         assertEquals("보고서", creator.form.value?.draft?.title)
     }
 
+    /** A form is over an Item that is deleted for good, and a card's over a lecture that is (D55). */
+    @Test
+    fun `what is typed over an Item that is gone for good is forgotten, and a card for a lecture that is keeps its words alone`() {
+        val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        val (gone, here) = listOf("gone", "here").map { UserData.ItemView(it, ItemKind.TASK, buildJsonObject { put("title", "할 일 $it") }) }
+        for (view in listOf(gone, here)) {
+            creator.change(view)
+            creator.type { it.copy(body = "typed") }
+        }
+        creator.start(ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture("lecture", "트리")))
+        creator.type { it.copy(title = "루트란?") }
+
+        creator.forget { it == "here" }
+
+        assertEquals(listOf(null, "here"), creator.typed().map { it.of?.id })
+        assertEquals(listOf<Any?>("루트란?", null), creator.form.value?.draft?.run { listOf(title, lecture) })
+        creator.forget { false }
+        assertEquals(listOf<String?>(null), creator.typed().map { it.of?.id })
+    }
+
     private fun typed(creator: ItemCreator) {
         creator.start()
         creator.type { it.copy(title = "보고서", date = "2026-03-05", time = "10:00") }
@@ -204,7 +229,8 @@ class ItemCreatorTest {
         }
     }
 
-    private fun full(items: List<ItemData>): List<String> = throw IllegalStateException("disk full ahead of ${items.size}", IOException())
+    @Suppress("UNUSED_PARAMETER")
+    private fun full(items: List<ItemData>, about: String?): List<String> = throw IllegalStateException("disk full ahead of ${items.size}", IOException())
 
     private fun scope(dispatcher: CoroutineDispatcher) = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
 }

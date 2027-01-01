@@ -75,6 +75,7 @@ class EveryTraceTest {
         Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
+        Trace.FORMS -> SECRET in "${graph.agenda.creator.typed()}"
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
     }
 
@@ -107,6 +108,10 @@ class EveryTraceTest {
             val made = createItem(ItemData(ItemKind.TASK, "$SECRET 할 일", body = "$SECRET 글", fields = fields))
             apply(CreateRelation(UUID.randomUUID().toString(), "item:$made|evidence|capture:$text", RelationData("item:$made", RelationType.EVIDENCE, "capture:$text")))
         }
+        // Half changed, and left for another.
+        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.type { it.copy(body = "짧게") }
+        graph.agenda.creator.setAside()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         graph.alarms.replan()
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }

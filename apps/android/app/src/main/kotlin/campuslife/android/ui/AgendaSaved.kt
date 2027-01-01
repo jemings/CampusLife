@@ -7,14 +7,14 @@ import campuslife.android.data.UserData
 import campuslife.wire.ItemKind
 import java.time.Instant
 
-/** What was typed on the form of the "할 일" tab, as [toBundle] saved it: [of] is the Item it changes, null for a new one. */
+/** What was typed on a form that makes or changes an Item, as [toBundle] saved it: [of] is the Item it changes, null for a new one. */
 internal class TypedForm(val of: String?, val isOpen: Boolean, val draft: ItemCreate.Draft, val reminder: ItemCreator.Reminder, private val bodyTyped: Boolean) {
     /** The draft over [view], whose body it has unless another was typed. */
     fun over(view: UserData.ItemView): ItemCreate.Draft = if (bodyTyped) draft else draft.copy(body = ItemChange.draftOf(view).body)
 }
 
 /**
- * The forms typed on, of which [open] is the one open, for a process the system kills to leave behind ([AgendaModel.restore]);
+ * The forms typed on, of which [open] is the one open, for a process the system kills to leave behind ([ItemCreator.restore]);
  * null for none. One that would have them say more than the system keeps is left out, as the app would die as it is put away.
  */
 internal fun List<ItemCreator.Form>.toBundle(open: ItemCreator.Form?): Bundle? {
@@ -39,6 +39,8 @@ private fun ItemCreator.Form.toBundle(bodyTyped: Boolean, isOpen: Boolean): Bund
         putString(KIND, draft.kind.value)
         putString(COURSE, draft.courseId)
         putString(DATES, draft.dates?.name)
+        putString(LECTURE, draft.lecture?.id)
+        putString(LECTURE_TITLE, draft.lecture?.title)
         putBoolean(REPEAT, draft.repeat)
         putBoolean(BODY_TYPED, bodyTyped)
         putStringArray(
@@ -71,6 +73,7 @@ private fun formOf(saved: Bundle): TypedForm? {
         until = texts[9],
         body = texts[1],
         courseId = saved.getString(COURSE),
+        lecture = saved.getString(LECTURE)?.let { ItemCreate.OfLecture(it, saved.getString(LECTURE_TITLE).orEmpty()) },
         dates = saved.getString(DATES)?.let { name -> ItemCreate.Dates.entries.find { it.name == name } },
     )
     return TypedForm(saved.getString(OF), saved.getBoolean(OPEN), draft, ItemCreator.Reminder(texts[10], texts[11]), saved.getBoolean(BODY_TYPED))
@@ -84,6 +87,8 @@ private const val OPEN = "open"
 private const val KIND = "kind"
 private const val COURSE = "course"
 private const val DATES = "dates"
+private const val LECTURE = "lecture"
+private const val LECTURE_TITLE = "lecture_title"
 private const val REPEAT = "repeat"
 private const val BODY_TYPED = "body_typed"
 private const val TEXTS = "texts"

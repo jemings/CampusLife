@@ -2,6 +2,7 @@ package campuslife.android.data
 
 import campuslife.android.cards.StudyCourse
 import campuslife.wire.CreateItem
+import campuslife.wire.CreateRelation
 import campuslife.wire.Delete
 import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
@@ -10,6 +11,8 @@ import campuslife.wire.MutableEntity
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
+import campuslife.wire.RelationData
+import campuslife.wire.RelationType
 import campuslife.wire.Seen
 import campuslife.wire.Restore
 import campuslife.wire.SetEntry
@@ -88,9 +91,17 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
      * Creates the Items of [list] in one transaction, all or none, and returns their ids in its order: a repeat's Items are
      * created together and replanned once (#117 decision 7).
      */
-    fun createAll(list: List<ItemData>): List<String> {
+    fun createAll(list: List<ItemData>, about: String? = null): List<String> {
         require(list.isNotEmpty()) { "no Item to create" }
-        val ids = owner.write { list.map { createItem(it) } }
+        val ids = owner.write {
+            val to = about?.let { EntityRef(MutableEntity.ITEM, it) }?.takeIf(::shows)?.let { "item:${it.id}" }
+            list.map { data ->
+                createItem(data).also { id ->
+                    val tie = RelationData("item:$id", RelationType.ABOUT, to ?: return@also)
+                    apply(CreateRelation(UUID.randomUUID().toString(), "${tie.from}|${tie.type.value}|${tie.to}", tie))
+                }
+            }
+        }
         afterCommit(wrote)
         return ids
     }

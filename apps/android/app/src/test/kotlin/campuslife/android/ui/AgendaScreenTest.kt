@@ -144,7 +144,7 @@ class AgendaScreenTest {
      */
     @Test
     fun `while its save is stored the form takes no typing and its cancel still closes it, and a form opened meanwhile takes typing`() {
-        val creator = ItemCreator({ items -> items.map { "id" } }, scope)
+        val creator = ItemCreator({ items, _ -> items.map { "id" } }, scope)
         creator.start()
         creator.type { it.copy(title = "보고서") }
         creator.save()
@@ -168,7 +168,7 @@ class AgendaScreenTest {
     /** #205 decision 1: the save of a form closed meanwhile failed: the form open now says so, not that its own failed. */
     @Test
     fun `a save lost after its form closed shows on the form open now, not as its own failure, and 닫기 ends it`() {
-        val creator = ItemCreator({ throw IllegalStateException("disk full") }, scope)
+        val creator = ItemCreator({ _, _ -> throw IllegalStateException("disk full") }, scope)
         creator.start()
         creator.type { it.copy(title = "보고서") }
         creator.save()

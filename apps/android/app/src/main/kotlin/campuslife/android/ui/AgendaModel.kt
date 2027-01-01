@@ -127,19 +127,8 @@ class AgendaModel(
         creator.clear()
     }
 
-    /** What is typed on the forms and not saved, for a process the system kills to leave behind ([restore]); null for nothing. */
-    fun saved(): Bundle? = creator.typed().toBundle(open = creator.form.value)
-
-    /** Takes up what [saved] gave; over an Item that is gone since, nothing. */
-    fun restore(saved: Bundle) {
-        for (form in typedOf(saved)) {
-            if (form.of == null) {
-                creator.restore(form.draft, form.reminder, view = null, form.isOpen)
-            } else {
-                scope.launch { data.item(form.of)?.let { creator.restore(form.over(it), form.reminder, it, form.isOpen) } }
-            }
-        }
-    }
+    /** What is typed on the forms ([ItemCreator.restore]). */
+    fun restore(saved: Bundle) = creator.restore(saved, data::item)
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */
     fun lookAgain() = today.lookAgain()

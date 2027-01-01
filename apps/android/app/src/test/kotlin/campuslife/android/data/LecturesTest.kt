@@ -3,6 +3,7 @@ package campuslife.android.data
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
+import campuslife.android.lectures.LectureCard
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
@@ -178,6 +179,17 @@ class LecturesTest {
 
         assertEquals(NoteVersion(id(42), blob(42), Instant.parse("2026-03-04T05:00:00Z")), detail.current)
         assertEquals(listOf(id(43), id(41)), detail.earlier.map { it.id })
+    }
+
+    @Test
+    fun `a lecture has the cards about it as they are called now, and none that is in the trash`() {
+        put(HubRows.lecture(SESSION, "트리"), HubRows.flashcard(801, "잎이란?"), HubRows.flashcard(802, "루트란?"), HubRows.flashcard(803, "그래프란?"), HubRows.task(804, "읽기"))
+        put(about("item:${id(801)}"), about("item:${id(802)}"), about("item:${id(804)}"))
+        assertEquals(listOf("루트란?", "잎이란?"), detail { it.cards.size == 2 }.cards.map { it.front })
+
+        put(HubRows.flashcard(801, "리프란?"), HubRows.flashcard(802, "루트란?", deleted = true))
+
+        assertEquals(listOf(LectureCard(id(801), "리프란?")), detail { it.cards.size == 1 }.cards)
     }
 
     @Test

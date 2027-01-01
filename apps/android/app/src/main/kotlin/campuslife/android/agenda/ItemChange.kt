@@ -42,7 +42,7 @@ object ItemChange {
             endTime = endTime,
             reminders = if (takesReminders(view)) ItemEdits.held(fieldsOf(view)).orEmpty() else emptyList(),
             body = textOf(view.row["body"]).orEmpty(),
-            courseId = textOf(fieldsOf(view)["course_id"]).takeIf { view.kind in ItemCreate.OF_COURSE },
+            courseId = textOf(fieldsOf(view)["course_id"]).takeIf { view.kind in ItemCreate.TAKES_COURSE },
             dates = dates,
         )
     }
