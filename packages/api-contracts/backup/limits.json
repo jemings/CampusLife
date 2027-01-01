@@ -1,6 +1,6 @@
 {
   "manifest_bytes": 10000,
-  "row_bytes": 2001000,
+  "row_bytes": 2002000,
   "data_bytes": 2000000,
   "part_bytes": 50000000,
   "release_assets": 1000

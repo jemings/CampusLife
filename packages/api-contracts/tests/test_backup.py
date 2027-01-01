@@ -51,6 +51,18 @@ def test_a_store_of_an_owner_vector_comes_back_from_its_files_alone(name):
     assert read(files_of(store, SAID)) == store
 
 
+@pytest.mark.parametrize(
+    ("entity", "id", "path"),
+    [
+        ("tag", "70000000-0000-4000-8000-000000000001", "tag/d4/d4312aa5d4eb7d9d089a8b5bbf200dd0569c7b4888b0ffec545b0f09292d38cd"),
+        ("relation", "item:10000000-0000-4000-8000-000000000004|tagged|tag:70000000-0000-4000-8000-000000000001", "relation/d4/d45057950413a1137113aa0f7d0cfada59055bcd4eb4716b720bfb67930ee297"),
+        ("quiz", "../퀴즈|1", "quiz/3a/3a75bf8e66f9268530dc3713f4b827bcc9de7d84a743d2952e6beb12eb789c24"),
+    ],
+)
+def test_a_file_is_named_by_the_sha256_of_the_id_whatever_the_entity(entity, id, path):
+    assert path_of(entity, id) == f"campuslife/rows/{path}.json"
+
+
 @pytest.mark.parametrize("name", of("written"))
 def test_a_store_is_these_files_and_no_others(name):
     written = fixture(name)
@@ -141,8 +153,8 @@ def test_a_row_as_long_as_the_store_reads_back_fits_and_one_byte_more_does_not(s
 
 
 def test_what_stands_beside_the_data_of_a_row_fits_in_the_rest_of_its_file():
-    ends = "annotation_layer:" + "0" * 64
-    beside = {"entity": "a" * 40, "id": f"{ends}|{'a' * 80}|{ends}", "rev": 2**63 - 1, "deleted": False, "data": {}, "content_sha256": "0" * 64}
+    """An id of 250 characters that JSON writes in six bytes each."""
+    beside = {"entity": "a" * 64, "id": "\x01" * 250, "rev": 2**63 - 1, "deleted": False, "data": {}, "content_sha256": "0" * 64}
 
     assert LIMITS["data_bytes"] + len(canonical_json(beside)) <= LIMITS["row_bytes"]
 

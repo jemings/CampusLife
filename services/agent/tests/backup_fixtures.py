@@ -103,6 +103,15 @@ AFTER_A_PURGE = (
 """A patch of what a purge took keeps nothing of what it sent, where one of what left the trash does."""
 
 
+_DELETED_CAPTURES = {
+    "change_seq": 4,
+    "entity_cache": [],
+    "tombstone": [{"entity": "capture", "id": id, "rev": rev, "purged_at": given.LATER} for id, rev in ((given.CAPTURE, 3), (given.OTHER_CAPTURE, 4))],
+    "created_content": [{"entity": "capture", "id": given.CAPTURE, "content_sha256": sha256("처음 내용")}],
+}
+"""No rule of the owner deletes a Capture yet (#311 PR6), so this store is not the Hub's."""
+
+
 def _stores(hub: Hub) -> dict[str, dict]:
     asked = {"now": given.GIVEN_AT, "device_id": given.PHONE, "stored_blobs": [sha256(BOARD), sha256(FIRST_PART), sha256(SECOND_PART)], "answered": []}
 
@@ -133,13 +142,14 @@ def _changed(text: str, change: Callable[[dict], object]) -> str:
 
 
 def _of_a_newer_app(small: Mapping, files: Files) -> dict:
-    quiz = {"entity": "quiz", "id": given.UNKNOWN, "rev": small["change_seq"] + 1, "deleted": False, "data": {"id": given.UNKNOWN, "asks": ["스택", 1.5]}}
+    id = "../퀴즈|1"
+    quiz = {"entity": "quiz", "id": id, "rev": small["change_seq"] + 1, "deleted": False, "data": {"id": id, "asks": ["스택", 1.5]}}
     note = path_of("item", given.NOTE)
     changed = {
         **files,
         MANIFEST: _changed(files[MANIFEST], lambda said: said.update(rows=said["rows"] + 1, change_seq=quiz["rev"], theme="dark")),
         note: _changed(files[note], lambda row: (row.update(pinned=True), row["data"].update(starred=True), row["data"]["fields"].update(mood="좋음"))),
-        path_of("quiz", given.UNKNOWN): json.dumps(quiz, ensure_ascii=False),
+        path_of("quiz", id): json.dumps(quiz, ensure_ascii=False),
         "campuslife/settings.json": "{}",
         "campuslife/README.md": "이 폴더는 CampusLife의 백업입니다.\n",
         "README.md": "사용자의 다른 파일\n",
@@ -152,7 +162,7 @@ def _of_a_newer_app(small: Mapping, files: Files) -> dict:
     held["starred"] = True
     held["fields"]["mood"] = "좋음"
     return {
-        "about": "A row of an entity this app does not know, a member and a field of an Item it does not know: they come back as they are. "
+        "about": "A row of an entity this app does not know, whose id is no UUID and would be a path, a member and a field of an Item it does not know: they come back as they are. "
         "What it does not know beside them, in a row's file, in the manifest and as a file of its own, is passed over, and so are the user's other files.",
         "repository_id": REPOSITORY, "made_by_app": True, "store": store, "files": changed,
     }
@@ -205,7 +215,7 @@ def _refused(files: Files) -> Iterator[tuple[str, dict]]:
     yield "manifest_cut_short", refused("The manifest ends in the middle.", "broken_manifest", MANIFEST, {MANIFEST: files[MANIFEST][:-40]})
     yield "manifest_without_an_epoch", refused("Whose rows these are is not said.", "broken_manifest", MANIFEST, {MANIFEST: lambda said: said.pop("epoch")})
     yield "manifest_too_large", refused("A manifest longer than any the app writes is not read.", "too_large", MANIFEST, {MANIFEST: spaced(MANIFEST, 10_000)})
-    yield "row_too_large", refused("A file longer than any row's is not read.", "too_large", note, {note: spaced(note, 2_001_000)})
+    yield "row_too_large", refused("A file longer than any row's is not read.", "too_large", note, {note: spaced(note, 2_002_000)})
     yield "row_with_too_much_in_it", refused(
         "The file is short enough and its data is longer than the store can read back.", "too_large", note,
         {note: [{"text": before}, {"text": "a", "times": 2_000_000}, {"text": after}]},
@@ -222,12 +232,20 @@ def _refused(files: Files) -> Iterator[tuple[str, dict]]:
     )
     yield "row_purged_and_there", refused("A row a purge took is not there.", "broken_row", tag, {tag: lambda row: row.update(purged_at=given.LATER)})
     yield "row_whose_id_is_a_path", refused(
-        "The id is no id, though the path is made of it.", "broken_row", "campuslife/rows/tag/../../../notes.json",
-        {gone: None, "campuslife/rows/tag/../../../notes.json": _changed(files[gone], lambda row: row.update(id="../../../notes"))},
+        "A Tag's id is a UUID. The file is where the hash of this one puts it, so nothing but the id is wrong.", "broken_row", path_of("tag", "../../../notes"),
+        {gone: None, path_of("tag", "../../../notes"): _changed(files[gone], lambda row: row.update(id="../../../notes"))},
     )
-    yield "relation_whose_id_is_a_path", refused(
-        "A deleted Relation has no data to hold its id to.", "broken_row", "campuslife/rows/relation/a|/a|b|c/../d.json",
-        {"campuslife/rows/relation/a|/a|b|c/../d.json": _changed(files[gone], lambda row: row.update(entity="relation", id="a|b|c/../d"))},
+    yield "relation_whose_id_names_no_ends", refused(
+        "A deleted Relation has no data to hold its id to.", "broken_row", path_of("relation", "a|b|c/../d"),
+        {path_of("relation", "a|b|c/../d"): _changed(files[gone], lambda row: row.update(entity="relation", id="a|b|c/../d"))},
+    )
+    yield "row_whose_entity_is_a_path", refused(
+        "The name of an entity is the name of a folder, of one this app does not know too: lowercase letters and _.", "broken_row", "campuslife/rows/../notes/row.json",
+        {"campuslife/rows/../notes/row.json": _changed(files[gone], lambda row: row.update(entity="../notes"))},
+    )
+    yield "row_whose_entity_is_too_long", refused(
+        "A folder has no name of more than 64 letters.", "broken_row", path_of("a" * 65, given.OTHER_TAG),
+        {path_of("a" * 65, given.OTHER_TAG): _changed(files[gone], lambda row: row.update(entity="a" * 65))},
     )
     yield "row_that_holds_another", refused("The data is that of another Tag.", "broken_row", tag, {tag: lambda row: row["data"].update(id=given.OTHER_TAG)})
     yield "row_whose_revs_differ", refused("An Item says its rev twice, and here not the same.", "broken_row", note, {note: lambda row: row["data"].update(rev=1)})
@@ -235,7 +253,11 @@ def _refused(files: Files) -> Iterator[tuple[str, dict]]:
     yield "row_under_another_entity", refused(
         "The path says a Tag and the content a recall.", "wrong_path", path_of("tag", given.RECALL), moved(recall, path_of("tag", given.RECALL)),
     )
-    yield "row_beside_its_folder", refused("The folder is not the first two characters of the id.", "wrong_path", f"campuslife/rows/item/{given.COURSE}.json", moved(course, f"campuslife/rows/item/{given.COURSE}.json"))
+    beside, by_id = f"campuslife/rows/item/{Path(course).name}", f"campuslife/rows/item/{given.COURSE[:2]}/{given.COURSE}.json"
+    yield "row_beside_its_folder", refused("The folder is not the first two characters of the hash.", "wrong_path", beside, moved(course, beside))
+    yield "row_named_by_its_id", refused("The name of the file is the hash of the id and not the id.", "wrong_path", by_id, moved(course, by_id))
+    outside = "campuslife/rows/tag/../../../notes.json"
+    yield "row_outside_its_folder", refused("The row is right and its path leaves the folder of the rows.", "wrong_path", outside, moved(gone, outside))
     yield "row_newer_than_the_manifest", refused("The row was written after what the manifest says the commit goes up to.", "newer_row", tag, {tag: lambda row: row.update(rev=seq + 1)})
     yield "row_missing", refused("The manifest counts one row more.", "not_whole", MANIFEST, {session: None})
     yield "row_too_many", refused("The manifest counts one row less.", "not_whole", MANIFEST, {MANIFEST: lambda said: said.update(rows=said["rows"] - 1)})
@@ -295,6 +317,7 @@ def _fixtures(hub: Hub) -> Iterator[tuple[str, dict]]:
     written = _written("A row of every entity a phone writes, in the trash too, and deletion records of each way to go.", small, SAID)
     yield "written/empty", _written("The first backup of an app that holds nothing yet.", EMPTY, SAID)
     yield "written/small", written
+    yield "written/deleted_captures", _written("Two Captures deleted for good: the first content of one is still remembered and that of the other is not.", _DELETED_CAPTURES, SAID)
     yield "written/after_a_purge", _written(
         "The next backup of written/small, after the photo was purged with the note the user chose: only what was written since differs.", purged, {**SAID, "backed_up_at": given.LATER},
     ) | {"forgotten": list(TO_BE_FORGOTTEN)}

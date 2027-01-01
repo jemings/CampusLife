@@ -37,7 +37,8 @@ def contract() -> Contract:
 
 
 def path_of(entity: str, id: str) -> str:
-    return f"{ROWS}{entity}/{id[:2]}/{id}.json"
+    name = hashlib.sha256(id.encode("utf-8")).hexdigest()
+    return f"{ROWS}{entity}/{name[:2]}/{name}.json"
 
 
 def rows_of(store: Mapping) -> list[dict]:

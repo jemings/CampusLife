@@ -1,0 +1,17 @@
+{
+  "about": "Two Captures deleted for good: the first content of one is still remembered and that of the other is not.",
+  "store": {
+    "change_seq": 4,
+    "entity_cache": [],
+    "tombstone": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 3, "purged_at": "2026-03-02T00:30:00.000Z"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "rev": 4, "purged_at": "2026-03-02T00:30:00.000Z"}
+    ],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "4f68d8e0ae1a04d24a769e4286224a95caac8a11556eed2f563b84d899e1e6ec"}]
+  },
+  "files": {
+    "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:00:00.000Z\",\"change_seq\":4,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":2}",
+    "campuslife/rows/capture/3e/3ec4c7cb116b42245306c281ec2a2532d9e0ca293099ec3781339d593405ac4a.json": "{\"content_sha256\":\"4f68d8e0ae1a04d24a769e4286224a95caac8a11556eed2f563b84d899e1e6ec\",\"deleted\":true,\"entity\":\"capture\",\"id\":\"c0000000-0000-4000-8000-000000000001\",\"purged_at\":\"2026-03-02T00:30:00.000Z\",\"rev\":3}",
+    "campuslife/rows/capture/31/31cfdc2131abd7f6e90f4db3b08a863bc142f79b0669c8827a2b9d9a753d5987.json": "{\"deleted\":true,\"entity\":\"capture\",\"id\":\"c0000000-0000-4000-8000-000000000002\",\"purged_at\":\"2026-03-02T00:30:00.000Z\",\"rev\":4}"
+  }
+}
