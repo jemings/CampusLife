@@ -97,7 +97,7 @@ def test_commit_input_is_the_feed_shape_minus_what_the_hub_fills_and_what_only_a
     } | {"links", "attachments"}
     assert names(schema("capture/commit_attachment")) == names(schema("capture/attachment")) - {
         "capture_id", "detected_mime", "backed_up_at", "processing_summary"
-    }
+    } - {"title"}
 
 
 def object_paths(node, at=()):

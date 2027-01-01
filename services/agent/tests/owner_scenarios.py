@@ -539,6 +539,16 @@ APPLY: dict[str, Apply] = {
         (patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "cloud_allowed")}), patch(3, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")})),
         given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO, captured_at=GIVEN_AT, captured_at_precision="exact"),)),),
     ),
+    "patch_file_title": Apply(
+        "The user names a file, renames it and takes the name away. What it was called as it came is the client's to write, once, and no patch changes it.",
+        (
+            patch(2, "attachment", FIRST_FILE, {"title": change(None, "3주차 강의자료.png")}),
+            patch(3, "attachment", FIRST_FILE, {"title": change("3주차 강의자료.png", "트리.png")}),
+            patch(4, "attachment", FIRST_FILE, {"title": change("트리.png", None)}),
+            patch(5, "attachment", FIRST_FILE, {"original_filename": change("week3.png", "트리.png")}),
+        ),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO, original_filename="week3.png"),)),),
+    ),
     "patch_file_column_the_owner_fills": Apply(
         "detected_mime is not the user's to write.", (patch(2, "attachment", FIRST_FILE, {"detected_mime": change(None, "image/png")}),),
         given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),

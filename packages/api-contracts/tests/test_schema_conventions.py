@@ -73,7 +73,7 @@ OWNERS = {
     "conflict_record/conflict_record": dict.fromkeys(["id", "entity_ref", "set", "resolved"], HUB),
     "capture/attachment": {
         "id": "client", "capture_id": "hub", "blob_sha256": "hub", "role": "client", "seq": "client",
-        "original_filename": "client", "original_filename_raw": "client", "declared_mime": "client",
+        "original_filename": "client", "original_filename_raw": "client", "title": "user", "declared_mime": "client",
         "detected_mime": "hub", "captured_at": "client", "captured_at_precision": "client",
         "captured_mono_ns": "client", "cloud_policy": "user", "backed_up_at": "hub", "processing_summary": "hub",
     },

@@ -203,6 +203,8 @@ public struct Attachment: Sendable, Hashable, Codable {
     public var seq: Int64?
     public var originalFilename: String?
     public var originalFilenameRaw: String?
+    /// What the user calls it (D55), shown in place of `originalFilename`.
+    public var title: String?
     public var declaredMime: String?
     public var detectedMime: String?
     public var capturedAt: Instant?
@@ -214,7 +216,7 @@ public struct Attachment: Sendable, Hashable, Codable {
     public var processingSummary: [String: JSONValue]?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, seq
+        case id, role, seq, title
         case captureID = "capture_id"
         case blobSHA256 = "blob_sha256"
         case originalFilename = "original_filename"

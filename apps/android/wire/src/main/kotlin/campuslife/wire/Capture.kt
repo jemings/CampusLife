@@ -126,6 +126,8 @@ data class Attachment(
     val seq: Long? = null,
     @SerialName("original_filename") val originalFilename: String? = null,
     @SerialName("original_filename_raw") val originalFilenameRaw: String? = null,
+    /** What the user calls it (D55), shown in place of [originalFilename]. */
+    val title: String? = null,
     @SerialName("declared_mime") val declaredMime: String? = null,
     @SerialName("detected_mime") val detectedMime: String? = null,
     @SerialName("captured_at") val capturedAt: Instant? = null,
