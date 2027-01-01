@@ -39,6 +39,6 @@ internal fun SettingsPages(
     when {
         page == SettingsPage.UNNAMED -> UnnamedList(layout, unnamed, viewer, toSettings)
         page == SettingsPage.BACKUP && backup != null -> BackupScreen(backup, toSettings, alone)
-        else -> SettingsScreen(model, alone, backup?.let { { page = SettingsPage.BACKUP } }) { page = SettingsPage.UNNAMED }
+        else -> SettingsScreen(model, alone, backup?.copies?.collectAsStateWithLifecycle()?.value, backup?.let { { page = SettingsPage.BACKUP } }) { page = SettingsPage.UNNAMED }
     }
 }

@@ -20,15 +20,16 @@ import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.campus.Campus
 import campuslife.android.data.StoreFolder
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Where the user's data is and how safe: no screen lock (decision 12), no backup yet (#312), databases found damaged, and
+ * Where the user's data is and how safe: no screen lock (decision 12), how the backup stands (#312), databases found damaged, and
  * originals that no row names, which [onUnnamed] lists. [onBackup] opens "데이터 백업", which an app that cannot connect to GitHub lacks.
  */
 @Composable
-fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onBackup: (() -> Unit)? = null, onUnnamed: () -> Unit = {}) {
+fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, copies: Copies? = null, onBackup: (() -> Unit)? = null, onUnnamed: () -> Unit = {}) {
     val state by model.state.collectAsState()
     Column(
         modifier
@@ -39,8 +40,15 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onBackup
     ) {
         if (!state.deviceSecure) DeviceNotSecure()
         Heading(R.string.settings_backup)
-        Text(stringResource(R.string.settings_backup_none))
-        Text(stringResource(R.string.settings_only_here))
+        val last = copies?.last
+        if (last == null) {
+            Text(stringResource(R.string.settings_backup_none))
+            Text(stringResource(R.string.settings_only_here))
+        } else {
+            if (copies.isLate) Text(stringResource(R.string.backup_rows_late), color = MaterialTheme.colorScheme.error)
+            Text(stringResource(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.at)), last.rows))
+            Text(stringResource(R.string.settings_originals_only_here))
+        }
         if (onBackup != null) OutlinedButton(onBackup) { Text(stringResource(R.string.backup_open)) }
         if (state.damaged.isNotEmpty()) {
             Heading(R.string.settings_damaged)

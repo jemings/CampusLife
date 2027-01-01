@@ -4,16 +4,15 @@
     <string name="backup_title">데이터 백업</string>
     <string name="backup_open">데이터 백업 열기</string>
     <string name="backup_back">설정으로</string>
-    <string name="backup_not_yet">아직 백업하지 않았습니다. 이 버전에서는 GitHub를 연결하고 저장소를 정하는 것까지만 할 수 있습니다.</string>
     <string name="backup_reading">연결을 확인하고 있습니다.</string>
     <string name="backup_busy">GitHub의 답을 기다리고 있습니다.</string>
 
     <string name="backup_what">백업할 곳</string>
-    <string name="backup_what_goes">내 GitHub 계정의 비공개 저장소 하나입니다. 백업을 시작하면 기록과 녹음·사진·파일 원본이 그 저장소에 올라갑니다.</string>
-    <string name="backup_what_ai">‘AI로 보내지 않음’으로 둔 자료도 올라갑니다.</string>
+    <string name="backup_what_goes">내 GitHub 계정의 비공개 저장소 하나입니다. 과목, 할 일, 메모, 카드 같은 기록이 그 저장소에 올라갑니다. 지운 기록도 앞서 올린 백업에는 남습니다.</string>
+    <string name="backup_what_ai">‘AI로 보내지 않음’으로 둔 자료의 기록도 올라갑니다.</string>
     <string name="backup_what_plain">저장소에는 암호화하지 않고 올립니다. 그 GitHub 계정이나 저장소에 들어갈 수 있는 사람은 모두 볼 수 있습니다.</string>
     <string name="backup_what_two_step">GitHub 계정에 2단계 인증을 켜 두는 것을 권합니다.</string>
-    <string name="backup_what_original">원본은 계속 이 휴대폰에 있습니다. 저장소에 두는 것은 사본입니다.</string>
+    <string name="backup_what_original">녹음·사진·파일 원본은 아직 백업하지 않습니다. 이 휴대폰에만 있습니다.</string>
 
     <string name="backup_how">연결하는 순서</string>
     <string name="backup_how_approve">1. 아래 버튼을 누르면 브라우저에서 GitHub가 열립니다. 로그인하고 승인합니다.</string>
@@ -25,6 +24,46 @@
     <string name="backup_under_way_again">GitHub 다시 열기</string>
     <string name="backup_under_way_cancel">취소</string>
     <string name="backup_approving">GitHub에서 돌아온 승인을 확인하고 있습니다.</string>
+
+    <!-- How the backup of the rows stands. -->
+    <string name="backup_rows">기록 백업</string>
+    <string name="backup_rows_none">아직 백업하지 않았습니다.</string>
+    <string name="backup_rows_last">마지막 백업: %1$s, 기록 %2$d개</string>
+    <string name="backup_rows_all">그 뒤로 바뀐 기록이 없습니다.</string>
+    <string name="backup_rows_wait">백업을 기다리는 기록: %1$d개. 마지막으로 바뀌고 10분쯤 지나면 저절로 백업합니다.</string>
+    <string name="backup_rows_left">아직 백업하지 않은 기록: %1$d개</string>
+    <string name="backup_rows_awaited">인터넷에 연결되는 대로 백업합니다.</string>
+    <string name="backup_rows_looking">백업하고 있습니다. 바뀐 것을 찾고 있습니다.</string>
+    <string name="backup_rows_sending">백업하고 있습니다. 파일 %2$d개 가운데 %1$d개를 올렸습니다.</string>
+    <string name="backup_rows_late">7일 넘게 백업하지 못했습니다.</string>
+    <string name="backup_originals_not">녹음·사진·파일 원본은 아직 백업하지 않습니다. 이 휴대폰에만 있습니다.</string>
+    <string name="backup_now">지금 백업</string>
+    <string name="backup_go_on">이 휴대폰의 내용으로 이어 가기</string>
+    <string name="settings_originals_only_here">녹음·사진·파일 원본은 이 휴대폰에만 있습니다. 앱을 삭제하거나 앱 데이터를 지우면 함께 없어집니다.</string>
+
+    <!-- Why the last try made no backup. -->
+    <string name="backup_halt_another_phone">이 저장소에는 다른 휴대폰이 쓴 백업이 있어 멈췄습니다. 앱을 다시 설치한 경우에도 이렇게 보입니다. 백업을 복원하는 기능은 아직 없습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_behind">백업에 이 휴대폰에 없는 기록이 있어 멈췄습니다. 휴대폰에서 사라졌거나, 누가 저장소에 더한 것일 수 있습니다. 백업을 복원하는 기능은 아직 없습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_unreadable">저장소에 있는 백업의 정보를 읽을 수 없어 멈췄습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_newer">저장소에 더 새로운 앱이 만든 백업이 있어 멈췄습니다. 앱을 업데이트하거나, 다른 저장소로 바꾸세요.</string>
+    <string name="backup_halt_otherwise">백업하지 못했습니다. GitHub에 만들어진 내용이 이 휴대폰의 기록과 달라 올리지 않았습니다. 앞의 백업은 그대로 있습니다.</string>
+    <string name="backup_halt_branch">GitHub가 저장소의 기본 브랜치에 쓰는 것을 막아 백업하지 못했습니다. GitHub에서 그 브랜치의 규칙(ruleset, branch protection)을 풀거나, 다른 저장소로 바꾸세요.</string>
+    <string name="backup_halt_in_the_way">저장소에 campuslife라는 이름의 파일이 있어 백업할 폴더를 만들 수 없습니다. 그 파일의 이름을 바꾸거나, 다른 저장소로 바꾸세요.</string>
+    <string name="backup_halt_unsound">이 휴대폰의 기록에 서로 맞지 않는 곳이 있어 백업하지 않았습니다. 앞의 백업은 그대로 있습니다. 앱을 업데이트한 뒤 다시 해 보세요.</string>
+    <string name="backup_halt_forbidden">GitHub가 이 앱이 쓰는 것을 허락하지 않아 백업하지 못했습니다. GitHub에서 이 앱의 권한과 설치를 확인하세요.</string>
+    <string name="backup_halt_failed">앱에 문제가 생겨 백업하지 못했습니다. 앞의 백업은 그대로 있습니다. 저장 공간을 확인하고 다시 해 보세요.</string>
+    <string name="backup_halt_unfit">지난번에 보았을 때 이 저장소에 쓸 수 없어 백업하지 않았습니다.</string>
+    <string name="backup_halt_unreached">GitHub에 연결하지 못해 백업하지 못했습니다. 저절로 다시 해 봅니다.</string>
+    <string name="backup_halt_cut_off">연결이 도중에 끊겨 백업을 마치지 못했습니다. 저절로 다시 하고, 멈춘 곳부터 이어 갑니다.</string>
+    <string name="backup_halt_not_trusted">GitHub와 안전한 연결을 만들지 못해 백업하지 못했습니다. 휴대폰의 날짜와 시간이 맞는지 확인하세요. 회사나 학교의 Wi-Fi라면 다른 네트워크에서 해 보세요. 저절로 다시 해 봅니다.</string>
+    <string name="backup_halt_limited">GitHub가 요청을 잠시 받지 않아 백업을 쉬고 있습니다. 저절로 다시 해 봅니다.</string>
+    <string name="backup_halt_down">GitHub에 문제가 있어 백업하지 못했습니다. 저절로 다시 해 봅니다.</string>
+    <string name="backup_halt_strange">GitHub의 답을 이해하지 못해 백업하지 못했습니다. 저절로 다시 해 보고, 계속 이러면 앱을 업데이트하세요.</string>
+    <string name="backup_halt_busy">백업하는 동안 다른 프로그램이 저장소를 계속 바꾸어 마치지 못했습니다. 저절로 다시 해 봅니다.</string>
+
+    <string name="backup_channel">백업 알림</string>
+    <string name="backup_late_title">7일 넘게 백업하지 못했습니다</string>
+    <string name="backup_late_text">눌러서 까닭을 확인하세요.</string>
 
     <string name="backup_ending">GitHub 연결을 끊고 있습니다.</string>
 
@@ -85,7 +124,7 @@
     <string name="backup_said_not_this_one">돌아온 승인이 지금 기다리는 것이 아니어서 쓰지 않았습니다. ‘GitHub 다시 열기’를 눌러 새로 승인하세요.</string>
     <string name="backup_said_not_stored">이 휴대폰에 저장하지 못했습니다. 저장 공간을 확인하고 다시 하세요.</string>
     <string name="backup_said_no_browser">GitHub를 열 브라우저가 없습니다. 브라우저를 설치하거나 켠 뒤 다시 하세요.</string>
-    <string name="backup_said_holds_backup">고를 때 이 저장소에 이미 백업이 있었습니다. 지금은 읽거나 바꾸지 않습니다.</string>
+    <string name="backup_said_holds_backup">고를 때 이 저장소에 이미 백업이 있었습니다. 이 휴대폰의 것이 아니면 바꾸기 전에 먼저 묻습니다.</string>
     <string name="backup_said_disconnected">연결을 끊었습니다. 이 휴대폰에는 이제 GitHub의 승인이 없습니다.</string>
     <string name="backup_said_valid">연결을 끊었습니다. 이 휴대폰에는 이제 GitHub의 승인이 없지만, GitHub에서 무효가 되었는지는 확인하지 못했습니다. %1$s</string>
     <string name="backup_valid_access">GitHub에서는 %1$s까지 유효할 수 있습니다. GitHub의 설정에서 바로 취소할 수 있습니다.</string>
