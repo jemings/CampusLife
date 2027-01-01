@@ -97,8 +97,8 @@ class RepositoriesTest {
 
         for (why in listOf(Unfit.PUBLIC, Unfit.INTERNAL, Unfit.ARCHIVED, Unfit.DISABLED, Unfit.READ_ONLY)) {
             assertEquals(why, seen[all.getValue(why).id])
-            assertEquals(Choice.Refused(all.getValue(why).fullName, why), repositories.choose(me, all.getValue(why).id))
-            assertEquals(Choice.Refused(all.getValue(why).fullName, why), repositories.choose(me, all.getValue(why).id, evenSo = true))
+            assertEquals(Choice.Refused(all.getValue(why).id, all.getValue(why).fullName, why), repositories.choose(me, all.getValue(why).id))
+            assertEquals(Choice.Refused(all.getValue(why).id, all.getValue(why).fullName, why), repositories.choose(me, all.getValue(why).id, evenSo = true))
         }
         assertNull(seen[all.getValue(Unfit.GONE).id])
         assertTrue(connection.now() is Connection.Unchosen)
@@ -111,7 +111,7 @@ class RepositoriesTest {
         repositories.reach()
         repo.visibility = "public"
 
-        assertEquals(Choice.Refused(repo.fullName, Unfit.PUBLIC), repositories.choose(me, repo.id))
+        assertEquals(Choice.Refused(repo.id, repo.fullName, Unfit.PUBLIC), repositories.choose(me, repo.id))
 
         assertTrue(connection.now() is Connection.Unchosen)
     }
@@ -345,7 +345,7 @@ class RepositoriesTest {
         gitHub.instead = { null }
         gitHub.own.single().visibility = "public"
 
-        assertEquals(Wished.Ours(Choice.Refused(gitHub.own.single().fullName, Unfit.PUBLIC), late = true), repositories.settle(mine))
+        assertEquals(Wished.Ours(Choice.Refused(gitHub.own.single().id, gitHub.own.single().fullName, Unfit.PUBLIC), late = true), repositories.settle(mine))
 
         assertNull(connection.now().wish)
         assertNull(connection.now().chosen)

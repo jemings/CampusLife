@@ -8,6 +8,9 @@ sealed class GitHubTrouble(said: String) : Exception(said) {
     /** Whether GitHub may have done what was asked all the same: its answer did not come, or says nothing of that. */
     val mayBeDone: Boolean get() = this is Offline || this is Slow || this is NotTrusted || this is Down || this is Strange
 
+    /** Whether it was of reaching GitHub and not of what was asked, and so is over once GitHub answers. */
+    val isPassing: Boolean get() = this is Unreached || this is Offline || this is Slow || this is NotTrusted || this is Down || this is Limited
+
     /** There was no connection to ask over, so GitHub never heard of it. */
     class Unreached : GitHubTrouble("no connection to GitHub")
 

@@ -188,7 +188,7 @@ class BackupModelTest {
 
         model.choose(listed.reach.repositories.single { it.id == repos[0].id })
 
-        assertEquals(Said.Refused(repos[0].fullName, Unfit.PUBLIC), state.said)
+        assertEquals(Said.Refused(repos[0].id, repos[0].fullName, Unfit.PUBLIC), state.said)
         assertNull(chosen)
     }
 
@@ -484,6 +484,8 @@ class BackupModelTest {
         approve()
         gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Offline() else null }
         model.make()
+        gitHub.instead = { if (it.method == "POST") FakeGitHub.answer(403, FakeGitHub.message("no")) else null }
+        model.make()
         val said = state.said
         assertTrue(said is Said.NotDone)
         val theirs = gitHub.repo("campuslife-backup")
@@ -531,6 +533,7 @@ class BackupModelTest {
 
         assertTrue(gitHub.asked.none { it.startsWith("GET /repos/") })
         assertTrue(state.toString(), (state as Choosing).news == null)
+        assertEquals("that it is waited for", Said.NotSeen("campuslife-backup"), state.said)
     }
 
     @Test
@@ -845,6 +848,8 @@ class BackupModelTest {
 
         assertEquals(Said.NotDone(Said.NotStored), state.said)
         assertTrue(model.connected.value is Connection.Unchosen)
+        model.look()
+        assertEquals("until the next press", Said.NotDone(Said.NotStored), state.said)
     }
 
     @Test
@@ -1051,15 +1056,133 @@ class BackupModelTest {
 
         repeat(2) { model.look() }
 
-        assertEquals(Said.Refused(repos[0].fullName, Unfit.PUBLIC), state.said)
+        assertEquals(Said.Refused(repos[0].id, repos[0].fullName, Unfit.PUBLIC), state.said)
         gitHub.installations.single().repositories.clear()
         gitHub.installations.clear()
         model.look()
-        assertEquals("where nothing is seen any more", Said.Refused(repos[0].fullName, Unfit.PUBLIC), (state as Choosing.Uninstalled).said)
+        assertEquals("where nothing is seen any more", Said.Refused(repos[0].id, repos[0].fullName, Unfit.PUBLIC), (state as Choosing.Uninstalled).said)
         gitHub.install(*repos.toTypedArray())
         model.look()
         model.choose(listed.reach.repositories.single { it.id == repos[1].id })
         assertNull(state.said)
+    }
+
+    /** The list tells it of the number: the name can be another one by then. */
+    @Test
+    fun `that one cannot be chosen is over once GitHub shows that it can`() {
+        val repos = List(3) { gitHub.repo() }
+        gitHub.install(*repos.toTypedArray())
+        approve()
+        repos[0].visibility = "public"
+        model.choose(listed.reach.repositories.single { it.id == repos[0].id })
+        assertTrue(state.said is Said.Refused)
+
+        repos[0].visibility = "private"
+        repos[0].name = "renamed"
+        model.look()
+
+        assertNull(state.said)
+    }
+
+    @Test
+    fun `what kept a press from reaching GitHub is over once GitHub answers, and what GitHub said of it is not`() {
+        val over = listOf(
+            GitHubTrouble.Unreached(), GitHubTrouble.Offline(), GitHubTrouble.Slow(), GitHubTrouble.NotTrusted(), GitHubTrouble.Down(502), GitHubTrouble.Limited(61),
+        )
+        val stays = listOf(GitHubTrouble.Forbidden(403), GitHubTrouble.Invalid(null, false), GitHubTrouble.Strange("synthetic"))
+        val repo = gitHub.repo()
+        gitHub.install(repo, gitHub.repo())
+        approve()
+        fun fails(why: GitHubTrouble, press: () -> Unit) {
+            gitHub.instead = { throw why }
+            press()
+            assertEquals(Said.NotDone(Said.Trouble(why)), state.said)
+            model.look()
+            assertEquals("while GitHub does not answer", Said.NotDone(Said.Trouble(why)), state.said)
+            gitHub.instead = { null }
+            model.look()
+        }
+        for (why in over + stays) {
+            fails(why) { model.choose(listed.reach.repositories.first()) }
+            assertEquals("$why", why in over, state.said == null)
+        }
+        model.choose(listed.reach.repositories.single { it.id == repo.id })
+        repo.owner = gitHub.account()
+        model.look()
+        for (why in over + stays) {
+            fails(why, model::keep)
+            assertEquals("$why, of the one in use", (why in over) to true, (state.said == null) to (state is Using.Moved))
+        }
+        model.change()
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        model.choose(listed.reach.repositories.first { it.unfit == null && it.ownerId == gitHub.user.id })
+        gitHub.instead = { null }
+        gitHub.installations.clear()
+        model.look()
+        assertEquals("where nothing is seen any more", Choosing.Uninstalled::class to null, state::class to state.said)
+    }
+
+    /** GitHub's own pages are where the user mends what GitHub refused. */
+    @Test
+    fun `a page of GitHub's that opens ends what was said, as a press does`() {
+        val repos = List(3) { gitHub.repo() }
+        gitHub.install(*repos.toTypedArray())
+        approve()
+        val answers = listOf<() -> Unit>(
+            { model.opened(noBrowser = true) },
+            {
+                gitHub.instead = { if (it.method == "POST") FakeGitHub.answer(403, FakeGitHub.message("no")) else null }
+                model.make()
+                gitHub.instead = { null }
+            },
+            {
+                repos[0].visibility = "public"
+                model.choose(listed.reach.repositories.single { it.id == repos[0].id })
+            },
+        )
+        for (answer in answers) {
+            answer()
+            val said = state.said
+            assertTrue("$said", said is Said.Answer)
+            model.look()
+            assertEquals("folded", said, state.said)
+
+            model.opened()
+            assertNull(state.said)
+            model.look()
+            assertNull(state.said)
+
+            answer()
+            gitHub.instead = {
+                model.opened()
+                assertTrue("still asked", state.asks)
+                null
+            }
+            model.look()
+            gitHub.instead = { null }
+            assertNull("opened while GitHub was asked", state.said)
+        }
+        answers[1]()
+        model.opened(noBrowser = true)
+        assertEquals(Said.NoBrowser, state.said)
+    }
+
+    @Test
+    fun `why the one that holds other things was not taken is said until the next press`() {
+        val diary = gitHub.repo(files = arrayOf("diary.md"))
+        gitHub.install(diary, gitHub.repo())
+        approve()
+        model.choose(listed.reach.repositories.single { it.id == diary.id })
+        gitHub.instead = { FakeGitHub.answer(403, FakeGitHub.message("no")) }
+        model.chooseEvenSo()
+        gitHub.instead = { null }
+        val said = state.said
+        assertTrue("$said", said is Said.NotDone)
+
+        model.unseen()
+        model.look()
+
+        assertEquals(said, state.said)
     }
 
     @Test
@@ -1147,7 +1270,7 @@ class BackupModelTest {
         model.lookAgain()
         model.look()
         assertEquals(hidden to "campuslife-backup-2", listed.name.fault to listed.offered)
-        assertNull("not also that it is not there", state.said)
+        assertEquals("and that it is waited for", Said.NotMade("campuslife-backup"), state.said)
         gitHub.instead = { throw GitHubTrouble.Offline() }
         model.lookAgain()
         assertEquals(hidden, listed.name.fault)
@@ -1177,8 +1300,17 @@ class BackupModelTest {
         assertEquals(Said.NotDone(Said.NotStored), state.said)
         assertEquals(first.id, listed.instead?.chosen?.repository?.id)
         partial.delete()
-        model.changeNot()
-        assertEquals(first.id to null, (state as Using).chosen.repository.id to model.connected.value!!.wish)
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        val next = process().also { it.look() }
+        assertTrue(next.state.value is Choosing.Unlisted)
+        partial.mkdirs()
+        next.changeNot()
+        partial.delete()
+        gitHub.instead = { null }
+        next.look()
+        assertEquals("until the next press", Choosing.Listed::class to Said.NotDone(Said.NotStored), next.state.value::class to next.state.value.said)
+        next.changeNot()
+        assertEquals(first.id to null, (next.state.value as Using).chosen.repository.id to next.connected.value!!.wish)
     }
 
     /** At the phone both come from the main thread, and are done on others. */
@@ -1231,6 +1363,136 @@ class BackupModelTest {
         assertTrue("another press has another answer", state.said is Said.NotDone && listed.name.fault == null)
     }
 
+    @Test
+    fun `that a name cannot be had is over once another is typed`() {
+        gitHub.install(gitHub.repo("taken"), gitHub.repo())
+        approve()
+        for ((name, fault) in listOf("no name" to NewName.Fault.Refused, "taken" to NewName.Fault.Taken)) {
+            model.rename(name)
+            model.make()
+            assertEquals(fault, listed.name.fault)
+
+            model.rename("mine")
+            assertNull(listed.name.fault)
+        }
+    }
+
+    /** The user typed another name meanwhile, which stays. */
+    @Test
+    fun `that the app does not see one of a name is over once it does`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        gitHub.taken += "campuslife-backup"
+        approve()
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        model.make()
+        gitHub.instead = { null }
+        model.make()
+        model.rename("mine")
+        assertEquals(NewName.Fault.Hidden("campuslife-backup"), listed.name.fault)
+
+        gitHub.installations.single().repositories += gitHub.repo("campuslife-backup")
+        model.look()
+
+        assertEquals(NewName("mine", typed = true), listed.name)
+        assertNull("nor is it waited for", state.said)
+    }
+
+    @Test
+    fun `that GitHub takes no such name stays while the one asked for before goes to another`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approve()
+        gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Offline() else null }
+        model.make()
+        gitHub.instead = { null }
+        model.rename("no name")
+        model.make()
+
+        gitHub.installations.single().repositories += gitHub.repo("campuslife-backup")
+        model.look()
+
+        assertEquals(NewName("no name", typed = true, NewName.Fault.Refused), listed.name)
+    }
+
+    /** Whether the list can be read, the app is installed, or there is another sentence to say. */
+    @Test
+    fun `that one is waited for is said wherever a repository is chosen, until it is no more`() {
+        fun waitsFor(said: Said.Awaited) = assertEquals(said, (state as Choosing).awaited)
+        val again = Said.NotMade("campuslife-backup")
+        val elsewhere = Said.NotSeen("campuslife-backup")
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approve()
+        gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Offline() else null }
+        model.make()
+        waitsFor(again)
+        assertTrue("beside why", state.said is Said.NotDone)
+
+        gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Unreached() else null }
+        model.make()
+        gitHub.instead = { null }
+        model.look()
+        assertEquals("alone", again, state.said)
+        model.noBrowser()
+        waitsFor(again)
+
+        val installed = gitHub.installations.toList()
+        gitHub.installations.clear()
+        model.look()
+        assertTrue(state is Choosing.Uninstalled)
+        waitsFor(elsewhere)
+        val others = gitHub.account()
+        gitHub.install(gitHub.repo(owner = others), gitHub.repo(owner = others), account = others)
+        model.look()
+        assertEquals("where the app makes none", false, listed.reach.makes)
+        waitsFor(elsewhere)
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        val next = process().also { it.look() }.state.value as Choosing.Unlisted
+        assertEquals(elsewhere, next.awaited)
+        gitHub.instead = { null }
+        gitHub.installations.clear()
+        gitHub.installations += installed
+
+        val first = gitHub.user
+        gitHub.revokeAll()
+        model.look()
+        gitHub.user = gitHub.account()
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approve()
+        assertEquals("under an account that makes", true, listed.reach.makes)
+        waitsFor(elsewhere)
+        gitHub.user = first
+        gitHub.revokeAll()
+        model.look()
+        approve()
+        waitsFor(again)
+
+        model.choose(listed.reach.repositories.first())
+        model.change()
+        assertNull((state as Choosing).awaited)
+    }
+
+    @Test
+    fun `while GitHub is asked for something new, nothing from before is said`() {
+        val diary = gitHub.repo(files = arrayOf("diary.md"))
+        val presses = listOf<() -> Unit>(
+            { model.make() }, { model.choose(listed.reach.repositories.single { it.id == diary.id }) }, { model.chooseEvenSo() },
+        )
+        gitHub.install(diary, gitHub.repo())
+        approve()
+        for (press in presses) {
+            if (press == presses.last()) model.choose(listed.reach.repositories.single { it.id == diary.id })
+            gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Offline() else null }
+            model.make()
+            val during = mutableListOf<Said?>()
+            gitHub.instead = {
+                during += state.said
+                throw GitHubTrouble.Unreached()
+            }
+            press()
+            gitHub.instead = { null }
+            assertTrue("$during", during.isNotEmpty() && during.all { it == null })
+        }
+    }
+
     /** The tokens are new ones by then, and the list does not show it. */
     @Test
     fun `eight hours later the one that was asked for is still known`() {
@@ -1254,7 +1516,7 @@ class BackupModelTest {
 
         diary.visibility = "public"
         model.chooseEvenSo()
-        assertEquals(Said.Refused(diary.fullName, Unfit.PUBLIC) to null, state.said to listed.question)
+        assertEquals(Said.Refused(diary.id, diary.fullName, Unfit.PUBLIC) to null, state.said to listed.question)
 
         diary.visibility = "private"
         model.look()

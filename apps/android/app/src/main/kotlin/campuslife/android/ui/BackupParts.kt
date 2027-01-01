@@ -96,7 +96,7 @@ fun partsOf(state: BackupState, waited: Boolean = false, sought: String = ""): L
 private fun MutableList<Part>.spoken(state: BackupState) {
     val said = state.said
     val lines = buildList {
-        said?.let { add(Part.Line(wordsOf(it), isWrong = it != Said.Disconnected)) }
+        listOfNotNull(said, (state as? Choosing)?.awaited).distinct().forEach { add(Part.Line(wordsOf(it), isWrong = it != Said.Disconnected)) }
         (state as? Choosing.Listed)?.name?.fault?.let { add(Part.Line(wordsOf(it), isWrong = true)) }
         (state as? Using)?.note?.let { add(Part.Line(Sentence(wordsOf(it)))) }
     }
@@ -144,6 +144,13 @@ private fun MutableList<Part>.using(state: Using) {
     add(Part.End(R.string.backup_end_what))
 }
 
+/** Why the repository [using] may not be written to, where GitHub has said so. */
+private fun refusalOf(using: Using?): Unfit? = when (using) {
+    is Using.Refused -> using.why
+    is Using.Moved -> Unfit.TRANSFERRED
+    is Using.Asked, is Using.Fit, is Using.Unknown, null -> null
+}
+
 /** The repositories the app sees, and the ways to one more. */
 private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
     val free = !state.asks
@@ -151,6 +158,7 @@ private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
     add(Part.Title(if (instead == null) R.string.backup_choose else R.string.backup_change))
     if (instead != null) {
         line(R.string.backup_change_what, instead.name)
+        refusalOf(state.instead)?.let { add(Part.Line(Sentence(R.string.backup_unfit_of, instead.name, Sentence(wordsOf(it))), isWrong = true)) }
         button(R.string.backup_change_not, Press.Of.CHANGE_NOT, free)
     }
     when (state) {
@@ -234,6 +242,7 @@ private fun wordsOf(said: Said): Sentence = when (said) {
     is Said.StillValid -> Sentence(R.string.backup_said_valid, untilOf(said.left))
     is Said.MaybeMade -> Sentence(R.string.backup_said_maybe_made, said.name)
     is Said.NotMade -> Sentence(R.string.backup_said_not_made, said.name)
+    is Said.NotSeen -> Sentence(R.string.backup_said_not_seen, said.name)
     is Said.NotDone -> wordsOf(said.why)
 }
 

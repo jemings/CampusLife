@@ -13,9 +13,11 @@ import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.Reach
 import campuslife.android.github.Repository
 import campuslife.android.github.Unfit
+import campuslife.android.github.Wish
 import campuslife.android.ui.BackupState.Choosing
 import campuslife.android.ui.BackupState.Using
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +60,8 @@ class BackupPartsTest {
             val parts = partsOf(state, waited)
             val read = readIn(parts).toSet()
             assertTrue("$state", read.isNotEmpty())
-            for (apart in NOT_TOGETHER) assertTrue("$state says ${read.intersect(apart).map(::nameOf)}", read.intersect(apart).size <= 1)
+            // While another is chosen, why one cannot be used is said of each by its name.
+            for (apart in if (state is Choosing) NOT_TOGETHER else NOT_TOGETHER + setOf(STANDS)) assertTrue("$state says ${read.intersect(apart).map(::nameOf)}", read.intersect(apart).size <= 1)
             assertEquals("one key for two parts of $state", parts.size, parts.map(::keyOf).toSet().size)
         }
     }
@@ -69,9 +72,36 @@ class BackupPartsTest {
             val parts = partsOf(state)
             assertEquals("$state", state.asks, WAITED in readIn(parts))
             if (!state.asks) assertEquals("$state", emptySet<Int>(), readIn(parts).intersect(UNDER_WAY))
-            if (state.asks) assertTrue("$state: what could not be read is over as GitHub is asked anew", state.said == null || state.said is Said.Answer)
+            if (state.asks) assertFalse("$state: what could not be read is over as GitHub is asked anew", state.said is Said.Reason)
             val pressed = parts.filterIsInstance<Part.Button>().filter { it.press is Press.Of && it.enabled } + parts.filterIsInstance<Part.Row>().filter { it.enabled }
             if (state.asks) assertEquals("$state", emptyList<Part>(), pressed)
+        }
+    }
+
+    @Test
+    fun `that one is waited for is said beside everything else, and that it can be made again only where it can`() {
+        for (state in ALL) {
+            val parts = partsOf(state)
+            val wish = (state as? Choosing)?.wish
+            val expected = when {
+                wish == null -> emptySet()
+                wish == OWN && R.string.backup_make_press in buttonsIn(parts) -> setOf(R.string.backup_said_not_made)
+                else -> setOf(R.string.backup_said_not_seen)
+            }
+            assertEquals("$state", expected, readIn(parts).toSet().intersect(setOf(R.string.backup_said_not_made, R.string.backup_said_not_seen)))
+        }
+    }
+
+    @Test
+    fun `why the one in use cannot be used is said by its name while another is chosen`() {
+        for (state in ALL.filterIsInstance<Choosing>()) {
+            val why = when (val instead = state.instead) {
+                is Using.Refused -> instead.why
+                is Using.Moved -> Unfit.TRANSFERRED
+                else -> null
+            }
+            val said = linesIn(partsOf(state).dropWhile { it is Part.Spoken }).filter { it.words.id == R.string.backup_unfit_of }
+            assertEquals("$state", listOfNotNull(why).map { Part.Line(Sentence(R.string.backup_unfit_of, "me/notes", Sentence(wordsOf(it))), isWrong = true) }, said)
         }
     }
 
@@ -156,6 +186,10 @@ class BackupPartsTest {
         val PICKED = CHOSEN.copy(repository = CHOSEN.repository.copy(made = false))
         val FIT = Using.Fit(CHOSEN, null)
         val NOTES = Found(7, 1, "me/notes", null)
+
+        /** What was asked for under the account that is shown, and under another. */
+        val OWN = Wish("synthetic", 1, "mine")
+        val ANOTHERS = Wish("synthetic", 2, "mine")
         val OTHER = Found(8, 2, "them/papers", null)
 
         fun reach(vararg repositories: Found, makes: Boolean = true, unread: Boolean = false) =
@@ -171,7 +205,7 @@ class BackupPartsTest {
         val WAITING: List<Said.Waiting?> = listOf(null, Said.NotThisOne, Said.NotStored)
         val FORBIDDEN = Said.NotDone(Said.Trouble(GitHubTrouble.Forbidden(403)))
         val ANSWERS: List<Said.Answer> = TROUBLES.map { Said.NotDone(Said.Trouble(it)) } + listOf(
-            Said.NotDone(Said.NotStored), Said.Refused("me/notes", Unfit.ARCHIVED), Said.Refused(null, Unfit.GONE), Said.MaybeMade("mine"), Said.NotMade("mine"), Said.NoBrowser,
+            Said.NotDone(Said.NotStored), Said.Refused(7, "me/notes", Unfit.ARCHIVED), Said.Refused(7, null, Unfit.GONE), Said.MaybeMade("mine"), Said.NoBrowser,
         )
         val NEWS: List<News?> = TROUBLES.map(Said::Trouble) + ANSWERS + ANSWERS.map(News::Asked) + listOf(null, News.Asked(), Said.NotStored)
         val NOT_DONE: List<Said.NotDone?> = listOf(null, FORBIDDEN, Said.NotDone(Said.NotStored))
@@ -186,18 +220,20 @@ class BackupPartsTest {
             }
         }
         val LISTED: List<Choosing> = NEWS.flatMap { news ->
-            listOf(null, FIT, Using.Unknown(CHOSEN, null, null)).flatMap { instead ->
+            listOf(
+                null to null, null to OWN, FIT to null, FIT to ANOTHERS, Using.Unknown(CHOSEN, null, null) to OWN, Using.Refused(CHOSEN, Unfit.PUBLIC, null) to null, Using.Moved(CHOSEN, OTHER, null) to OWN,
+            ).flatMap { (instead, wish) ->
                 listOf(
                     reach(), reach(NOTES), reach(NOTES, OTHER), reach(OTHER.copy(unfit = Unfit.PUBLIC)), reach(unread = true), reach(NOTES, makes = false),
                     reach(NOTES).copy(narrow = GitHubConnection.INSTALL, more = true),
                 ).flatMap { reach ->
                     FAULTS.flatMap { fault ->
                         listOfNotNull(
-                            Choosing.Listed(reach, instead, news, NewName(fault = fault)),
-                            reach.repositories.lastOrNull()?.let { Choosing.Listed(reach, instead, news, NewName(fault = fault), question = it) },
+                            Choosing.Listed(reach, instead, news, NewName(fault = fault), wish = wish),
+                            reach.repositories.lastOrNull()?.let { Choosing.Listed(reach, instead, news, NewName(fault = fault), question = it, wish = wish) },
                         )
                     }
-                } + Choosing.Unlisted(instead, news) + Choosing.Uninstalled("me", instead, news)
+                } + Choosing.Unlisted(instead, news, wish) + Choosing.Uninstalled("me", instead, news, wish = wish)
             }
         }
         val ALL: List<BackupState> = listOf(BackupState.Reading, BackupState.NoBrowser, BackupState.Approving, BackupState.Ending) +
@@ -209,6 +245,13 @@ class BackupPartsTest {
         /** What is said to go on. */
         val UNDER_WAY = setOf(R.string.backup_busy, R.string.backup_standing_asked, R.string.backup_approving, R.string.backup_ending)
 
+        /** How the chosen repository stands. */
+        val STANDS = setOf(
+            R.string.backup_chosen_private, R.string.backup_standing_asked, R.string.backup_standing_not_told, R.string.backup_moved, R.string.backup_unfit_public,
+            R.string.backup_unfit_internal, R.string.backup_unfit_archived, R.string.backup_unfit_disabled, R.string.backup_unfit_read_only, R.string.backup_unfit_gone,
+            R.string.backup_unfit_transferred, R.string.backup_unfit_unsaid,
+        )
+
         /** Of each of these at most one is true at a time. */
         val NOT_TOGETHER = listOf(
             // How the phone stands with GitHub.
@@ -218,18 +261,12 @@ class BackupPartsTest {
             ),
             setOf(R.string.backup_said_no_browser, R.string.backup_under_way, R.string.backup_approving),
             setOf(R.string.backup_said_disconnected, R.string.backup_said_valid, R.string.backup_ending, R.string.backup_choose, R.string.backup_chosen, R.string.backup_under_way, R.string.backup_approving),
-            // How the chosen repository stands.
-            setOf(
-                R.string.backup_chosen_private, R.string.backup_standing_asked, R.string.backup_standing_not_told, R.string.backup_moved, R.string.backup_unfit_public,
-                R.string.backup_unfit_internal, R.string.backup_unfit_archived, R.string.backup_unfit_disabled, R.string.backup_unfit_read_only, R.string.backup_unfit_gone,
-                R.string.backup_unfit_transferred, R.string.backup_unfit_unsaid,
-            ),
             // What the account shows.
             setOf(R.string.backup_install, R.string.backup_none_seen, R.string.backup_none_other, R.string.backup_seen, R.string.backup_seen_unfit, R.string.backup_other),
             setOf(R.string.backup_none_seen, R.string.backup_unread),
             setOf(R.string.backup_make_press, R.string.backup_make_elsewhere),
             // What came of asking for a new one.
-            setOf(R.string.backup_trouble_offline, R.string.backup_trouble_unreached, R.string.backup_trouble_slow, R.string.backup_trouble_not_trusted, R.string.backup_said_maybe_made, R.string.backup_said_not_made),
+            setOf(R.string.backup_trouble_offline, R.string.backup_trouble_unreached, R.string.backup_trouble_slow, R.string.backup_trouble_not_trusted, R.string.backup_said_maybe_made),
             setOf(R.string.backup_renew_same, R.string.backup_renew_wished),
         )
 
@@ -290,6 +327,13 @@ class BackupPartsTest {
             Choosing.Unlisted(FIT, Said.Trouble(GitHubTrouble.Offline())) to reads(R.string.backup_trouble_offline, R.string.backup_change, R.string.backup_change_what)
                 .and(R.string.backup_change_not, R.string.backup_look),
 
+            Choosing.Unlisted(Using.Refused(PICKED, Unfit.PUBLIC, null), null) to
+                reads(R.string.backup_change, R.string.backup_change_what, R.string.backup_unfit_of, R.string.backup_unfit_public).and(R.string.backup_change_not, R.string.backup_look),
+            Choosing.Unlisted(null, Said.Trouble(GitHubTrouble.Offline()), OWN) to
+                reads(R.string.backup_trouble_offline, R.string.backup_said_not_seen, R.string.backup_choose).and(R.string.backup_look, R.string.backup_end),
+
+            Choosing.Uninstalled("me", null, null, wish = OWN) to (reads(R.string.backup_said_not_seen, R.string.backup_choose) + INSTALL)
+                .and(R.string.backup_install_open, R.string.backup_install_make, R.string.backup_look, R.string.backup_end),
             Choosing.Uninstalled("me", null, null) to (reads(R.string.backup_choose) + INSTALL)
                 .and(R.string.backup_install_open, R.string.backup_install_make, R.string.backup_look, R.string.backup_end),
             Choosing.Uninstalled("me", FIT, null) to (reads(R.string.backup_change, R.string.backup_change_what) + INSTALL)
@@ -313,15 +357,19 @@ class BackupPartsTest {
                 .and(R.string.backup_other_not, R.string.backup_other_use, *TO_LIST),
             Choosing.Listed(reach(NOTES, OTHER), FIT, null, question = OTHER) to (CHANGE + R.string.backup_other + MAKE)
                 .and(R.string.backup_change_not, R.string.backup_other_not, R.string.backup_other_use, R.string.backup_make_press, R.string.backup_more, R.string.backup_look),
-            // What the last press came to, as it is said and as GitHub is asked anew.
+            Choosing.Listed(reach(NOTES, OTHER), Using.Moved(PICKED, OTHER, null), null) to
+                (reads(R.string.backup_change, R.string.backup_change_what, R.string.backup_unfit_of, R.string.backup_unfit_transferred, R.string.backup_account) + R.string.backup_seen + MAKE).and(*TO_CHANGE),
+            // What is waited for, and what the last press came to, as it is said and as GitHub is asked anew.
+            Choosing.Listed(reach(NOTES), null, null, wish = ANOTHERS) to (reads(R.string.backup_said_not_seen) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
+            Choosing.Listed(reach(NOTES), null, FORBIDDEN, wish = OWN) to (reads(R.string.backup_trouble_forbidden, R.string.backup_said_not_made) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
             Choosing.Listed(reach(NOTES), null, FORBIDDEN) to (reads(R.string.backup_trouble_forbidden) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
             Choosing.Listed(reach(NOTES), null, News.Asked(FORBIDDEN)) to (reads(R.string.backup_trouble_forbidden, WAITED) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
             Choosing.Listed(reach(NOTES), FIT, Said.NotDone(Said.NotStored)) to (reads(R.string.backup_said_not_stored) + CHANGE + R.string.backup_none_other + MAKE).and(*TO_CHANGE),
             Choosing.Listed(reach(NOTES), null, Said.MaybeMade("mine")) to (reads(R.string.backup_said_maybe_made) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
-            Choosing.Listed(reach(NOTES), null, Said.NotMade("mine")) to (reads(R.string.backup_said_not_made) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
-            Choosing.Listed(reach(NOTES), null, Said.Refused("me/notes", Unfit.ARCHIVED)) to
+            Choosing.Listed(reach(NOTES), null, null, wish = OWN) to (reads(R.string.backup_said_not_made) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
+            Choosing.Listed(reach(NOTES), null, Said.Refused(7, "me/notes", Unfit.ARCHIVED)) to
                 (reads(R.string.backup_unfit_of, R.string.backup_unfit_archived) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
-            Choosing.Listed(reach(NOTES), null, Said.Refused(null, Unfit.GONE)) to (reads(R.string.backup_unfit_gone) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
+            Choosing.Listed(reach(NOTES), null, Said.Refused(7, null, Unfit.GONE)) to (reads(R.string.backup_unfit_gone) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
             // Of the name.
             Choosing.Listed(reach(NOTES), null, null, NewName(fault = NewName.Fault.Taken)) to (reads(R.string.backup_said_name_taken) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),
             Choosing.Listed(reach(NOTES), null, null, NewName(fault = NewName.Fault.Refused)) to (reads(R.string.backup_said_name_refused) + CHOOSE + R.string.backup_seen + MAKE).and(*TO_LIST),

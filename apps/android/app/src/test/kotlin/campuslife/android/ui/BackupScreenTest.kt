@@ -179,6 +179,22 @@ class BackupScreenTest {
         assertEquals("https://github.com/settings/installations/${gitHub.installations.single().id}", browser()?.dataString)
     }
 
+    /** As the sentence says: a browser is installed, and the press made again. */
+    @Test
+    fun `what was said goes as the button beside it opens GitHub's page`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approved()
+        shadowOf(context).checkActivities(true)
+        press(R.string.backup_more)
+        reads(R.string.backup_said_no_browser)
+
+        shadowOf(context).checkActivities(false)
+        press(R.string.backup_more)
+
+        assertEquals(GitHubConnection.INSTALL.text, browser()?.dataString)
+        assertFalse(shows(R.string.backup_said_no_browser))
+    }
+
     @Test
     fun `a chosen repository that is public now says that nothing goes there`() {
         val repo = gitHub.repo()

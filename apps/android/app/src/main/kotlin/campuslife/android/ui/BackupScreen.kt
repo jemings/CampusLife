@@ -73,7 +73,7 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
     val onPress = { press: Press ->
         when (press) {
             is Press.Of -> press.does(model)
-            is Press.Open -> if (!context.openInBrowser(press.page)) model.noBrowser()
+            is Press.Open -> model.opened(noBrowser = !context.openInBrowser(press.page))
         }
     }
     LazyColumn(

@@ -114,7 +114,7 @@ class Repositories(private val approval: Approval) {
         /** Other things are in it. Nothing is chosen until the user says that it shall be this one all the same. */
         data class HoldsOther(val found: Found) : Choice
 
-        data class Refused(val name: String?, val why: Unfit) : Choice
+        data class Refused(val id: Long, val name: String?, val why: Unfit) : Choice
     }
 
     /**
@@ -123,9 +123,9 @@ class Repositories(private val approval: Approval) {
      */
     fun choose(account: String, id: Long, evenSo: Boolean = false): Choice {
         val wish = approval.now().wish?.also(approval::settled)
-        val described = look(id) ?: return Choice.Refused(null, Unfit.GONE)
+        val described = look(id) ?: return Choice.Refused(id, null, Unfit.GONE)
         val found = described.found
-        found.unfit?.let { return Choice.Refused(found.name, it) }
+        found.unfit?.let { return Choice.Refused(id, found.name, it) }
         val holds = holds(id)
         if (holds == Holds.OTHER && !evenSo) return Choice.HoldsOther(found)
         val made = approval.now().chosen?.repository?.takeIf { it.id == id }?.made ?: wish?.let(described::isOf) ?: false
@@ -229,7 +229,7 @@ class Repositories(private val approval: Approval) {
     private fun ours(account: Account, made: Described): Choice {
         val unfit = made.found.unfit ?: return take(account.login, made.found, made = true, backup = false)
         approval.now().wish?.let(approval::settled)
-        return Choice.Refused(made.found.name, unfit)
+        return Choice.Refused(made.found.id, made.found.name, unfit)
     }
 
     private enum class Holds { NOTHING, OTHER, BACKUP }

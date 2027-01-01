@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,10 +49,10 @@ class BackupWalkTest {
         assertEquals(
             setOf(
                 "Reading", "Unconnected", "AtGitHub", "NoBrowser", "Approving", "MustRenew", "Ending", "Unlisted", "Uninstalled", "Listed", "Asked", "Fit", "Refused", "Moved", "Unknown",
-                "said Declined", "said NotThisOne", "said Trouble", "said NotDone", "said MaybeMade", "said StillValid", "said Disconnected", "said NoBrowser",
+                "said Declined", "said NotThisOne", "said Trouble", "said NotDone", "said MaybeMade", "said StillValid", "said Disconnected", "said NoBrowser", "said NotMade", "said NotSeen",
                 "fault Taken", "fault Refused", "note HOLDS_BACKUP", "note MADE_BEFORE", "question", "a wish taken back",
             ),
-            been - "said Refused" - "said NotMade" - "fault Hidden",
+            been - "said Refused" - "fault Hidden",
         )
     }
 
@@ -133,9 +134,17 @@ class BackupWalkTest {
         private fun fold() {
             val said = state.said
             val chosen = model.connected.value?.chosen?.repository?.id
+            val isOver = when (said) {
+                is Said.NotDone -> (said.why as? Said.Trouble)?.why.let { it is GitHubTrouble.Unreached || it is GitHubTrouble.Offline }
+                is Said.Refused -> gitHub.installations.flatMap { it.repositories }.any { it.id == said.id && it.visibility == "private" }
+                else -> return did("the front") { if (random.nextBoolean()) model.unseen() else model.look() }
+            }
+            val asked = requests
             did("the front") { if (random.nextBoolean()) model.unseen() else model.look() }
             val connection = model.connected.value!!
-            if ((said is Said.NotDone || said is Said.Refused) && connection.tokens != null && connection.chosen?.repository?.id == chosen) assertEquals("the answer to a press", said, state.said)
+            if (connection.tokens == null || connection.chosen?.repository?.id != chosen) return
+            if (!isOver || requests == asked) assertEquals("the answer to a press", said, state.said)
+            if (isOver && requests > asked && lost == 0) assertNotEquals("the answer to a press, which is no longer so", said, state.said)
         }
 
         private fun changeAtGitHub() {
@@ -185,7 +194,7 @@ class BackupWalkTest {
                         val saidAlready = press == Press.Of.MAKE && (before as Choosing.Listed).name.fault == NewName.Fault.Refused
                         assertTrue("$press does nothing in $before", state != before || requests > asked || saidAlready)
                     }
-                    is Press.Open -> did("a page") { if (random.nextInt(3) == 0) model.noBrowser() }
+                    is Press.Open -> did("a page") { model.opened(noBrowser = random.nextInt(3) == 0) }
                 }
                 is Part.Row -> {
                     pressed = part.found.id
@@ -218,16 +227,17 @@ class BackupWalkTest {
             assertEquals("$using", "private" to using.chosen.repository.ownerId, repo.visibility to repo.owner.id)
         }
 
-        /** What the user took back comes by no way but a press on it, or as the only one there is. */
+        /** The app uses what was pressed on, what was asked for and not taken back, and the only one there is. */
         private fun wished(before: Connection?, now: Connection) {
             val seen = gitHub.installations.flatMap { it.repositories }
             val chosen = now.chosen?.repository?.id
             if (chosen != null && chosen != before?.chosen?.repository?.id && chosen != pressed) {
-                assertTrue("taken back, and chosen by itself", seen.single { it.id == chosen }.description !in takenBack || seen.size == 1)
+                val described = seen.single { it.id == chosen }.description
+                assertTrue("$described is chosen by itself", described != null && takenBack.none { it in described } || seen.size == 1)
             }
             pressed = null
             val wish = before?.wish?.takeIf { it != now.wish } ?: return
-            if (seen.none { it.id == chosen && it.description == wish.mark }) {
+            if (seen.none { it.id == chosen && wish.mark in it.description.orEmpty() }) {
                 takenBack += wish.mark
                 been += "a wish taken back"
             }
@@ -244,7 +254,8 @@ class BackupWalkTest {
                 is BackupState.Unconnected -> connection == Connection.None
                 is BackupState.AtGitHub, BackupState.NoBrowser -> connection is Connection.UnderWay
                 is BackupState.MustRenew -> connection is Connection.MustRenew && connection.chosen?.repository?.name == now.repository && connection.wish?.name == now.wished
-                is Choosing -> if (connection is Connection.Connected) now.instead?.chosen == connection.chosen else connection is Connection.Unchosen && now.instead == null
+                is Choosing -> now.wish == connection.wish &&
+                    if (connection is Connection.Connected) now.instead?.chosen == connection.chosen else connection is Connection.Unchosen && now.instead == null
                 is Using -> connection is Connection.Connected && now.chosen == connection.chosen && connection.wish == null
                 BackupState.Reading, BackupState.Approving, BackupState.Ending -> false
             }

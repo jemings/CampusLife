@@ -96,7 +96,8 @@
     <string name="backup_said_name_refused">이 이름으로는 만들 수 없습니다. 이름을 고쳐 보세요.</string>
     <string name="backup_said_maybe_made">저장소 ‘%1$s’: GitHub의 답을 받지 못해 만들어졌는지 아직 모릅니다. 인터넷 연결을 확인하고 ‘다시 확인’을 누르세요. 새로 만들기 전에 이 저장소가 있는지부터 봅니다.</string>
     <string name="backup_said_hidden">이름이 ‘%1$s’인 저장소가 GitHub에 있지만 이 앱에는 보이지 않습니다. 만들려던 것이면 잠시 뒤 ‘다시 확인’을 누르고, 아니면 다른 이름으로 만드세요.</string>
-    <string name="backup_said_not_made">저장소 ‘%1$s’: 만들려고 했지만 아직 GitHub에서 보이지 않습니다. 다시 만들 수 있고, 나중에라도 보이면 그 저장소를 씁니다.</string>
+    <string name="backup_said_not_made">저장소 ‘%1$s’: 만들려고 했지만 아직 찾지 못했습니다. 다시 만들 수 있고, 나중에라도 보이면 그 저장소를 씁니다.</string>
+    <string name="backup_said_not_seen">저장소 ‘%1$s’: 만들려고 했지만 아직 찾지 못했습니다. 만들려던 계정에서 나중에라도 보이면 그 저장소를 씁니다.</string>
     <string name="backup_said_made_before">앞서 만들려던 저장소가 GitHub에 만들어져 있어 그것을 골랐습니다.</string>
 
     <string name="backup_trouble_unreached">GitHub에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 하세요.</string>
