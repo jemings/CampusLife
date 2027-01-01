@@ -52,8 +52,9 @@ fun TrashScreen(model: TrashModel, now: Instant, damagedKept: Boolean, modifier:
     LazyColumn(modifier.fillMaxSize().testTag(TRASH_LIST)) {
         item(key = "about") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(stringResource(if (shown.isEmpty()) R.string.trash_empty else R.string.trash_about))
-                if (shown.any { !it.isHeld }) TextButton({ asking = ALL }, Modifier.align(Alignment.End)) { Text(stringResource(R.string.trash_empty_out)) }
+                val goes = shown.any { !it.isHeld }
+                if (goes || shown.isEmpty()) Text(stringResource(if (goes) R.string.trash_about else R.string.trash_empty))
+                if (goes) TextButton({ asking = ALL }, Modifier.align(Alignment.End)) { Text(stringResource(R.string.trash_empty_out)) }
             }
         }
         items(shown, key = { it.id }) { entry ->
@@ -130,6 +131,7 @@ internal fun trashLine(model: TrashModel): StatusLine? {
                 TrashModel.Told.NOT_THROWN -> R.string.trash_not_thrown
                 TrashModel.Told.NOT_RESTORED -> R.string.trash_not_restored
                 TrashModel.Told.NOT_DELETED -> R.string.trash_not_deleted
+                TrashModel.Told.GONE -> R.string.trash_gone
             }
             ToldLine(stringResource(text), stringResource(R.string.tab_trash), model::dismissTold, place)
         }

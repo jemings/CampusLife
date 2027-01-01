@@ -599,6 +599,7 @@
     <string name="for_good_damaged">손상되어 따로 둔 이전 기록에 들어 있는 것은 지워지지 않습니다.</string>
     <string name="trash_not_thrown">휴지통으로 옮기지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
     <string name="trash_not_restored">복원하지 못했습니다. 휴지통에 그대로 있습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
+    <string name="trash_gone">이미 영구 삭제된 항목입니다. 되돌릴 수 없습니다.</string>
     <string name="trash_not_deleted">영구 삭제하지 못했습니다. 휴지통에 그대로 있습니다. 저장 공간을 확인하고 다시 시도하세요.</string>
     <string name="deleting_ask">‘%1$s’ 원본을 영구 삭제할까요?</string>
     <string name="deleting_goes">휴지통을 거치지 않고 바로 지워지며, 되돌릴 수 없습니다. 이 휴대폰에 있는 원본과 여기서 읽어 둔 글이 함께 없어집니다.</string>
