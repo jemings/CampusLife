@@ -227,6 +227,10 @@ def _refused(files: Files) -> Iterator[tuple[str, dict]]:
     yield "row_without_its_first_content", refused(
         "Without the sha256 of what the Tag was created from, a create that comes again would write over it.", "broken_row", tag, {tag: lambda row: row.pop("content_sha256")},
     )
+    capture = path_of("capture", given.CAPTURE)
+    yield "capture_without_its_first_content", refused(
+        "Only a Capture that was deleted may be without it.", "broken_row", capture, {capture: lambda row: row.pop("content_sha256")},
+    )
     yield "deleted_row_without_its_first_content", refused(
         "Without it a create that comes again would bring the deleted Tag back.", "broken_row", gone, {gone: lambda row: row.pop("content_sha256")},
     )
