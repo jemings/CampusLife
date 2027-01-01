@@ -26,7 +26,10 @@ class Unsound(what: String) : Exception(what)
  * @throws Unsound when a reader would refuse them
  */
 class BackupFiles(moment: Moment, said: Said) {
-    val manifest: ByteArray = canonical(manifestOf(moment, said)).encodeToByteArray()
+    val manifest: ByteArray = manifestOf(moment, said).let { manifest ->
+        Contract.violations("backup/manifest", manifest).firstOrNull()?.let { throw Unsound("the manifest: $it") }
+        canonical(manifest).encodeToByteArray()
+    }
 
     /** The text of each row by its path. */
     private val rows: Map<String, ByteArray> = HashMap<String, ByteArray>(moment.rows.size * 2).also { files ->

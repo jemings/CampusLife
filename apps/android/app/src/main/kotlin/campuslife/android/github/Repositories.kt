@@ -26,8 +26,8 @@ enum class Unfit {
     UNSAID,
 }
 
-/** A repository as GitHub describes it now, and why it is [unfit], if it is. */
-data class Found(val id: Long, val ownerId: Long, val name: String, val unfit: Unfit?)
+/** A repository as GitHub describes it now, and why it is [unfit], if it is. [branch] is its default one, if GitHub told. */
+data class Found(val id: Long, val ownerId: Long, val name: String, val unfit: Unfit?, val branch: String? = null)
 
 /** An account of GitHub's: its [id] stays, its [login] is how it is called now. */
 data class Account(val id: Long, val login: String)
@@ -86,7 +86,8 @@ class Repositories(private val approval: Approval) {
     sealed interface Standing {
         val chosen: Chosen
 
-        data class Fit(override val chosen: Chosen) : Standing
+        /** [branch] is its default one now. */
+        data class Fit(override val chosen: Chosen, val branch: String) : Standing
 
         /** [found] is the repository as it is now, if it is there. */
         data class Refused(override val chosen: Chosen, val why: Unfit, val found: Found?) : Standing
@@ -104,7 +105,7 @@ class Repositories(private val approval: Approval) {
         found.unfit?.let { return Standing.Refused(chosen, it, found) }
         val now = approval.renamed(found.id, found.name) ?: throw GitHubTrouble.Ended()
         // The user chose another one while GitHub was asked: this answer is not about that.
-        return if (now.repository.id == found.id) Standing.Fit(now) else standing()
+        return if (now.repository.id == found.id) Standing.Fit(now, found.branch ?: throw GitHubTrouble.Strange("a repository without a default branch")) else standing()
     }
 
     sealed interface Choice {
@@ -288,7 +289,7 @@ class Repositories(private val approval: Approval) {
             else -> null
         }
         val owner = said["owner"]?.members() ?: throw GitHubTrouble.Strange("a repository without an owner")
-        return Found(said.number("id"), owner.number("id"), said.text("full_name"), unfit)
+        return Found(said.number("id"), owner.number("id"), said.text("full_name"), unfit, said.textOrNull("default_branch"))
     }
 
     private fun get(path: String): Answer = approval.send { Ask("GET", GitHubUrl.api(path), it) }.done()
