@@ -231,7 +231,10 @@ private fun Cards(
                     // What it says is on the card already.
                     val (texts, held) = stock?.of(capture.id).orEmpty().filterNot { it is Thing.Words }.partition { it is Thing.File && it.entry.isSharedText }
                     val titles = titlesOf(texts + held)
-                    for (text in texts) DeletesThing(text, titles.getValue(text.id), opens)
+                    // One card is one thing: with words of the Capture's own on it, it goes whole.
+                    val words = Thing.Words(capture)
+                    if (words.text.isNotEmpty()) DeletesThing(words, titleOf(words), opens)
+                    else for (text in texts) DeletesThing(text, titles.getValue(text.id), opens)
                     if (on != null) for (thing in held) ThingRow(thing, on, session, name = titles.getValue(thing.id))
                 }
             }

@@ -9,6 +9,7 @@ import campuslife.android.data.Captures.NewFile
 import campuslife.android.lectures.Thing
 import campuslife.owner.contentOfWhatIsGone
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
@@ -214,6 +215,80 @@ class DeletingTest {
         assertEquals(emptyList<String>(), filesWith("비밀 하나"))
         assertEquals("the rest is there", 20, phone.items.items().size)
     }
+
+    /** What was typed or shared is in no file: it goes with its Capture (D55). */
+    @Test
+    fun `a quick note goes for good with the Items chosen, and its words are in no place any more`() {
+        val capture = words("비밀 하나", "https://example.invalid/비밀")
+        val goes = task(capture, "함께 지울 일")
+        val stays = alsoMade(capture, "남길 메모", "비밀 아닌 말")
+        val other = words("남는 글")
+
+        val plan = asked(thing(capture))
+        assertEquals(capture, plan.whole)
+        assertEquals(emptySet<String>(), plan.originals)
+        assertEquals(setOf(goes, stays), plan.made.map { it.id }.toSet())
+        assertFalse("the words go", plan.wordsStay)
+
+        assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), plan, setOf(goes)))
+
+        assertNothingLeftOf("비밀 하나")
+        assertNothingLeftOf("example.invalid")
+        assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+        assertEquals(listOf(stays), phone.items.items().map { it.id })
+        assertEquals(listOf(other), runBlocking { review.observe().first() }.captures.map { it.id })
+        assertEquals(Trace.entries - setOf(Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE), cleared.map { it.first })
+    }
+
+    @Test
+    fun `a Capture goes with what was taken in with it, but for what another has too`() {
+        val capture = phone.captures.capture(
+            Origin(OriginType.SHARE),
+            listOf(
+                Incoming({ "칠판".byteInputStream() }, PHOTO), Incoming({ "같은 사진".byteInputStream() }, PHOTO),
+                Incoming({ "비밀 하나를 적은 글".byteInputStream() }, NewFile(AttachmentRole.TEXT, CloudPolicy.LOCAL_ONLY)),
+            ),
+            userNote = "비밀 하나",
+        )
+        val other = photo("같은 사진")
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        assertEquals(listOf(2, 1, 1), listOf(plan.withPhotos, plan.withFiles, plan.staysElsewhere))
+        assertEquals(setOf("칠판", "비밀 하나를 적은 글").map(::original).toSet(), plan.originals)
+
+        deleting.delete(whole, plan, emptySet())
+
+        assertNothingLeftOf("비밀 하나")
+        assertEquals(setOf(original("같은 사진")), phone.files.all())
+        assertEquals(1, things(other).size)
+        assertEquals(Deleting.Answer.Gone, deleting.plan(whole))
+    }
+
+    /** Its words stay as the rest of a file does not, so the shortened copy no longer says where the whole is. */
+    @Test
+    fun `an Item that stays no longer says that the whole is in a text that went with its Capture`() {
+        val capture = text("가".repeat(120_000), note = "긴 글")
+        val stays = task(capture, "남길 일")
+        val whole = Thing.Words(captureOf(capture))
+
+        deleting.delete(whole, asked(whole), emptySet())
+
+        assertTrue(body(stays)!!.endsWith("전체가 든 원본은 영구 삭제했습니다.)"))
+    }
+
+    @Test
+    fun `a Capture whose photo a recording going on holds too stays until it has ended`() {
+        val capture = phone.captures.capture(Origin(OriginType.SHARE), listOf(Incoming({ "칠판".byteInputStream() }, PHOTO)), userNote = "칠판 메모")
+        val live = phone.captures.open(Origin(OriginType.RECORD))
+        phone.captures.addFile(live, "칠판".byteInputStream(), PHOTO)
+
+        assertEquals(Deleting.Answer.Unfinished, deleting.plan(Thing.Words(captureOf(capture))))
+    }
+
+    private fun words(note: String?, url: String? = null): String = phone.captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = note, url = url)
+
+    private fun captureOf(id: String): Capture = wireJson.decodeFromString(Capture.serializer(), phone.db.cache().get("capture", id)!!.data)
 
     /** The files of the app that hold [words] anywhere in their bytes. */
     private fun filesWith(words: String): List<String> {

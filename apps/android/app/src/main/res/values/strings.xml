@@ -604,6 +604,10 @@
     <string name="deleting_ask">‘%1$s’ 원본을 영구 삭제할까요?</string>
     <string name="deleting_goes">휴지통을 거치지 않고 바로 지워지며, 되돌릴 수 없습니다. 이 휴대폰에 있는 원본과 여기서 읽어 둔 글이 함께 없어집니다.</string>
     <string name="deleting_again">그사이 바뀐 것이 있어 아직 아무것도 지우지 않았습니다. 다시 확인해 주세요.</string>
+    <string name="deleting_whole_capture">적어 둔 글이나 주소와, 언제 담았는지도 없어집니다.</string>
+    <string name="deleting_with_photos">함께 담은 사진 %1$d장도 없어집니다.</string>
+    <string name="deleting_with_files">함께 담은 파일이나 글 %1$d개도 없어집니다.</string>
+    <string name="deleting_stays_elsewhere">그중 %1$d개는 다른 기록에도 똑같이 들어 있어, 그 기록에는 남습니다.</string>
     <string name="deleting_whole_recording">녹음은 나뉜 구간까지 모두 없어집니다.</string>
     <string name="deleting_cut_recording">‘%1$s’의 일부 구간이기도 합니다. 그 구간은 없어지고 나머지 구간은 남습니다.</string>
     <string name="deleting_twins">같은 기록에 똑같은 파일이 %1$d개 더 있어 함께 없어집니다.</string>

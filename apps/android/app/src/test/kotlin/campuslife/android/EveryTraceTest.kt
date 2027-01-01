@@ -91,7 +91,7 @@ class EveryTraceTest {
 
     private fun ask() = Excerpts.Ask(page, Excerpts.Extraction(PAGE_TEXT, EXTRACTION_SHA), null)
 
-    /** A sound, a photo and two files, with their secret in every place there is; returns the four Captures. */
+    /** A sound, a photo, two files and a quick note with a photo, with their secret in every place there is; returns the five Captures. */
     private fun fill(): List<String> {
         val sound = graph.captures.capture(Origin(OriginType.RECORD), listOf(incoming("$SECRET 소리", AttachmentRole.AUDIO_SEGMENT)))
         File(app.filesDir, "${AppGraph.RECORDINGS}/$sound").mkdirs()
@@ -112,7 +112,8 @@ class EveryTraceTest {
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }
             .filter { it.action == AlarmScheduler.ACTION_FIRE }.forEach(graph.alarms::fired)
         runBlocking { graph.excerpts.of(ask()).last() }
-        return listOf(sound, photo, text, file)
+        val noted = graph.captures.capture(Origin(OriginType.SHARE), listOf(incoming("$SECRET 메모의 사진", AttachmentRole.PHOTO)), url = "https://example.invalid/$SECRET", userNote = "$SECRET 메모")
+        return listOf(sound, photo, text, file, noted)
     }
 
     private fun sealedSound(sound: String): Pair<String, File> {
@@ -174,22 +175,26 @@ class EveryTraceTest {
         val captures = fill()
         assertEquals("the places that never held it, so that this shows nothing of them", emptyList<Trace>(), Trace.entries.filterNot(::holds))
 
+        val noted = Thing.Words(captureOf(captures.last()))
+
         for (capture in captures) {
-            val thing: Thing = stock().of(capture).single()
+            val words = Thing.Words(captureOf(capture))
+            val thing = if (words.text.isNotEmpty()) words else stock().of(capture).single()
             graph.deleting.ask(thing, "원본")
             val asked = runBlocking { withTimeout(10_000) { graph.deleting.state.mapNotNull { it.asked }.first() } }
             assertEquals("all that was made of it goes along", asked.plan.made.map { it.id }.toSet(), asked.together)
             graph.deleting.confirm()
         }
         // What is asked waits for the deletion before it.
-        val gone = Thing.Words(wireJson.decodeFromString(Capture.serializer(), graph.db.cache().rowsOf("capture").first().data))
-        graph.deleting.ask(gone, "원본")
+        graph.deleting.ask(noted, "원본")
         runBlocking { withTimeout(10_000) { graph.deleting.state.first { it.told != null } } }
 
         assertEquals(emptyList<Trace>(), Trace.entries.filter(::holds))
         assertEquals(emptyList<String>(), filesWithSecret())
-        assertEquals("the Captures stay", captures.toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
+        assertEquals("the Captures whose originals went stay, and the one with the note does not", captures.dropLast(1).toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
     }
+
+    private fun captureOf(id: String) = wireJson.decodeFromString(Capture.serializer(), graph.db.cache().get("capture", id)!!.data)
 
     /** Room refuses the main thread. */
     private fun offMain(work: () -> Unit) {

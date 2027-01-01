@@ -33,11 +33,10 @@ import campuslife.android.lectures.Thing
 /** What asks to delete a thing for good, by the name it is shown under; null where nothing is deleted. The question shows over any screen. */
 val LocalDeletion = staticCompositionLocalOf<((Thing, String) -> Unit)?> { null }
 
-/** The button that asks to delete [thing], called [name] there. Words in no file have none: no purge is of them. */
+/** The button that asks to delete [thing], called [name] there; of words, with the whole of the Capture they are in. */
 @Composable
 internal fun DeletesThing(thing: Thing, name: String, enabled: Boolean = true) {
     val ask = LocalDeletion.current ?: return
-    if (thing is Thing.Words) return
     val named = stringResource(R.string.for_good_named, name)
     TextButton(
         { ask(thing, name) },
@@ -65,10 +64,14 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
     ForGood(stringResource(R.string.deleting_ask, asked.name), onClose = model::close, onConfirm = model::confirm) {
         if (asked.again) Text(stringResource(R.string.deleting_again), color = MaterialTheme.colorScheme.error)
         Text(stringResource(R.string.deleting_goes))
+        if (plan.whole != null) Text(stringResource(R.string.deleting_whole_capture))
+        if (plan.withPhotos > 0) Text(stringResource(R.string.deleting_with_photos, plan.withPhotos))
+        if (plan.withFiles > 0) Text(stringResource(R.string.deleting_with_files, plan.withFiles))
         if (plan.recordings.isNotEmpty()) Text(stringResource(R.string.deleting_whole_recording))
         for (at in plan.cutRecordings) Text(stringResource(R.string.deleting_cut_recording, stringResource(R.string.lectures_recording, takenAt(at))))
         if (plan.twins > 0) Text(stringResource(R.string.deleting_twins, plan.twins))
         if (plan.alsoIn > 0) Text(stringResource(R.string.deleting_also_in, plan.alsoIn))
+        if (plan.staysElsewhere > 0) Text(stringResource(R.string.deleting_stays_elsewhere, plan.staysElsewhere))
         val (held, made) = plan.made.partition { it.isHeld }
         val (holding, beside) = made.partition { it.mayHoldIt }
         for ((items, why) in listOf(holding to R.string.deleting_made, beside to R.string.deleting_made_beside)) {

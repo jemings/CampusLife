@@ -139,8 +139,13 @@ class DeletingScreenTest {
         val all = listOf(
             text(R.string.deleting_goes), text(R.string.deleting_again), text(R.string.deleting_whole_recording), text(R.string.deleting_made),
             text(R.string.deleting_made_beside), text(R.string.deleting_record_stays), text(R.string.deleting_no_sound_stays), text(R.string.deleting_words_stay),
-            text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
-        ) + (1..3).flatMap { count -> listOf(R.string.deleting_also_in, R.string.deleting_twins, R.string.deleting_photos_stay, R.string.deleting_others_stay).map { text(it, count) } }
+            text(R.string.deleting_whole_capture), text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
+        ) + (1..3).flatMap { count ->
+            listOf(
+                R.string.deleting_also_in, R.string.deleting_twins, R.string.deleting_photos_stay, R.string.deleting_others_stay,
+                R.string.deleting_with_photos, R.string.deleting_with_files, R.string.deleting_stays_elsewhere,
+            ).map { text(it, count) }
+        }
         assertEquals(ids.toSet(), all.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() }.toSet() + ids.filter { it !in all })
         assertEquals(ids.count { CUT in it }, compose.onAllNodes(hasText(CUT, substring = true)).fetchSemanticsNodes().size)
     }
@@ -427,14 +432,17 @@ class DeletingScreenTest {
     }
 
     @Test
-    fun `a quick note, which is in no file, has no button that would delete it`() {
-        capture(OriginType.MANUAL, note = "내일 휴강")
-        capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+    fun `a quick note is asked about as an original is, and goes`() {
+        val capture = capture(OriginType.MANUAL, note = "내일 휴강")
+        task(capture, "함께 지울 일")
         show()
-
         waitFor(hasText("내일 휴강"))
-        waitFor(hasText("공지.txt"))
-        assertEquals(1, compose.onAllNodes(hasText(text(R.string.for_good))).fetchSemanticsNodes().size)
+        compose.onNode(hasText(text(R.string.for_good))).performScrollTo().performClick()
+
+        assertSays(text(R.string.deleting_goes), text(R.string.deleting_made), text(R.string.deleting_whole_capture), text(R.string.deleting_copies_stay))
+        press(R.string.for_good)
+        waitFor(hasText(text(R.string.materials_none)))
+        assertEquals(emptyList<String>(), phone.items.items().map { it.title })
     }
 
     private companion object {
