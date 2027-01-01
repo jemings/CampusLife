@@ -2,33 +2,29 @@ package campuslife.android.ui
 
 import android.os.Bundle
 import campuslife.android.data.Review
-import campuslife.android.data.isTooLong
 import campuslife.android.ui.InboxModel.Begun
 import campuslife.android.ui.InboxModel.Make
 import campuslife.wire.ItemKind
 
 /**
  * What the user typed and chose on the Inbox, for a process the system kills to leave behind ([InboxModel.restore]). What is
- * being stored is saved as such: the process may go before the store has it, or after.
+ * being stored is saved as such: the process may go before the store has it, or after. A title that would have them say more than
+ * the system keeps is left out ([kept]).
  */
 internal fun Begun.toBundle(): Bundle = Bundle().also { out ->
     out.putStringArrayList(ASKED, ArrayList(asked + storing))
     out.putBundle(
         MAKES,
         Bundle().also { all ->
-            // A title no Item can have may be longer than the system keeps, and the app then dies as it is put away.
-            for ((id, make) in makes.filterValues { !isTooLong(it.title) }) {
-                all.putBundle(
-                    id,
-                    Bundle().apply {
-                        putString(TITLE, make.title)
-                        putString(KIND, make.kind)
-                        putString(COURSE, make.course)
-                    },
-                )
-            }
+            makes.map { (id, make) -> Bundle().apply { putBundle(id, make.toBundle()) } }.kept(SAVED_CHARS).forEach(all::putAll)
         },
     )
+}
+
+private fun Make.toBundle() = Bundle().also {
+    it.putString(TITLE, title)
+    it.putString(KIND, kind)
+    it.putString(COURSE, course)
 }
 
 /** What [toBundle] saved, by this build or another: a kind this one does not know is left out. */

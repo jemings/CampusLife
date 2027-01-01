@@ -118,8 +118,8 @@ private fun Bundle.letters(): Int = keySet().sumOf { key ->
     }
 }
 
-/** The most the forms say in a saved state. */
-private const val SAVED_CHARS = 100_000
+/** The most the forms of a tab, or the titles typed on the Inbox, say in a saved state. */
+internal const val SAVED_CHARS = 100_000
 
 /** The most the one name, due time or reminder being typed says there. */
 internal const val FIELD_CHARS = 10_000
