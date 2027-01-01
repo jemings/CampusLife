@@ -27,7 +27,7 @@ import org.junit.rules.ExternalResource
  * once that is set, fails the test that is under this rule.
  */
 class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResource(), GitHubHttp {
-    class Repo(val id: Long, owner: Account, name: String, val branch: String) {
+    class Repo(val id: Long, owner: Account, name: String, var branch: String) {
         var owner = owner
             set(value) {
                 former += fullName
@@ -47,8 +47,10 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         var push = true
         var description: String? = null
 
+        val git = FakeGit { branch }
+
         /** Files by path; none in an empty repository. */
-        val files = mutableMapOf<String, String>()
+        val files get() = git.files
         val fullName: String get() = "${owner.login}/$name"
     }
 
@@ -190,6 +192,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         val path = uri.path.trimEnd('/').split("/").drop(1)
         return when {
             ask.method == "POST" && path == listOf("user", "repos") -> make(json(body))
+            path[0] == "repositories" && path.size > 2 && (path[2] == "git" || ask.method != "GET") -> git(ask, path[1].toLong(), path.drop(2), body)
             ask.method != "GET" -> unknown(ask)
             path == listOf("user") -> answer(200, accountJson(user))
             path == listOf("user", "installations") -> paged(uri, "installations", installations.map(::installationJson))
@@ -207,13 +210,22 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
 
     private fun repository(ask: Ask, id: Long, rest: List<String>): Answer {
         if (chosen != null && id != chosen) return unknown(ask)
-        val repo = installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.id == id } ?: return missing()
+        val repo = seen(id) ?: return missing()
         return when {
             rest.isEmpty() -> answer(200, repoJson(repo))
             rest[0] == "contents" -> contents(repo, rest.drop(1).joinToString("/"))
             else -> unknown(ask)
         }
     }
+
+    private fun git(ask: Ask, id: Long, rest: List<String>, body: String?): Answer {
+        if (chosen != null && id != chosen) return unknown(ask)
+        val repo = seen(id) ?: return missing()
+        if (ask.method != "GET" && !repo.push) return answer(403, message("Resource not accessible by integration"))
+        return repo.git.answer(ask.method, rest, body?.let(::json)) ?: unknown(ask)
+    }
+
+    private fun seen(id: Long): Repo? = installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.id == id }
 
     private fun contents(repo: Repo, folder: String): Answer {
         if (repo.files.isEmpty()) return answer(404, message("This repository is empty."))

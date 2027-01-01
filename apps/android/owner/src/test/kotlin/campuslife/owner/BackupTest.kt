@@ -32,7 +32,8 @@ class BackupTest {
     @Test
     fun `rows a reader would refuse make no files`() {
         fun row(id: String, rev: Long, entity: String = "attachment", created: String? = null, data: String = "{}") = BackedRow(entity, id, rev, data, null, created)
-        fun files(seq: Long, vararg rows: BackedRow) = BackupFiles(Moment("hub", "epoch", seq, rows.toList()), Said("phone", "2027-01-02T00:00:00.000Z", null))
+        fun files(seq: Long, vararg rows: BackedRow) = BackupFiles(Moment(ID, ID, seq, rows.toList()), Said("phone", "2027-01-02T00:00:00.000Z", null))
+        assertThrows(Unsound::class.java) { BackupFiles(Moment(ID, ID, 0, emptyList()), Said("two\nlines", "2027-01-02T00:00:00.000Z", null)) }
 
         assertEquals(2, files(2, row("a", 1), row("b", 2)).count)
         for ((what, make) in listOf<Pair<String, () -> BackupFiles>>(

@@ -401,7 +401,7 @@ class RepositoriesTest {
     @Test
     fun `the one function before an upload says whether it may be written to, each time anew`() {
         val repo = chosenRepo()
-        assertEquals(Standing.Fit(connection.now().chosen!!), repositories.standing())
+        assertEquals(Standing.Fit(connection.now().chosen!!, repo.branch), repositories.standing())
 
         fun refused(why: Unfit, change: () -> Unit, back: () -> Unit) {
             change()
