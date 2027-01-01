@@ -66,19 +66,30 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
         if (asked.again) Text(stringResource(R.string.deleting_again), color = MaterialTheme.colorScheme.error)
         Text(stringResource(R.string.deleting_goes))
         if (plan.recordings.isNotEmpty()) Text(stringResource(R.string.deleting_whole_recording))
+        for (at in plan.cutRecordings) Text(stringResource(R.string.deleting_cut_recording, stringResource(R.string.lectures_recording, takenAt(at))))
+        if (plan.twins > 0) Text(stringResource(R.string.deleting_twins, plan.twins))
         if (plan.alsoIn > 0) Text(stringResource(R.string.deleting_also_in, plan.alsoIn))
         val (held, made) = plan.made.partition { it.isHeld }
-        if (made.isNotEmpty()) {
-            Text(stringResource(R.string.deleting_made))
-            for (item in made) Together(item, item.id in asked.together) { model.choose(item.id, it) }
+        val (holding, beside) = made.partition { it.mayHoldIt }
+        for ((items, why) in listOf(holding to R.string.deleting_made, beside to R.string.deleting_made_beside)) {
+            if (items.isNotEmpty()) Text(stringResource(why))
+            for (item in items) Together(item, item.id in asked.together) { model.choose(item.id, it) }
         }
         for (item in held) Text(stringResource(R.string.deleting_held, item.title))
         if (plan.photosStay > 0) Text(stringResource(R.string.deleting_photos_stay, plan.photosStay))
-        if (plan.captures > 0) Text(stringResource(if (plan.wordsStay) R.string.deleting_words_stay else R.string.deleting_record_stays))
+        if (plan.othersStay > 0) Text(stringResource(R.string.deleting_others_stay, plan.othersStay))
+        for (line in recordLinesOf(plan)) Text(stringResource(line))
         Text(stringResource(R.string.deleting_copies_stay))
         if (damagedKept) Text(stringResource(R.string.for_good_damaged))
     }
 }
+
+/** What is left of the record of its own Capture, as [CaptureList] shows it then; nothing of one that never was, or that its other originals show. */
+private fun recordLinesOf(plan: Deleting.Plan): List<Int> = listOfNotNull(
+    R.string.deleting_no_sound_stays.takeIf { plan.photosStay > 0 && plan.othersStay == 0 },
+    R.string.deleting_words_stay.takeIf { plan.wordsStay },
+    R.string.deleting_record_stays.takeIf { plan.captures > 0 && plan.photosStay == 0 && plan.othersStay == 0 && !plan.wordsStay },
+)
 
 /** An Item made of the original, checked while it [goes] with it. */
 @Composable

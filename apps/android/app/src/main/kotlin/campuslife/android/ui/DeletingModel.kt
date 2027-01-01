@@ -63,14 +63,17 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
 
     fun dismissTold() = now.update { it.copy(told = null) }
 
-    /** Shows [answer]; what the user chose to keep as they were asked [before] stays kept. */
+    /**
+     * Shows [answer]. Chosen beforehand are the Items that may say what the original says, as what goes unasked cannot be brought
+     * back; of those the user was asked about [before], what they chose.
+     */
     private fun show(thing: Thing, name: String, answer: Deleting.Answer, before: Asked? = null) = when (answer) {
         Deleting.Answer.Unfinished -> tell(Why.UNFINISHED, name)
         Deleting.Answer.Gone -> tell(Why.GONE, name)
         is Deleting.Answer.Ask -> {
-            val kept = before?.run { plan.made.map { it.id } - together }.orEmpty()
-            val together = answer.plan.made.map { it.id } - kept.toSet()
-            now.update { it.copy(asked = Asked(thing, name, answer.plan, together.toSet(), again = before != null)) }
+            val asked = before?.plan?.made.orEmpty().mapTo(HashSet()) { it.id }
+            val together = answer.plan.made.filter { if (it.id in asked) it.id in before!!.together else it.mayHoldIt }.mapTo(HashSet()) { it.id }
+            now.update { it.copy(asked = Asked(thing, name, answer.plan, together, again = before != null)) }
         }
     }
 

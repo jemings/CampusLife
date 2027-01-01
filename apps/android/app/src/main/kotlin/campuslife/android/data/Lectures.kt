@@ -96,7 +96,7 @@ class Lectures(
             val refs = parts[thing.id].orEmpty().map { "$ATTACHMENT${it.id}" } + "$CAPTURE${thing.capture}"
             thing.id to refs.flatMap { tied[it].orEmpty() }.distinct()
         }.filterValues { it.isNotEmpty() }
-        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), shownIn)
+        return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), shownIn, captures.keys)
     }
 
     /** What [capture], which has no file, says; null when it says nothing. */
