@@ -44,10 +44,10 @@ from campuslife_hub.extract import formats
 from campuslife_hub.lock import HubLock
 
 SCHEMAS = contract_root() / "schemas"
-SEED = 311_004
+SEED = 311_006
 """Of the cases a pull request and main are held to. Take another when the rules change, after trying some hundred."""
 
-SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05, "expire": 0.15}
+SHARES = {"apply": 0.5, "purge": 0.15, "media_type": 0.3, "canonical_json": 0.05, "expire": 0.15, "purge_capture": 0.15}
 """How many of each operation there are to every one of --cases."""
 
 NOW = scenarios.NOW
@@ -542,6 +542,23 @@ def purge_case(rng: random.Random) -> dict:
     return {"now": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": before, "batch": case.batch(), "purge": {"blob_sha256": blob, "item_ids": sorted(set(items))}}
 
 
+def purge_capture_case(rng: random.Random) -> dict:
+    case = Case(rng)
+    case.seed()
+    captures = sorted(id for entity, id in case.rows if entity == "capture")
+    capture = rng.choice(captures) if captures and case.chance(0.9) else case.id("capture")
+    for (entity, _), row in case.rows.items():  # more of them reach the Capture, and its Blobs stay with another, than chance would have
+        if entity == "attachment" and case.chance(0.4):
+            row["capture_id"] = capture
+        if entity == "attachment" and case.chance(0.4):
+            row["blob_sha256"] = rng.choice(BLOBS[:2])
+        for ref in row.get("fields", {}).get("refs", ()) if entity == "item" else ():
+            for locator in ref["locators"]:
+                if "capture" in locator and case.chance(0.6):
+                    locator["capture"] = capture
+    return {"now": NOW, "device_id": scenarios.PHONE, "stored_blobs": case.stored, "answered": [], "before": case.before(), "batch": case.batch(), "capture_id": capture}
+
+
 OVER = (
     scenarios.THIRTY_DAYS, scenarios.OVER_THIRTY_DAYS, "2026-04-01T00:30:00.000Z", "2026-04-01T00:30:00.001Z", "2026-04-01T01:00:00.000Z", "2026-04-01T01:00:00.001Z",
     "2026-04-02T00:00:00.000Z", NOW,
@@ -762,6 +779,7 @@ def canonical_json_case(rng: random.Random) -> dict:
 
 CASES: dict[str, Callable[[random.Random], dict]] = {
     "apply": apply_case, "purge": purge_case, "media_type": media_type_case, "canonical_json": canonical_json_case, "expire": expire_case,
+    "purge_capture": purge_capture_case,
 }
 
 
@@ -806,7 +824,7 @@ def answers_of(operation: str, vector: dict) -> Iterator[tuple[str, ...]]:
         for mutation, result in zip(vector["batch"], vector["results"], strict=True):
             entity = mutation.get("entity")
             yield operation, mutation["op"], entity if entity in list(store.Entity) else "-", result["result"], result.get("reason", "")
-    elif operation == "purge":
+    elif operation in ("purge", "purge_capture"):
         yield operation, vector["result"], vector["why"] or ""
     elif operation == "expire":
         yield operation, "chosen" if "item_ids" in vector else "over", str(min(len(vector["expired"]), 3))

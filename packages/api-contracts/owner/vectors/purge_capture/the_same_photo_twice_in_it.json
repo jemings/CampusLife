@@ -1,0 +1,63 @@
+{
+  "about": "Two of its files are one Blob that no other Capture holds: it goes once.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"type": "share"},
+          "user_note": "두 번"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "photo"
+        }
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "photo"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "7b85a71300b561ce5d900e054a8ab48a14b346d623d596427d1ba7b934c70ff5"}]
+  },
+  "capture_id": "c0000000-0000-4000-8000-000000000001",
+  "result": "purged",
+  "removed_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "after": {
+    "change_seq": 6,
+    "entity_cache": [],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 4, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000002", "rev": 5, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "7b85a71300b561ce5d900e054a8ab48a14b346d623d596427d1ba7b934c70ff5"}]
+  }
+}

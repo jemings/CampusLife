@@ -27,17 +27,19 @@ def test_a_case_is_the_same_each_time_and_answered_as_by_a_database_of_its_own(t
 
 def test_the_cases_reach_every_answer():
     """An answer never reached would mean that the comparison says nothing of its rule."""
-    _, counts = owner_cases.written(SEED, [("apply", number) for number in range(120)] + [("purge", number) for number in range(40)])
+    _, counts = owner_cases.written(SEED, [("apply", number) for number in range(120)] + [("purge", number) for number in range(40)] + [("purge_capture", number) for number in range(40)])
     reached = {(op, reason or result) for operation, op, _, result, reason in (key for key in counts if key[0] == "apply")}
 
     assert {op for op, _ in reached} >= {op for op, _ in ANSWERS}
     assert {answer for _, answer in reached} >= set().union(*ANSWERS.values())
     assert {("purge", "purged", ""), ("purge", "refused", "nothing_held"), ("purge", "refused", "item_not_reached")} <= counts.keys()
+    assert {("purge_capture", "purged", ""), ("purge_capture", "refused", "nothing_held")} <= counts.keys()
 
 
-def test_a_purge_takes_what_an_answered_mutation_wrote():
+@pytest.mark.parametrize("operation", ["purge", "purge_capture"])
+def test_a_purge_takes_what_an_answered_mutation_wrote(operation):
     """Else nothing would ask whether the Outbox loses its content too (D50)."""
-    lines, _ = owner_cases.written(owner_cases.SEED, [("purge", number) for number in range(100)])
+    lines, _ = owner_cases.written(owner_cases.SEED, [(operation, number) for number in range(100)])
     taken = 0
     for _, line in lines:
         case = json.loads(line)
@@ -77,7 +79,7 @@ def test_the_trash_lets_none_go_and_some_and_more_than_one():
 def test_every_operation_has_its_share():
     asked = Counter(operation for operation, _ in owner_cases.numbers(6000))
 
-    assert asked == {"apply": 3000, "purge": 900, "media_type": 1800, "canonical_json": 300, "expire": 900}
+    assert asked == {"apply": 3000, "purge": 900, "media_type": 1800, "canonical_json": 300, "expire": 900, "purge_capture": 900}
 
 
 def test_the_files_are_of_every_family_and_some_are_refused():

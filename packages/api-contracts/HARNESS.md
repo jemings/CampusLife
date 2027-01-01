@@ -518,6 +518,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 |---|---|---|
 | `apply` | `now`, `device_id`(보낸 기기), `stored_blobs`, `answered`, `before`, `batch` | `results`, `after` |
 | `purge` | `now`, `stored_blobs`, `before`, `purge {blob_sha256, item_ids}`(`item_ids`는 사용자가 함께 지우기로 고른 Item) | `result`(`purged`·`refused`), `removed_blobs`, `after` |
+| `purge_capture` | `now`, `stored_blobs`, `before`, `capture_id` | `result`(`purged`·`refused`), `removed_blobs`, `after` |
 | `expire` | `now`, `before`, 사용자가 고른 것이면 `item_ids` | `expired`(휴지통에서 나간 Item의 id, 먼저 지운 것부터. 사용자가 고른 것이면 id 순서), `after` |
 | `media_type` | `bytes`, `original_filename`, `declared_mime` | `detected_mime`(열 수 없거나 받지 않는 파일이면 `null`) |
 | `canonical_json` | `json`(글로 된 JSON) | `canonical`, `sha256` |
@@ -525,6 +526,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - `before`와 `after`의 멤버는 표의 이름이고 그 안의 멤버는 열의 이름입니다. `data`는 행의 JSON입니다. `entity_cache`와 `tombstone`은 rev 순서, `created_content`는 (entity, id) 순서로 적었고, **순서가 아니라 행의 집합으로 견줍니다**. `data`도 JSON 값으로 견줍니다.
 - `apply`의 `after`에는 `answered`가 더 있습니다: batch 뒤에 기억하는 답 전부입니다(mutation_id 순서, 역시 집합). 입력의 `answered`와 같은 모양입니다. `retry`와 `not_attempted`는 기억하지 않고, `duplicate`는 처음 답만 남습니다.
 - **쓰는 순서는 rev에 보입니다.** `capture.commit`은 Capture, 보낸 순서의 Attachment, Relation(link마다 Attachment 순서). Tag 삭제는 Relation(id 순서), Tag. purge는 Relation, Attachment, recall, Item, ConflictRecord, 표시하는 Item이고 저마다 id 순서입니다. expire는 Item마다 ConflictRecord, Relation, recall, Item이고 역시 id 순서입니다. 표시하는 Item의 순서만 Hub와 다릅니다: Hub는 만든 순서인데 주인의 표에는 그 순서가 없습니다(D50).
+- `purge_capture`는 사용자가 담은 것 하나를 통째로 지우는 것입니다(D55). 이 Capture만의 파일인 Blob을 sha256 순서로 하나씩 `purge`하고(고른 Item 없이), 그다음 남은 것을 Relation, Attachment(다른 Capture에도 있는 Blob의 것), Capture, ConflictRecord, 표시하는 Item의 순서로 저마다 id 순서로 씁니다. 표시하는 것은 Capture를 Locator로 인용한 Item이고, Relation으로만 이어진 Item은 그대로 남습니다. 지운 Capture의 commit이 다시 오면 `applied`이고 아무것도 쓰지 않습니다(`apply/writes_to_a_purged_capture`). Hub에는 이것을 부르는 화면이 없고, 답하려고 `purge.purge_capture`가 있습니다.
 - `results`는 배열 그대로 견줍니다. `applied_fields`와 `conflicted_fields`는 `set`의 멤버 순서입니다.
 - `stored_blobs`는 **파일이 있는** Blob입니다. 표에 이름만 있는 것은 넣지 않습니다.
 - `answered`는 batch에 다시 온 Mutation에 전에 준 결과입니다. `duplicate`의 `original`이 됩니다.
@@ -537,11 +539,12 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 
 **만들기:** `services/agent`에서 `uv run python tests/owner_vectors.py`. 묻는 것은 `tests/owner_scenarios.py`에 있고, vector 파일은 손으로 고치지 않습니다. 실행할 때마다 같은 바이트입니다. `tests/test_owner_vectors.py`가 파일만 읽어 Hub에 다시 묻고, 만든 것과 바이트로 견주고, `ANSWERS`에 적은 답(op, entity, 결과나 이유)과 `FORMATS`의 확장자가 모두 있는지 봅니다. `ANSWERS`에는 op마다 나올 수 있는 답이 모두 있지만, 모든 entity마다 있지는 않습니다. `tests/test_owner.py`(이 패키지)는 행이 표와 스키마에 맞는지 봅니다.
 
-**무작위 비교:** `services/agent`에서 `uv run python tests/owner_cases.py <디렉터리> [--seed N] [--cases N]`. 씨앗에서 표, batch, purge와 expire(저마다 batch 하나를 먼저 적용한 뒤), 파일, JSON을 만들어 Hub에 묻고 `<operation>.jsonl`에 vector와 같은 모양으로 한 줄씩 적습니다. 저장소에는 넣지 않습니다. purge와 expire에는 batch의 답(`results`)이 더 있고, purge에는 거절한 까닭(`why`), expire에는 batch를 적용한 시각(`applied_at`)도 있습니다. `android` CI가 만들고 Kotlin 적용기가 모두 다시 풉니다(`OwnerComparisonTest`). operation마다 정한 건수에 모자라거나 답의 가짓수가 적으면 실패합니다. PR과 main은 `owner_cases.py`의 `SEED` 하나만 써서 실패가 그 변경 때문임을 알 수 있고, 새 씨앗은 workflow를 손으로 실행해(`owner_seed`) 물어봅니다. 규칙을 바꾸면 `SEED`도 바꿉니다. 씨앗과 답마다의 횟수를 적으므로, 어긋난 줄은 `--seed`와 `--only apply/123`으로 다시 만듭니다. 어긋난 것은 작게 줄여 `owner_scenarios.py`에 vector로 더합니다.
+**무작위 비교:** `services/agent`에서 `uv run python tests/owner_cases.py <디렉터리> [--seed N] [--cases N]`. 씨앗에서 표, batch, purge, purge_capture, expire(저마다 batch 하나를 먼저 적용한 뒤), 파일, JSON을 만들어 Hub에 묻고 `<operation>.jsonl`에 vector와 같은 모양으로 한 줄씩 적습니다. 저장소에는 넣지 않습니다. purge, purge_capture, expire에는 batch의 답(`results`)이 더 있고, 앞의 둘에는 거절한 까닭(`why`), expire에는 batch를 적용한 시각(`applied_at`)도 있습니다. `android` CI가 만들고 Kotlin 적용기가 모두 다시 풉니다(`OwnerComparisonTest`). operation마다 정한 건수에 모자라거나 답의 가짓수가 적으면 실패합니다. PR과 main은 `owner_cases.py`의 `SEED` 하나만 써서 실패가 그 변경 때문임을 알 수 있고, 새 씨앗은 workflow를 손으로 실행해(`owner_seed`) 물어봅니다. 규칙을 바꾸면 `SEED`도 바꿉니다. 씨앗과 답마다의 횟수를 적으므로, 어긋난 줄은 `--seed`와 `--only apply/123`으로 다시 만듭니다. 어긋난 것은 작게 줄여 `owner_scenarios.py`에 vector로 더합니다.
 
 **덮지 않는 것**
 - `suggestion.accept`, `suggestion.dismiss`(#315). `layer.save`, `layer.adopt`, `layer.resolve`(필기, #316).
 - 검증기가 거절하는 Mutation의 `schema`: `fixtures/invalid/mutation`이 보고, 거기에 없던 몇 가지만 여기에 있습니다(`create_courses_the_contract_refuses` 등). 저장된 행을 봐야 아는 `schema`는 여기에 보기가 있습니다: 종류에 없는 field와 꼭 있어야 하는 field, 날짜와 `all_day`, 시작과 끝.
+- Capture나 그 파일을 Artifact나 필기가 가리킬 때의 `purge_capture`: Kotlin 모듈은 거절합니다(#315, #316, `OwnerTest`).
 - purge가 지우거나 멈추는 Artifact, Suggestion, 필기, 업로드, job과, 이미 지운 Artifact를 거쳐 이어지는 출처. 글이 인용한 strokes는 있습니다.
 - purge가 적어 둔 파일의 삭제(`purged_blob`)와, 기기의 시계가 틀렸을 때 휴지통이 기다리는 것(D50). 앞의 것은 앱이, 뒤의 것은 Kotlin 모듈의 `OwnerTest`와 앱이 시험합니다.
 - Outbox의 body에 지운 것의 내용이 없는 것과 purge가 전송 표의 행을 지우는 것(D50, `owner/owner.sql`). Hub에는 이 표가 없어 답할 수 없습니다. 앞의 것은 Kotlin 모듈의 `OwnerTest`가 시험합니다. 뒤의 것은 앱이 시험합니다: 주인에게는 `blob_transfer`가 없고 `local_attachment`의 행은 `CapturesTest`가 봅니다(D51).
