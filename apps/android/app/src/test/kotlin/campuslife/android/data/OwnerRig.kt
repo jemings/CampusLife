@@ -2,6 +2,7 @@ package campuslife.android.data
 
 import android.content.Context
 import android.database.Cursor
+import android.database.CursorWrapper
 import android.database.sqlite.SQLiteFullException
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -95,12 +96,21 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
     @Volatile
     var logFails = false
 
+    /** Runs once the -wal was emptied, before the owner does anything more. */
+    var afterLog: () -> Unit = {}
+
     private inner class Filling(private val helper: SupportSQLiteOpenHelper) : SupportSQLiteOpenHelper by helper {
         override val writableDatabase: SupportSQLiteDatabase
             get() = object : SupportSQLiteDatabase by helper.writableDatabase {
                 override fun query(query: SupportSQLiteQuery): Cursor {
                     if (logFails && "wal_checkpoint" in query.sql) throw SQLiteFullException("disk full")
-                    return helper.writableDatabase.query(query)
+                    val answer = helper.writableDatabase.query(query)
+                    return if ("wal_checkpoint" !in query.sql) answer else object : CursorWrapper(answer) {
+                        override fun close() {
+                            super.close()
+                            afterLog()
+                        }
+                    }
                 }
             }
     }

@@ -36,10 +36,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import java.io.File
 import java.time.Duration
 import java.util.UUID
-import kotlin.concurrent.thread
 
 /** What is deleted for good is what the user was told of, all of it and nothing else (D53). */
 @RunWith(AndroidJUnit4::class)
@@ -485,28 +483,20 @@ class DeletingTest {
     /** Right after the log was emptied, and before it is written down how far it was. */
     @Test
     fun `what goes as the log is being emptied is emptied by the next look`() {
-        var emptied: () -> Unit = {}
-        Phone(folder.newFolder("another phone")) { emptied() }.use { other ->
-            val (first, second) = listOf("먼저 간 것", "그사이 간 것").map { title ->
-                other.items.create(ItemData(ItemKind.NOTE, title, fields = JsonObject(emptyMap()))).also { other.items.delete(EntityRef(MutableEntity.ITEM, it)) }
-            }
-            val log = File(other.store.database.path + "-wal")
-            var went = emptySet<String>()
-            emptied = {
-                if (log.length() == 0L) {
-                    emptied = {}
-                    thread { went = other.owner.write { letGo(setOf(second)) } }.join()
-                }
-            }
-
-            other.owner.letGo(setOf(first))
-
-            assertEquals("nothing went in between, so this shows nothing", setOf(second), went)
-            assertTrue("it is in no file, so this shows nothing", filesWith("그사이 간 것").isNotEmpty())
-            other.time.pass(Duration.ofDays(1))
-            other.owner.look()
-            assertEquals(emptyList<String>(), filesWith("그사이 간 것"))
+        val (first, second) = listOf("먼저 간 것", "그사이 간 것")
+            .map { title -> phone.items.create(ItemData(ItemKind.NOTE, title, fields = JsonObject(emptyMap()))).also(::throwAway) }
+        phone.afterLog = {
+            phone.afterLog = {}
+            phone.owner.write { letGo(setOf(second)) }
         }
+
+        phone.owner.letGo(setOf(first))
+
+        assertEquals("the second is there still, so this shows nothing", emptyList<Any>(), runBlocking { Trash(phone.owner).observe().first() })
+        assertTrue("it is in no file, so this shows nothing", filesWith("그사이 간 것").isNotEmpty())
+        phone.time.pass(Duration.ofDays(1))
+        phone.owner.look()
+        assertEquals(emptyList<String>(), filesWith("그사이 간 것"))
     }
 
     @Test
