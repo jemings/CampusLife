@@ -290,7 +290,7 @@ class AgendaModelTest {
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
     }
 
-    /** #15 decision 15, both ways: the form opened closes the Item with what was typed on it, and an Item opened ends the form. */
+    /** #15 decision 15, both ways: the form opened closes the Item, and an Item opened ends the form. */
     @Test
     fun `the create form open means no Item open, and close closes whichever is`() {
         pull(task(TASK, "보고서", "planned"))
@@ -300,7 +300,7 @@ class AgendaModelTest {
         model.creator.start()
 
         assertNull(model.openItem.value)
-        assertNull(model.editor.reminder.value)
+        assertEquals("what was typed on it stays", TASK, model.editor.reminder.value?.itemId)
         model.creator.type { it.copy(title = "새 일") }
         model.creator.start()
         assertEquals("새 일", model.creator.form.value?.draft?.title)
@@ -339,11 +339,10 @@ class AgendaModelTest {
     }
 
     @Test
-    fun `a form cancelled, closed by back or stored does not come back`() {
+    fun `a form cancelled or stored does not come back`() {
         pull(task(TASK, "보고서", "planned"))
         val ends = mapOf<String, () -> Unit>(
             "cancelled" to { model.creator.cancel() },
-            "back" to { model.close() },
             "stored" to { assertTrue(model.creator.save()) },
         )
         for ((how, end) in ends) {
@@ -357,6 +356,35 @@ class AgendaModelTest {
             assertEquals(how, "", model.creator.form.value?.draft?.title)
             model.creator.cancel()
         }
+    }
+
+    /** Esc is back on a folding keyboard, and the back gesture is easily made while folding (D55). */
+    @Test
+    fun `back keeps what is typed on a form, and says that it waits until it is opened again`() {
+        pull(task(TASK, "보고서", "planned"))
+        val view = UserData(db).items().single { it.id == TASK }
+        model.creator.start()
+        model.close()
+        assertEquals("nothing typed", emptyMap<String?, Any>(), model.creator.waiting.value)
+
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일") }
+        model.close()
+        model.open(TASK)
+        model.creator.change(view)
+        model.creator.type { it.copy(body = "길게 적은 본문") }
+        model.close()
+        assertNull(model.creator.form.value)
+        assertEquals(TASK, model.openItem.value)
+        assertEquals(setOf(null, TASK), model.creator.waiting.value.keys)
+
+        model.creator.change(view)
+        assertEquals("길게 적은 본문", model.creator.form.value?.draft?.body)
+        assertEquals(setOf<String?>(null), model.creator.waiting.value.keys)
+        model.creator.cancel()
+        model.creator.start()
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+        assertEquals(emptySet<String?>(), model.creator.waiting.value.keys)
     }
 
     /** One looks something up on another destination in between (D55). */

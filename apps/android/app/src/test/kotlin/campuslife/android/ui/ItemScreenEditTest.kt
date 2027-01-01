@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -738,23 +739,30 @@ class ItemScreenEditTest {
         assertEquals(JsonPrimitive("2026-03-05T14:59:00.000Z"), sentPatches().single().set.getValue(DUE).to)
     }
 
-    /** #117 PR4 first task 2: what the editor types belongs to the Item screen open; it ends when that screen does. */
+    /** Back keeps what is typed (D55), and what was refused ends with the screen. */
     @Test
-    fun `closing the Item screen ends the due time and reminder typed on it`() {
+    fun `the due time and reminder typed on an Item are there as it opens again after back`() {
         model.open(TASK)
         type(view(TASK))
 
         model.close()
 
-        assertEquals(null, model.editor.due.value)
-        assertEquals(null, model.editor.reminder.value)
+        assertEquals(null, model.editor.refusal.value)
         model.open(TASK)
+        assertEquals("11:00" to "08:00", model.editor.run { due.value?.time to reminder.value?.time })
+        model.editor.cancelDue()
+        model.close()
+        assertEquals("cancelled", null, model.editor.due.value)
+        model.open(TASK)
+        model.editor.startDue(view(TASK))
+        model.close()
+        assertEquals("nothing typed", null, model.editor.due.value)
         model.editor.removeReminder(view(TASK), Instant.parse("2026-03-04T12:00:00Z"))
         assertEquals(1, sentPatches().size)
     }
 
     @Test
-    fun `opening another Item ends what was typed for the first, and opening the same one keeps it`() {
+    fun `what was typed for an Item waits while another is open, which shows none of it`() {
         pull(item(OTHER, "발표", "task", """{"progress":"planned"}""", "\"2026-03-06T01:00:00.000Z\""))
         model.open(TASK)
         type(view(TASK))
@@ -763,10 +771,57 @@ class ItemScreenEditTest {
         assertEquals(TASK, model.editor.due.value?.itemId)
         assertEquals(TASK, model.editor.reminder.value?.itemId)
 
-        model.open(OTHER)
-        assertEquals(null, model.editor.due.value)
-        assertEquals(null, model.editor.reminder.value)
+        show(OTHER)
         assertEquals(null, model.editor.refusal.value)
+        compose.onNodeWithTag(ITEM_DUE_DATE).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().assertIsEnabled()
+
+        compose.runOnIdle { model.open(TASK) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(ITEM_DUE_DATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().assertIsNotEnabled()
+        assertEquals("11:00" to "08:00", model.editor.run { due.value?.time to reminder.value?.time })
+    }
+
+    @Test
+    fun `what was typed for an Item ends as it is deleted for good`() {
+        type(view(TASK))
+        model.editor.forget { it == TASK }
+        assertEquals(TASK to TASK, model.editor.run { due.value?.itemId to reminder.value?.itemId })
+
+        model.editor.forget { false }
+
+        assertEquals(null to null, model.editor.run { due.value to reminder.value })
+    }
+
+    @Test
+    fun `a change half typed is told of beside what opens it, and on no other Item`() {
+        pull(item(OTHER, "발표", "task", """{"progress":"planned"}""", "\"2026-03-06T01:00:00.000Z\""))
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        type(CREATE_TITLE, "고친 보고서")
+        compose.runOnIdle { model.close() }
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.campus_edit_kept)).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { model.open(OTHER) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("발표").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a new one half typed is told of under what makes one`() {
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+        type(CREATE_TITLE, "새 일")
+        compose.runOnIdle { model.close() }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.campus_edit_kept)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains("새 일")
+        compose.onNodeWithText(text(R.string.item_cancel)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
     }
 
     /** Opens the due time and a reminder for typing on [drawn], and a refusal beside them. */

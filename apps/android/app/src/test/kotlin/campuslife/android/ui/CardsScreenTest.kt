@@ -461,7 +461,7 @@ class CardsScreenTest {
     }
 
     @Test
-    fun `a card half made waits while a review goes on, and back ends it alone`() {
+    fun `a card half made waits while a review goes on and after back, and its cancel ends it`() {
         put(HubRows.flashcard(1, STACK))
         show(TWO_PANES)
         press(text(R.string.cards_make))
@@ -476,6 +476,12 @@ class CardsScreenTest {
 
         sees(text(R.string.cards_reveal))
         assertEquals(emptyList<Mutation>(), store.db.applied())
+        sees(text(R.string.campus_edit_kept))
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains(QUEUE)
+        press(text(R.string.item_cancel))
+        sees(text(R.string.cards_reveal))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
     }
 
     /** The form would cover the card asked about. */

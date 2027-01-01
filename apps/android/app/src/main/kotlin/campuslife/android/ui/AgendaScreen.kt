@@ -69,6 +69,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     val list by model.list.collectAsStateWithLifecycle()
     val undo by model.lastCheck.collectAsStateWithLifecycle()
     val creating by model.creator.form.collectAsStateWithLifecycle()
+    val waiting by model.creator.waiting.collectAsStateWithLifecycle()
     val courses by model.courses.collectAsStateWithLifecycle()
     val lost by model.creator.lost.collectAsStateWithLifecycle()
     val editsFailed by model.editor.failed.collectAsStateWithLifecycle()
@@ -101,6 +102,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 onDismissLost = model.creator::dismissLost,
                 state = scrolled,
                 onCreate = model.creator::start,
+                isFormWaiting = waiting.values.any { it.isFree },
                 open = open,
                 // The one open says so itself.
                 editsFailed = items.orEmpty().filter { it.id in editsFailed && it.id != open },
@@ -121,6 +123,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                         onClose = model::close,
                         editor = model.editor,
                         onEdit = model.creator::change,
+                        isFormWaiting = id in waiting,
                         beyondBody = model.beyondBody,
                         onThrowAway = onThrowAway?.let {
                             { view ->
@@ -135,6 +138,10 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
         },
     )
 }
+
+/** Says that something half typed waits where this stands: nothing else tells of it. */
+@Composable
+internal fun Waits() = Text(stringResource(R.string.campus_edit_kept), style = MaterialTheme.typography.bodySmall)
 
 /** What the Item screen shows of an Item: [Missing] when this device does not have it (#117 decision 8). */
 sealed interface ItemShown {
@@ -152,7 +159,8 @@ sealed interface ItemShown {
  * however far it is scrolled, "되돌리기" while the last check can be taken back ([undoable]), and what the store failed
  * (#205): a create form's save [lost] after the form closed until [onDismissLost], and the last edit or check of each of
  * [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing, and shows the
- * rows of the Item [open] as selected. At its end stand those no bucket has, in sight while [unfolded].
+ * rows of the Item [open] as selected. At its end stand those no bucket has, in sight while [unfolded]. Under what makes a new
+ * one it says when a form half typed [isFormWaiting] there.
  */
 @Composable
 fun AgendaRows(
@@ -167,6 +175,7 @@ fun AgendaRows(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     onCreate: (() -> Unit)? = null,
+    isFormWaiting: Boolean = false,
     open: String? = null,
     editsFailed: List<UserData.ItemView> = emptyList(),
     onDismissEdit: (itemId: String) -> Unit = {},
@@ -209,7 +218,10 @@ fun AgendaRows(
     ) {
         if (onCreate != null) {
             item(key = "create") {
-                TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
+                Column {
+                    TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
+                    if (isFormWaiting) Waits()
+                }
             }
         }
         if (list.rows.isEmpty() && list.folded.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
@@ -279,7 +291,8 @@ internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, d
 /**
  * The Item [shown]: its kind, progress, dates and reminders in Seoul, its body and what the Capture it was made of says
  * [beyondBody]; with an [editor], its progress, its reminders and its due time change here (#117 decision 6). Null while the
- * Items are read. [onEdit] opens the form that changes it, and [onThrowAway] throws it away.
+ * Items are read. [onEdit] opens the form that changes it, which may be one half typed that [isFormWaiting], and [onThrowAway]
+ * throws it away.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -290,6 +303,7 @@ fun ItemScreen(
     modifier: Modifier = Modifier,
     editor: ItemEditor? = null,
     onEdit: ((UserData.ItemView) -> Unit)? = null,
+    isFormWaiting: Boolean = false,
     beyondBody: (itemId: String) -> String? = { null },
     onThrowAway: ((UserData.ItemView) -> Unit)? = null,
 ) {
@@ -299,10 +313,11 @@ fun ItemScreen(
     ) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onClose) { Text(stringResource(R.string.item_back)) }
-            val isTypingDue = editor?.due?.collectAsStateWithLifecycle()?.value != null
+            val isTypingDue = shown is ItemShown.Here && editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == shown.view.id
             if (onEdit != null && shown is ItemShown.Here) TextButton({ onEdit(shown.view) }, enabled = !isTypingDue) { Text(stringResource(R.string.item_edit)) }
             if (onThrowAway != null && shown is ItemShown.Here) TextButton({ onThrowAway(shown.view) }) { Text(stringResource(R.string.trash_throw)) }
         }
+        if (isFormWaiting) Waits()
         when (shown) {
             null -> Text(stringResource(R.string.agenda_loading))
             ItemShown.Missing -> Text(stringResource(R.string.item_missing))

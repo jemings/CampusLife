@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                                 page = lecturePage,
                                 binding = graph.binding,
                                 onThrowAway = { graph.trash.throwAway(it.id, it.title) },
-                                cardsOf = CardsOfLecture(::makeCard, ::openItem),
+                                cardsOf = CardsOfLecture(::makeCard, ::openItem, graph.cards.writer.waiting),
                             )
                             Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept, alone)
                             Destination.CARDS -> CardsScreen(

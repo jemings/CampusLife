@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
+import campuslife.android.data.EntityRef
 import campuslife.android.data.isTooLong
 
 const val RENAME_FIELD = "rename-field"
@@ -31,21 +32,23 @@ const val RENAME_SAVE = "rename-save"
 /** What names a lecture or a file; null where nothing is named. The question shows over any screen. */
 val LocalRenaming = staticCompositionLocalOf<RenamingModel?> { null }
 
-/** The button that names what is called [name], as [ask] asks of it. */
+/** The button that names [of], called [name] now; beside it, that a name half typed waits there. */
 @Composable
-internal fun Renames(name: String, enabled: Boolean = true, ask: RenamingModel.() -> Unit) {
+internal fun Renames(name: String, of: EntityRef, enabled: Boolean = true) {
     val renaming = LocalRenaming.current ?: return
+    val asked by renaming.asked.collectAsStateWithLifecycle()
     val named = stringResource(R.string.rename_named, name)
-    TextButton({ renaming.ask() }, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(R.string.rename)) }
+    TextButton({ renaming.ask(of) }, Modifier.semantics { contentDescription = named }, enabled) { Text(stringResource(R.string.rename)) }
+    if (asked?.let { it.of == of && !it.isOpen } == true) Waits()
 }
 
 /** What [model] asks, over whatever screen shows. */
 @Composable
 internal fun RenamingDialog(model: RenamingModel) {
     val now by model.asked.collectAsStateWithLifecycle()
-    val asked = now ?: return
+    val asked = now?.takeIf { it.isOpen } ?: return
     AlertDialog(
-        onDismissRequest = model::close,
+        onDismissRequest = model::setAside,
         title = { Text(stringResource(R.string.rename)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

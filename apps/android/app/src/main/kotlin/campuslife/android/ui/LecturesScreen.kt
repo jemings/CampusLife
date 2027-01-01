@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.campus.Campus
+import campuslife.android.data.EntityRef
 import campuslife.android.data.FeedRead
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.LectureDetail
@@ -56,9 +57,12 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.ArtifactBody
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import campuslife.wire.MutableEntity
 import campuslife.wire.text
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** The tag of the list of lectures. */
 const val LECTURES_LIST = "lectures-list"
@@ -69,8 +73,12 @@ const val LECTURE_PAGE = "lecture-page"
 /** The tag of the list of what a lecture has, beside its page. */
 const val LECTURE_MATERIALS = "lecture-materials"
 
-/** What the page of a lecture does with cards made by hand: [make] one for it, and [open] one. */
-class CardsOfLecture(val make: (Lecture) -> Unit, val open: (cardId: String) -> Unit)
+/** What the page of a lecture does with cards made by hand: [make] one for it, and [open] one. Those half typed are [waiting], by the lecture. */
+class CardsOfLecture(
+    val make: (Lecture) -> Unit,
+    val open: (cardId: String) -> Unit,
+    val waiting: StateFlow<Map<String?, ItemCreator.Form>> = MutableStateFlow(emptyMap()),
+)
 
 /**
  * "강의" (#179): the lectures, and of the one open its AI note, with its materials, recordings and photos beside it or, in
@@ -212,6 +220,8 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
         item(key = "cards") {
             LectureHeading(stringResource(R.string.lectures_cards))
             OutlinedButton({ cardsOf.make(lecture) }) { Text(stringResource(R.string.cards_make)) }
+            val waiting by cardsOf.waiting.collectAsStateWithLifecycle()
+            if (lecture.id in waiting) Waits()
         }
         items(detail.cards, key = { "card:${it.id}" }) { card ->
             Text(card.front, Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { cardsOf.open(card.id) }.padding(vertical = 4.dp))
@@ -297,7 +307,7 @@ private fun Page(
                     Text(detail?.lecture?.title ?: open.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     detail?.lecture?.let { Text(listOfNotNull(dateOf(it), detail.course).joinToString(" · "), style = MaterialTheme.typography.bodySmall) }
                     val lecture = detail?.lecture
-                    if (lecture != null) Renames(lecture.title) { lecture(lecture.id) }
+                    if (lecture != null) Renames(lecture.title, EntityRef(MutableEntity.ITEM, lecture.id))
                     if (onThrowAway != null && lecture != null) {
                         TextButton(
                             {

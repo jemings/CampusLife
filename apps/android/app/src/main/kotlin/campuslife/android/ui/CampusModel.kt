@@ -223,12 +223,12 @@ class CampusModel(
     }
 
     /**
-     * Closes the editor and ends what was typed on it, as the back key does; one being stored is told of if it fails. What
-     * was typed stays while its term or course is not here again yet, as the user cannot store it.
+     * Closes the editor as the back key does: what was typed on it waits for it to open again (D55), and one being stored is
+     * told of if it fails.
      */
     fun close() = editors.update { now ->
         val form = now.shown
-        if (form?.changed == true && timetable.value.barOf(form, now.removed) == Bar.AWAITED) now.copy(open = null) else now.closed()
+        if (form?.changed == true) now.with(form.copy(notice = null)).copy(open = null) else now.closed()
     }
 
     /** Closes the editor and ends what was typed on it, whatever it waits for. */

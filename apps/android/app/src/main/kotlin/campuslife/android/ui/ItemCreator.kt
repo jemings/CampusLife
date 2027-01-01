@@ -94,6 +94,9 @@ class ItemCreator(
     /** The last save that failed after its form closed; neither a form closed nor the tab left ends it, [dismissLost] does. */
     val lost: StateFlow<Lost?> = losing.asStateFlow()
 
+    /** The forms set aside, by [Form.key], each with something typed: what opens one again says that it waits. */
+    val waiting: StateFlow<Map<String?, Form>> = aside.asStateFlow()
+
     /** Opens the form: the one an Item was opened over, as it was typed, or else [from]. */
     fun start(from: ItemCreate.Draft = blank) {
         onStart()

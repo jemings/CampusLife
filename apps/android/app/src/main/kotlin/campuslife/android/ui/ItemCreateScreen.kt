@@ -53,7 +53,8 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        TextButton(onClick = creator::cancel) { Text(stringResource(if (form.of == null) R.string.item_back else R.string.item_cancel)) }
+        // This alone ends what is typed: back leaves it for the next time (D55).
+        TextButton(onClick = creator::cancel) { Text(stringResource(R.string.item_cancel)) }
         lost?.let { LostSave(it, creator::dismissLost) }
         val isCard = draft.kind == ItemKind.FLASHCARD
         if (form.of != null || isCard) Text(kindName(draft.kind)) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

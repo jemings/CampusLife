@@ -197,6 +197,7 @@ class AppGraph(
         AgendaModel(items, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO), today, review::beyondBody).also {
             onTimeSet(it::lookAgain)
             forgets += { it.creator.forget(::hasItem) }
+            forgets += { it.editor.forget(::hasItem) }
         }
     }
 

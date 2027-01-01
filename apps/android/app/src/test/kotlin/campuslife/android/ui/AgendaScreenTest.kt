@@ -156,7 +156,7 @@ class AgendaScreenTest {
         }
         compose.onNodeWithText(text(R.string.kind_event)).assertIsNotEnabled()
         compose.onNodeWithText(text(R.string.item_reminder_add)).assertIsNotEnabled()
-        compose.onNodeWithText(text(R.string.item_back)).assertIsEnabled().performClick()
+        compose.onNodeWithText(text(R.string.item_cancel)).assertIsEnabled().performClick()
         assertNull(creator.form.value)
 
         creator.start()

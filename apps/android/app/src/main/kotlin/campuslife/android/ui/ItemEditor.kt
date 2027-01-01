@@ -230,19 +230,18 @@ class ItemEditor(
     }
 
     /**
-     * Ends the typing of a due time and a reminder, and what was refused: the Item screen closed or another Item opened. A
-     * screen made again, as turned or folded, keeps them, as the model outlives it.
+     * The Item screen is closed, another Item opened or the tab left: a due time nothing was typed on closes, and what was typed
+     * is there as its Item is open again, unless one was typed for another Item since.
      */
-    fun clear() {
-        dueDraft.value = null
-        reminderDraft.value = null
-        refused.value = null
-    }
-
-    /** The tab is left: what nothing was typed on closes, and what was typed is there as the tab is back. */
     fun leave() {
         dueDraft.update { draft -> draft?.takeIf { it.isTyped } }
         refused.value = null
+    }
+
+    /** Ends what is typed for an Item that is not [here] any more: it was deleted for good. */
+    fun forget(here: (itemId: String) -> Boolean) {
+        dueDraft.update { draft -> draft?.takeIf { here(it.itemId) } }
+        reminderDraft.update { draft -> draft?.takeIf { here(it.itemId) } }
     }
 
     /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */

@@ -292,12 +292,14 @@ class EveryTraceTest {
         val item = graph.items.create(ItemData(ItemKind.TASK, "$SECRET 할 일", fields = TaskFields(Progress.PLANNED).toJson()))
         graph.agenda.creator.change(graph.items.items().single())
         graph.agenda.creator.type { it.copy(body = "짧게") }
+        graph.agenda.editor.typeReminder(item, "2026-03-05", "08:00")
         graph.items.delete(EntityRef(MutableEntity.ITEM, item))
         graph.owner.letGo(setOf(item))
 
         graph.upkeep.run()
 
         assertEquals(emptyList<Any>(), graph.agenda.creator.typed())
+        assertEquals(null, graph.agenda.editor.reminder.value)
     }
 
     /** What can be taken back names them, and would for the ten seconds it stands. */

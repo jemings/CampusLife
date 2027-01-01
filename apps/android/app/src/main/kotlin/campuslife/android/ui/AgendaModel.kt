@@ -105,21 +105,22 @@ class AgendaModel(
     /** The check just made, which "되돌리기" takes back; null when there is none. */
     val lastCheck: StateFlow<Undo?> = undoing.asStateFlow()
 
-    /** Opens [itemId]; another Item than the one open ends what the editor was typing (#117 PR4). */
+    /** Opens [itemId]; what the editor was typing for another stays until it types for this one ([ItemEditor.leave]). */
     fun open(itemId: String) {
-        if (opened.value != itemId) editor.clear()
+        if (opened.value != itemId) editor.leave()
         creator.setAside()
         opened.value = itemId
     }
 
     /**
-     * Closes what is open, the form or the Item under it, as the back key does (#15 decision 19). An Item closed leaves the
-     * form it was opened over set aside, as does a second press that comes before the screen shows the first.
+     * Closes what is open, the form or the Item under it, as the back key does (#15 decision 19): what is typed is there as
+     * it opens again (D55). An Item closed leaves the form it was opened over set aside, as does a second press that comes
+     * before the screen shows the first.
      */
-    fun close() = if (opened.value != null && creator.form.value?.of == null) closeItem() else creator.cancel()
+    fun close() = if (opened.value != null && creator.form.value?.of == null) closeItem() else creator.setAside()
 
     private fun closeItem() {
-        editor.clear()
+        editor.leave()
         opened.value = null
     }
 

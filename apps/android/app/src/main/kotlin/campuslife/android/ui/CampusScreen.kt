@@ -207,7 +207,7 @@ private fun New(editing: Editing, @StringRes text: Int, forms: CampusModel.Forms
 @Composable
 private fun Kept(editing: Editing, forms: CampusModel.Forms) {
     if (editing.key != forms.open && forms.all[editing.key]?.changed == true) {
-        Text(stringResource(R.string.campus_edit_kept), style = MaterialTheme.typography.bodySmall)
+        Waits()
     }
 }
 

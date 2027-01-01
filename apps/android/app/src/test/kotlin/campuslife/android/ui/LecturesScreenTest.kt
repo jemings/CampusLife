@@ -41,6 +41,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.R
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
@@ -70,6 +71,7 @@ import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -144,6 +146,22 @@ class LecturesScreenTest {
     private fun lectureWith(vararg blocks: String, warnings: String = "") {
         rig.here(NOTE, body(*blocks, warnings = warnings))
         put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5), HubRows.note(41, 1, NOTE))
+    }
+
+    /** What is begun on the page is opened again there alone (D55). */
+    @Test
+    fun `a card half made for the lecture is told of beside what makes one, and one for another is not`() {
+        lectureWith()
+        val waiting = MutableStateFlow<Map<String?, ItemCreator.Form>>(mapOf(HubRows.id(2) to ItemCreator.Form(1, ItemCreate.Draft())))
+        compose.setContent { LecturesScreen(ONE_PANE, model, cardsOf = CardsOfLecture({}, {}, waiting)) }
+        waitFor(TITLE)
+        press(TITLE)
+        waitUntil { model.detail.value != null }
+        compose.onNodeWithTag(LECTURE_PAGE).performScrollToNode(hasText(text(R.string.cards_make)))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+
+        waiting.value = mapOf(HubRows.id(1) to ItemCreator.Form(1, ItemCreate.Draft()))
+        waitFor(text(R.string.campus_edit_kept))
     }
 
     /** As a screen reader tells of it. */

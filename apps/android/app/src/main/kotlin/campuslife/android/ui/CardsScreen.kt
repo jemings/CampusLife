@@ -97,6 +97,7 @@ fun CardsScreen(
     val heard by evidence.heard.collectAsStateWithLifecycle()
     val cited by sources.cited.state.collectAsStateWithLifecycle()
     val writing by model.writer.form.collectAsStateWithLifecycle()
+    val waiting by model.writer.waiting.collectAsStateWithLifecycle()
     val lost by model.writer.lost.collectAsStateWithLifecycle()
     // Pressed for while another review goes on, and not begun yet.
     var wanted by rememberSaveable { mutableStateOf<Wanted?>(null) }
@@ -133,7 +134,7 @@ fun CardsScreen(
         }
     }
     BackHandler(enabled = round != null && open == null && writing == null, onBack = model::close)
-    BackHandler(enabled = writing != null, onBack = model.writer::cancel)
+    BackHandler(enabled = writing != null, onBack = model.writer::setAside)
     val front = round?.card?.let(deck::card)?.front
     val rests = round?.card?.let(deck::card)?.evidence.orEmpty()
     if (answered != null) LaunchedEffect(place, rests, deck) { place.known = model.cited(rests) }
@@ -161,6 +162,7 @@ fun CardsScreen(
                 onStart = { if (going == null) begin(it) else wanted = it },
                 lost = lost?.let { { LostSave(it, model.writer::dismissLost) } },
                 onMake = model.writer::start,
+                isFormWaiting = waiting.values.any { it.isFree },
                 onResume = {
                     closeEvidence()
                     model.writer.setAside()
@@ -264,6 +266,7 @@ private fun Listed(
     onStart: (Wanted) -> Unit,
     lost: (@Composable () -> Unit)?,
     onMake: () -> Unit,
+    isFormWaiting: Boolean,
     onResume: () -> Unit,
     onOpenItem: (String) -> Unit,
 ) {
@@ -286,6 +289,7 @@ private fun Listed(
                 lost?.invoke()
                 Begin(deck, state, opens, onStart, onResume)
                 OutlinedButton(onMake, enabled = opens) { Text(stringResource(R.string.cards_make)) }
+                if (isFormWaiting) Waits()
             }
         }
         rows(deck.due, R.string.cards_due, "due", onOpenItem) { card ->

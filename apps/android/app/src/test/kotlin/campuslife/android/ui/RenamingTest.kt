@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -32,6 +33,8 @@ import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Patch
 import campuslife.wire.Seen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -205,6 +208,65 @@ class RenamingTest {
         assertEquals(listOf("3주차 트", ".pdf", "week3.pdf"), listOf(back.typed, back.ending, back.received))
         gone.close()
         assertNull(gone.saved())
+    }
+
+    /** Back, or a press beside the dialog, may be made by mistake (D55). */
+    @Test
+    fun `back keeps a name half typed for the same file, which says so, and cancel ends it`() {
+        db.cache().put(HubRows.attachment(13, 10, "13".repeat(32), "file", "week4.pdf", "application/pdf"))
+        shown()
+        rename("week3.pdf")
+        compose.runOnIdle { model.setAside() }
+        assertNull("nothing typed", model.asked.value)
+
+        rename("week3.pdf")
+        compose.onNodeWithTag(RENAME_FIELD).performTextReplacement("3주차 트")
+        compose.runOnIdle { model.setAside() }
+        compose.onNodeWithTag(RENAME_FIELD).assertDoesNotExist()
+        compose.onAllNodesWithText(text(R.string.campus_edit_kept)).assertCountEquals(1)
+
+        val saved = model.saved()!!
+        rename("week4.pdf")
+        compose.onNodeWithTag(RENAME_FIELD).assertTextContains("week4")
+        compose.runOnIdle { model.close() }
+        model.restore(saved)
+        assertEquals(false to "3주차 트", asked().run { isOpen to typed })
+        compose.onNodeWithTag(RENAME_FIELD).assertDoesNotExist()
+
+        model.file(HubRows.id(11))
+        waitForText("3주차 트")
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_cancel)).performClick()
+        compose.onNodeWithTag(RENAME_FIELD).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+        rename("week3.pdf")
+        compose.onNodeWithTag(RENAME_FIELD).assertTextContains("week3")
+    }
+
+    @Test
+    fun `a name being stored as it is set aside ends once it is, and waits if the store fails`() {
+        val work = Held()
+        val slow = RenamingModel(UserData(db), CoroutineScope(SupervisorJob() + work))
+        fun saveAside() {
+            slow.file(HubRows.id(11))
+            work.runAll()
+            slow.type("3주차 트리")
+            slow.save()
+            slow.setAside()
+        }
+        saveAside()
+        work.runAll()
+        assertNull(slow.asked.value)
+        assertEquals("3주차 트리.pdf", file(11).title)
+
+        slow.file(HubRows.id(12))
+        work.runAll()
+        slow.type("표지")
+        slow.save()
+        slow.setAside()
+        store.close()
+        work.runAll()
+        assertEquals(Triple("표지", false, true), slow.asked.value?.run { Triple(typed, isOpen, failed) })
     }
 
     private fun named(at: Int, name: String) {
