@@ -112,7 +112,7 @@ class GitHubConnectionTest {
     @Test
     fun `an attempt is used once, whatever becomes of its exchange`() {
         val address = gitHub.approve(connection.begin())
-        gitHub.instead = { throw GitHubTrouble.Offline().also { assertEquals(Connection.None, onDisk) } }
+        gitHub.instead = { throw GitHubTrouble.Offline().also { assertEquals(Connection.MustRenew(null, loose = true), onDisk) } }
         assertThrows(GitHubTrouble.Offline::class.java) { connection.returned(address) }
         gitHub.instead = { null }
         gitHub.asked.clear()
@@ -186,7 +186,7 @@ class GitHubConnectionTest {
             val address = gitHub.approve(connection.begin())
             gitHub.instead = { Answer(200, emptyMap(), said.encodeToByteArray()) }
             assertThrows(said, GitHubTrouble.Strange::class.java) { connection.returned(address) }
-            assertEquals(Connection.None, onDisk)
+            assertEquals("there may be tokens", Connection.MustRenew(null, loose = true), onDisk)
         }
     }
 
@@ -230,8 +230,109 @@ class GitHubConnectionTest {
         val next = rig.process()
         assertThrows(GitHubTrouble.Ended::class.java) { user(next) }
 
-        assertEquals(Connection.MustRenew(CHOSEN, loose = false), next.now())
-        assertEquals(Connection.MustRenew(CHOSEN, loose = false), onDisk)
+        assertEquals(Connection.MustRenew(CHOSEN, loose = true), next.now())
+        assertEquals(Connection.MustRenew(CHOSEN, loose = true), onDisk)
+        assertEquals("the pair nobody got", 1, gitHub.valid)
+        assertEquals(Left.Valid(null, null), next.disconnect())
+    }
+
+    @Test
+    fun `a refresh whose answer was lost is told of by the end, also by the process that comes after`() {
+        rig.approved(connection)
+        gitHub.expire()
+        gitHub.onTheWayBack = { if (it.url.host == GitHubUrl.WEB) throw GitHubTrouble.Slow() }
+        assertThrows(GitHubTrouble.Slow::class.java) { user(connection) }
+        gitHub.onTheWayBack = {}
+
+        assertEquals(Left.Valid(null, null), rig.process().disconnect())
+
+        assertEquals(1, gitHub.valid)
+    }
+
+    @Test
+    fun `a refresh that is under way is on the disk as one that may be lost`() {
+        rig.approved(connection)
+        gitHub.expire()
+        var during: Connection? = null
+        gitHub.instead = { null.also { _ -> if (it.url.host == GitHubUrl.WEB) during = onDisk } }
+
+        assertEquals(200, user(connection).status)
+
+        assertTrue(during!!.tokens!!.spent)
+        assertFalse(onDisk.tokens!!.spent)
+        assertEquals(Left.Nothing, connection.disconnect())
+    }
+
+    @Test
+    fun `an approval whose answer was lost is told of by the end, before and after another one`() {
+        fun lost(connection: GitHubConnection) {
+            val address = gitHub.approve(connection.begin())
+            gitHub.onTheWayBack = { throw GitHubTrouble.Offline() }
+            assertThrows(GitHubTrouble.Offline::class.java) { connection.returned(address) }
+            gitHub.onTheWayBack = {}
+        }
+        lost(connection)
+        assertEquals(1, gitHub.valid)
+        assertEquals(Left.Valid(null, null), rig.process().disconnect())
+        assertEquals(Connection.None, onDisk)
+
+        val next = rig.process()
+        lost(next)
+        rig.approved(next)
+        next.choose(CHOSEN)
+        assertEquals("the tokens of now are ended, those nobody got are not", Left.Valid(null, null), rig.process().disconnect())
+        assertEquals(2, gitHub.valid)
+    }
+
+    @Test
+    fun `what the connection of before was still doing neither touches the one made since nor asks for anything`() {
+        rig.approved(connection)
+        connection.choose(CHOSEN)
+        val before = connection.held()
+        connection.disconnect()
+        rig.approved(connection)
+        val since = connection.now()
+        gitHub.asked.clear()
+
+        for (step in listOf<(Approval) -> Any?>(
+            { it.now() }, { it.account() }, { it.choose(CHOSEN) }, { it.renamed(7, "someone/else") }, { it.wish(Wish.made(8, "a")) }, { it.settled(Wish.made(8, "a")) },
+            { it.send { token -> Ask("GET", GitHubUrl.api("/user"), token) } },
+        )) assertThrows(GitHubTrouble.Ended::class.java) { step(before) }
+
+        assertEquals(since, connection.now())
+        assertEquals(emptyList<String>(), gitHub.asked)
+        assertEquals(200, connection.held().send { Ask("GET", GitHubUrl.api("/user"), it) }.status)
+    }
+
+    @Test
+    fun `a refresh that hangs holds up nothing of the connection made after it`() {
+        val hangs = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val slow = rig.process({ ask ->
+            gitHub.send(ask).also {
+                if ("refresh_token" in ask.body?.open()?.use { body -> body.readBytes() }?.decodeToString().orEmpty() && begun.count == 1L) {
+                    begun.countDown()
+                    hangs.await()
+                }
+            }
+        })
+        rig.approved()
+        gitHub.expire()
+        val asking = thread { runCatching { user(slow) } }
+        begun.await(10, TimeUnit.SECONDS)
+        slow.disconnect()
+        rig.approved(slow)
+        gitHub.expire()
+        var status = 0
+        val next = thread { status = user(slow).status }
+        next.join(10_000)
+
+        assertEquals("a refresh of its own", 200, status)
+        val held = slow.now()
+        hangs.countDown()
+        asking.join(10_000)
+        assertEquals(held, slow.now())
+        assertEquals("what the one of before got is given up", 1, gitHub.valid)
     }
 
     @Test
@@ -257,7 +358,7 @@ class GitHubConnectionTest {
         gitHub.expire()
         gitHub.instead = { if (it.url.host == GitHubUrl.WEB) throw GitHubTrouble.Offline() else null }
         assertThrows(GitHubTrouble.Offline::class.java) { user(connection) }
-        assertEquals(held, connection.now())
+        assertEquals(Connection.Unchosen(held.tokens!!.spent()), connection.now())
 
         gitHub.instead = { null }
         assertEquals(200, user(connection).status)
@@ -329,6 +430,7 @@ class GitHubConnectionTest {
 
         val old = rig.process(secret = "old")
         assertThrows(GitHubTrouble.AppRefused::class.java) { user(old) }
+        assertFalse("GitHub said no: nothing was spent", onDisk.tokens!!.spent)
 
         assertEquals(200, user(rig.process()).status)
     }
@@ -428,15 +530,11 @@ class GitHubConnectionTest {
     @Test
     fun `GitHub refusing the tokens of before does not end the connection made since`() {
         rig.approved(connection)
-        var renewed = false
         gitHub.instead = { ask ->
-            if (ask.url.text.endsWith("/user") && !renewed) {
-                renewed = true
+            if (ask.url.text.endsWith("/user")) {
                 connection.disconnect()
                 rig.approved(connection)
                 FakeGitHub.answer(401, FakeGitHub.message("Bad credentials"))
-            } else if (ask.url.text.endsWith("/user")) {
-                FakeGitHub.answer(401, FakeGitHub.message("Bad credentials")).also { connection.disconnect(); rig.approved(connection) }
             } else {
                 null
             }
@@ -445,6 +543,29 @@ class GitHubConnectionTest {
         assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
 
         gitHub.instead = { null }
+        assertEquals(200, user(connection).status)
+    }
+
+    @Test
+    fun `GitHub refusing the second tokens does not end the approval that came meanwhile in their place`() {
+        rig.approved(connection)
+        var refused = 0
+        gitHub.instead = { ask ->
+            if (!ask.url.text.endsWith("/user")) {
+                null
+            } else {
+                if (++refused == 2) {
+                    gitHub.instead = { null }
+                    gitHub.revokeAll()
+                    assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+                    rig.approved(connection)
+                }
+                FakeGitHub.answer(401, FakeGitHub.message("Bad credentials"))
+            }
+        }
+
+        assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+
         assertEquals(200, user(connection).status)
     }
 

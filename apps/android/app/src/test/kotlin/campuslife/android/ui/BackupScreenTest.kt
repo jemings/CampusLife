@@ -33,7 +33,6 @@ import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubRig
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.GitHubUrl
-import campuslife.android.github.Repositories
 import campuslife.android.github.Unhurried
 import campuslife.android.github.chosen
 import java.io.File
@@ -69,8 +68,7 @@ class BackupScreenTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val rig by lazy { GitHubRig(gitHub, File(folder.root, "connection"), clock) }
     private val model by lazy {
-        val connection = rig.process(Unhurried(gitHub) { 0 })
-        BackupModel(connection, Repositories(connection), CoroutineScope(Dispatchers.Unconfined))
+        BackupModel(rig.process(Unhurried(gitHub) { 0 }), CoroutineScope(Dispatchers.Unconfined))
     }
 
     @Test
@@ -107,6 +105,7 @@ class BackupScreenTest {
         press(R.string.backup_connect)
 
         reads(R.string.backup_said_no_browser)
+        assertFalse("nobody is at GitHub", shows(R.string.backup_under_way))
         find(text(R.string.backup_under_way_again)).assertIsEnabled()
     }
 
@@ -258,10 +257,10 @@ class BackupScreenTest {
 
     @Test
     fun `before connecting no answer of GitHub's is waited for`() {
-        val waits = BackupModel(rig.process(), Repositories(rig.process()), CoroutineScope(StandardTestDispatcher()))
+        val waits = BackupModel(rig.process(), CoroutineScope(StandardTestDispatcher()))
         compose.setContent { BackupScreen(waits, {}) }
 
-        assertTrue(waits.state.value.busy)
+        reads(R.string.backup_reading)
         compose.onNode(hasText(text(R.string.backup_busy))).assertDoesNotExist()
     }
 
@@ -293,7 +292,7 @@ class BackupScreenTest {
     fun `while GitHub is asked for what an approval gives, the screen says that and not how to connect`() {
         gitHub.install(gitHub.repo())
         val turns = StandardTestDispatcher()
-        val waits = rig.process().let { BackupModel(it, Repositories(it), CoroutineScope(turns)) }
+        val waits = BackupModel(rig.process(), CoroutineScope(turns))
         compose.setContent { BackupScreen(waits, {}) }
         turns.scheduler.advanceUntilIdle()
         compose.runOnIdle { waits.connect() }
@@ -325,7 +324,7 @@ class BackupScreenTest {
         gitHub.instead = { if (it.url.text.endsWith("/credentials/revoke")) throw GitHubTrouble.Offline() else null }
         compose.runOnIdle { model.returned(gitHub.approve(page)) }
 
-        reads(R.string.backup_trouble_not_kept)
+        reads("새로 받은 승인을 이 휴대폰에 저장하지 못해")
         reads("2027-07-05 12:00까지")
         press(R.string.backup_valid_open)
         assertEquals("https://github.com/settings/apps/authorizations", browser()?.dataString)
@@ -336,7 +335,7 @@ class BackupScreenTest {
         val repos = List(2) { gitHub.repo() }
         gitHub.install(*repos.toTypedArray())
         approved()
-        compose.runOnIdle { model.choose(model.state.value.reach!!.repositories.first()) }
+        compose.runOnIdle { model.choose((model.state.value as BackupState.Choosing.Listed).reach.repositories.first()) }
         val first = model.connected.value!!.chosen!!.repository
         press(R.string.backup_change)
 
@@ -415,6 +414,110 @@ class BackupScreenTest {
         assertFalse("nothing to press there", reached.any { open.fullName in it })
     }
 
+    @Test
+    fun `one that the app made is called private at once, without another press`() {
+        gitHub.install()
+        approved()
+        press(R.string.backup_make_press)
+        gitHub.asked.clear()
+
+        reads(R.string.backup_chosen_private)
+        reads(R.string.backup_chosen_made)
+        assertFalse(shows(R.string.backup_standing_asked) || shows(R.string.backup_busy))
+        assertEquals("nothing is being asked", emptyList<String>(), gitHub.asked)
+    }
+
+    /** What GitHub said of the repository before is not said of the one made in its place. */
+    @Test
+    fun `a new one in place of one that became public, or was given away, is not called that`() {
+        val repo = gitHub.repo("notes")
+        gitHub.install(repo)
+        approved()
+        for ((change, words) in listOf<Pair<() -> Unit, String>>(
+            { repo.visibility = "public" } to text(R.string.backup_unfit_public),
+            {
+                val of = gitHub.own.last { it.name != "notes" }
+                of.owner = gitHub.account()
+            } to "으로 옮겨졌습니다",
+        )) {
+            change()
+            press(R.string.backup_look)
+            reads(words)
+            press(R.string.backup_change)
+            press(R.string.backup_make_press)
+
+            assertTrue(model.connected.value?.chosen?.repository?.name.orEmpty().endsWith("/campuslife-backup"))
+            reads(R.string.backup_chosen_private)
+            assertFalse(words, shows(words))
+        }
+    }
+
+    @Test
+    fun `the name that is offered is one the account does not have, and the one it has is not asked for`() {
+        gitHub.install()
+        approved()
+        press(R.string.backup_make_press)
+        press(R.string.backup_change)
+        find(hasText("campuslife-backup-2"))
+        gitHub.asked.clear()
+
+        compose.onNodeWithTag(BACKUP_NAME).performTextReplacement("campuslife-backup")
+        press(R.string.backup_make_press)
+
+        reads(R.string.backup_said_name_taken)
+        find(hasText("campuslife-backup-2"))
+        assertEquals(emptyList<String>(), gitHub.asked)
+        assertEquals(1, gitHub.own.size)
+    }
+
+    @Test
+    fun `one that was there before the press is not said to have come of it`() {
+        gitHub.install()
+        approved()
+        press(R.string.backup_make_press)
+        press(R.string.backup_change)
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        press(R.string.backup_make_press)
+        reads("저장소 ‘campuslife-backup-2’: GitHub의 답을 받지 못해")
+        gitHub.instead = { null }
+        press(R.string.backup_look)
+
+        assertFalse(shows(R.string.backup_said_made_before) || shows("답을 받지 못해"))
+        reads(R.string.backup_none_other)
+        assertEquals(1, gitHub.own.size)
+    }
+
+    @Test
+    fun `a transferred repository that holds other things is kept with the one press that says so`() {
+        val repo = gitHub.repo("notes", files = arrayOf("diary.md"))
+        gitHub.install(repo)
+        approved()
+        press(R.string.backup_other_use)
+        repo.owner = gitHub.account()
+        press(R.string.backup_look)
+
+        press("${repo.fullName} 계속 쓰기")
+
+        assertEquals(repo.owner.id, model.connected.value?.chosen?.repository?.ownerId)
+        reads(R.string.backup_chosen_private)
+        assertFalse(shows("계속 쓰기"))
+    }
+
+    @Test
+    fun `where the phone could not store what GitHub said, nothing is said to be under way`() {
+        val repo = gitHub.repo("notes")
+        gitHub.install(repo)
+        approved()
+        repo.name = "renamed"
+        File(folder.root, "connection.partial").mkdirs()
+        press(R.string.backup_look)
+
+        reads(R.string.backup_said_not_stored)
+        reads(R.string.backup_standing_not_told)
+        assertFalse(shows(R.string.backup_standing_asked) || shows(R.string.backup_busy))
+        find(text(R.string.backup_look)).assertIsEnabled()
+    }
+
     private fun show() {
         compose.setContent { BackupScreen(model, {}) }
         compose.waitForIdle()
@@ -434,6 +537,11 @@ class BackupScreenTest {
     private fun find(matcher: SemanticsMatcher) = compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(matcher).let { compose.onAllNodes(matcher)[0] }
 
     private fun find(words: String) = find(hasText(words, substring = true))
+
+    /** Whether the words are anywhere on the screen, also where they are to be scrolled to. */
+    private fun shows(words: String): Boolean = runCatching { find(words) }.isSuccess
+
+    private fun shows(id: Int): Boolean = shows(text(id))
 
     private fun reads(words: String) {
         find(words).assertIsDisplayed()

@@ -27,11 +27,25 @@ import org.junit.rules.ExternalResource
  * once that is set, fails the test that is under this rule.
  */
 class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResource(), GitHubHttp {
-    class Repo(val id: Long, var owner: Account, var name: String, val branch: String) {
+    class Repo(val id: Long, owner: Account, name: String, val branch: String) {
+        var owner = owner
+            set(value) {
+                former += fullName
+                field = value
+            }
+        var name = name
+            set(value) {
+                former += fullName
+                field = value
+            }
+
+        /** As it was called before: GitHub sends whoever asks for one of these on to it, until another repository has that name. */
+        val former = mutableSetOf<String>()
         var visibility = "private"
         var archived = false
         var disabled = false
         var push = true
+        var description: String? = null
 
         /** Files by path; none in an empty repository. */
         val files = mutableMapOf<String, String>()
@@ -47,7 +61,8 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
 
     private class Code(val challenge: String?)
 
-    val user = Account(Random.nextLong(1, 1L shl 40), word("user"))
+    /** Who is signed in in the browser, and whose the tokens are that come of an approval there. */
+    var user = Account(Random.nextLong(1, 1L shl 40), word("user"))
     val secret = word("secret")
     val installations = mutableListOf<Installation>()
 
@@ -76,6 +91,9 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         Repo(Random.nextLong(1, 1L shl 40), owner, name, word("branch")).also { repo -> files.forEach { repo.files[it] = "synthetic" } }
 
     fun account(): Account = Account(Random.nextLong(1, 1L shl 40), word("org"))
+
+    /** The repositories of [user] that the app sees. */
+    val own: List<Repo> get() = installations.flatMap { it.repositories }.filter { it.owner.id == user.id }
 
     // What the user does in the browser.
 
@@ -178,12 +196,14 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
             path.size == 4 && path.take(2) == listOf("user", "installations") && path[3] == "repositories" ->
                 installations.firstOrNull { it.id.toString() == path[2] }?.let { found -> paged(uri, "repositories", found.repositories.map(::repoJson)) } ?: missing()
             path.size == 3 && path[0] == "repos" ->
-                installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.fullName.equals("${path[1]}/${path[2]}", ignoreCase = true) }
-                    ?.let { repository(ask, it.id, emptyList()) } ?: missing()
+                called("${path[1]}/${path[2]}")?.let { repository(ask, it.id, emptyList()) } ?: missing()
             path[0] == "repositories" && path.size >= 2 -> repository(ask, path[1].toLong(), path.drop(2))
             else -> unknown(ask)
         }
     }
+
+    private fun called(name: String): Repo? = installations.filter { !it.suspended }.flatMap { it.repositories }
+        .run { firstOrNull { it.fullName.equals(name, ignoreCase = true) } ?: firstOrNull { name in it.former } }
 
     private fun repository(ask: Ask, id: Long, rest: List<String>): Answer {
         if (chosen != null && id != chosen) return unknown(ask)
@@ -213,7 +233,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
     private fun make(asked: JsonObject): Answer {
         val name = asked.getValue("name").jsonPrimitive.content
         val own = installations.firstOrNull { it.account.id == user.id } ?: return answer(403, message("Resource not accessible by integration"))
-        if (own.repositories.any { it.name.equals(name, ignoreCase = true) } || name in taken) {
+        if (own.repositories.any { it.owner.id == user.id && it.name.equals(name, ignoreCase = true) } || name in taken) {
             return answer(422, buildJsonObject {
                 put("message", "Repository creation failed.")
                 putJsonArray("errors") {
@@ -228,6 +248,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         }
         val made = repo(name).apply {
             visibility = if (asked["private"] == JsonPrimitive(true)) "private" else "public"
+            description = asked["description"]?.jsonPrimitive?.content
             if (asked["auto_init"] == JsonPrimitive(true)) files["README.md"] = "# $name"
         }
         own.repositories += made
@@ -275,6 +296,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
             put("name", repo.name)
             put("full_name", repo.fullName)
             put("owner", accountJson(repo.owner))
+            put("description", repo.description)
             put("private", repo.visibility != "public")
             put("visibility", repo.visibility)
             put("archived", repo.archived)

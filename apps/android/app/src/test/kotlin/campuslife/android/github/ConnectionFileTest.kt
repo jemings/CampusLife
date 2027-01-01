@@ -64,6 +64,10 @@ class ConnectionFileTest {
         assertEquals(Connection.MustRenew(null, loose = true), file.read())
         // The tokens may open again, as after a Keystore that only failed once: reading has not touched them.
         assertTrue(at.readText().contains("sealed"))
+
+        file.write(Connection.Unchosen(TOKENS, loose = false, WISH))
+        key.lose()
+        assertEquals("the repository that was asked for", Connection.MustRenew(null, loose = true, WISH), file.read())
     }
 
     @Test
@@ -121,6 +125,7 @@ class ConnectionFileTest {
     private companion object {
         val TOKENS = Tokens("ghu_a", 5, "ghr_b", 6)
         val CHOSEN = Chosen("someone", Repository(7, 8, "someone/notes", made = true))
+        val WISH = Wish("0b4e6f5c-7a63-4d1e-9a52-0d3f0c1b2a99", 9, "campuslife-backup")
         val EVERY = listOf(
             Connection.UnderWay(Attempt("the-state", "the-verifier", 9), null),
             Connection.UnderWay(Attempt("the-state", "the-verifier", 9), Connection.MustRenew(CHOSEN, loose = false)),
@@ -132,6 +137,10 @@ class ConnectionFileTest {
             Connection.MustRenew(CHOSEN, loose = false),
             Connection.MustRenew(CHOSEN, loose = true),
             Connection.MustRenew(null, loose = false),
+            Connection.UnderWay(Attempt("the-state", "the-verifier", 9), Connection.MustRenew(CHOSEN, loose = true, WISH)),
+            Connection.Unchosen(TOKENS.spent(), loose = true, WISH),
+            Connection.Connected(TOKENS, CHOSEN, loose = true, WISH),
+            Connection.MustRenew(null, loose = false, WISH),
         )
     }
 }

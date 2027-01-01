@@ -25,6 +25,7 @@ import campuslife.android.github.RigGround
 import campuslife.android.github.chosen
 import campuslife.android.ui.BACKUP_LIST
 import campuslife.android.ui.BACKUP_NAME
+import campuslife.android.ui.BackupState
 import campuslife.android.ui.GitHubReturnActivity
 import campuslife.android.ui.TestClock
 import java.io.File
@@ -111,8 +112,10 @@ class GitHubReturnTest {
     fun `an address anybody sends changes nothing, and asks GitHub nothing`() {
         for (address in listOf("campuslife://github?code=abc&state=def", "campuslife://github", "campuslife://github?code=a&installation_id=1")) handedOn(address)
 
-        compose.waitUntil(TIMEOUT) { backup.connected.value != null && !backup.state.value.busy }
+        compose.waitUntil(TIMEOUT) { backup.state.value != BackupState.Reading }
         assertEquals(Connection.None, backup.connected.value)
+        // One thing is done after another, so the addresses are all done with once this is.
+        connect()
         assertEquals(emptyList<String>(), gitHub.asked)
     }
 
@@ -160,8 +163,8 @@ class GitHubReturnTest {
     /** The press on "GitHub 연결", and the page it opens. */
     private fun connect(): GitHubUrl {
         backup.connect()
-        compose.waitUntil(TIMEOUT) { backup.state.value.open != null }
-        return backup.state.value.open!!.also { backup.opened() }
+        compose.waitUntil(TIMEOUT) { backup.state.value.page != null }
+        return backup.state.value.page!!.also { backup.opened() }
     }
 
     /** What [GitHubReturnActivity], opened with [address], starts in turn. */
