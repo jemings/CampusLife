@@ -32,6 +32,9 @@ class SearchDetails(
     private val lock = Any()
     private var viewing: Job? = null
 
+    /** The app was left while [viewing] looks for the file (#179 decision 4). */
+    private var isHushed = false
+
     private val evidence = listOf(lectures.evidence, stock.evidence)
 
     /** An original is being written where the user chose: a close would leave unsaid how that went. */
@@ -55,17 +58,18 @@ class SearchDetails(
 
     /** Opens the file [id] as its row is read. */
     private fun view(id: String) = synchronized(lock) {
+        isHushed = false
         viewing = scope.launch(start = CoroutineStart.LAZY) {
             val file = stock.stock.mapNotNull { here -> here?.things?.firstOrNull { it is Thing.File && it.id == id } as? Thing.File }.first()
             synchronized(lock) {
-                if (viewing === coroutineContext.job && file.opens != null) stock.evidence.view(file.entry)
+                if (viewing !== coroutineContext.job || file.opens == null) return@launch
+                if (isHushed) stock.evidence.viewHushed(file.entry) else stock.evidence.view(file.entry)
             }
         }.also { it.start() }
     }
 
     override fun back(): Boolean = when {
         evidence.any { it.isWriting } -> true
-        lectures.open.value?.material != null -> true.also { lectures.close() }
         tab != null && agenda.creator.form.value != null -> true.also { agenda.close() }
         else -> false
     }
@@ -87,13 +91,22 @@ class SearchDetails(
         tab = null
     }
 
+    override fun gone() {
+        if (tab?.itemId == agenda.openItem.value) tab = tab?.let { AgendaModel.Place() }
+        close()
+    }
+
+    override fun hush() = synchronized(lock) {
+        isHushed = true
+        evidence.forEach { it.hush() }
+    }
+
     override fun saved() = Bundle().apply {
         putBundle(LECTURES, lectures.saved())
         putBundle(STOCK, stock.saved())
         tab?.let {
             putString(TAB_ITEM, it.itemId)
-            putBoolean(TAB_HAS_FORM, it.form != null)
-            putString(TAB_FORM, it.form?.key)
+            putBoolean(TAB_HAS_FORM, it.hasForm)
             putBoolean(TAB, true)
         }
     }
@@ -101,9 +114,7 @@ class SearchDetails(
     override fun restore(saved: Bundle) {
         saved.getBundle(LECTURES)?.let(lectures::restore)
         saved.getBundle(STOCK)?.let(stock::restore)
-        if (saved.getBoolean(TAB)) {
-            tab = AgendaModel.Place(saved.getString(TAB_ITEM), if (saved.getBoolean(TAB_HAS_FORM)) AgendaModel.Place.Form(saved.getString(TAB_FORM)) else null)
-        }
+        if (saved.getBoolean(TAB)) tab = AgendaModel.Place(saved.getString(TAB_ITEM), saved.getBoolean(TAB_HAS_FORM))
     }
 
     private companion object {
@@ -112,6 +123,5 @@ class SearchDetails(
         const val TAB = "tab"
         const val TAB_ITEM = "tab_item"
         const val TAB_HAS_FORM = "tab_has_form"
-        const val TAB_FORM = "tab_form"
     }
 }

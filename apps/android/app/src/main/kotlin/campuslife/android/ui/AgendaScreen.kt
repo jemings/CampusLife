@@ -111,13 +111,24 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 onFold = { unfolded = if (it in unfolded) unfolded - it else unfolded + it },
             )
         },
-        detail = { AgendaDetail(model, onClose = model::close, onThrowAway = onThrowAway) },
+        detail = {
+            AgendaDetail(
+                model,
+                onClose = model::close,
+                onThrowAway = onThrowAway?.let { throwAway ->
+                    { view ->
+                        model.close()
+                        throwAway(view)
+                    }
+                },
+            )
+        },
     )
 }
 
 /**
  * The Item [AgendaModel.openItem] names, or the create form over it, as the "할 일" tab and the search show it. [onClose] is what
- * its way back does.
+ * its way back does, and [onThrowAway] closes the Item too.
  */
 @Composable
 internal fun AgendaDetail(model: AgendaModel, onClose: () -> Unit, onThrowAway: ((UserData.ItemView) -> Unit)? = null) {
@@ -140,12 +151,7 @@ internal fun AgendaDetail(model: AgendaModel, onClose: () -> Unit, onThrowAway: 
                 onEdit = model.creator::change,
                 isFormWaiting = id in waiting,
                 beyondBody = model.beyondBody,
-                onThrowAway = onThrowAway?.let {
-                    { view ->
-                        onClose()
-                        it(view)
-                    }
-                },
+                onThrowAway = onThrowAway,
             )
         }
         else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))

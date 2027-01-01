@@ -412,6 +412,12 @@ class EvidenceModel(
         view(entry, Place.Page(0))
     }
 
+    /** Opens [entry], pressed before its destination was left: what would sound rests. */
+    fun viewHushed(entry: MaterialShelf.Entry) = synchronized(lock) {
+        view(entry)
+        hush()
+    }
+
     /** Opens [entry] as what it is here, a document at [place]. */
     private fun view(entry: MaterialShelf.Entry, place: Place) {
         val attachment = entry.attachment

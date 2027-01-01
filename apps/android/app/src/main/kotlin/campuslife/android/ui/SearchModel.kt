@@ -58,6 +58,12 @@ class SearchModel(
         /** Ends what is open, sound and all. What was typed on it waits where it is opened again (D55). */
         fun close()
 
+        /** [close] of what is thrown away or deleted: it is not open on its tab either. */
+        fun gone()
+
+        /** The app is not on the screen: nothing open, or about to be, sounds. */
+        fun hush()
+
         fun saved(): Bundle?
 
         /** What a process before this one had open ([saved]). */
@@ -70,6 +76,10 @@ class SearchModel(
         override fun back() = false
 
         override fun close() = Unit
+
+        override fun gone() = Unit
+
+        override fun hush() = Unit
 
         override fun saved(): Bundle? = null
 
@@ -135,7 +145,7 @@ class SearchModel(
         val key = openKey() ?: return
         chosen.value = read.hit(key) ?: chosen.value?.takeIf { read.pending }
         wanted = key.takeIf { chosen.value == null && read.pending }
-        if (openKey() == null) details.close()
+        if (openKey() == null) details.gone()
     }
 
     /** Holding [lock]: the key of the thing open, read or not. */
@@ -168,11 +178,18 @@ class SearchModel(
     }
 
     /** Back to the results. */
-    fun close() = synchronized(lock) {
+    fun close() = end(details::close)
+
+    /** Back to the results from what is thrown away. */
+    fun closeGone() = end(details::gone)
+
+    private fun end(ending: () -> Unit) = synchronized(lock) {
         chosen.value = null
         wanted = null
-        details.close()
+        ending()
     }
+
+    fun hush() = synchronized(lock) { details.hush() }
 
     /** The search is left: its words, and all that was read, go with it. */
     fun leave() = synchronized(lock) {

@@ -43,7 +43,10 @@ fun SearchDetail(
 ) = key(hit.key) {
     when {
         hit.kind == ItemKind.LECTURE_SESSION -> LectureFound(layout, details.lectures, search, binding, cardsOf) { onThrowAway(it.id, it.title) }
-        hit.what == Hit.What.ITEM -> AgendaDetail(agenda, onClose = search::back, onThrowAway = { onThrowAway(it.id, it.title) })
+        hit.what == Hit.What.ITEM -> AgendaDetail(agenda, onClose = search::back) {
+            search.closeGone()
+            onThrowAway(it.id, it.title)
+        }
         else -> TakenFound(hit, search, details.stock, binding)
     }
 }

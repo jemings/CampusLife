@@ -185,10 +185,12 @@ class MainActivity : ComponentActivity() {
         tab = destination
     }
 
-    /** The search opens over every tab, and so each is left. */
+    /** The search opens over every tab, and so each is left. Its button beside it is there still, and leaves nothing. */
     private fun search() {
+        val search = (application as CampusLifeApplication).graph.search
+        if (search.searching.value) return
         leaveAllBut(null)
-        (application as CampusLifeApplication).graph.search.start()
+        search.start()
     }
 
     /** What ends as another tab than [at] is left for it: what plays there, the camera and what could be taken back. */
@@ -225,6 +227,7 @@ class MainActivity : ComponentActivity() {
         // What is still looked up has no part in the player yet.
         graph.citations.hush()
         graph.cardCitations.hush()
+        graph.search.hush()
     }
 
     /**

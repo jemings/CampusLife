@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +71,7 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, modifier: Modifier = Mod
     val open by model.open.collectAsStateWithLifecycle()
     // Registered before what is open, whose own way back comes first.
     BackHandler(onBack = model::back)
+    val system = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
     // Kept here, as one pane has the results go while a thing is open.
     val list = rememberLazyListState()
     TopForOtherWords(list, found?.query)
@@ -88,7 +90,7 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, modifier: Modifier = Mod
         detailTitle = open?.let { nameOf(it) },
         list = {
             Column(Modifier.fillMaxSize()) {
-                Field(words, model::type, model::leave, field) { if (found?.hits.orEmpty().isNotEmpty()) first.requestFocus() }
+                Field(words, model::type, system::onBackPressed, field) { if (found?.hits.orEmpty().isNotEmpty()) first.requestFocus() }
                 Results(found, open?.key, placeIn(list, found), first) { model.open(it.key) }
             }
         },
@@ -128,9 +130,9 @@ private fun placeIn(kept: LazyListState, found: SearchModel.Found?): LazyListSta
 }
 
 @Composable
-private fun Field(words: String, onType: (String) -> Unit, onLeave: () -> Unit, focus: FocusRequester, onEnter: () -> Unit) {
+private fun Field(words: String, onType: (String) -> Unit, onBack: () -> Unit, focus: FocusRequester, onEnter: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onLeave) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.search_back)) }
+        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.search_back)) }
         DraftField(
             words,
             onType,
