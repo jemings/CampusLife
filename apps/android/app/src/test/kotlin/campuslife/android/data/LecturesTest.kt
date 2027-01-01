@@ -135,10 +135,36 @@ class LecturesTest {
         val opens = stock.things.associate { it.id to it.opens }
         val files = listOf(OpensAs.PAGES, null, OpensAs.TEXT, OpensAs.SOUND, OpensAs.PICTURE, null, null)
         assertEquals(files, (41..47).map { opens.getValue(id(it)) })
-        assertEquals(OpensAs.TEXT to OpensAs.TEXT, opens[id(51)] to opens[id(60)])
-        assertEquals(listOf(51, 41, 42, 43, 44, 45, 46, 47, 31, 20, 60).map(::id), stock.listed.map { it.id })
+        assertEquals(OpensAs.TEXT to OpensAs.TEXT, opens[id(51)] to stock.of(id(60)).single().opens)
+        assertEquals(listOf(51, 41, 42, 43, 44, 45, 46, 47, 31, 20).map(::id), stock.listed.dropLast(1).map { it.id })
+        assertEquals(id(60), stock.listed.last().capture)
         assertEquals(setOf(id(10), id(12)), (stock.things - stock.listed.toSet()).map { it.id }.toSet())
         assertEquals("내일 휴강", (stock.of(id(60)).single() as Thing.Words).text)
+    }
+
+    /** As a share with a note, and a recording taken up again after the database was lost, which says so in its note. */
+    @Test
+    fun `the words of a record with files are in the stock beside them, each thing under an id of its own`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.capture(10, "칠판과 함께 온 메모"),
+            HubRows.attachment(11, 10, blob(11), "file", "1.pdf", "application/pdf"),
+            HubRows.attachment(12, 10, blob(12), "photo"),
+            HubRows.capture(20, "되살린 녹음"),
+            HubRows.part(21, 20, blob(21), 0),
+            about("attachment:${id(21)}"),
+            HubRows.capture(30, "글만"),
+            HubRows.captured(40, "2026-03-02T04:00:00.000Z", origin = "import"),
+            HubRows.attachment(41, 40, blob(41), "file", "2.pdf", "application/pdf"),
+        )
+
+        val stock = runBlocking { withTimeout(10_000) { lectures.observeStock().first() } }
+
+        val words = stock.listed.filterIsInstance<Thing.Words>()
+        assertEquals(mapOf("칠판과 함께 온 메모" to true, "되살린 녹음" to true, "글만" to false), words.associate { it.text to it.hasFiles })
+        assertEquals(listOf(3, 2, 1, 1), listOf(10, 20, 30, 40).map { stock.of(id(it)).size })
+        assertEquals(stock.things.size, stock.things.map { it.id }.toSet().size)
+        assertEquals("the sound alone is of the lecture", listOf(id(20)), stock.things.filter { stock.lecturesOf(it).isNotEmpty() }.map { it.id })
     }
 
     /** As the shelf of the iPad ties them: whichever way the Relation is drawn, and from the file, its Capture or its Blob. */

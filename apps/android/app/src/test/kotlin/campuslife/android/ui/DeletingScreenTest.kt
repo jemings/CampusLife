@@ -484,6 +484,26 @@ class DeletingScreenTest {
         assertEquals(null, model.state.value.told?.name)
     }
 
+    /** Before anything of it is deleted: else its words would be in no list while its files are there. */
+    @Test
+    fun `the words of a record with a file are read in the list, and go with the record`() {
+        capture(OriginType.SHARE, "공지" to file(AttachmentRole.FILE, "공지.txt"), note = "3층 게시판에서")
+        show()
+        waitFor(hasText("3층 게시판에서"))
+        val words = hasContentDescription(" 글 ", substring = true)
+        compose.onNode(words and hasText(text(R.string.materials_open))).performScrollTo().performClick()
+        waitFor(hasText("3층 게시판에서") and hasAnyAncestor(isDialog()))
+        press(R.string.capture_close)
+
+        compose.onNode(words and hasText(text(R.string.for_good))).performScrollTo().performClick()
+        assertSays(text(R.string.deleting_goes_capture), text(R.string.deleting_whole_capture), text(R.string.deleting_with_files, 1), text(R.string.deleting_copies_stay))
+        press(R.string.for_good)
+
+        waitFor(hasText(text(R.string.materials_none)))
+        assertEquals(emptySet<String>(), phone.files.all())
+        assertEquals(emptyList<Any>(), phone.db.cache().rowsOf("capture"))
+    }
+
     @Test
     fun `it counts what else a record holds, and what of that another record keeps`() {
         val photo = file(AttachmentRole.PHOTO)
