@@ -58,6 +58,32 @@ class SearchRestoreTest {
         }
     }
 
+    /** Its words are read after the rows: it is waited for, not taken for gone. */
+    @Test
+    fun `shared words that were open are open again after the process is gone`() {
+        offMain { Shelf(app).shared("트리 글") }
+        val first = launched()
+        val saved = Bundle()
+        var id = ""
+        try {
+            offMain { id = Shelf(app).answer("트리").hits.single().id }
+            app.graph.search.open(Hit.keyOf(Hit.What.SHARED, id))
+            first.pause().stop()
+            first.saveInstanceState(saved)
+        } finally {
+            first.destroy()
+        }
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app)))
+
+        val again = launched(saved)
+        try {
+            val open = runBlocking { withTimeout(10_000) { app.graph.search.open.filterNotNull().first() } }
+            assertEquals(id, open.id)
+        } finally {
+            again.pause().stop().destroy()
+        }
+    }
+
     @Test
     fun `the words stay as the screen is made again, and a screen left has none saved`() {
         val controller = launched()

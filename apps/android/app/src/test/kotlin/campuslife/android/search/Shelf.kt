@@ -36,11 +36,14 @@ internal class Shelf(private val app: CampusLifeApplication) {
 
     fun address(url: String): String = graph.captures.capture(Origin(OriginType.SHARE), emptyList(), url = url)
 
+    /** Words another app shared, as the app takes them in. */
+    fun shared(text: String): String = graph.shares.keep(Origin(OriginType.SHARE), text, emptyList())!!
+
     /** What the search shows once it has answered [words]; it is started if it is not. */
     fun answer(words: String): SearchModel.Found = runBlocking {
         graph.search.start()
         graph.search.type(words)
-        withTimeout(10_000) { graph.search.found.filterNotNull().first { it.query == words } }
+        withTimeout(10_000) { graph.search.found.filterNotNull().first { it.query == words && !it.pending } }
     }
 
     fun titles(words: String): List<String> = answer(words).hits.map { it.title }

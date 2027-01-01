@@ -119,6 +119,20 @@ class SearchScreenTest {
     }
 
     @Test
+    fun `shared words say so, and open as the whole of them`() = launched {
+        offMain { shelf.shared("트리 문제" + "\n".repeat(3) + "끝 줄") }
+        searchButton().performClick()
+        type("트리")
+
+        waitFor(result(app.getString(R.string.search_shared)))
+        press("트리 문제")
+
+        waitFor(hasText("끝 줄", substring = true) and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
+        back(it)
+        waitFor(result("트리 문제"))
+    }
+
+    @Test
     @Config(qualifiers = "w750dp-h832dp")
     fun `unfolded, the results stay beside what is open`() = launched {
         offMain { shelf.task("트리 과제") }
@@ -140,7 +154,7 @@ class SearchScreenTest {
         type("없는말")
 
         waitFor(hasText(app.getString(R.string.search_none)))
-        waitFor(hasText(app.getString(R.string.search_looked, 1, 0, 0)))
+        waitFor(hasText(app.getString(R.string.search_looked, 1, 0, 0, 0)))
         waitFor(hasText(app.getString(R.string.search_not_searched)))
 
         compose.onNode(hasContentDescription(app.getString(R.string.search_clear))).performClick()

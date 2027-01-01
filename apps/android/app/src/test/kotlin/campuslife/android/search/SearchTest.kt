@@ -2,6 +2,7 @@ package campuslife.android.search
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.AppGraph
 import campuslife.android.CampusLifeApplication
 import campuslife.android.awaitUpkeep
 import campuslife.android.data.CachedRow
@@ -19,7 +20,11 @@ import campuslife.wire.OriginType
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
+import java.io.File
 import java.text.Normalizer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import kotlinx.coroutines.flow.filterNotNull
 import java.time.LocalDate
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -186,6 +191,115 @@ class SearchTest {
         runBlocking { withTimeout(10_000) { graph.search.found.first { it == null } } }
     }
 
+    @Test
+    fun `words another app shared are found, though they have no name`() = offMain {
+        shelf.shared("다음 주까지 트리 문제를 풀 것")
+
+        val hit = shelf.answer("트리").hits.single()
+
+        assertEquals(Hit.What.SHARED to "", hit.what to hit.title)
+        assertEquals("다음 주까지 트리 문제를 풀 것", excerptsOf(hit, wordsOf("트리")).single().text)
+    }
+
+    /** "ab" and 21,845 syllables of three bytes are one byte more than is read: the last is left out whole. */
+    @Test
+    fun `only the first 64 KiB of a shared text are searched, cut at a character`() = offMain {
+        shelf.shared("ab" + "가".repeat(21_844) + "힣")
+        shelf.shared("cd 안쪽" + " ".repeat(70_000) + "바깥")
+
+        val cut = shelf.answer("ab").hits.single().others.single()
+
+        assertEquals("ab" + "가".repeat(21_844), cut)
+        assertEquals(emptyList<String>(), shelf.titles("힣"))
+        assertEquals(1, shelf.answer("안쪽").hits.size)
+        assertEquals(0, shelf.answer("바깥").hits.size)
+    }
+
+    @Test
+    fun `a shared text whose original is gone or cannot be read hides nothing else`() = offMain {
+        val gone = shelf.shared("트리 하나")
+        val unreadable = shelf.shared("트리 둘")
+        shelf.shared("트리 셋")
+        shelf.task("트리 과제")
+        originalOf(gone).delete()
+        originalOf(unreadable).let {
+            it.delete()
+            it.mkdir()
+        }
+
+        val found = shelf.answer("트리")
+
+        assertEquals(listOf("트리 셋", "트리 과제"), found.hits.map { it.others.singleOrNull() ?: it.title }.sortedBy { it != "트리 셋" })
+        assertEquals(1, found.looked.shared)
+    }
+
+    @Test
+    fun `names and bodies are found while shared texts are still read`() {
+        val read = CountDownLatch(1)
+        val rows = listOf(
+            CachedRow("item", "one", 1, """{"kind":"task","title":"트리 과제","fields":{}}"""),
+            CachedRow("attachment", "two", 2, """{"capture_id":"c","role":"text","blob_sha256":"$SHA"}"""),
+        )
+        val model = SearchModel({ flowOf(rows) }, CoroutineScope(Dispatchers.Default)) {
+            read.await()
+            "트리 글"
+        }
+        model.start()
+        model.type("트리")
+
+        val first = runBlocking { withTimeout(10_000) { model.found.filterNotNull().first { it.query == "트리" } } }
+        assertEquals(listOf("트리 과제") to true, first.hits.map { it.title } to first.pending)
+
+        read.countDown()
+        val all = runBlocking { withTimeout(10_000) { model.found.filterNotNull().first { !it.pending } } }
+        assertEquals(2, all.hits.size)
+    }
+
+    @Test
+    fun `a shared text deleted for good leaves the results that are shown, and nothing of it is held`() = offMain {
+        val capture = shelf.shared("비밀 글")
+        shelf.answer("비밀").hits.single()
+        graph.search.open(Hit.keyOf(Hit.What.SHARED, attachmentOf(capture)))
+
+        graph.owner.purgeCapture(capture) {}
+
+        shelf.until { it.hits.isEmpty() && !it.pending }
+        assertEquals(null, graph.search.open.value)
+        assertTrue(graph.search.holding().none { "비밀" in it })
+    }
+
+    /** What is open is the screen's: one that closed and opened again would have lost where it was. */
+    @Test
+    fun `what is open stays open, without its words, while all is read anew after a deletion`() {
+        val read = Semaphore(1)
+        val rows = listOf(CachedRow("attachment", "two", 2, """{"capture_id":"c","role":"text","blob_sha256":"$SHA"}"""))
+        val model = SearchModel({ flowOf(rows) }, CoroutineScope(Dispatchers.Default)) {
+            read.acquire()
+            "트리 글"
+        }
+        model.start()
+        model.type("트리")
+        runBlocking { withTimeout(10_000) { model.found.filterNotNull().first { !it.pending } } }
+        model.open(Hit.keyOf(Hit.What.SHARED, "two"))
+
+        model.forget()
+
+        runBlocking { withTimeout(10_000) { model.found.filterNotNull().first { it.pending } } }
+        assertEquals("two", model.open.value?.id)
+        assertTrue(model.holding().none { "트리" in it })
+        read.release()
+        runBlocking { withTimeout(10_000) { model.found.filterNotNull().first { !it.pending } } }
+        assertEquals(listOf("트리 글"), model.open.value?.others)
+    }
+
+    private fun attachmentOf(capture: String): String =
+        graph.db.cache().rowsOf("attachment").single { capture in it.data }.id
+
+    private fun originalOf(capture: String): File {
+        val sha256 = Regex("[0-9a-f]{64}").find(graph.db.cache().get("attachment", attachmentOf(capture))!!.data)!!.value
+        return File(app.filesDir, "${AppGraph.BLOBS}/$sha256")
+    }
+
     /** Before they are read again, which may take a while. */
     @Test
     fun `what is held goes at once as something is deleted for good`() {
@@ -207,5 +321,9 @@ class SearchTest {
         var failure: Throwable? = null
         thread { failure = runCatching(work).exceptionOrNull() }.join()
         failure?.let { throw it }
+    }
+
+    private companion object {
+        val SHA = "ab".repeat(32)
     }
 }
