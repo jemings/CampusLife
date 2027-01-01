@@ -70,7 +70,7 @@ class ItemCreator(
     private val opened = MutableStateFlow<Form?>(null)
 
     /** The forms an Item was opened over ([setAside]), by [Form.key]. */
-    private val aside = HashMap<String?, Form>()
+    private val aside = MutableStateFlow<Map<String?, Form>>(emptyMap())
     private val forms = AtomicLong()
     private val saving = MutableStateFlow<Long?>(null)
     private val losing = MutableStateFlow<Lost?>(null)
@@ -97,7 +97,7 @@ class ItemCreator(
         val open = opened.value
         if (open != null && open.key == new.key) return
         setAside()
-        val kept = aside.remove(new.key)
+        val kept = aside.getAndUpdate { it - new.key }[new.key]
         opened.value = when {
             kept == null -> new
             kept.of == null || new.of == null -> kept
@@ -118,24 +118,22 @@ class ItemCreator(
     /** One that was open is set aside when another was opened since. */
     private fun restore(saved: TypedForm, draft: ItemCreate.Draft, view: UserData.ItemView?) {
         val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = if (view == null) blank else ItemChange.draftOf(view))
-        if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.putIfAbsent(form.key, form)
+        if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.update { mapOf(form.key to form) + it }
     }
 
     /** Ends what is typed over an Item, and lets go of a lecture, that is not [here] any more: its words are to be nowhere. */
     fun forget(here: (itemId: String) -> Boolean) {
         fun Form.left(): Form? = when {
             of != null && !here(of.id) -> null
-            draft.lecture != null && !here(draft.lecture.id) -> copy(draft = draft.copy(lecture = null))
+            draft.lecture != null && !here(draft.lecture.id) -> copy(draft = draft.copy(lecture = null), began = began.copy(lecture = null))
             else -> this
         }
         opened.update { it?.left() }
-        val left = aside.values.mapNotNull { it.left() }
-        aside.clear()
-        left.associateByTo(aside) { it.key }
+        aside.update { forms -> forms.values.mapNotNull { it.left() }.associateBy { it.key } }
     }
 
     /** What is typed and not stored: the form open first, and those set aside. */
-    internal fun typed(): List<Form> = (listOfNotNull(opened.value) + aside.values).filter { isUnsaved(it, saving.value) }
+    internal fun typed(): List<Form> = (listOfNotNull(opened.value) + aside.value.values).filter { isUnsaved(it, saving.value) }
 
     private fun isUnsaved(form: Form, storing: Long?): Boolean = form.isTyped && (form.id != storing || form.failed)
 
@@ -148,7 +146,7 @@ class ItemCreator(
         // Read before the form is taken: a save that ends between the two has closed the form, or failed on it.
         val storing = saving.value
         val form = opened.getAndUpdate { null } ?: return
-        if (isUnsaved(form, storing)) aside[form.key] = form else aside.remove(form.key)
+        aside.update { if (isUnsaved(form, storing)) it + (form.key to form) else it - form.key }
     }
 
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
@@ -208,7 +206,7 @@ class ItemCreator(
     /** Ends the form and what was typed into it, one set aside too. */
     fun clear() {
         opened.value = null
-        aside.clear()
+        aside.value = emptyMap()
     }
 
     fun dismissLost() {
