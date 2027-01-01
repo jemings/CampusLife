@@ -885,6 +885,34 @@ class BackupModelTest {
     }
 
     @Test
+    fun `while GitHub is asked about the one that was chosen, no other is chosen over it`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        val turns = StandardTestDispatcher()
+        rig.approved()
+        val waits = process(turns)
+        waits.look()
+        turns.scheduler.advanceUntilIdle()
+        val (first, second) = (waits.state.value as Choosing.Listed).reach.repositories
+
+        waits.choose(first)
+        waits.choose(second)
+        turns.scheduler.advanceUntilIdle()
+
+        assertEquals(first.id, waits.connected.value?.chosen?.repository?.id)
+    }
+
+    @Test
+    fun `one that was chosen is not called private for an answer from before the screen left the front`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approve()
+        gitHub.instead = { null.also { model.unseen() } }
+
+        model.choose(listed.reach.repositories.first())
+
+        assertEquals(Using.Unknown(model.connected.value!!.chosen!!, null, null), state)
+    }
+
+    @Test
     fun `an approval that ends while a repository is made says to connect again`() {
         gitHub.install(gitHub.repo(), gitHub.repo())
         approve()
