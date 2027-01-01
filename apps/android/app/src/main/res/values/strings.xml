@@ -349,8 +349,11 @@
     <string name="agenda_this_week">이번 주</string>
     <string name="agenda_later">그 뒤</string>
     <string name="agenda_undated">날짜 없음</string>
-    <string name="agenda_done_show">완료 %1$d개 펼치기</string>
-    <string name="agenda_done_hide">완료 %1$d개 접기</string>
+    <string name="agenda_far">나중</string>
+    <string name="agenda_long_past">지난 할 일</string>
+    <string name="agenda_done">완료</string>
+    <string name="agenda_show">%1$s %2$d개 펼치기</string>
+    <string name="agenda_hide">%1$s %2$d개 접기</string>
     <string name="agenda_happens">일정</string>
     <string name="agenda_opens">접수 시작</string>
     <string name="agenda_check_named">%1$s 끝냄</string>
@@ -477,7 +480,7 @@
     <string name="cards_back">뒷면</string>
     <string name="cards_of_lecture">‘%1$s’ 강의의 카드입니다.</string>
     <string name="cards_changed_keeps">고쳐도 지금까지의 복습 기록과 다음 복습일은 그대로입니다. 처음부터 다시 외우려면 새 카드를 만드세요.</string>
-    <string name="cards_all">모든 카드 %1$d장</string>
+    <string name="cards_all">모든 카드</string>
     <string name="cards_open_item">카드 열기</string>
     <string name="create_course_none">과목 없음</string>
     <string name="lectures_cards">손으로 만든 카드</string>

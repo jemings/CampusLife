@@ -485,7 +485,7 @@ class CardsScreenTest {
         show(ONE_PANE)
         compose.onNodeWithText(STACK).assertDoesNotExist()
 
-        press("${format(R.string.cards_all, 1)} · ${text(R.string.agenda_done_show)}")
+        press("모든 카드 1개 펼치기")
         press(STACK)
 
         assertEquals(listOf(HubRows.id(1)), opened)

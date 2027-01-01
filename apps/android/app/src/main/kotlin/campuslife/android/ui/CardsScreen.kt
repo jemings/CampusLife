@@ -300,8 +300,9 @@ private fun Listed(
         rows(deck.wrong, R.string.cards_wrong, "wrong", onOpenItem) { stringResource(R.string.cards_wrong_times, it.lapses) }
         if (deck.size > 0) {
             item(key = "all") {
-                val folded = stringResource(if (allShown) R.string.agenda_done_hide else R.string.agenda_done_show)
-                TextButton({ allShown = !allShown }) { Text("${stringResource(R.string.cards_all, deck.size)} · $folded") }
+                TextButton({ allShown = !allShown }) {
+                    Text(stringResource(if (allShown) R.string.agenda_hide else R.string.agenda_show, stringResource(R.string.cards_all), deck.size))
+                }
             }
             if (allShown) items(deck.all, key = { "all:${it.id}" }) { card -> CardRow(card, deck.courseTitle(card.courseId), onOpenItem) }
         }

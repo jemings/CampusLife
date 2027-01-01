@@ -23,8 +23,8 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 data class AgendaList(
     val buckets: Map<Bucket, List<Row>>,
-    /** The done Items that no bucket shows, the last changed first. No other list has them, and they can be opened and taken back. */
-    val done: List<Row> = emptyList(),
+    /** What no bucket shows, once an Item. No other list has them (D55), and they can be opened, checked and taken back. */
+    val folded: Map<Fold, List<Row>> = emptyMap(),
 ) {
     /** In the order they show. */
     enum class Bucket {
@@ -42,6 +42,18 @@ data class AgendaList(
 
         /** No date at all: a task, an assignment or an opportunity, not done. */
         UNDATED,
+    }
+
+    /** In the order they show, below the buckets. */
+    enum class Fold {
+        /** Not done and after the window, the soonest first. */
+        LATER,
+
+        /** Not done and before the window, the latest first. */
+        PAST,
+
+        /** Done, the last changed first. */
+        DONE,
     }
 
     /** One row: an entry of an Item, or an Item with no date ([role] null). */
@@ -74,6 +86,8 @@ data class AgendaList(
 
     /** The rows of the buckets in the order they show. */
     val rows: List<Row> get() = Bucket.entries.flatMap { buckets[it].orEmpty() }
+
+    val done: List<Row> get() = folded[Fold.DONE].orEmpty()
 
     companion object {
         const val DAYS_BEFORE = 14L
@@ -116,8 +130,18 @@ data class AgendaList(
                     val last = Agenda.entries(listOf(item), ALWAYS).lastOrNull()
                     row(shown.getValue(item.id), item, last?.role, last?.start, last?.end, last?.allDay ?: (item.allDay == true), conflicted)
                 }
-            return AgendaList(buckets, done)
+            val (past, later) = beyond(wire.filter { it.id !in inBuckets }, window(today))
+                .map { row(shown.getValue(it.item.id), it.item, it.role, it.start, it.end, it.allDay, conflicted) to (it.days.last < today) }
+                .partition { it.second }
+            val folded = mapOf(Fold.LATER to later.map { it.first }, Fold.PAST to past.map { it.first }.asReversed(), Fold.DONE to done)
+            return AgendaList(buckets, folded.filterValues { it.isNotEmpty() })
         }
+
+        /** The last entry of each of [items], all of whose entries are beyond [window], in the order of time. */
+        private fun beyond(items: List<Item>, window: DateRange): List<Agenda.Entry> =
+            Agenda.entries(items.filter { !Agenda.isDone(it.fields) }, ALWAYS)
+                .filter { it.role != Agenda.Role.SESSION && !it.days.meets(window) }
+                .associateBy { it.item.id }.values.sortedBy { it.days.first }
 
         private fun bucketOf(days: DateRange, today: LocalDate, sunday: LocalDate, done: Boolean): Bucket? = when {
             days.last < today -> if (done) null else Bucket.PAST
