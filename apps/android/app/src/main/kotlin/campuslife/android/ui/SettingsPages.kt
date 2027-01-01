@@ -26,9 +26,9 @@ internal fun SettingsPages(
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
     if (backup != null) {
-        val state by backup.state.collectAsStateWithLifecycle()
-        LaunchedEffect(state.arrived) {
-            if (state.arrived) {
+        val arrived by backup.arrived.collectAsStateWithLifecycle()
+        LaunchedEffect(arrived) {
+            if (arrived) {
                 page = SettingsPage.BACKUP
                 backup.shown()
             }

@@ -29,9 +29,12 @@ enum class Unfit {
 /** A repository as GitHub describes it now, and why it is [unfit], if it is. */
 data class Found(val id: Long, val ownerId: Long, val name: String, val unfit: Unfit?)
 
+/** An account of GitHub's: its [id] stays, its [login] is how it is called now. */
+data class Account(val id: Long, val login: String)
+
 /** What the account shows the app: its repositories and where the app is installed. */
 data class Reach(
-    val account: String,
+    val account: Account,
     val repositories: List<Found>,
     /** Whether the app is installed anywhere, so that it can see any repository at all. */
     val installed: Boolean,
@@ -45,22 +48,24 @@ data class Reach(
     val unread: Boolean,
 ) {
     /** Whether the account's own repository of that [name] is listed. */
-    fun lists(name: String): Boolean = repositories.any { it.name.equals("$account/$name", ignoreCase = true) }
+    fun lists(name: String): Boolean = repositories.any { it.name.equals("${account.login}/$name", ignoreCase = true) }
+
+    /** The first name from [name] on that no repository of the account has in the list. */
+    fun free(name: String): String = generateSequence(name, Repositories::nextName).first { !lists(it) }
 }
 
 /** The repositories the user lets the app see: choosing one, making one, and whether the chosen one may be written to. */
-class Repositories(private val connection: GitHubConnection) {
+class Repositories(private val approval: Approval) {
     /** Everything the account shows the app now. */
     fun reach(): Reach {
-        val user = get("/user").json().members()
-        val userId = user.number("id")
+        val account = get("/user").json().members().let { Account(it.number("id"), it.text("login")) }
         val installations = pages("/user/installations", "installations").filter { it.textOrNull("suspended_at") == null }
         val lists = installations.map { repositoriesOf(it.number("id")) }
         return Reach(
-            account = user.text("login"),
+            account = account,
             repositories = lists.filterNotNull().flatten().map(::foundOf).distinctBy { it.id }.sortedBy { it.name.lowercase() },
             installed = installations.isNotEmpty(),
-            makes = installations.any { (it["account"] as? JsonObject)?.numberOrNull("id") == userId },
+            makes = installations.any { (it["account"] as? JsonObject)?.numberOrNull("id") == account.id },
             narrow = installations.firstOrNull { it.text("repository_selection") != "selected" }
                 ?.let { it.textOrNull("html_url")?.let(GitHubUrl::of) ?: GitHubConnection.INSTALL },
             more = installations.size >= MOST || lists.any { it != null && it.size >= MOST },
@@ -77,20 +82,14 @@ class Repositories(private val connection: GitHubConnection) {
         null
     }
 
-    /** Whether [account] has a repository of that [name] which the app sees, also one that no list shows yet. */
-    fun isThere(account: String, name: String): Boolean = try {
-        get("/repos/$account/$name")
-        true
-    } catch (_: GitHubTrouble.Missing) {
-        false
-    }
-
-    /** Whether the chosen repository may be written to. */
+    /** Whether the repository [chosen] may be written to. */
     sealed interface Standing {
-        data class Fit(val chosen: Chosen) : Standing
+        val chosen: Chosen
+
+        data class Fit(override val chosen: Chosen) : Standing
 
         /** [found] is the repository as it is now, if it is there. */
-        data class Refused(val why: Unfit, val found: Found?) : Standing
+        data class Refused(override val chosen: Chosen, val why: Unfit, val found: Found?) : Standing
     }
 
     /**
@@ -99,11 +98,11 @@ class Repositories(private val connection: GitHubConnection) {
      * [GitHubTrouble] when GitHub does not say, which is no yes either.
      */
     fun standing(): Standing {
-        val chosen = connection.now().chosen ?: throw GitHubTrouble.Ended()
-        val found = look(chosen.repository.id) ?: return Standing.Refused(Unfit.GONE, null)
-        if (found.ownerId != chosen.repository.ownerId) return Standing.Refused(Unfit.TRANSFERRED, found)
-        found.unfit?.let { return Standing.Refused(it, found) }
-        val now = connection.renamed(found.id, found.name) ?: throw GitHubTrouble.Ended()
+        val chosen = approval.now().chosen ?: throw GitHubTrouble.Ended()
+        val found = look(chosen.repository.id)?.found ?: return Standing.Refused(chosen, Unfit.GONE, null)
+        if (found.ownerId != chosen.repository.ownerId) return Standing.Refused(chosen, Unfit.TRANSFERRED, found)
+        found.unfit?.let { return Standing.Refused(chosen, it, found) }
+        val now = approval.renamed(found.id, found.name) ?: throw GitHubTrouble.Ended()
         // The user chose another one while GitHub was asked: this answer is not about that.
         return if (now.repository.id == found.id) Standing.Fit(now) else standing()
     }
@@ -118,36 +117,116 @@ class Repositories(private val connection: GitHubConnection) {
         data class Refused(val name: String?, val why: Unfit) : Choice
     }
 
-    /** Chooses the repository [id] for [account], if GitHub still describes it as fit. */
+    /** Chooses the repository [id] for the account of that name, if GitHub still describes it as fit. */
     fun choose(account: String, id: Long, evenSo: Boolean = false): Choice {
-        val found = look(id) ?: return Choice.Refused(null, Unfit.GONE)
+        val described = look(id) ?: return Choice.Refused(null, Unfit.GONE)
+        val found = described.found
         found.unfit?.let { return Choice.Refused(found.name, it) }
         val holds = holds(id)
         if (holds == Holds.OTHER && !evenSo) return Choice.HoldsOther(found)
-        val before = connection.now().chosen?.repository?.takeIf { it.id == id }
-        return take(account, found, made = before?.made ?: false, backup = holds == Holds.BACKUP)
-    }
-
-    /**
-     * Makes a private repository of that [name] in the user's own account and chooses it. Throws [GitHubTrouble.Invalid] when
-     * GitHub does not take the name; after any other trouble the repository may be there.
-     */
-    fun make(account: String, name: String): Choice {
-        val asked = buildJsonObject {
-            put("name", name)
-            put("private", true)
-            // A first commit: no branch can be made in an empty repository.
-            put("auto_init", true)
-        }
-        val found = foundOf(connection.send { Ask("POST", GitHubUrl.api("/user/repos"), it, GitHubConnection.jsonOf(asked)) }.done().json().members())
-        found.unfit?.let { return Choice.Refused(found.name, it) }
-        return take(account, found, made = true, backup = false)
+        val now = approval.now()
+        val made = now.chosen?.repository?.takeIf { it.id == id }?.made ?: now.wish?.let(described::isOf) ?: false
+        return take(account, found, made, backup = holds == Holds.BACKUP)
     }
 
     private fun take(account: String, found: Found, made: Boolean, backup: Boolean): Choice {
         val chosen = Chosen(account, Repository(found.id, found.ownerId, found.name, made))
-        connection.choose(chosen)
+        approval.choose(chosen)
         return Choice.Made(chosen, backup)
+    }
+
+    /** What became of a [Wish] for a new repository. */
+    sealed interface Wished {
+        /** The app made it, and [choice] is what came of choosing it. [late] is that it was asked for before, and GitHub's answer on that was lost. */
+        data class Ours(val choice: Choice, val late: Boolean) : Wished
+
+        /** Another repository of the account has that [name], and the one wished for was not made. */
+        data class Taken(val name: String) : Wished
+
+        /** There is one of that [name], which GitHub does not show the app: it can be the one wished for, or another. */
+        data class Hidden(val name: String) : Wished
+
+        /** GitHub takes no such [name]. */
+        data class NoName(val name: String) : Wished
+
+        /** GitHub does not say whether the one of that [name] was made. */
+        data class Unknown(val name: String) : Wished
+    }
+
+    /**
+     * Makes a private repository of that [name] for [account] and chooses it. It goes by a mark of its own, written down before
+     * GitHub is asked and kept there in the repository's description (D56), so a lost answer leaves no second one behind: whether the
+     * one asked for before is there is settled first. Throws a [GitHubTrouble] when nothing was made.
+     */
+    fun make(account: Account, name: String): Wished {
+        val open = openWish(account)
+        val became = open?.let { becameOrUnknown(account, it) }
+        if (became != null && (became !is Wished.Taken || became.name.equals(name, ignoreCase = true))) return became
+        // What was sent before may still arrive, and under the same mark it is known then too.
+        val again = open?.takeIf { became == null && it.name.equals(name, ignoreCase = true) }
+        val wish = again ?: Wish.made(account.id, name).also(approval::wish)
+        val failure = try {
+            return Wished.Ours(ours(account, sent(wish)), late = false)
+        } catch (failure: GitHubTrouble) {
+            failure
+        }
+        val exists = failure is GitHubTrouble.Invalid && failure.exists
+        if (failure.mayBeDone || exists && again != null) {
+            val found = becameOrUnknown(account, wish) ?: if (exists) Wished.Hidden(wish.name) else throw failure
+            return if (found is Wished.Ours) found.copy(late = false) else found
+        }
+        if (again == null) approval.settled(wish)
+        return when {
+            exists -> Wished.Taken(name)
+            failure is GitHubTrouble.Invalid && failure.field == "name" -> Wished.NoName(name)
+            else -> throw failure
+        }
+    }
+
+    /**
+     * What became of the repository that [account] asked for and had no answer on, which is chosen if it is there. Null where GitHub
+     * has none of that name, or none was asked for.
+     */
+    fun settle(account: Account): Wished? = openWish(account)?.let { became(account, it) }
+
+    private fun openWish(account: Account): Wish? = approval.now().wish?.takeIf { it.account == account.id }
+
+    /** Asks for the repository of [wish] by its name, as a list can lag behind. */
+    private fun became(account: Account, wish: Wish): Wished? {
+        val there = try {
+            describedIn(get("/repos/${account.login}/${wish.name}"))
+        } catch (_: GitHubTrouble.Missing) {
+            return null
+        }
+        if (there.isOf(wish)) return Wished.Ours(ours(account, there), late = true)
+        approval.settled(wish)
+        return Wished.Taken(wish.name)
+    }
+
+    /** As [became]; where GitHub does not say, that is what is known, unless the approval has ended. */
+    private fun becameOrUnknown(account: Account, wish: Wish): Wished? = try {
+        became(account, wish)
+    } catch (silent: GitHubTrouble) {
+        if (approval.now().tokens == null) throw silent
+        Wished.Unknown(wish.name)
+    }
+
+    private fun sent(wish: Wish): Described {
+        val asked = buildJsonObject {
+            put("name", wish.name)
+            put("description", "$MADE_FOR ${wish.mark}")
+            put("private", true)
+            // A first commit: no branch can be made in an empty repository.
+            put("auto_init", true)
+        }
+        return describedIn(approval.send { Ask("POST", GitHubUrl.api("/user/repos"), it, GitHubConnection.jsonOf(asked)) }.done())
+    }
+
+    /** Chooses [made], which the app made. */
+    private fun ours(account: Account, made: Described): Choice {
+        val unfit = made.found.unfit ?: return take(account.login, made.found, made = true, backup = false)
+        approval.now().wish?.let(approval::settled)
+        return Choice.Refused(made.found.name, unfit)
     }
 
     private enum class Holds { NOTHING, OTHER, BACKUP }
@@ -170,9 +249,17 @@ class Repositories(private val connection: GitHubConnection) {
         emptyList()
     }
 
-    private fun look(id: Long): Found? = try {
-        foundOf(get("/repositories/$id").json().members()).also {
-            if (it.id != id) throw GitHubTrouble.Strange("another repository than the one asked for")
+    /** A repository, and what is written beside it for people. */
+    private class Described(val found: Found, private val description: String) {
+        /** Whether this is the one that came of [wish]. The user can write more beside it, and give it away. */
+        fun isOf(wish: Wish): Boolean = wish.mark in description && found.ownerId == wish.account
+    }
+
+    private fun describedIn(answer: Answer): Described = answer.json().members().let { Described(foundOf(it), it.textOrNull("description").orEmpty()) }
+
+    private fun look(id: Long): Described? = try {
+        describedIn(get("/repositories/$id")).also {
+            if (it.found.id != id) throw GitHubTrouble.Strange("another repository than the one asked for")
         }
     } catch (_: GitHubTrouble.Missing) {
         null
@@ -201,7 +288,7 @@ class Repositories(private val connection: GitHubConnection) {
         return Found(said.number("id"), owner.number("id"), said.text("full_name"), unfit)
     }
 
-    private fun get(path: String): Answer = connection.send { Ask("GET", GitHubUrl.api(path), it) }.done()
+    private fun get(path: String): Answer = approval.send { Ask("GET", GitHubUrl.api(path), it) }.done()
 
     /** Every entry of a list GitHub gives in pages, up to [MOST]. */
     private fun pages(path: String, name: String): List<JsonObject> {
@@ -227,5 +314,14 @@ class Repositories(private val connection: GitHubConnection) {
         fun isName(text: String): Boolean = NAME.matches(text) && text != "." && text != ".." && !text.endsWith(".git", ignoreCase = true)
 
         private val NAME = Regex("[A-Za-z0-9._-]{1,100}")
+
+        /** What stands beside a repository the app made, before its mark: GitHub shows it to the user. */
+        private const val MADE_FOR = "CampusLife 앱이 백업을 두려고 만든 저장소입니다. 앱이 알아보는 표시:"
+
+        /** The name to offer after [name]: `notes`, `notes-2`, `notes-3`. */
+        internal fun nextName(name: String): String =
+            COUNTED.matchEntire(name)?.destructured?.let { (stem, count) -> "$stem-${count.toInt() + 1}" } ?: "$name-2"
+
+        private val COUNTED = Regex("(.*)-([2-9]|[1-9][0-9]{1,3})")
     }
 }

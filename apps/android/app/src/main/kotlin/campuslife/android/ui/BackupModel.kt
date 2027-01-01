@@ -1,20 +1,27 @@
 package campuslife.android.ui
 
 import android.util.Log
-import campuslife.android.github.ComingBack
 import campuslife.android.github.Connection
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubConnection.Left
 import campuslife.android.github.GitHubConnection.Returned
 import campuslife.android.github.GitHubTrouble
-import campuslife.android.github.GitHubUrl
-import campuslife.android.github.Reach
 import campuslife.android.github.Repositories
 import campuslife.android.github.Repositories.Choice
+import campuslife.android.github.Repositories.Wished
 import campuslife.android.github.Unfit
 import campuslife.android.github.chosen
 import campuslife.android.github.tokens
+import campuslife.android.ui.BackupState.Approving
+import campuslife.android.ui.BackupState.AtGitHub
+import campuslife.android.ui.BackupState.Choosing
+import campuslife.android.ui.BackupState.Ending
+import campuslife.android.ui.BackupState.MustRenew
+import campuslife.android.ui.BackupState.NoBrowser
+import campuslife.android.ui.BackupState.Reading
+import campuslife.android.ui.BackupState.Unconnected
+import campuslife.android.ui.BackupState.Using
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,74 +39,24 @@ import kotlinx.coroutines.sync.withLock
  * a press, or as the screen comes to the front while there is a connection; nothing repeats by itself. The work runs in [scope],
  * off the main thread in the app, one thing after another; only [disconnect] waits for none of it.
  */
-class BackupModel(private val connection: GitHubConnection, private val repositories: Repositories, private val scope: CoroutineScope) {
-    /** What the last thing done came to, for the user. */
-    sealed interface Said {
-        enum class Done : Said {
-            DECLINED, LATE, NOT_THIS_ONE, NOT_STORED, NO_BROWSER, HOLDS_BACKUP, DISCONNECTED,
-            NAME_TAKEN, NAME_REFUSED, ALREADY_THERE, MAYBE_MADE, MADE_AFTER_ALL,
-        }
-
-        data class Trouble(val why: GitHubTrouble) : Said
-
-        data class Refused(val name: String?, val why: Unfit) : Said
-
-        /** Disconnected here, and perhaps not at GitHub. */
-        data class StillValid(val left: Left.Valid) : Said
-    }
-
-    /** What GitHub says of the chosen repository since the screen came to the front. */
-    sealed interface Standing {
-        data object Unknown : Standing
-
-        data object Fit : Standing
-
-        data class Refused(val why: Unfit, val found: Found?) : Standing
-
-        /** GitHub was asked and did not say. */
-        data object NotTold : Standing
-    }
-
-    data class State(
-        val busy: Boolean = false,
-        /** GitHub is being asked something. */
-        val asking: Boolean = false,
-        /** An approval came back, and GitHub is asked for what it gives. */
-        val approving: Boolean = false,
-        /** The connection is being ended. */
-        val ending: Boolean = false,
-        val said: Said? = null,
-        /** What the account shows, once asked. */
-        val reach: Reach? = null,
-        val standing: Standing = Standing.Unknown,
-        /** The repository that holds other things, and was not chosen yet. */
-        val asks: Found? = null,
-        /** The user looks for another repository than the one chosen. */
-        val changing: Boolean = false,
-        /** The name typed for a new repository. */
-        val name: String = PROPOSED,
-        /** The name of a repository that was asked for, and may have been made or not. */
-        val maybeMade: String? = null,
-        /** A page to open in the browser, until [opened]. */
-        val open: GitHubUrl? = null,
-        /** The browser came back, and the screen is to show, until [shown]. */
-        val arrived: Boolean = false,
-    )
-
+class BackupModel(private val connection: GitHubConnection, private val scope: CoroutineScope) {
     /** Null until it is read. */
     val connected: StateFlow<Connection?> = connection.state
 
-    private val current = MutableStateFlow(State())
-    val state: StateFlow<State> = current.asStateFlow()
+    private val current = MutableStateFlow<BackupState>(Reading)
+    val state: StateFlow<BackupState> = current.asStateFlow()
 
-    private val inTurn = Mutex()
+    private val came = MutableStateFlow(false)
 
-    /** What was asked for since the last [disconnect]; what an older [Turn] finds is no longer told. */
+    /** The browser came back, and the app is to open this screen, until [shown]. */
+    val arrived: StateFlow<Boolean> = came.asStateFlow()
+
+    /** What was asked for since the last [disconnect]; what an older [Turn] finds is no longer shown. */
     @Volatile
     private var since = Since()
 
     private class Since {
-        val left = AtomicInteger()
+        val turns = Mutex()
         val lookWaits = AtomicBoolean()
     }
 
@@ -111,272 +68,306 @@ class BackupModel(private val connection: GitHubConnection, private val reposito
         unseen()
         val since = since
         if (since.lookWaits.getAndSet(true)) return
+        current.update { it.asked() }
         work {
             since.lookWaits.set(false)
-            val before = state.value.said
             lookNow()
-            // What went wrong before is over once GitHub answers, and without a connection it was not asked.
-            if (before is Said.Trouble && connection.now().tokens != null && state.value.said === before) said(null)
         }
     }
 
     /** The screen left the front. */
     fun unseen() {
         fronts.incrementAndGet()
-        current.update { it.copy(standing = Standing.Unknown) }
+        current.update {
+            when (it) {
+                is Using.Asked -> it
+                is Using.Unknown -> it
+                is Using -> it.doubted()
+                is Choosing -> it.with(it.news, it.instead?.doubted())
+                else -> it
+            }
+        }
     }
 
     /** A press on "GitHub 연결", and on "다시 연결". */
-    fun connect() = work {
-        // The approval can have come back just before the press.
-        if (connection.now().tokens != null) return@work
-        said(null)
-        val page = connection.begin()
-        change { it.copy(open = page) }
+    fun connect() {
+        val from = current.value
+        work {
+            if (isOver(from) || connection.now().tokens != null) return@work
+            show(AtGitHub(connection.begin()))
+        }
     }
 
     /** The browser came back with [address], which anybody can have sent. */
     fun returned(address: String) {
-        current.update { it.copy(arrived = true) }
+        came.value = true
         work {
-            val approves = connection.now() is Connection.UnderWay && ComingBack.of(address) is ComingBack.Approved
-            change { it.copy(asking = approves, approving = approves) }
-            val returned = connection.returned(address)
-            change { it.copy(asking = false, approving = false) }
-            when (returned) {
+            if (connection.awaits(address)) show(Approving)
+            when (connection.returned(address)) {
                 Returned.APPROVED -> {
-                    change { it.copy(said = null, reach = null) }
                     lookNow()
                     // With the app installed nowhere there is nothing to choose from: the next page is the one that installs it.
-                    if (state.value.reach?.installed == false) change { it.copy(open = GitHubConnection.INSTALL) }
+                    change { if (it is Choosing.Uninstalled) it.copy(page = GitHubConnection.INSTALL) else it }
                 }
-                Returned.DECLINED -> said(Said.Done.DECLINED)
-                Returned.LATE -> said(Said.Done.LATE)
-                Returned.NOT_OURS -> if (connection.now() is Connection.UnderWay) said(Said.Done.NOT_THIS_ONE) else lookNow()
+                Returned.DECLINED -> rest(Said.Declined)
+                Returned.LATE -> rest(Said.Late)
+                Returned.NOT_OURS -> if (connection.now() is Connection.UnderWay) rest(Said.NotThisOne) else lookNow()
             }
         }
     }
 
-    fun cancel() = work {
-        connection.cancel()
-        said(null)
+    fun cancel() {
+        val from = current.value
+        work {
+            if (isOver(from)) return@work
+            connection.cancel()
+            rest(null)
+        }
     }
 
-    fun choose(found: Found) = work { choose(found, evenSo = false) }
+    fun choose(found: Found) = press<Choosing.Listed>({ it.fresh() }) { choose(it.reach.account.login, found, evenSo = false) }
 
     /** The repository that holds other things is chosen all the same. */
-    fun chooseEvenSo() = work { state.value.asks?.let { choose(it, evenSo = true) } }
+    fun chooseEvenSo() = press<Choosing.Listed>({ if (it.question == null) it else it.fresh() }) { from ->
+        from.question?.let { choose(from.reach.account.login, it, evenSo = true) }
+    }
 
-    fun chooseNone() = current.update { it.copy(asks = null) }
+    fun chooseNone() = press<Choosing.Listed>({ it.copy(question = null) })
 
-    fun rename(name: String) = current.update { it.copy(name = name) }
+    fun rename(name: String) = current.update { if (it is Choosing.Listed) it.copy(name = NewName(name, typed = true)) else it }
 
-    /** Makes the repository of the name typed, unless one that was asked for before is there after all. */
-    fun make() = work {
-        val name = state.value.name.trim()
-        if (!Repositories.isName(name)) return@work said(Said.Done.NAME_REFUSED)
-        said(null)
-        if (state.value.maybeMade != null && !knowsItWasNotMade()) return@work
-        val account = state.value.reach?.account ?: readReach().account
-        change { it.copy(asking = true, maybeMade = name) }
-        val made = try {
-            repositories.make(account, name)
-        } catch (failure: GitHubTrouble) {
-            return@work notMade(name, failure)
-        }
-        change { it.copy(maybeMade = null) }
-        take(made)
+    /** Makes the repository of the name that is offered or typed. One that the account has already is not asked for. */
+    fun make() = press<Choosing.Listed>(
+        { from ->
+            val name = from.offered.trim()
+            when {
+                !from.reach.makes -> from
+                !Repositories.isName(name) -> from.copy(news = null, name = from.name.copy(fault = NewName.Fault.REFUSED))
+                from.reach.lists(name) -> from.copy(news = null, name = after(name))
+                else -> from.fresh()
+            }
+        },
+    ) { from ->
+        val front = fronts.get()
+        became(repositories.make(from.reach.account, from.offered.trim()), front)
     }
 
     /** Shows the other repositories; the one chosen stays until another is. */
-    fun change() = work {
-        change { it.copy(said = null, changing = true, reach = null) }
-        readReach()
-    }
+    fun change() = press<Using>({ Choosing.Unlisted(instead = it, News.Asked) }) { list() }
 
-    fun changeNot() = current.update { it.copy(changing = false, asks = null, said = null) }
+    fun changeNot() = press<Choosing>({ it.instead ?: it })
+
+    /** Goes on with the chosen repository under the account it went to, which the user was told of. */
+    fun keep() = press<Using>({ if (it is Using.Moved) it.asked() else it }) { from ->
+        if (from is Using.Moved) choose(approval.account(), from.to, evenSo = true)
+    }
 
     /** Ends the connection here at once, whatever else is being done, and waits for GitHub's word on it alone. */
     fun disconnect() {
-        val now = Since().also { since = it }
-        current.value = State(busy = true, ending = true, asking = connected.value?.tokens != null)
-        scope.launch {
-            val said = try {
-                when (val left = connection.disconnect()) {
-                    is Left.Valid -> Said.StillValid(left)
-                    Left.Nothing -> Said.Done.DISCONNECTED
-                }
-            } catch (failure: IOException) {
-                Log.w(TAG, "the connection was not deleted", failure)
-                Said.Done.NOT_STORED
-            }
-            if (since === now) current.update { State(said = said, busy = now.left.get() > 0, arrived = it.arrived) }
+        since = Since()
+        if (connected.value?.tokens != null) current.value = Ending
+        work {
+            val left = connection.disconnect()
+            show(Unconnected(if (left is Left.Valid) Said.StillValid(left) else Said.Disconnected))
         }
     }
 
-    /** Opens a page of GitHub's. */
-    fun open(page: GitHubUrl) = current.update { it.copy(open = page) }
-
     /** The page was opened, unless there is [noBrowser]. */
-    fun opened(noBrowser: Boolean = false) = current.update { it.copy(open = null, said = if (noBrowser) Said.Done.NO_BROWSER else it.said) }
+    fun opened(noBrowser: Boolean = false) {
+        current.update {
+            when (it) {
+                is AtGitHub -> if (noBrowser) NoBrowser else it.copy(page = null)
+                is Choosing.Uninstalled -> it.copy(page = null)
+                else -> it
+            }
+        }
+        if (noBrowser) noBrowser()
+    }
 
-    fun shown() = current.update { it.copy(arrived = false) }
+    /** A page the user pressed for could not be opened. */
+    fun noBrowser() = work {
+        change {
+            when (it) {
+                is Unconnected -> Unconnected(Said.NoBrowser)
+                is MustRenew -> it.copy(said = Said.NoBrowser)
+                is Choosing -> it.with(Said.NoBrowser)
+                else -> it
+            }
+        }
+    }
 
-    /** One thing the user asked for, from its turn to its end. It tells nothing more once the user has disconnected. */
+    fun shown() {
+        came.value = false
+    }
+
+    /** One thing the user asked for, from its turn to its end. It shows nothing more once the user has disconnected. */
     private inner class Turn(private val begun: Since) {
-        fun change(to: (State) -> State) = current.update { if (since === begun) to(it) else it }
+        /** The connection this began under, which is not the one that is made after an end. */
+        val approval = connection.held()
+        val repositories = Repositories(approval)
 
-        fun said(what: Said?) = change { it.copy(said = what) }
+        val isLate: Boolean get() = since !== begun
 
+        fun change(to: (BackupState) -> BackupState) = current.update { if (isLate) it else to(it) }
+
+        fun show(state: BackupState) = change { state }
+
+        /** Shows the connection as it is now with nothing under way, and what was [said] last. */
+        fun rest(said: Said?) {
+            val now = connection.now()
+            change { it.at(now, said) }
+        }
+
+        /** Whether a press that was made on [from] has nothing to go by any more: the user saw it once, and it was pressed twice. */
+        fun isOver(from: BackupState): Boolean = from != Reading && current.value != from
+
+        /** Asks GitHub for what the present connection shows. */
         fun lookNow() {
             val now = connection.now()
-            if (now.tokens == null) return
-            change { it.copy(asking = true) }
-            if (now is Connection.Unchosen) {
-                val reach = readReach()
-                val settled = settled(reach)
-                val only = reach.repositories.singleOrNull()
-                val alone = settled && reach.narrow == null && !reach.unread
-                if (only != null && only.unfit == null && alone && state.value.asks == null) choose(only, evenSo = false)
-            } else {
-                readStanding()
-                connection.account()
-                if (state.value.changing) settled(readReach())
+            if (now.tokens == null) return change { if (it.isOf(now)) it else it.at(now, null) }
+            change { it.at(now, null).asked() }
+            if (now is Connection.Connected) {
+                val front = fronts.get()
+                val using = standing()
+                change { from ->
+                    val seen = if (fronts.get() == front) using else using.doubted()
+                    if (from is Choosing) from.with(from.news, seen) else seen
+                }
+            }
+            if (current.value is Choosing) list()
+        }
+
+        /** How the chosen repository stands, as GitHub says now. */
+        private fun standing(): Using {
+            approval.account()
+            val standing = repositories.standing()
+            val before = current.value.let { if (it is Choosing) it.instead else it as? Using }
+            val note = before?.note.takeIf { before?.chosen?.repository?.id == standing.chosen.repository.id }
+            return when (standing) {
+                is Repositories.Standing.Fit -> Using.Fit(standing.chosen, note)
+                is Repositories.Standing.Refused -> standing.found?.takeIf { standing.why == Unfit.TRANSFERRED }?.let { Using.Moved(standing.chosen, it, note) }
+                    ?: Using.Refused(standing.chosen, standing.why, note)
             }
         }
 
-        private fun readStanding() {
-            val front = fronts.get()
-            val found = when (val standing = repositories.standing()) {
-                is Repositories.Standing.Fit -> Standing.Fit
-                is Repositories.Standing.Refused -> Standing.Refused(standing.why, standing.found)
-            }
-            stands(found, front)
-        }
-
-        private fun stands(standing: Standing, front: Int) = change { if (fronts.get() == front) it.copy(standing = standing) else it }
-
-        /** Reads what the account shows, and so perhaps what became of a repository that was asked for. */
-        fun readReach(): Reach {
-            change { it.copy(asking = true) }
+        /** Reads what the account shows, and takes what needs no choice: the repository that was asked for before, or the only one. */
+        fun list() {
             val reach = repositories.reach()
+            if (!reach.installed) return change { if (it is Choosing) Choosing.Uninstalled(reach.account.login, it.instead, news = null) else it }
             change {
-                val there = it.maybeMade != null && reach.lists(it.maybeMade)
-                if (there) it.copy(reach = reach, maybeMade = null, asks = null, said = Said.Done.MADE_AFTER_ALL) else it.copy(reach = reach)
-            }
-            return reach
-        }
-
-        /** Settles whether a repository asked for before was made, which [reach] did not list. False if it is there and no list shows it yet. */
-        fun settled(reach: Reach): Boolean {
-            val before = state.value.maybeMade ?: return true
-            val there = repositories.isThere(reach.account, before)
-            change {
-                when {
-                    there -> it.copy(maybeMade = null, asks = null, said = Said.Done.MADE_AFTER_ALL)
-                    it.said == Said.Done.MAYBE_MADE -> it.copy(maybeMade = null, said = null)
-                    else -> it.copy(maybeMade = null)
+                when (it) {
+                    is Choosing.Listed -> it.copy(reach = reach, question = reach.repositories.firstOrNull { now -> now.id == it.question?.id && now.unfit == null })
+                    is Choosing -> Choosing.Listed(reach, it.instead, it.news)
+                    else -> it
                 }
             }
-            return !there
-        }
-
-        /** Whether it is sure now that the repository asked for before was not made. If it was, or GitHub does not say, the user is told. */
-        fun knowsItWasNotMade(): Boolean {
-            try {
-                val reach = readReach()
-                return state.value.maybeMade != null && settled(reach)
-            } catch (failure: GitHubTrouble) {
-                if (connection.now().tokens == null) throw failure
-                Log.w(TAG, "whether the repository was made is still not known", failure)
-                said(Said.Done.MAYBE_MADE)
-                return false
-            }
-        }
-
-        fun notMade(name: String, failure: GitHubTrouble) {
-            if (mayBeDone(failure)) {
-                Log.w(TAG, "whether the repository was made is not known", failure)
-                said(Said.Done.MAYBE_MADE)
-                // It may be there, so it is looked for, and not made again.
-                try {
-                    readReach()
-                } catch (again: GitHubTrouble) {
-                    if (connection.now().tokens == null) throw again
-                    Log.w(TAG, "nor do the repositories say so", again)
-                }
-                return
-            }
-            change { it.copy(maybeMade = null) }
-            if (failure !is GitHubTrouble.Invalid || !failure.exists && failure.field != "name") throw failure
-            when {
-                !failure.exists -> said(Said.Done.NAME_REFUSED)
-                readReach().lists(name) -> change { it.copy(said = Said.Done.ALREADY_THERE, asks = null) }
-                else -> change { it.copy(said = Said.Done.NAME_TAKEN, name = nextName(name)) }
-            }
-        }
-
-        fun choose(found: Found, evenSo: Boolean) {
-            change { it.copy(said = null, asking = true) }
             val front = fronts.get()
-            val account = state.value.reach?.account ?: connection.account()
-            val choice = repositories.choose(account, found.id, evenSo)
-            take(choice)
-            if (choice is Choice.Made) stands(Standing.Fit, front)
+            repositories.settle(reach.account)?.let { return became(it, front) }
+            // The one that was asked for and is not there may still come.
+            val awaited = approval.now().wish?.account == reach.account.id
+            val only = reach.repositories.singleOrNull()?.takeIf { it.unfit == null && reach.narrow == null && !reach.unread && !awaited }
+            val listed = current.value as? Choosing.Listed
+            if (only != null && listed != null && listed.instead == null && listed.question == null) return choose(reach.account.login, only, evenSo = false)
+            change { if (it is Choosing) it.with(news = null) else it }
         }
 
-        fun take(choice: Choice) = when (choice) {
-            is Choice.Made -> change {
-                it.copy(said = if (choice.backup) Said.Done.HOLDS_BACKUP else null, asks = null, changing = false, reach = null, name = PROPOSED)
+        fun choose(account: String, found: Found, evenSo: Boolean) {
+            val front = fronts.get()
+            took(repositories.choose(account, found.id, evenSo), front, late = false)
+        }
+
+        /** Shows what became of a repository that was asked for, of which GitHub spoke since the screen came to the [front]th time. */
+        fun became(wished: Wished, front: Int) = when (wished) {
+            is Wished.Ours -> took(wished.choice, front, wished.late)
+            // What the user has typed meanwhile is another name.
+            is Wished.Taken -> listed { it.copy(news = null, name = if (it.name.typed && it.offered.trim() != wished.name) it.name else after(wished.name)) }
+            is Wished.NoName -> listed { it.copy(news = null, name = NewName(wished.name, typed = true, NewName.Fault.REFUSED)) }
+            is Wished.Hidden -> listed { it.copy(news = Said.Hidden(wished.name)) }
+            is Wished.Unknown -> listed { it.copy(news = Said.MaybeMade(wished.name)) }
+        }
+
+        private fun took(choice: Choice, front: Int, late: Boolean) = when (choice) {
+            is Choice.Made -> {
+                val note = if (choice.backup) Note.HOLDS_BACKUP else if (late) Note.MADE_BEFORE else null
+                val fit = Using.Fit(choice.chosen, note)
+                change { if (fronts.get() == front) fit else fit.doubted() }
             }
-            is Choice.HoldsOther -> change { it.copy(asks = choice.found) }
-            is Choice.Refused -> change { it.copy(said = Said.Refused(choice.name, choice.why), asks = null) }
+            is Choice.HoldsOther -> listed { it.copy(news = null, question = choice.found) }
+            is Choice.Refused -> change {
+                when (it) {
+                    is Choosing.Listed -> it.copy(news = Said.Refused(choice.name, choice.why), question = null)
+                    is Using -> Using.Refused(it.chosen, choice.why, it.note)
+                    else -> it
+                }
+            }
+        }
+
+        private fun listed(to: (Choosing.Listed) -> Choosing.Listed) = change { if (it is Choosing.Listed) to(it) else it }
+    }
+
+    /**
+     * A press counts where the screen offers it, and that is where nothing is under way: [to] is what is seen at once. Where that is
+     * GitHub being asked, [step] does the asking, for what was pressed on.
+     */
+    private inline fun <reified S : BackupState> press(to: (S) -> BackupState, noinline step: Turn.(S) -> Unit = {}) {
+        while (true) {
+            val from = current.value as? S ?: return
+            if (from.asks) return
+            val next = to(from)
+            if (!current.compareAndSet(from, next)) continue
+            if (next.asks) work { step(from) }
+            return
         }
     }
 
     /** Runs [step] after those before it. What goes wrong is said, and ends it: only the user starts it again. */
     private fun work(step: Turn.() -> Unit) {
         val begun = since
-        val turn = Turn(begun)
-        begun.left.incrementAndGet()
-        turn.change { it.copy(busy = true) }
         scope.launch {
-            inTurn.withLock {
+            begun.turns.withLock {
+                val turn = Turn(begun)
+                if (turn.isLate) return@withLock
                 try {
-                    if (begun === since) turn.step()
+                    turn.step()
+                    if (current.value.asks) turn.rest(null)
                 } catch (failure: GitHubTrouble) {
-                    // It is not known any more how the repository stands.
-                    turn.change { it.copy(said = Said.Trouble(failure), standing = Standing.NotTold) }
+                    turn.rest(Said.Trouble(failure))
                 } catch (failure: IOException) {
                     Log.w(TAG, "the connection was not stored", failure)
-                    turn.said(Said.Done.NOT_STORED)
-                } finally {
-                    val left = begun.left.decrementAndGet()
-                    turn.change { it.copy(busy = left > 0, asking = false, approving = false) }
+                    turn.rest(Said.NotStored)
                 }
             }
         }
     }
 
-    companion object {
-        private const val TAG = "BackupModel"
+    private companion object {
+        const val TAG = "BackupModel"
 
-        /** The name a new repository is offered, which the user may change. */
-        const val PROPOSED = "campuslife-backup"
+        /** As GitHub is asked for something new, what was said of a name before is over. */
+        fun Choosing.Listed.fresh(): Choosing.Listed = copy(news = News.Asked, name = name.copy(fault = null))
 
-        /** Where a new repository is made on GitHub's own page, for who has none to show the app. */
-        val MAKE_AT_GITHUB: GitHubUrl = GitHubUrl.web("/new?name=$PROPOSED&visibility=private&owner=@me")
+        /** The name to offer where [taken] is another repository's. */
+        fun after(taken: String) = NewName(Repositories.nextName(taken), fault = NewName.Fault.TAKEN)
 
-        /** Where the user ends the approval at GitHub. */
-        val APPROVALS: GitHubUrl = GitHubUrl.web("/settings/apps/authorizations")
+        /** Whether this is a case of the connection as it is [now], while there are no tokens. */
+        fun BackupState.isOf(now: Connection): Boolean = when (now) {
+            Connection.None -> this is Unconnected
+            is Connection.UnderWay -> this is AtGitHub || this == NoBrowser
+            is Connection.MustRenew -> this is MustRenew
+            is Connection.Unchosen, is Connection.Connected -> false
+        }
 
-        private val COUNTED = Regex("(.*)-([2-9]|[1-9][0-9]{1,3})")
-
-        internal fun nextName(name: String): String =
-            COUNTED.matchEntire(name)?.destructured?.let { (stem, count) -> "$stem-${count.toInt() + 1}" } ?: "$name-2"
-
-        private fun mayBeDone(failure: GitHubTrouble): Boolean =
-            failure is GitHubTrouble.Offline || failure is GitHubTrouble.Slow || failure is GitHubTrouble.NotTrusted ||
-                failure is GitHubTrouble.Down || failure is GitHubTrouble.Strange
+        /** What is seen of the connection as it is [now] when nothing is under way. A choice the user has begun stays; what GitHub said of the chosen repository does not. */
+        fun BackupState.at(now: Connection, said: Said?): BackupState = when (now) {
+            Connection.None -> Unconnected(said as? Said.Apart)
+            is Connection.UnderWay -> AtGitHub(said = said as? Said.Waiting)
+            is Connection.MustRenew -> MustRenew(now.chosen?.repository?.name, said as? Said.Apart)
+            is Connection.Unchosen -> (said as? Said.Choosing).let { if (this is Choosing) with(it, instead = null) else Choosing.Unlisted(instead = null, it) }
+            is Connection.Connected -> {
+                val before = if (this is Choosing) instead else this as? Using
+                val note = before?.note.takeIf { before?.chosen?.repository?.id == now.chosen.repository.id }
+                if (this is Choosing && instead != null) with(said as? Said.Choosing, Using.Unknown(now.chosen, said = null, note)) else Using.Unknown(now.chosen, said as? Said.InUse, note)
+            }
+        }
     }
 }

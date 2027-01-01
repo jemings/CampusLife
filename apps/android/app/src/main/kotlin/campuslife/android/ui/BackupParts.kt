@@ -1,0 +1,313 @@
+package campuslife.android.ui
+
+import androidx.annotation.StringRes
+import campuslife.android.R
+import campuslife.android.campus.Campus
+import campuslife.android.github.Found
+import campuslife.android.github.GitHubConnection
+import campuslife.android.github.GitHubConnection.Left
+import campuslife.android.github.GitHubTrouble
+import campuslife.android.github.GitHubUrl
+import campuslife.android.github.Reach
+import campuslife.android.github.Unfit
+import campuslife.android.ui.BackupState.Choosing
+import campuslife.android.ui.BackupState.Using
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** A sentence of the app's, and what stands in its places: text, a number, or a sentence again. */
+data class Sentence(@StringRes val id: Int, val of: List<Any> = emptyList()) {
+    constructor(@StringRes id: Int, vararg of: Any) : this(id, of.toList())
+}
+
+/** One thing that is read or pressed on "데이터 백업". The list of them, from the top, is all the screen knows of a [BackupState]. */
+sealed interface Part {
+    data class Title(@StringRes val text: Int) : Part
+
+    /** [asks] is that it is a question to the user, which is read out as it comes. */
+    data class Line(val words: Sentence, val isWrong: Boolean = false, val asks: Boolean = false) : Part
+
+    /** What the last thing the user did came to, and that GitHub is being [waited] for. It is read out as it changes. */
+    data class Spoken(val lines: List<Line>, val waited: Boolean) : Part
+
+    /** Something to press, which does [press]; the [loud] one is what the user most likely wants. */
+    data class Button(val words: Sentence, val press: Press, val enabled: Boolean, val loud: Boolean = false) : Part
+
+    /** "GitHub 연결 끊기", which says [what] it does and asks once more. Nothing that is under way keeps the user from it. */
+    data class End(@StringRes val what: Int) : Part
+
+    data class Search(val sought: String) : Part
+
+    data class Row(val found: Found, val enabled: Boolean) : Part
+
+    /** Where the name of a new repository is typed; the keyboard's own key makes it, if that [makes]. */
+    data class NameField(val name: String, val makes: Boolean) : Part
+}
+
+/** What a [Part.Button] does. */
+sealed interface Press {
+    enum class Of(val does: BackupModel.() -> Unit) : Press {
+        CONNECT(BackupModel::connect),
+        CANCEL(BackupModel::cancel),
+        LOOK(BackupModel::look),
+        CHANGE(BackupModel::change),
+        CHANGE_NOT(BackupModel::changeNot),
+        KEEP(BackupModel::keep),
+        USE_EVEN_SO(BackupModel::chooseEvenSo),
+        USE_NONE(BackupModel::chooseNone),
+        MAKE(BackupModel::make),
+    }
+
+    /** Opens [page] of GitHub's in the browser. */
+    data class Open(val page: GitHubUrl) : Press
+}
+
+/**
+ * What is read and pressed in [state], from the top; nothing else says it. [waited] is that the user has been back from GitHub for a
+ * moment without an answer, and [sought] the name looked for among the repositories.
+ */
+fun partsOf(state: BackupState, waited: Boolean = false, sought: String = ""): List<Part> = buildList {
+    spoken(state)
+    when (state) {
+        BackupState.Reading -> line(R.string.backup_reading)
+        is BackupState.Unconnected -> beforeConnecting()
+        is BackupState.AtGitHub -> {
+            line(R.string.backup_under_way)
+            if (waited || state.said != null) waysOn()
+        }
+        BackupState.NoBrowser -> {
+            line(R.string.backup_said_no_browser)
+            waysOn()
+        }
+        BackupState.Approving -> line(R.string.backup_approving)
+        is BackupState.MustRenew -> {
+            line(R.string.backup_renew)
+            state.repository?.let { line(R.string.backup_renew_same, it) }
+            button(R.string.backup_renew_press, Press.Of.CONNECT, loud = true)
+            add(Part.End(R.string.backup_end_what_ended))
+        }
+        BackupState.Ending -> line(R.string.backup_ending)
+        is Choosing -> choosing(state, sought)
+        is Using -> using(state)
+    }
+}
+
+private fun MutableList<Part>.spoken(state: BackupState) {
+    val said = state.said
+    val lines = buildList {
+        said?.let { add(Part.Line(wordsOf(it), isWrong = it != Said.Disconnected)) }
+        (state as? Choosing.Listed)?.name?.fault?.let { add(Part.Line(Sentence(wordsOf(it)), isWrong = true)) }
+        (state as? Using)?.note?.let { add(Part.Line(Sentence(wordsOf(it)))) }
+    }
+    add(Part.Spoken(lines, waited = state.asks))
+    if (leftOf(said) != null) button(R.string.backup_valid_open, Press.Open(APPROVALS))
+}
+
+/** All the user has to know before the press. */
+private fun MutableList<Part>.beforeConnecting() {
+    add(Part.Title(R.string.backup_what))
+    WHAT.forEach { line(it) }
+    add(Part.Title(R.string.backup_how))
+    HOW.forEach { line(it) }
+    button(R.string.backup_connect, Press.Of.CONNECT, loud = true)
+}
+
+private fun MutableList<Part>.waysOn() {
+    HOW.forEach { line(it) }
+    button(R.string.backup_under_way_again, Press.Of.CONNECT, loud = true)
+    button(R.string.backup_under_way_cancel, Press.Of.CANCEL)
+}
+
+private fun MutableList<Part>.using(state: Using) {
+    val free = !state.asks
+    val repository = state.chosen.repository
+    add(Part.Title(R.string.backup_chosen))
+    line(R.string.backup_repository, repository.name)
+    state.chosen.account?.let { line(R.string.backup_account, it) }
+    when (state) {
+        is Using.Asked -> line(R.string.backup_standing_asked)
+        is Using.Fit -> line(R.string.backup_chosen_private)
+        is Using.Unknown -> line(R.string.backup_standing_not_told)
+        is Using.Refused -> {
+            add(Part.Line(Sentence(wordsOf(state.why)), isWrong = true))
+            line(R.string.backup_unfit_now)
+        }
+        is Using.Moved -> {
+            add(Part.Line(Sentence(R.string.backup_moved, state.to.name.substringBefore("/"), state.to.name), isWrong = true))
+            add(Part.Button(Sentence(R.string.backup_moved_keep, state.to.name), Press.Of.KEEP, free))
+        }
+    }
+    if (repository.made) line(R.string.backup_chosen_made)
+    button(R.string.backup_look, Press.Of.LOOK, free)
+    button(R.string.backup_change, Press.Of.CHANGE, free)
+    add(Part.End(R.string.backup_end_what))
+}
+
+/** The repositories the app sees, and the ways to one more. */
+private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
+    val free = !state.asks
+    val instead = state.instead?.chosen?.repository
+    add(Part.Title(if (instead == null) R.string.backup_choose else R.string.backup_change))
+    if (instead != null) {
+        line(R.string.backup_change_what, instead.name)
+        button(R.string.backup_change_not, Press.Of.CHANGE_NOT, free)
+    }
+    when (state) {
+        is Choosing.Unlisted -> Unit
+        is Choosing.Uninstalled -> {
+            line(R.string.backup_account, state.account)
+            line(R.string.backup_install)
+            line(R.string.backup_how_install)
+            button(R.string.backup_install_open, Press.Open(GitHubConnection.INSTALL), loud = true)
+            line(R.string.backup_install_none)
+            button(R.string.backup_install_make, Press.Open(MAKE_AT_GITHUB))
+        }
+        is Choosing.Listed -> {
+            line(R.string.backup_account, state.reach.account.login)
+            // One that went to another account since is to be chosen anew.
+            val others = state.reach.repositories.filter { it.id != instead?.id || it.ownerId != instead.ownerId }
+            if (state.question == null) seen(others, state.reach, sought, free) else holdsOther(state.question, free)
+            // In sight while the user reads of a repository that holds other things: a new one is what is recommended.
+            making(state, free)
+        }
+    }
+    button(R.string.backup_look, Press.Of.LOOK, free)
+    if (instead == null) add(Part.End(R.string.backup_end_what))
+}
+
+private fun MutableList<Part>.holdsOther(found: Found, free: Boolean) {
+    add(Part.Line(Sentence(R.string.backup_other, found.name), asks = true))
+    button(R.string.backup_other_not, Press.Of.USE_NONE, free)
+    button(R.string.backup_other_use, Press.Of.USE_EVEN_SO, free)
+}
+
+/** The [repositories] of [reach] to choose from by name, searched by [sought] once there is more than one. */
+private fun MutableList<Part>.seen(repositories: List<Found>, reach: Reach, sought: String, free: Boolean) {
+    reach.narrow?.let { page ->
+        line(R.string.backup_narrow)
+        button(R.string.backup_narrow_open, Press.Open(page))
+    }
+    when {
+        repositories.any { it.unfit == null } -> line(R.string.backup_seen)
+        repositories.isNotEmpty() -> line(R.string.backup_seen_unfit)
+        reach.unread -> Unit
+        reach.repositories.isNotEmpty() -> line(R.string.backup_none_other)
+        else -> line(R.string.backup_none_seen)
+    }
+    if (reach.unread) line(R.string.backup_unread)
+    if (reach.more) line(R.string.backup_more_there)
+    val several = repositories.size > 1
+    val shown = if (several) repositories.filter { it.name.contains(sought.trim(), ignoreCase = true) } else repositories
+    if (several) {
+        add(Part.Search(sought))
+        if (shown.isEmpty()) line(R.string.backup_search_none, sought.trim())
+    }
+    shown.forEach { add(Part.Row(it, free)) }
+}
+
+private fun MutableList<Part>.making(state: Choosing.Listed, free: Boolean) {
+    add(Part.Title(R.string.backup_make))
+    if (state.reach.makes) {
+        add(Part.NameField(state.offered, free))
+        button(R.string.backup_make_press, Press.Of.MAKE, free, loud = true)
+    } else {
+        line(R.string.backup_make_elsewhere)
+    }
+    button(R.string.backup_more, Press.Open(GitHubConnection.INSTALL))
+}
+
+private fun MutableList<Part>.line(@StringRes id: Int, vararg of: Any) = add(Part.Line(Sentence(id, *of)))
+
+private fun MutableList<Part>.button(@StringRes id: Int, press: Press, enabled: Boolean = true, loud: Boolean = false) =
+    add(Part.Button(Sentence(id), press, enabled, loud))
+
+private fun wordsOf(said: Said): Sentence = when (said) {
+    Said.Declined -> Sentence(R.string.backup_said_declined)
+    Said.Late -> Sentence(R.string.backup_said_late)
+    Said.NotThisOne -> Sentence(R.string.backup_said_not_this_one)
+    Said.NotStored -> Sentence(R.string.backup_said_not_stored)
+    Said.NoBrowser -> Sentence(R.string.backup_said_no_browser)
+    Said.Disconnected -> Sentence(R.string.backup_said_disconnected)
+    is Said.Trouble -> wordsOf(said.why)
+    is Said.Refused -> Sentence(wordsOf(said.why)).let { why -> if (said.name == null) why else Sentence(R.string.backup_unfit_of, said.name, why) }
+    is Said.StillValid -> Sentence(R.string.backup_said_valid, untilOf(said.left))
+    is Said.MaybeMade -> Sentence(R.string.backup_said_maybe_made, said.name)
+    is Said.Hidden -> Sentence(R.string.backup_said_hidden, said.name)
+}
+
+@StringRes
+private fun wordsOf(note: Note): Int = when (note) {
+    Note.HOLDS_BACKUP -> R.string.backup_said_holds_backup
+    Note.MADE_BEFORE -> R.string.backup_said_made_before
+}
+
+@StringRes
+private fun wordsOf(fault: NewName.Fault): Int = when (fault) {
+    NewName.Fault.TAKEN -> R.string.backup_said_name_taken
+    NewName.Fault.REFUSED -> R.string.backup_said_name_refused
+}
+
+private fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
+    is GitHubTrouble.Offline -> Sentence(R.string.backup_trouble_offline)
+    is GitHubTrouble.Slow -> Sentence(R.string.backup_trouble_slow)
+    is GitHubTrouble.NotTrusted -> Sentence(R.string.backup_trouble_not_trusted)
+    is GitHubTrouble.Limited -> Sentence(R.string.backup_trouble_limited, ((trouble.seconds + 59) / 60).toInt())
+    is GitHubTrouble.Down -> Sentence(R.string.backup_trouble_down, trouble.status)
+    is GitHubTrouble.Forbidden -> Sentence(R.string.backup_trouble_forbidden, trouble.status)
+    is GitHubTrouble.Missing -> Sentence(R.string.backup_trouble_missing)
+    is GitHubTrouble.Invalid -> Sentence(R.string.backup_trouble_invalid)
+    is GitHubTrouble.NotKept -> leftOf(trouble)?.let { Sentence(R.string.backup_trouble_not_kept_valid, untilOf(it)) } ?: Sentence(R.string.backup_trouble_not_kept)
+    is GitHubTrouble.Ended -> Sentence(R.string.backup_trouble_ended)
+    is GitHubTrouble.AppRefused -> Sentence(R.string.backup_trouble_app)
+    is GitHubTrouble.EmailUnconfirmed -> Sentence(R.string.backup_trouble_email)
+    is GitHubTrouble.Strange -> Sentence(R.string.backup_trouble_strange)
+}
+
+@StringRes
+fun wordsOf(unfit: Unfit): Int = when (unfit) {
+    Unfit.PUBLIC -> R.string.backup_unfit_public
+    Unfit.INTERNAL -> R.string.backup_unfit_internal
+    Unfit.ARCHIVED -> R.string.backup_unfit_archived
+    Unfit.DISABLED -> R.string.backup_unfit_disabled
+    Unfit.READ_ONLY -> R.string.backup_unfit_read_only
+    Unfit.GONE -> R.string.backup_unfit_gone
+    Unfit.TRANSFERRED -> R.string.backup_unfit_transferred
+    Unfit.UNSAID -> R.string.backup_unfit_unsaid
+}
+
+/** What GitHub may still take although it was given up here. */
+private fun leftOf(said: Said?): Left.Valid? = when (said) {
+    is Said.StillValid -> said.left
+    is Said.Trouble -> leftOf(said.why)
+    else -> null
+}
+
+private fun leftOf(trouble: GitHubTrouble): Left.Valid? = (trouble as? GitHubTrouble.NotKept)?.left as? Left.Valid
+
+private fun untilOf(left: Left.Valid): Sentence {
+    val access = left.accessUntilMs?.let { UNTIL.format(Instant.ofEpochMilli(it)) }
+    val refresh = left.refreshUntilMs?.let { UNTIL.format(Instant.ofEpochMilli(it)) }
+    return when {
+        access == null -> Sentence(R.string.backup_valid_unknown)
+        refresh == null -> Sentence(R.string.backup_valid_access, access)
+        else -> Sentence(R.string.backup_valid_refresh, access, refresh)
+    }
+}
+
+/** Where a new repository is made on GitHub's own page, for who has none to show the app. */
+private val MAKE_AT_GITHUB: GitHubUrl = GitHubUrl.web("/new?name=${NewName.PROPOSED}&visibility=private&owner=@me")
+
+/** Where the user ends the approval at GitHub. */
+private val APPROVALS: GitHubUrl = GitHubUrl.web("/settings/apps/authorizations")
+
+private val WHAT = listOf(
+    R.string.backup_what_goes,
+    R.string.backup_what_ai,
+    R.string.backup_what_plain,
+    R.string.backup_what_two_step,
+    R.string.backup_what_original,
+)
+private val HOW = listOf(R.string.backup_how_approve, R.string.backup_how_install, R.string.backup_how_back)
+
+private val UNTIL: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of(Campus.DISPLAY_ZONE))

@@ -16,7 +16,7 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * Keeps the [Connection] in [file], which no backup takes along. The tokens and an attempt's secrets are sealed by [sealer]; the
- * repository is beside them in the clear, so that it is still known once the key is lost.
+ * repository, and one that was asked for, are beside them in the clear, so that they are still known once the key is lost.
  */
 class ConnectionFile(private val file: File, private val sealer: Sealer) {
     /** What was kept. A file that is there and no longer opens was a connection, and has to be made again. */
@@ -35,7 +35,9 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
 
     private fun read(kept: JsonObject): Connection {
         val chosen = (kept[CHOSEN] as? JsonObject)?.let(::chosenOf)
-        val ended = kept.flagOrNull(LOOSE)?.let { Connection.MustRenew(chosen, it) }
+        val wish = (kept[WISH] as? JsonObject)?.let { Wish(it.text(MARK), it.number(ACCOUNT_ID), it.text(NAME)) }
+        val loose = kept.flagOrNull(LOOSE)
+        val ended = loose?.let { Connection.MustRenew(chosen, it, wish) }
         val sealed = kept.textOrNull(SEALED) ?: return ended ?: throw GitHubTrouble.Strange("a connection of no known kind")
         val secret = opened(sealed)
         if (kept.flagOrNull(UNDER_WAY) == true) {
@@ -43,9 +45,15 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
             if (secret == null) return ended ?: Connection.None
             return Connection.UnderWay(Attempt(secret.text(STATE), secret.text(VERIFIER), secret.number(AT)), ended)
         }
-        if (secret == null) return Connection.MustRenew(chosen, loose = true)
-        val tokens = Tokens(secret.text(ACCESS), secret.numberOrNull(ACCESS_UNTIL), secret.textOrNull(REFRESH), secret.numberOrNull(REFRESH_UNTIL))
-        return approved(tokens, chosen)
+        if (secret == null) return Connection.MustRenew(chosen, loose = true, wish)
+        val tokens = Tokens(
+            secret.text(ACCESS),
+            secret.numberOrNull(ACCESS_UNTIL),
+            secret.textOrNull(REFRESH),
+            secret.numberOrNull(REFRESH_UNTIL),
+            spent = secret.flag(SPENT),
+        )
+        return approved(tokens, chosen, loose ?: throw GitHubTrouble.Strange("a connection that does not say what is left of others"), wish)
     }
 
     /** Puts [connection] on disk in place of the one before, whole, before it returns. Throws [IOException] when it cannot. */
@@ -69,8 +77,15 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
                     put(MADE, chosen.repository.made)
                 }
             }
-            connection.ended?.let { put(LOOSE, it.loose) }
             if (connection is Connection.UnderWay) put(UNDER_WAY, true)
+            if (connection !is Connection.UnderWay || connection.renews != null) put(LOOSE, connection.loose)
+            connection.wish?.let { wish ->
+                putJsonObject(WISH) {
+                    put(MARK, wish.mark)
+                    put(ACCOUNT_ID, wish.account)
+                    put(NAME, wish.name)
+                }
+            }
             secret?.let { put(SEALED, Base64.getEncoder().encodeToString(sealed(it.toString().encodeToByteArray()))) }
         }
         try {
@@ -135,6 +150,7 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
         tokens.accessUntilMs?.let { put(ACCESS_UNTIL, it) }
         tokens.refresh?.let { put(REFRESH, it) }
         tokens.refreshUntilMs?.let { put(REFRESH_UNTIL, it) }
+        put(SPENT, tokens.spent)
     }
 
     private companion object {
@@ -146,6 +162,9 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
         const val NAME = "name"
         const val MADE = "made"
         const val LOOSE = "loose"
+        const val WISH = "wish"
+        const val MARK = "mark"
+        const val ACCOUNT_ID = "account_id"
         const val UNDER_WAY = "under_way"
         const val SEALED = "sealed"
         const val STATE = "state"
@@ -155,5 +174,6 @@ class ConnectionFile(private val file: File, private val sealer: Sealer) {
         const val ACCESS_UNTIL = "access_until_ms"
         const val REFRESH = "refresh"
         const val REFRESH_UNTIL = "refresh_until_ms"
+        const val SPENT = "spent"
     }
 }

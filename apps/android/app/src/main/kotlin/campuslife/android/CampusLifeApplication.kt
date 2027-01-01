@@ -43,7 +43,6 @@ import campuslife.android.github.ConnectionFile
 import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubGround
 import campuslife.android.github.ReleasedGround
-import campuslife.android.github.Repositories
 import campuslife.android.github.Unhurried
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
@@ -338,7 +337,7 @@ class AppGraph(
         gitHub.secret()?.let { secret ->
             val file = ConnectionFile(File(context.noBackupFilesDir, GITHUB), gitHub.sealer)
             val connection = GitHubConnection(Unhurried(gitHub.http, elapsed), file, secret, clock)
-            BackupModel(connection, Repositories(connection), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            BackupModel(connection, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         }
     }
 

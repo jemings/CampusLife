@@ -3,28 +3,39 @@ package campuslife.android.github
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.UUID
 
 /** How this phone stands with GitHub. There is one of these, kept by [ConnectionFile], and nothing beside it says the same. */
 sealed interface Connection {
-    data object None : Connection
+    /** GitHub may still take tokens that this phone does not have, as nobody could tell it that they ended. Only the user's end of the connection settles it. */
+    val loose: Boolean
+
+    /** The repository GitHub was asked to make, until it is known what became of that. */
+    val wish: Wish?
+
+    data object None : Connection {
+        override val loose get() = false
+        override val wish get() = null
+    }
 
     /** The user is at GitHub to approve [attempt], in place of the connection that ended, [renews], if there was one. */
-    data class UnderWay(val attempt: Attempt, val renews: MustRenew?) : Connection
+    data class UnderWay(val attempt: Attempt, val renews: MustRenew?) : Connection {
+        override val loose get() = renews?.loose ?: false
+        override val wish get() = renews?.wish
+    }
 
     /** Approved, and no repository chosen yet. */
-    data class Unchosen(val tokens: Tokens) : Connection
+    data class Unchosen(val tokens: Tokens, override val loose: Boolean = false, override val wish: Wish? = null) : Connection
 
-    data class Connected(val tokens: Tokens, val chosen: Chosen) : Connection
+    data class Connected(val tokens: Tokens, val chosen: Chosen, override val loose: Boolean = false, override val wish: Wish? = null) : Connection
 
-    /**
-     * The approval ended or can no longer be read: only the user can give another. [loose] is that GitHub may still take the
-     * tokens this phone no longer has, as nobody could tell it that they ended.
-     */
-    data class MustRenew(val chosen: Chosen?, val loose: Boolean) : Connection
+    /** The approval ended, can no longer be read or never arrived: only the user can give another. */
+    data class MustRenew(val chosen: Chosen?, override val loose: Boolean, override val wish: Wish? = null) : Connection
 }
 
 /** What the user approved with [tokens], for the repository [chosen] if there is one yet. */
-fun approved(tokens: Tokens, chosen: Chosen?): Connection = if (chosen == null) Connection.Unchosen(tokens) else Connection.Connected(tokens, chosen)
+fun approved(tokens: Tokens, chosen: Chosen?, loose: Boolean, wish: Wish?): Connection =
+    if (chosen == null) Connection.Unchosen(tokens, loose, wish) else Connection.Connected(tokens, chosen, loose, wish)
 
 /** What an approval renews, whatever became of the one before. */
 val Connection.chosen: Chosen?
@@ -55,12 +66,25 @@ data class Chosen(val account: String?, val repository: Repository)
  */
 data class Repository(val id: Long, val ownerId: Long, val name: String, val made: Boolean)
 
-/** What the user's approval gave. The times are this phone's, and only a hint: GitHub decides what has ended. */
-class Tokens(val access: String, val accessUntilMs: Long?, val refresh: String?, val refreshUntilMs: Long?) {
+/** One repository the user asked for, called [name] in the account of the number [account]. GitHub keeps [mark] with it, which nothing else has. */
+data class Wish(val mark: String, val account: Long, val name: String) {
+    companion object {
+        fun made(account: Long, name: String) = Wish(UUID.randomUUID().toString(), account, name)
+    }
+}
+
+/**
+ * What the user's approval gave. The times are this phone's, and only a hint: GitHub decides what has ended. [spent] is that
+ * [refresh] was sent and no answer came: GitHub may have given others in place of these.
+ */
+class Tokens(val access: String, val accessUntilMs: Long?, val refresh: String?, val refreshUntilMs: Long?, val spent: Boolean = false) {
+    fun spent(): Tokens = Tokens(access, accessUntilMs, refresh, refreshUntilMs, spent = true)
+
     override fun toString(): String = "Tokens"
 
     override fun equals(other: Any?): Boolean =
-        other is Tokens && access == other.access && accessUntilMs == other.accessUntilMs && refresh == other.refresh && refreshUntilMs == other.refreshUntilMs
+        other is Tokens && access == other.access && accessUntilMs == other.accessUntilMs && refresh == other.refresh &&
+            refreshUntilMs == other.refreshUntilMs && spent == other.spent
 
     override fun hashCode(): Int = access.hashCode()
 }
