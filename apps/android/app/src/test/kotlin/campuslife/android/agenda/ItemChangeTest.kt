@@ -71,6 +71,10 @@ class ItemChangeTest {
         val lab = item("task", """{"progress":"planned"}""", ""","starts_at":"2026-03-05T01:00:00.000Z","ends_at":"2026-03-05T02:00:00.000Z"""")
         assertEquals(mapOf("ends_at" to "\"2026-03-05T03:00:00.000Z\""), changed(lab) { copy(endTime = "12:00") })
 
+        // The form shows no seconds, and a start it did not change keeps them.
+        val stamped = item("event", columns = ""","starts_at":"2026-03-05T01:00:30.000Z","ends_at":"2026-03-05T02:00:30.000Z"""")
+        assertEquals(mapOf("ends_at" to "\"2026-03-05T03:00:00.000Z\""), changed(stamped) { copy(endTime = "12:00") })
+
         val both = item("task", """{"progress":"planned"}""", ""","starts_at":"2026-03-05T01:00:00.000Z","due_at":"2026-03-06T02:00:00.000Z"""")
         assertEquals(ItemCreate.Dates.NONE, ItemChange.draftOf(both).dates)
         assertEquals(mapOf("title" to "\"x\""), changed(both) { copy(title = "x") })
@@ -95,6 +99,8 @@ class ItemChangeTest {
             ItemChange.draftOf(moved).copy(title = "고친 보고서", reminders = emptyList()),
             ItemChange.retyped(typed, drawn = ItemChange.draftOf(assignment), now = ItemChange.draftOf(moved)),
         )
+        val now = ItemChange.draftOf(moved).copy(title = "다른 데서 고친 보고서")
+        assertEquals(now, ItemChange.retyped(ItemChange.draftOf(assignment), drawn = ItemChange.draftOf(assignment), now))
     }
 
     @Test

@@ -230,6 +230,10 @@ class AloneTest {
         awaitUpkeep()
         ActivityScenario.launch(MainActivity::class.java).use {
             add("비밀 보고서")
+            // Half changed, and left for another.
+            app.graph.agenda.creator.change(store { app.graph.items.items().single() })
+            app.graph.agenda.creator.type { it.copy(body = "세 쪽까지") }
+            app.graph.agenda.creator.setAside()
             throwAway("비밀 보고서")
             press(hasText(app.getString(R.string.agenda_undo)))
             throwAway("비밀 보고서")
@@ -241,9 +245,10 @@ class AloneTest {
             press(hasContentDescription(app.getString(R.string.for_good_named, "비밀 보고서")))
             sayYes()
             waitFor(hasText(app.getString(R.string.trash_empty)))
-            // The list shows the rows before their log is emptied.
+            // The list shows the rows before their log is emptied and what was typed over them ends.
             val words = String("비밀 보고서".toByteArray(), Charsets.ISO_8859_1)
             compose.waitUntil(TIMEOUT) { app.dataDir.walk().none { it.isFile && words in it.readText(Charsets.ISO_8859_1) } }
+            compose.waitUntil(TIMEOUT) { app.graph.agenda.creator.typed().isEmpty() }
         }
     }
 

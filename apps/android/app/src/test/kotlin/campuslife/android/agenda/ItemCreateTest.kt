@@ -53,6 +53,10 @@ class ItemCreateTest {
         assertEquals(null, made.dueAt)
         assertEquals(json("""{"course_id":"$COURSE"}"""), made.fields)
         assertEquals(true, single(exam.copy(time = "", endTime = "")).allDay)
+        assertEquals(
+            json("""{"course_id":"$COURSE","reminders":["2026-04-19T23:00:00.000Z"]}"""),
+            single(exam.copy(reminders = listOf(Instant.parse("2026-04-19T23:00:00Z")))).fields,
+        )
         assertEquals(refused(Refusal.NO_COURSE), ItemCreate.check(exam.copy(courseId = null)))
         assertEquals(refused(Refusal.NO_START), ItemCreate.check(exam.copy(date = "", time = "", endTime = "")))
         assertEquals(json("""{"progress":"planned"}"""), single(Draft(title = "할 일", courseId = COURSE)).fields)
@@ -64,7 +68,7 @@ class ItemCreateTest {
         val card = Draft(kind = ItemKind.FLASHCARD, title = " 스택은? ", body = "나중에 넣은 것이 먼저", courseId = COURSE)
 
         assertEquals(ItemData(ItemKind.FLASHCARD, "스택은?", "나중에 넣은 것이 먼저", fields = json("""{"course_id":"$COURSE"}""")), single(card))
-        assertEquals(json("{}"), single(card.copy(courseId = null, date = "left", time = "over")).fields)
+        assertEquals(json("{}"), single(card.copy(courseId = null, date = "left", time = "over", reminders = List(2) { Instant.EPOCH })).fields)
         assertEquals(null, single(card.copy(body = "")).body)
         assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(card.copy(title = " ")))
     }
