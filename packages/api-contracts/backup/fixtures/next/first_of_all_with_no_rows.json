@@ -1,0 +1,18 @@
+{
+  "about": "An app that holds nothing yet.",
+  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "head": {"README.md": "사용자의 다른 파일\n", "campuslife/settings.json": "{}"},
+  "over": null,
+  "store": {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content": []},
+  "manifest": {
+    "hub_id": "20000000-0000-4000-8000-000000000001",
+    "epoch": "20000000-0000-4000-8000-000000000002",
+    "device_name": "시험용 휴대폰",
+    "backed_up_at": "2026-03-02T00:30:00.000Z",
+    "made_repository_id": 9000000000000001
+  },
+  "sent": {
+    "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:30:00.000Z\",\"change_seq\":0,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":0}"
+  },
+  "rows_tree": null
+}

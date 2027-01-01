@@ -7,8 +7,9 @@ import json
 import re
 import shutil
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache
+from itertools import product
 from pathlib import Path
 
 from campuslife_contracts import Contract, canonical_json, contract_root
@@ -62,6 +63,116 @@ def files_of(store: Mapping, manifest: Mapping) -> dict[str, bytes]:
     return {MANIFEST: canonical_json(whole)} | {path_of(row["entity"], row["id"]): canonical_json(row) for row in rows}
 
 
+FILE, FOLDER = "100644", "40000"
+Entry = tuple[str, str]
+"""The mode and the sha of what a folder holds under a name."""
+Listing = Callable[[str], Mapping[str, Entry]]
+"""What a folder of a commit holds by its name, as GitHub lists one tree."""
+
+
+def _git_sha(kind: str, body: bytes) -> str:
+    return hashlib.sha1(f"{kind} {len(body)}\0".encode() + body, usedforsecurity=False).hexdigest()
+
+
+def blob_sha(data: bytes) -> str:
+    return _git_sha("blob", data)
+
+
+def tree_sha(entries: Mapping[str, Entry]) -> str:
+    """git sorts a folder as if its name ended in a slash."""
+    names = sorted(entries, key=lambda name: name.encode("utf-8") + (b"/" if entries[name][0] == FOLDER else b""))
+    return _git_sha("tree", b"".join(f"{entries[name][0]} {name}\0".encode() + bytes.fromhex(entries[name][1]) for name in names))
+
+
+def folders_of(files: Mapping[str, bytes]) -> dict[str, dict[str, Entry]]:
+    """Every folder of a commit that has these files, by its path; "" is the top. git knows no empty folder but that."""
+    folders: dict[str, dict[str, Entry]] = {"": {}}
+    for path, data in files.items():
+        folder, _, name = path.rpartition("/")
+        folders.setdefault(folder, {})[name] = (FILE, blob_sha(data))
+        while folder:
+            folder = folder.rpartition("/")[0]
+            folders.setdefault(folder, {})
+    for path in sorted(folders, key=lambda path: path.count("/"), reverse=True):
+        if path:
+            above, _, name = path.rpartition("/")
+            folders[above][name] = (FOLDER, tree_sha(folders[path]))
+    return folders
+
+
+def changes(listing: Listing, files: Mapping[str, bytes]) -> dict[str, bytes | None]:
+    """What makes the rows of a commit those of files: what differs goes in, what is no file of theirs goes out (None). A folder of the same sha is not asked for."""
+    mine = folders_of(files)
+    changed: dict[str, bytes | None] = {}
+
+    def compare(path: str, there: Entry | None, here: Entry | None) -> None:
+        if there == here:
+            return
+        held = listing(path) if there and there[0] == FOLDER else {}
+        holds = mine[path] if here and here[0] == FOLDER else {}
+        for name in sorted(held.keys() | holds.keys()):
+            compare(f"{path}/{name}", held.get(name), holds.get(name))
+        if here and here[0] != FOLDER:
+            changed[path] = files[path]
+        elif there and there[0] != FOLDER:
+            changed[path] = None
+
+    top, _, rows = ROWS.rstrip("/").rpartition("/")
+    compare(f"{top}/{rows}", listing(top).get(rows), mine[top].get(rows))
+    return changed
+
+
+def _may_write(head: Mapping[str, bytes], store: Mapping, said: Mapping, chosen: bool) -> dict | None:
+    """The manifest of the head, None when there is none to go by. Refused when its rows may be worth more than those here: the user is asked."""
+    try:
+        there = read_manifest(head)
+    except Refused as why:
+        nothing_there = why.reason == "no_backup" and not any(path.startswith(ROWS) for path in head)
+        if why.reason == "newer_format":
+            raise
+        if nothing_there or chosen:
+            return None
+        raise Refused("unreadable_head", MANIFEST) from why
+    if not chosen and there["epoch"] != said["epoch"]:
+        raise Refused("another_phone", MANIFEST)
+    if not chosen and there["change_seq"] > store["change_seq"]:
+        raise Refused("behind", MANIFEST)
+    return there
+
+
+def next_backup(commit: str, head: Mapping[str, bytes], store: Mapping, said: Mapping, over: str | None = None) -> dict[str, bytes | None] | None:
+    """What the next commit changes of the head, None when there is nothing to commit. over is the one commit this phone may
+    write over whatever is in it: the one it was restored from, or the one the user was asked about and chose to go on over."""
+    there = _may_write(head, store, said, commit == over)
+    files, folders = files_of(store, said), folders_of(head)
+    changed = changes(lambda folder: folders.get(folder, {}), files)
+    now = json.loads(files[MANIFEST])
+    if not changed and there and all(there.get(member) == now[member] for member in now if member not in ("backed_up_at", "device_name")):
+        return None
+    return changed | {MANIFEST: files[MANIFEST]}
+
+
+def bundles(sent: Mapping[str, bytes | None]) -> list[dict[str, bytes | None]]:
+    """What is sent, in requests that make a tree each on top of the one before."""
+    requests: list[dict[str, bytes | None]] = []
+    size = 0
+    for path, data in sent.items():
+        size += len(data or b"")
+        if not requests or len(requests[-1]) == LIMITS["tree_entries"] or size > LIMITS["tree_bytes"]:
+            requests.append({})
+            size = len(data or b"")
+        requests[-1][path] = data
+    return requests
+
+
+def fetched(blobs: Mapping[str, str], archive: Mapping[str, bytes], blob: Callable[[str], bytes]) -> dict[str, bytes]:
+    """The files of a commit. blobs: the sha of each by its path, from its tree. archive: what its zipball holds, which .gitattributes may change or leave out."""
+    files = {path: archive[path] if path in archive and blob_sha(archive[path]) == sha else blob(sha) for path, sha in blobs.items()}
+    if wrong := [path for path, sha in blobs.items() if blob_sha(files[path]) != sha]:
+        raise ValueError(f"not what the commit has, to be fetched again: {wrong}")
+    return files
+
+
 def _json(data: bytes, limit: str, path: str, broken: str) -> object:
     if len(data) > LIMITS[limit]:
         raise Refused("too_large", path)
@@ -102,7 +213,7 @@ def _read_row(path: str, data: bytes, change_seq: int) -> dict:
 def read(files: Mapping[str, bytes]) -> dict:
     """The rows a restore writes into an empty owner. files is the tree of one commit; what is not a backup's is passed over."""
     manifest = read_manifest(files)
-    rows = [_read_row(path, files[path], manifest["change_seq"]) for path in sorted(files) if path.startswith(ROWS)]
+    rows = [_read_row(path, files[path], manifest["change_seq"]) for path in sorted(files) if path.startswith(ROWS) and path.endswith(".json")]
     revs = [row["rev"] for row in rows]
     if len(rows) != manifest["rows"] or len(set(revs)) != len(revs) or max(revs, default=0) != manifest["change_seq"]:
         raise Refused("not_whole", MANIFEST)
@@ -132,17 +243,19 @@ def bytes_of(pieces: Iterable[Mapping]) -> bytes:
 
 def read_original(sha256: str, releases: Iterable[Mapping]) -> bytes:
     """The original, from the releases as GitHub lists them. Refused is about this one: the rows are restored without it."""
-    ours = [asset for release in releases if RELEASE.fullmatch(release["tag_name"]) for asset in release["assets"] if asset["state"] == "uploaded"]
-    assets = {asset["name"]: asset for asset in ours}
+    assets: dict[str, dict[str, Mapping]] = {}
+    for release in releases:
+        for asset in release["assets"] if RELEASE.fullmatch(release["tag_name"]) else ():
+            if asset["state"] == "uploaded":
+                assets.setdefault(asset["name"], {})[asset["digest"]] = asset
     parts = [match for match in map(PART.fullmatch, assets) if match and match[1] == sha256]
     cuts = {int(match[3]) for match in parts}
-    whole = [names for names in ([f"{sha256}.{n}of{count}" for n in range(1, count + 1)] for count in sorted(cuts)) if set(names) <= set(assets)]
-    if sha256 in assets:
-        whole.insert(0, [sha256])
+    whole = [names for names in ([sha256], *([f"{sha256}.{n}of{count}" for n in range(1, count + 1)] for count in sorted(cuts))) if set(names) <= set(assets)]
     if not whole:
         raise Refused("missing_parts" if parts else "not_there", sha256)
     for names in whole:
-        data = b"".join(bytes_of(assets[name]["bytes"]) for name in names)
-        if hashlib.sha256(data).hexdigest() == sha256:
-            return data
+        for candidate in product(*(assets[name].values() for name in names)):
+            data = b"".join(bytes_of(asset["bytes"]) for asset in candidate)
+            if hashlib.sha256(data).hexdigest() == sha256:
+                return data
     raise Refused("wrong_bytes", sha256)

@@ -3,12 +3,17 @@
 The fixtures are made by services/agent/tests/backup_fixtures.py, whose stores and answers are the Hub's.
 """
 
+import copy
 import json
+import os
 import re
 import sqlite3
+import subprocess
 
 import pytest
-from backup_repository import BACKUP, LIMITS, MANIFEST, Refused, bytes_of, files_of, made_by_app, path_of, read, read_manifest, read_original
+from backup_repository import (
+    BACKUP, LIMITS, MANIFEST, ROWS, Refused, blob_sha, bundles, bytes_of, changes, fetched, files_of, folders_of, made_by_app, next_backup, path_of, read, read_manifest, read_original, tree_sha,
+)
 from test_ddl import DDL, columns, tables
 
 from campuslife_contracts import canonical_json, contract_root
@@ -19,9 +24,8 @@ FIXTURES = {path.relative_to(BACKUP / "fixtures").as_posix().removesuffix(".json
 README = (BACKUP / "README.md").read_text(encoding="utf-8")
 STORES = {
     f"{path.relative_to(OWNER / 'vectors').as_posix()} {moment}": (path, moment)
-    for operation in ("apply", "purge", "expire")
-    for path in sorted((OWNER / "vectors" / operation).glob("*.json"))
-    for moment in ("before", "after")
+    for path in sorted((OWNER / "vectors").rglob("*.json"))
+    for moment in ("before", "after") if moment in read_strict(path)
 }
 SAID = {
     "hub_id": "20000000-0000-4000-8000-000000000001", "epoch": "20000000-0000-4000-8000-000000000002",
@@ -38,7 +42,19 @@ def fixture(name):
     loaded = read_strict(FIXTURES[name])
     if "files" in loaded:
         loaded["files"] = {path: text.encode() if isinstance(text, str) else bytes_of(text) for path, text in loaded["files"].items()}
+    for tree in ("head", "sent"):
+        if loaded.get(tree) is not None:
+            loaded[tree] = {path: text if text is None else text.encode() for path, text in loaded[tree].items()}
     return loaded
+
+
+def committed(head, sent):
+    """The tree GitHub makes of a base and what is sent: None takes a file away."""
+    return {path: data for path, data in {**head, **(sent or {})}.items() if data is not None}
+
+
+def rows_in(files):
+    return {path: data for path, data in files.items() if path.startswith(ROWS)}
 
 
 @pytest.mark.parametrize("name", STORES)
@@ -84,6 +100,188 @@ def test_the_history_is_the_apps_to_erase_only_in_the_repository_it_made(name):
     assert made_by_app(read_manifest(backup["files"]), backup["repository_id"]) is backup["made_by_app"]
 
 
+@pytest.mark.parametrize("name", of("next"))
+def test_the_next_commit_holds_the_rows_of_this_phone_and_nothing_else_or_the_user_is_asked(name):
+    asked = fixture(name)
+    try:
+        sent = next_backup(asked["commit"], asked["head"], asked["store"], asked["manifest"], asked["over"])
+    except Refused as why:
+        assert asked == {**asked, "reason": why.reason} and "sent" not in asked
+        return
+
+    assert sent == asked["sent"]
+    after = committed(asked["head"], sent)
+    assert rows_in(after) == rows_in(files_of(asked["store"], asked["manifest"]))
+    assert read_manifest(after)["epoch"] == asked["manifest"]["epoch"]
+    assert read(after) == asked["store"]
+    assert {path: data for path, data in after.items() if not path.startswith("campuslife/")} == {path: data for path, data in asked["head"].items() if not path.startswith("campuslife/")}
+    assert folders_of(after)["campuslife"].get("rows", (None, None))[1] == asked["rows_tree"]
+
+
+def test_when_the_user_is_asked():
+    """Said here too, as the generator takes the reasons from the reference."""
+    assert {name.removeprefix("next/"): fixture(name)["reason"] for name in of("next") if "reason" in fixture(name)} == {
+        "takeover_of_a_newer_commit": "another_phone", "old_phone_after_a_takeover": "another_phone", "behind_its_own_backup": "behind",
+        "manifest_cut_short": "unreadable_head", "manifest_taken_away": "unreadable_head", "written_by_a_newer_app": "newer_format",
+    }
+    assert [name for name in of("next") if fixture(name).get("sent", "") is None] == ["next/nothing_new"]
+
+
+OLD, NEW = {**SAID}, {**SAID, "epoch": "30000000-0000-4000-8000-000000000003"}
+
+
+def written_on(store, index, title):
+    """One more write, in the Item at index."""
+    store = copy.deepcopy(store)
+    store["change_seq"] += 1
+    row = [row for row in sorted(store["entity_cache"], key=lambda row: row["id"]) if row["entity"] == "item"][index]
+    row["rev"] = row["data"]["rev"] = store["change_seq"]
+    row["data"]["title"] = title
+    store["entity_cache"].sort(key=lambda row: row["rev"])
+    return store
+
+
+def written_times(store, writes):
+    for index in range(writes):
+        store = written_on(store, index + 1, f"다음 글 {index}")
+    return store
+
+
+@pytest.mark.parametrize("writes", [0, 1, 2])
+@pytest.mark.parametrize("why", ["restored from the commit before an unreadable head", "restored before the old phone wrote once more"])
+def test_a_restored_phone_asks_before_it_writes_over_what_it_was_not_restored_from(writes, why):
+    store = fixture("written/small")["store"]
+    head = files_of(written_on(store, 0, "옛 휴대폰의 글"), OLD)
+    if why.startswith("restored from"):
+        head[path_of("recall", next(row["id"] for row in store["entity_cache"] if row["entity"] == "recall"))] = b"{"
+    mine = written_times(store, writes)
+
+    with pytest.raises(Refused, match="another_phone"):
+        next_backup("b" * 40, head, mine, NEW, over="a" * 40)
+    chosen = committed(head, next_backup("b" * 40, head, mine, NEW, over="b" * 40))
+
+    assert read(chosen) == mine
+    again = written_on(mine, 0, "그 뒤의 글")
+    assert read(committed(chosen, next_backup("c" * 40, chosen, again, NEW))) == again
+
+
+@pytest.mark.parametrize("writes", [0, 1, 2])
+def test_a_phone_whose_last_writes_were_lost_asks_or_backs_up_what_it_has(writes):
+    """owner.sql: a -wal cut short takes the newest rows with nothing said, and the epoch stays."""
+    store = fixture("written/small")["store"]
+    head = files_of(written_on(store, 0, "잃은 글"), OLD)
+    mine = written_times(store, writes)
+    if mine["change_seq"] < read_manifest(head)["change_seq"]:
+        with pytest.raises(Refused, match="behind"):
+            next_backup("b" * 40, head, mine, OLD)
+        over = "b" * 40
+    else:
+        over = None
+
+    assert read(committed(head, next_backup("b" * 40, head, mine, OLD, over=over))) == mine
+
+
+def test_what_git_calls_a_file_and_a_folder(tmp_path):
+    files = {
+        **fixture("read/from_a_newer_app")["files"], "campuslife/rows/item.txt": b"before item/ in git's order\n", "campuslife/rows/item0": b"", "campuslife/rows/가나다.md": "줄\r\n".encode(),
+    }
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+    def git(*args, given=b""):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], input=given, capture_output=True, check=True, env=env).stdout.decode().strip()
+
+    git("init", "-q")
+    shas = {path: git("hash-object", "-w", "--stdin", "--no-filters", given=data) for path, data in files.items()}
+    git("update-index", "--index-info", given="".join(f"100644 {sha}\t{path}\n" for path, sha in shas.items()).encode())
+    top = git("write-tree")
+    folders = folders_of(files)
+
+    assert {path: blob_sha(data) for path, data in files.items()} == shas
+    assert {path: tree_sha(entries) for path, entries in folders.items()} == {path: git("rev-parse", f"{top}:{path}") for path in folders}
+
+
+def test_a_file_where_a_folder_belongs_and_a_folder_where_a_file_does_make_way():
+    mine = files_of(fixture("written/small")["store"], OLD)
+    first, second, *_ = rows_in(mine)
+    folder = first.rpartition("/")[0]
+    head = {path: data for path, data in mine.items() if not path.startswith(f"{folder}/") and path != second} | {folder: b"a file", f"{second}/a": b"", f"{second}/b": b""}
+
+    sent = changes(lambda path: folders_of(head)[path], mine)
+
+    assert sent == {folder: None, f"{second}/a": None, f"{second}/b": None} | {path: data for path, data in mine.items() if path not in head}
+
+
+def test_a_row_that_is_a_link_or_a_program_is_sent_anew():
+    """git lists the same bytes under another mode."""
+    files = files_of(fixture("written/small")["store"], OLD)
+    row, *_ = rows_in(files)
+    for mode in ("100755", "120000"):
+        folders = folders_of(files)
+        folder, _, name = row.rpartition("/")
+        folders[folder][name] = (mode, folders[folder][name][1])
+        while "/" in folder:
+            (above, _, held) = folder.rpartition("/")
+            folders[above][held] = ("40000", tree_sha(folders[folder]))
+            folder = above
+
+        assert changes(folders.__getitem__, files) == {row: files[row]}
+
+
+def many_rows(count):
+    """Rows as long as the 14,240 of a term that were made up for #312, 540 bytes each."""
+    return {f"{ROWS}item/{number % 256:02x}/{number:064x}.json": b"a" * 540 for number in range(count)}
+
+
+def test_a_first_backup_of_15000_rows_fits_what_github_lets_create_in_a_minute():
+    sent = bundles({**many_rows(15_000), MANIFEST: b"{}"})
+
+    assert len(sent) + 2 == 33, "the README says so: the trees, the commit and the ref"
+    assert len(sent) + 2 <= 80
+    assert {path: data for request in sent for path, data in request.items()} == {**many_rows(15_000), MANIFEST: b"{}"}
+
+
+def test_no_request_is_over_a_megabyte_but_that_of_one_row_which_is():
+    sizes = [400_000, 600_000, 1, 2_000_000, 1]
+
+    assert [[len(data) for data in request.values()] for request in bundles({str(number): b"a" * size for number, size in enumerate(sizes)})] == [[400_000, 600_000], [1], [2_000_000], [1]]
+
+
+def test_only_the_folders_that_differ_are_asked_for():
+    """A request each: what is the same is known by the sha of the folder above it."""
+    store = fixture("written/small")["store"]
+    head, mine = files_of(store, OLD), written_on(store, 0, "새 글")
+    (changed,) = [path for path in rows_in(files_of(mine, OLD)) if files_of(mine, OLD)[path] != head[path]]
+    asked = []
+
+    def listing(folder):
+        asked.append(folder)
+        return folders_of(head)[folder]
+
+    assert set(changes(listing, files_of(mine, OLD))) == {changed}
+    assert asked == ["campuslife", "campuslife/rows", "campuslife/rows/item", changed.rpartition("/")[0]]
+    asked.clear()
+    assert changes(listing, head) == {}
+    assert asked == ["campuslife"]
+
+
+def test_a_file_the_archive_changed_or_left_out_is_fetched_as_the_commit_has_it():
+    """.gitattributes of the repository's owner: ident and export-subst change a text, export-ignore leaves it out."""
+    files = fixture("written/small")["files"]
+    changed, missing, *_ = rows_in(files)
+    archive = {path: data for path, data in files.items() if path != missing} | {changed: files[changed] + b"$Id$", "README.md": b"not ours"}
+    blobs = {path: blob_sha(data) for path, data in files.items()}
+    asked = []
+
+    def blob(sha):
+        asked.append(sha)
+        return next(data for data in files.values() if blob_sha(data) == sha)
+
+    assert fetched(blobs, archive, blob) == files
+    assert sorted(asked) == sorted([blobs[changed], blobs[missing]])
+    with pytest.raises(ValueError, match="fetched again"):
+        fetched(blobs, archive, lambda sha: b"cut short")
+
+
 def test_the_next_backup_changes_the_files_of_what_was_written_since_and_the_manifest():
     first, second = fixture("written/small"), fixture("written/after_a_purge")
     since = first["store"]["change_seq"]
@@ -93,8 +291,9 @@ def test_the_next_backup_changes_the_files_of_what_was_written_since_and_the_man
     assert {path for path, data in second["files"].items() if data != first["files"].get(path)} == written | {MANIFEST}
 
 
-def test_the_backup_after_a_purge_holds_no_word_of_what_it_took():
-    first, second = fixture("written/small"), fixture("written/after_a_purge")
+@pytest.mark.parametrize("name", ["written/after_a_purge", "written/after_a_purge_that_keeps"])
+def test_the_backup_after_a_purge_holds_no_word_of_what_it_took_and_those_of_what_stays(name):
+    first, second = fixture("written/small"), fixture(name)
 
     def said_in(files, word):
         return [path for path, data in files.items() if word in f"{path}\n{data.decode()}"]
@@ -103,6 +302,9 @@ def test_the_backup_after_a_purge_holds_no_word_of_what_it_took():
     for word in second["forgotten"]:
         assert said_in(first["files"], word)
         assert said_in(second["files"], word) == []
+    for word in second["stays"]:
+        assert said_in(first["files"], word)
+        assert said_in(second["files"], word)
 
 
 def test_a_row_is_the_same_bytes_however_its_members_and_numbers_were_written():
@@ -160,7 +362,7 @@ def test_what_stands_beside_the_data_of_a_row_fits_in_the_rest_of_its_file():
 
 
 def test_every_reason_is_shown_by_a_fixture_and_has_words_for_the_user():
-    shown = {fixture(name)["reason"] for name in of("refused")} | {fixture(name)["answer"] for name in of("originals")} - {"whole"}
+    shown = {fixture(name)["reason"] for name in [*of("refused"), *of("next")] if "reason" in fixture(name)} | {fixture(name)["answer"] for name in of("originals")} - {"whole"}
     said = dict(re.findall(r"^\| `([a-z_]+)` \| \"(.+?)\"", README, re.MULTILINE))
 
     assert shown == set(said)

@@ -8,15 +8,14 @@
     { "$ref": "../sync/changes_page.json#/$defs/change" },
     { "if": { "properties": { "entity": { "const": "relation" } } }, "then": { "properties": { "id": { "$ref": "#/$defs/relation_id" } } } },
     { "if": { "properties": { "entity": { "enum": ["capture", "attachment", "item", "tag", "artifact", "suggestion", "conflict_record", "recall", "annotation_layer"] } } }, "then": { "properties": { "id": { "$ref": "../common/uuid.json" } } } },
-    { "if": { "properties": { "entity": { "enum": ["item", "tag", "recall"] } } }, "then": { "required": ["content_sha256"] } },
-    { "if": { "properties": { "entity": { "const": "capture" }, "deleted": { "const": false } } }, "then": { "required": ["content_sha256"] } },
+    { "if": { "properties": { "entity": { "enum": ["capture", "item", "tag", "recall"] } } }, "then": { "required": ["content_sha256"] } },
     { "if": { "properties": { "deleted": { "const": false } } }, "then": { "properties": { "purged_at": { "not": {} } } } }
   ],
   "properties": {
     "entity": { "description": "The name of a folder too: the feed's pattern leaves it lowercase letters and _ alone, of a later entity as well.", "type": "string", "maxLength": 64 },
     "id": { "description": "Any text for an entity this version does not know; it is never a path, as the file is named by its hash.", "type": "string", "maxLength": 250 },
     "purged_at": { "description": "tombstone.purged_at: when a purge took the row; absent when something else did.", "$ref": "../common/instant.json" },
-    "content_sha256": { "description": "created_content.content_sha256, there or deleted. Without it a create that comes again would write over the row. A deletion record of a Capture may be without it.", "$ref": "../common/sha256.json" }
+    "content_sha256": { "description": "created_content.content_sha256, there or deleted. Without it a create that comes again would write over the row.", "$ref": "../common/sha256.json" }
   },
   "$defs": {
     "relation_id": {
