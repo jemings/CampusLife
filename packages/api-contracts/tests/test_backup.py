@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 from backup_repository import (
-    BACKUP, LIMITS, MANIFEST, ROWS, Refused, blob_sha, bundles, bytes_of, changes, fetched, files_of, folders_of, made_by_app, next_backup, path_of, read, read_manifest, read_original, tree_sha,
+    BACKUP, LIMITS, MANIFEST, ROWS, Refused, blob_sha, bundles, bytes_of, changes, fetched, files_of, folders_of, made_by_app, next_backup, path_of, read, read_manifest, read_original, store_of, tree_sha,
 )
 from test_ddl import DDL, columns, tables
 
@@ -122,6 +122,8 @@ def test_when_the_user_is_asked():
     """Said here too, as the generator takes the reasons from the reference."""
     assert {name.removeprefix("next/"): fixture(name)["reason"] for name in of("next") if "reason" in fixture(name)} == {
         "takeover_of_a_newer_commit": "another_phone", "old_phone_after_a_takeover": "another_phone", "behind_its_own_backup": "behind",
+        "lost_a_row_and_wrote_as_many": "behind", "row_added_by_another": "behind", "only_a_file_of_another_among_the_rows": "unreadable_head",
+        "manifest_too_long": "newer_format", "manifest_too_long_chosen": "newer_format",
         "manifest_cut_short": "unreadable_head", "manifest_taken_away": "unreadable_head", "written_by_a_newer_app": "newer_format",
     }
     assert [name for name in of("next") if fixture(name).get("sent", "") is None] == ["next/nothing_new"]
@@ -179,6 +181,159 @@ def test_a_phone_whose_last_writes_were_lost_asks_or_backs_up_what_it_has(writes
         over = None
 
     assert read(committed(head, next_backup("b" * 40, head, mine, OLD, over=over))) == mine
+
+
+def lost_row_and(writes):
+    """A commit with an Item the phone wrote and lost, and the phone after that many writes more."""
+    store = fixture("written/small")["store"]
+    more = copy.deepcopy(store)
+    row = copy.deepcopy(next(row for row in more["entity_cache"] if row["entity"] == "item"))
+    row["id"] = row["data"]["id"] = "10000000-0000-4000-8000-0000000000ff"
+    more["change_seq"] = row["rev"] = row["data"]["rev"] = store["change_seq"] + 1
+    more["entity_cache"].append(row)
+    more["created_content"].append({"entity": "item", "id": row["id"], "content_sha256": "0" * 64})
+    return files_of(more, OLD), row, written_times(store, writes)
+
+
+@pytest.mark.parametrize("new_row", [False, True])
+@pytest.mark.parametrize("writes", [0, 1, 2])
+def test_a_phone_that_lost_a_new_row_asks_before_it_takes_it_out_of_the_backup(writes, new_row):
+    """Also when it wrote a new row since, so that the two have as many."""
+    head, lost, mine = lost_row_and(writes)
+    if new_row:
+        other = "10000000-0000-4000-8000-0000000000fe"
+        mine["change_seq"] += 1
+        mine["entity_cache"].append({**lost, "id": other, "rev": mine["change_seq"], "data": {**lost["data"], "id": other, "rev": mine["change_seq"]}})
+        mine["created_content"].append({"entity": "item", "id": other, "content_sha256": "1" * 64})
+
+    with pytest.raises(Refused, match="behind"):
+        next_backup("b" * 40, head, mine, OLD)
+    after = read(committed(head, next_backup("b" * 40, head, mine, OLD, over="b" * 40)))
+    assert lost["id"] not in {row["id"] for row in after["entity_cache"]} and after["change_seq"] == mine["change_seq"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["item/{h}.json", "item/00/{h}.json", "item/{h2}/{h}.JSON", "item/{h2}/{h}.json.txt", "item/{h2}/x{h}.json", "Item/{h2}/{h}.json", "a/item/{h2}/{h}.json", "item/{h2}/{upper}.json"],
+)
+def test_what_is_no_name_of_a_row_is_taken_out_without_asking(path):
+    store = fixture("written/small")["store"]
+    h = "7f" + "a" * 62
+    stray = ROWS + path.format(h=h, h2=h[:2], upper=h.upper())
+    head = {**files_of(store, OLD), stray: b"{}"}
+
+    assert next_backup("b" * 40, head, store, OLD)[stray] is None
+
+
+@pytest.mark.parametrize("path", sorted({path for path, _ in STORES.values()}), ids=lambda path: path.stem)
+def test_no_row_leaves_the_owner_without_a_record(path):
+    """What lets a file of a row the phone does not have mean a lost row, in one epoch."""
+    vector = read_strict(path)
+    before, after = ({(row["entity"], row["id"]) for table in ("entity_cache", "tombstone") for row in vector[moment][table]} if moment in vector else set() for moment in ("before", "after"))
+
+    assert "after" not in vector or before <= after
+
+
+@pytest.mark.parametrize("over", [None, "b" * 40])
+def test_a_manifest_longer_than_any_format_has_is_never_written_over(over):
+    store = fixture("written/small")["store"]
+    head = {**files_of(store, OLD), MANIFEST: json.dumps({"format": 2, "more": "a" * LIMITS["manifest_bytes"]}).encode()}
+
+    with pytest.raises(Refused, match="newer_format"):
+        next_backup("b" * 40, head, store, OLD, over)
+
+
+def test_what_goes_is_sent_before_what_comes():
+    store = fixture("written/small")["store"]
+    mine = files_of(store, OLD)
+    first, *_, last = rows_in(mine)
+    folder = first.rpartition("/")[0]
+    head = {path: data for path, data in mine.items() if not path.startswith(f"{folder}/") and path != last} | {folder: b"a file", f"{last}/a": b""}
+
+    sent = next_backup("b" * 40, head, store, OLD)
+
+    assert list(sent)[:2] == sorted([folder, f"{last}/a"])
+    assert {folder, f"{last}/a"} == {path for path, data in sent.items() if data is None}
+
+
+@pytest.mark.parametrize("change", [{"change_seq": 1}, {"rows": 1}, {"epoch": NEW["epoch"]}])
+def test_a_manifest_that_says_something_else_of_the_rows_is_written_again(change):
+    store = fixture("written/small")["store"]
+    head = files_of(store, OLD)
+    head[MANIFEST] = json.dumps({**json.loads(head[MANIFEST]), **change}).encode()
+
+    assert set(next_backup("b" * 40, head, store, OLD, over="b" * 40)) == {MANIFEST}
+
+
+def test_the_number_of_the_repository_is_written_once_it_is_known():
+    store = fixture("written/small")["store"]
+
+    assert set(next_backup("b" * 40, files_of(store, OLD), store, {**OLD, "made_repository_id": 9_000_000_000_000_001})) == {MANIFEST}
+
+
+def test_another_name_of_the_phone_alone_is_no_commit():
+    store = fixture("written/small")["store"]
+
+    assert next_backup("b" * 40, files_of(store, OLD), store, {**OLD, "device_name": "다른 이름"}) is None
+
+
+def put(db, store):
+    """Makes the database hold store, in one transaction."""
+    db.execute("BEGIN IMMEDIATE")
+    for table in ("owner", "entity_cache", "tombstone", "created_content"):
+        db.execute(f"DELETE FROM {table}")  # noqa: S608
+    db.execute("INSERT INTO owner VALUES (0, ?, ?, 'a phone', ?)", (OLD["hub_id"], OLD["epoch"], store["change_seq"]))
+    db.executemany("INSERT INTO entity_cache VALUES (:entity, :id, :rev, :data)", [{**row, "data": canonical_json(row["data"]).decode()} for row in store["entity_cache"]])
+    db.executemany("INSERT INTO tombstone VALUES (:entity, :id, :rev, :purged_at)", store["tombstone"])
+    db.executemany("INSERT INTO created_content VALUES (:entity, :id, :content_sha256)", store["created_content"])
+    db.execute("COMMIT")
+
+
+@pytest.mark.parametrize("until", range(4))
+@pytest.mark.parametrize("name", ["apply/create_tag", "apply/delete_tag", "apply/patch_capture"])
+def test_a_write_while_the_rows_are_read_is_in_this_backup_or_the_next_and_never_in_part(tmp_path, name, until):
+    vector = read_strict(OWNER / "vectors" / f"{name}.json")
+    before, after = ({key: value for key, value in vector[moment].items() if key != "answered"} for moment in ("before", "after"))
+    assert before != after
+    reader, writer = (sqlite3.connect(tmp_path / "owner.db", isolation_level=None) for _ in range(2))
+    try:
+        writer.execute("PRAGMA journal_mode = WAL")
+        for ddl in (DDL, OWNER / "owner.sql"):
+            writer.executescript(ddl.read_text(encoding="utf-8"))
+        put(writer, before)
+        asked = []
+
+        def writes(statement):
+            if statement.startswith("SELECT"):
+                if len(asked) == until:
+                    put(writer, after)
+                asked.append(statement)
+
+        reader.set_trace_callback(writes)
+        store = store_of(reader)
+    finally:
+        reader.close()
+        writer.close()
+
+    assert len(asked) == 4
+    assert store in (before, after)
+    assert read(files_of(store, OLD)) == store
+
+
+@pytest.mark.parametrize("torn", ["the rows after a write and change_seq before it", "change_seq after a write and the rows before it", "a row and its record"])
+def test_rows_that_are_of_no_one_moment_are_not_sent(torn):
+    store = fixture("written/small")["store"]
+    if torn.startswith("the rows"):
+        store = {**written_on(store, 0, "새 글"), "change_seq": store["change_seq"]}
+    elif torn.startswith("change_seq"):
+        store["change_seq"] += 1
+    else:
+        row = store["entity_cache"][0]
+        store["tombstone"].append({"entity": row["entity"], "id": row["id"], "rev": store["change_seq"] + 1, "purged_at": None})
+        store["change_seq"] += 1
+
+    with pytest.raises(ValueError, match="of one moment"):
+        files_of(store, OLD)
 
 
 def test_what_git_calls_a_file_and_a_folder(tmp_path):
@@ -240,7 +395,7 @@ def test_a_first_backup_of_15000_rows_fits_what_github_lets_create_in_a_minute()
     assert {path: data for request in sent for path, data in request.items()} == {**many_rows(15_000), MANIFEST: b"{}"}
 
 
-def test_no_request_is_over_a_megabyte_but_that_of_one_row_which_is():
+def test_no_request_has_over_a_megabyte_of_text_but_that_of_one_row_which_has():
     sizes = [400_000, 600_000, 1, 2_000_000, 1]
 
     assert [[len(data) for data in request.values()] for request in bundles({str(number): b"a" * size for number, size in enumerate(sizes)})] == [[400_000, 600_000], [1], [2_000_000], [1]]

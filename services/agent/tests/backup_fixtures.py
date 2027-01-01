@@ -87,6 +87,8 @@ NEW_PHONES = (
     given.patch(23, "item", given.SESSION, {"title": given.change("3주차", "새 휴대폰의 글")}),
     given.patch(24, "item", given.SESSION, {"title": given.change("새 휴대폰의 글", "새 휴대폰의 둘째 글")}),
 )
+NEW_ROW = given.item(25, given.UNKNOWN, "note", "잃은 새 노트")
+OTHER_NEW_ROW = given.item(26, given._id("10", 9), "note", "그 뒤의 새 노트")
 GONE = given.item(20, given.OTHER_NOTE, "note", "휴지통에서 사라진 글")
 
 AFTER_A_RESTORE = (
@@ -127,7 +129,7 @@ def _stores(hub: Hub) -> dict[str, dict]:
     purge = {"blob_sha256": sha256(BOARD), "item_ids": [COPIED]}
     purged = hub.purge({"now": given.LATER, "stored_blobs": asked["stored_blobs"], "before": small, "purge": purge})["after"]
     kept = hub.purge({"now": given.LATER, "stored_blobs": asked["stored_blobs"], "before": small, "purge": {**purge, "item_ids": []}})["after"]
-    return {"small": small, "after_a_purge": purged, "after_a_purge_that_keeps": kept, "one_more_write": applied(small, OLD_PHONES), "two_other_writes": applied(small, *NEW_PHONES)}
+    return {"small": small, "after_a_purge": purged, "after_a_purge_that_keeps": kept, "one_more_write": applied(small, OLD_PHONES), "two_other_writes": applied(small, *NEW_PHONES), "one_new_row": applied(small, NEW_ROW), "another_new_row": applied(small, OTHER_NEW_ROW)}
 
 
 def _written(about: str, store: Mapping, said: Mapping) -> dict:
@@ -155,6 +157,7 @@ def _of_a_newer_app(small: Mapping, files: Files) -> dict:
         "README.md": "사용자의 다른 파일\n",
         "notes/campuslife/rows/item.json": "{}\n",
         "campuslife/rows/.DS_Store": "\u0000\u0001Bud1",
+        "campuslife/rows/item/NOTES.JSON": "{}",
         "campuslife/rows/item/README.md": "여기 파일은 고치지 마세요.\n",
     }
     store = json.loads(json.dumps(small))
@@ -214,21 +217,34 @@ def _next(stores: Mapping[str, dict], files: Files) -> Iterator[tuple[str, dict]
     yield "old_phone_after_a_takeover", after("The old phone sees an epoch that is not its own.", newer, {path: data.decode() for path, data in files_of(small, new).items()}, one_more, mine)
     yield "behind_its_own_backup", after("The phone lost its last write and its epoch is the same.", newer, old_phones, small, mine)
     yield "behind_its_own_backup_chosen", after("The user goes on with what the phone has: the manifest's change_seq goes back with the rows.", newer, old_phones, small, mine, newer)
-    yield "lost_a_write_and_wrote_on", after("The phone lost a write and has written more than it lost: by rev alone the lost row would stay in the backup.", newer, old_phones, two_others, mine)
+    with_lost = {path: data.decode() for path, data in files_of(stores["one_new_row"], SAID).items()}
+    yield "lost_a_row_and_wrote_as_many", after(
+        "The phone lost a new row and has written another: change_seq and the number of rows are the same, and the head has the file of a row the phone has neither row nor record of.",
+        newer, with_lost, stores["another_new_row"], mine,
+    )
+    yield "lost_a_row_and_wrote_as_many_chosen", after("The user goes on with what the phone has.", newer, with_lost, stores["another_new_row"], mine, newer)
+    yield "lost_a_write_and_wrote_on", after("The phone lost a change of a row and has written more than it lost: nothing tells it, the backup is made the phone's, and the lost change is in the commit before.", newer, old_phones, two_others, mine)
     touched = {
         **files, tag: _changed(files[tag], lambda row: row["data"].update(name="남이 고친 이름")), course: None,
-        path_of("tag", given.UNKNOWN): _changed(files[tag], lambda row: (row.update(id=given.UNKNOWN), row["data"].update(id=given.UNKNOWN))),
         "campuslife/rows/.DS_Store": "\u0000\u0001Bud1", "campuslife/rows/quiz/00/notes.txt": "남의 파일\n", "campuslife/README.md": "이 폴더는 CampusLife의 백업입니다.\n",
     }
     yield "changed_by_another", after(
-        "Somebody changed a row, took one away, and put a row and two other files among them: the next backup puts all of it right, though nothing was written here. A file beside the rows stays.",
+        "Somebody changed a row, took one away, and put two other files among them: the next backup puts all of it right, though nothing was written here. A file beside the rows stays.",
         newer, {path: text for path, text in touched.items() if text is not None}, small, mine,
     )
+    added = _changed(files[tag], lambda row: (row.update(id=given.UNKNOWN), row["data"].update(id=given.UNKNOWN)))
+    yield "row_added_by_another", after(
+        "Somebody put a row among them. A phone that lost the row itself would see the same, so the user is asked.", newer, {**files, path_of("tag", given.UNKNOWN): added}, small, mine,
+    )
+    yield "only_a_file_of_another_among_the_rows", after("No manifest, and the folder of the rows holds something.", newer, {"campuslife/rows/notes.txt": "남의 파일\n"}, small, mine)
     yield "laid_out_anew", after("An editor laid a row out anew: the same row, and not the same file.", newer, {**files, note: json.dumps(json.loads(files[note]), indent=2)}, small, mine)
     yield "manifest_counts_wrong", after("The rows are right and the manifest counts one too many.", newer, {**files, MANIFEST: _changed(files[MANIFEST], lambda said: said.update(rows=said["rows"] + 1))}, small, mine)
     yield "manifest_cut_short", after("Whose backup it is cannot be read.", newer, {**files, MANIFEST: files[MANIFEST][:-40]}, small, mine)
     yield "manifest_taken_away", after("There are rows and nothing says whose.", newer, {path: text for path, text in files.items() if path != MANIFEST}, small, mine)
     yield "manifest_cut_short_chosen", after("The user goes on with what the phone has.", newer, {**files, MANIFEST: files[MANIFEST][:-40]}, small, mine, newer)
+    long = {**files, MANIFEST: json.dumps({"format": 2, "more": "a" * 10_000})}
+    yield "manifest_too_long", after("No app of any format writes one this long and this app cannot say what it is: it is written over in no case.", newer, long, small, mine)
+    yield "manifest_too_long_chosen", after("Nor when the user would go on.", newer, long, small, mine, newer)
     yield "written_by_a_newer_app", after("This app cannot know what it would destroy, so the user is not asked: the app is to be updated.", newer, {**files, MANIFEST: '{"format":2}'}, small, mine, newer)
 
 
@@ -361,6 +377,8 @@ def _originals() -> Iterator[tuple[str, dict]]:
     )
     yield "not_uploaded", asked("The rows go up before the originals do, so this is no fault of the backup.", "not_there", (one, [_asset(sha256(BOARD), BOARD)]))
     yield "in_a_release_of_the_user", asked("Only releases of the app's own name are read.", "not_there", ("v1", [_asset(name, original)]))
+    yield "in_a_release_of_nearly_the_name", asked("Nor is this one the app's.", "not_there", (f"{one}x", [_asset(name, original)]), ("campuslife-originals-0", [_asset(name, original)]))
+    yield "part_of_nearly_the_name", asked("An asset whose name only begins as a part's is none.", "not_there", (one, [_asset(f"{name}.1of2.tmp", first)]))
     yield "upload_that_stopped", asked("GitHub keeps an empty asset of an upload that broke off.", "not_there", (one, [_asset(name, "", state="starter")]))
     yield "part_missing", asked("The names say there are three.", "missing_parts", (one, [parts[0], parts[2]]))
     yield "other_bytes", asked("The name is the sha256 of other bytes.", "wrong_bytes", (one, [_asset(name, "다른 것\n")]))
@@ -370,6 +388,16 @@ def _originals() -> Iterator[tuple[str, dict]]:
     yield "parts_beside_others_of_their_names", asked(
         "Each release has a part that is another thing, so neither alone is the original.", "whole", (one, [two_wrong[0], *parts[1:]]), (two, [parts[0], two_wrong[1]]),
     )
+    letters = "가나다라마바사아자차"
+    ten = hashlib.sha256(letters.encode()).hexdigest()
+    right, wrong = ([_asset(f"{ten}.{number}of10", letter + end) for number, letter in enumerate(letters, 1)] for end in ("", "?"))
+    yield "many_parts_beside_others_of_their_names", {
+        **asked("Every part has another of its name in the release before. Each release is tried by itself first.", "whole", (one, wrong), (two, right)), "sha256": ten,
+    }
+    yield "many_parts_mixed", {
+        **asked("The right parts are spread over two releases that each have others of their names: 2 to the 10th ways, of which the reader tries no more than limits.json says.", "wrong_bytes",
+                (one, [*wrong[:5], *right[5:]]), (two, [*right[:5], *wrong[5:]])), "sha256": ten,
+    }
     yield "parts_beside_a_wrong_whole", asked("An asset of the whole name is another thing and the parts are right.", "whole", (one, [_asset(name, "다른 것\n"), *parts]))
     yield "part_of_other_bytes", asked("Every part is there and what they make is not the original.", "wrong_bytes", (one, [parts[0], _asset(f"{name}.2of3", "다른 것 "), parts[2]]))
 

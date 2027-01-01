@@ -1,5 +1,5 @@
 {
-  "about": "Somebody changed a row, took one away, and put a row and two other files among them: the next backup puts all of it right, though nothing was written here. A file beside the rows stays.",
+  "about": "Somebody changed a row, took one away, and put two other files among them: the next backup puts all of it right, though nothing was written here. A file beside the rows stays.",
   "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "head": {
     "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:00:00.000Z\",\"change_seq\":29,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":22}",
@@ -24,7 +24,6 @@
     "campuslife/rows/item/47/471568220011a971e818a19c9e9ebf5b9b23e1e79b2a9914960661f40bb1136b.json": "{\"content_sha256\":\"a5f1c5938f018c9d1dbdbbe600b49fa9279ad09885210576353936deefcdd1a1\",\"data\":{\"deleted_at\":\"2026-03-02T00:00:00.000Z\",\"fields\":{\"progress\":\"planned\"},\"id\":\"10000000-0000-4000-8000-000000000003\",\"kind\":\"task\",\"rev\":27,\"schema_version\":1,\"title\":\"복습하기\"},\"deleted\":false,\"entity\":\"item\",\"id\":\"10000000-0000-4000-8000-000000000003\",\"rev\":27}",
     "campuslife/rows/relation/fe/fe11a460a1c58e363172229257662a28fbafaecd5d064783d77f17fe6b61723a.json": "{\"deleted\":true,\"entity\":\"relation\",\"id\":\"item:10000000-0000-4000-8000-000000000004|tagged|tag:70000000-0000-4000-8000-000000000002\",\"rev\":28}",
     "campuslife/rows/tag/2d/2d3b8b4fcac44cc28c368067f83ddd4a410f8f7959fddbb5bc341a890ac5435a.json": "{\"content_sha256\":\"d2af93b1ae456ac7e675d7b347297185ef94788faa7c0a7db613a7aad94c473b\",\"deleted\":true,\"entity\":\"tag\",\"id\":\"70000000-0000-4000-8000-000000000002\",\"rev\":29}",
-    "campuslife/rows/tag/07/07bc452076d964060376ac77358403b02d3af6f5837b0fc5c65d25345c942c4f.json": "{\"content_sha256\": \"dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0\", \"data\": {\"color\": \"#ff8800\", \"id\": \"10000000-0000-4000-8000-000000000099\", \"name\": \"시험\"}, \"deleted\": false, \"entity\": \"tag\", \"id\": \"10000000-0000-4000-8000-000000000099\", \"rev\": 16}",
     "campuslife/rows/.DS_Store": "\u0000\u0001Bud1",
     "campuslife/rows/quiz/00/notes.txt": "남의 파일\n",
     "campuslife/README.md": "이 폴더는 CampusLife의 백업입니다.\n"
@@ -264,9 +263,8 @@
   },
   "sent": {
     "campuslife/rows/.DS_Store": null,
-    "campuslife/rows/item/57/576f18824476444ff24bae34d68eafc7ad5576c4c6df591e96d025e930fadfeb.json": "{\"content_sha256\":\"39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e\",\"data\":{\"fields\":{\"room\":\"공학관 301\"},\"id\":\"10000000-0000-4000-8000-000000000001\",\"kind\":\"course\",\"rev\":6,\"schema_version\":1,\"title\":\"알고리즘\"},\"deleted\":false,\"entity\":\"item\",\"id\":\"10000000-0000-4000-8000-000000000001\",\"rev\":6}",
     "campuslife/rows/quiz/00/notes.txt": null,
-    "campuslife/rows/tag/07/07bc452076d964060376ac77358403b02d3af6f5837b0fc5c65d25345c942c4f.json": null,
+    "campuslife/rows/item/57/576f18824476444ff24bae34d68eafc7ad5576c4c6df591e96d025e930fadfeb.json": "{\"content_sha256\":\"39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e\",\"data\":{\"fields\":{\"room\":\"공학관 301\"},\"id\":\"10000000-0000-4000-8000-000000000001\",\"kind\":\"course\",\"rev\":6,\"schema_version\":1,\"title\":\"알고리즘\"},\"deleted\":false,\"entity\":\"item\",\"id\":\"10000000-0000-4000-8000-000000000001\",\"rev\":6}",
     "campuslife/rows/tag/d4/d4312aa5d4eb7d9d089a8b5bbf200dd0569c7b4888b0ffec545b0f09292d38cd.json": "{\"content_sha256\":\"dc1bc3c4ea412a1761da71aacc18ea601d3335286c3e9f2d5ec5ed93a53f5fc0\",\"data\":{\"color\":\"#ff8800\",\"id\":\"70000000-0000-4000-8000-000000000001\",\"name\":\"시험\"},\"deleted\":false,\"entity\":\"tag\",\"id\":\"70000000-0000-4000-8000-000000000001\",\"rev\":16}",
     "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:30:00.000Z\",\"change_seq\":29,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":22}"
   },

@@ -6,10 +6,11 @@ import hashlib
 import json
 import re
 import shutil
+import sqlite3
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from functools import cache
-from itertools import product
+from itertools import chain, islice, product
 from pathlib import Path
 
 from campuslife_contracts import Contract, canonical_json, contract_root
@@ -19,6 +20,8 @@ BACKUP = contract_root() / "backup"
 LIMITS = json.loads((BACKUP / "limits.json").read_text(encoding="utf-8"))
 MANIFEST = "campuslife/backup.json"
 ROWS = "campuslife/rows/"
+ROW = re.compile(re.escape(ROWS) + r"[a-z][a-z_]{0,63}/([0-9a-f]{2})/\1[0-9a-f]{62}\.json")
+"""The path of a row, whoever has it."""
 FORMAT = 1
 
 
@@ -56,11 +59,32 @@ def rows_of(store: Mapping) -> list[dict]:
     return sorted(there + gone, key=lambda row: row["rev"])
 
 
+def store_of(db: sqlite3.Connection) -> dict:
+    """What a backup holds, from the owner's own database: of one moment, whatever is written meanwhile."""
+
+    def rows(select: str) -> list[dict]:
+        asked = db.execute(select)
+        return [dict(zip([column[0] for column in asked.description], row, strict=True)) for row in asked]
+
+    db.execute("BEGIN")
+    try:
+        return {
+            "change_seq": rows("SELECT change_seq FROM owner")[0]["change_seq"],
+            "entity_cache": [{**row, "data": json.loads(row["data"])} for row in rows("SELECT entity, id, rev, data FROM entity_cache ORDER BY rev")],
+            "tombstone": rows("SELECT entity, id, rev, purged_at FROM tombstone ORDER BY rev"),
+            "created_content": rows("SELECT entity, id, content_sha256 FROM created_content ORDER BY entity, id"),
+        }
+    finally:
+        db.execute("COMMIT")
+
+
 def files_of(store: Mapping, manifest: Mapping) -> dict[str, bytes]:
     """Every file of the backup, by its path. manifest is what the store does not say of itself."""
     rows = rows_of(store)
-    whole = {"format": FORMAT, "change_seq": store["change_seq"], "rows": len(rows), **manifest}
-    return {MANIFEST: canonical_json(whole)} | {path_of(row["entity"], row["id"]): canonical_json(row) for row in rows}
+    files = {path_of(row["entity"], row["id"]): canonical_json(row) for row in rows}
+    if len(files) != len(rows) or max((row["rev"] for row in rows), default=0) != store["change_seq"]:
+        raise ValueError("the rows, the records and change_seq are not of one moment: a reader would refuse the commit")
+    return {MANIFEST: canonical_json({"format": FORMAT, "change_seq": store["change_seq"], "rows": len(rows), **manifest})} | files
 
 
 FILE, FOLDER = "100644", "40000"
@@ -101,7 +125,8 @@ def folders_of(files: Mapping[str, bytes]) -> dict[str, dict[str, Entry]]:
 
 
 def changes(listing: Listing, files: Mapping[str, bytes]) -> dict[str, bytes | None]:
-    """What makes the rows of a commit those of files: what differs goes in, what is no file of theirs goes out (None). A folder of the same sha is not asked for."""
+    """What makes the rows of a commit those of files: what differs goes in, what is no file of theirs goes out (None), and first, as it may
+    stand where something comes. A folder of the same sha is not asked for."""
     mine = folders_of(files)
     changed: dict[str, bytes | None] = {}
 
@@ -119,7 +144,7 @@ def changes(listing: Listing, files: Mapping[str, bytes]) -> dict[str, bytes | N
 
     top, _, rows = ROWS.rstrip("/").rpartition("/")
     compare(f"{top}/{rows}", listing(top).get(rows), mine[top].get(rows))
-    return changed
+    return dict(sorted(changed.items(), key=lambda change: change[1] is not None))
 
 
 def _may_write(head: Mapping[str, bytes], store: Mapping, said: Mapping, chosen: bool) -> dict | None:
@@ -128,8 +153,8 @@ def _may_write(head: Mapping[str, bytes], store: Mapping, said: Mapping, chosen:
         there = read_manifest(head)
     except Refused as why:
         nothing_there = why.reason == "no_backup" and not any(path.startswith(ROWS) for path in head)
-        if why.reason == "newer_format":
-            raise
+        if why.reason in ("newer_format", "too_large"):
+            raise Refused("newer_format", MANIFEST) from why
         if nothing_there or chosen:
             return None
         raise Refused("unreadable_head", MANIFEST) from why
@@ -143,9 +168,12 @@ def _may_write(head: Mapping[str, bytes], store: Mapping, said: Mapping, chosen:
 def next_backup(commit: str, head: Mapping[str, bytes], store: Mapping, said: Mapping, over: str | None = None) -> dict[str, bytes | None] | None:
     """What the next commit changes of the head, None when there is nothing to commit. over is the one commit this phone may
     write over whatever is in it: the one it was restored from, or the one the user was asked about and chose to go on over."""
-    there = _may_write(head, store, said, commit == over)
+    chosen = commit == over
+    there = _may_write(head, store, said, chosen)
     files, folders = files_of(store, said), folders_of(head)
     changed = changes(lambda folder: folders.get(folder, {}), files)
+    if there and not chosen and (lost := [path for path, data in changed.items() if data is None and ROW.fullmatch(path)]):
+        raise Refused("behind", lost[0])
     now = json.loads(files[MANIFEST])
     if not changed and there and all(there.get(member) == now[member] for member in now if member not in ("backed_up_at", "device_name")):
         return None
@@ -243,18 +271,21 @@ def bytes_of(pieces: Iterable[Mapping]) -> bytes:
 
 def read_original(sha256: str, releases: Iterable[Mapping]) -> bytes:
     """The original, from the releases as GitHub lists them. Refused is about this one: the rows are restored without it."""
+    uploaded = [
+        {asset["name"]: asset for asset in release["assets"] if asset["state"] == "uploaded"} for release in releases if RELEASE.fullmatch(release["tag_name"])
+    ]
     assets: dict[str, dict[str, Mapping]] = {}
-    for release in releases:
-        for asset in release["assets"] if RELEASE.fullmatch(release["tag_name"]) else ():
-            if asset["state"] == "uploaded":
-                assets.setdefault(asset["name"], {})[asset["digest"]] = asset
+    for release in uploaded:
+        for name, asset in release.items():
+            assets.setdefault(name, {})[asset["digest"]] = asset
     parts = [match for match in map(PART.fullmatch, assets) if match and match[1] == sha256]
     cuts = {int(match[3]) for match in parts}
     whole = [names for names in ([sha256], *([f"{sha256}.{n}of{count}" for n in range(1, count + 1)] for count in sorted(cuts))) if set(names) <= set(assets)]
     if not whole:
         raise Refused("missing_parts" if parts else "not_there", sha256)
     for names in whole:
-        for candidate in product(*(assets[name].values() for name in names)):
+        by_release = ([release.get(name) or next(iter(assets[name].values())) for name in names] for release in uploaded)
+        for candidate in chain(by_release, islice(product(*(assets[name].values() for name in names)), LIMITS["part_choices"])):
             data = b"".join(bytes_of(asset["bytes"]) for asset in candidate)
             if hashlib.sha256(data).hexdigest() == sha256:
                 return data

@@ -1,0 +1,31 @@
+{
+  "about": "Nor is this one the app's.",
+  "sha256": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1x",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "state": "uploaded",
+          "size": 21,
+          "digest": "sha256:0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "bytes": [{"text": "처음 가운데 끝\n"}]
+        }
+      ]
+    },
+    {
+      "tag_name": "campuslife-originals-0",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "state": "uploaded",
+          "size": 21,
+          "digest": "sha256:0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "bytes": [{"text": "처음 가운데 끝\n"}]
+        }
+      ]
+    }
+  ],
+  "answer": "not_there"
+}

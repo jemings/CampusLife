@@ -5,5 +5,6 @@
   "tree_entries": 500,
   "tree_bytes": 1000000,
   "part_bytes": 50000000,
+  "part_choices": 64,
   "release_assets": 1000
 }

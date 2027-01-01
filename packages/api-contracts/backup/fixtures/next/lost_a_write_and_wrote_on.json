@@ -1,5 +1,5 @@
 {
-  "about": "The phone lost a write and has written more than it lost: by rev alone the lost row would stay in the backup.",
+  "about": "The phone lost a change of a row and has written more than it lost: nothing tells it, the backup is made the phone's, and the lost change is in the commit before.",
   "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "head": {
     "campuslife/backup.json": "{\"backed_up_at\":\"2026-03-02T00:00:00.000Z\",\"change_seq\":30,\"device_name\":\"시험용 휴대폰\",\"epoch\":\"20000000-0000-4000-8000-000000000002\",\"format\":1,\"hub_id\":\"20000000-0000-4000-8000-000000000001\",\"made_repository_id\":9000000000000001,\"rows\":22}",
