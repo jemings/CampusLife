@@ -403,16 +403,16 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         )
     }
     if (ItemChange.draftOf(view).dates == ItemCreate.Dates.DUE) Text(stringResource(R.string.item_due_shape), style = MaterialTheme.typography.bodySmall)
-    RemindersWithDue(canMove, typing.moveReminders, (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move, typable, editor::moveRemindersWithDue)
+    RemindersWithDue(canMove, typing.moveReminders, (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move, typable, onMoves = editor::moveRemindersWithDue)
     Row {
         TextButton(onClick = { editor.saveDue(view) }, enabled = typable) { Text(stringResource(R.string.item_save)) }
         TextButton(onClick = editor::cancelDue) { Text(stringResource(R.string.item_cancel)) }
     }
 }
 
-/** Whether the reminders go with a due time being typed, asked where there [canMove] any, and what [move] does to them. */
+/** Whether the reminders go with a due time being typed, or a start when it [isStart], asked where there [canMove] any, and what [move] does to them. */
 @Composable
-internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.DueMove?, enabled: Boolean, onMoves: (Boolean) -> Unit) {
+internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.DueMove?, enabled: Boolean, isStart: Boolean = false, onMoves: (Boolean) -> Unit) {
     fun listed(reminders: List<Instant>) = reminders.sorted().joinToString(", ") { shown(DateValue.At(it)) }
     if (canMove) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -424,7 +424,9 @@ internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.
     move.reminders?.let { Text(stringResource(R.string.item_due_moved, listed(it))) }
     if (move.notMoved) Text(stringResource(if (move.reshaped) R.string.item_due_reshaped else R.string.item_due_not_moved))
     if (move.merged) Text(stringResource(R.string.item_due_merged))
-    if (move.late.isNotEmpty()) Text(stringResource(R.string.item_due_late, listed(move.late)), color = MaterialTheme.colorScheme.error)
+    if (move.late.isNotEmpty()) {
+        Text(stringResource(if (isStart) R.string.item_start_late else R.string.item_due_late, listed(move.late)), color = MaterialTheme.colorScheme.error)
+    }
 }
 
 @Composable

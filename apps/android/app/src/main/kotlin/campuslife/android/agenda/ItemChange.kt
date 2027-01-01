@@ -70,23 +70,26 @@ object ItemChange {
     fun takesReminders(view: UserData.ItemView): Boolean = Dates.of(view.kind) != Dates.NONE && ItemEdits.held(fieldsOf(view)) != null
 
     /**
-     * What the due time typed does to the reminders [view] has, as on its own screen ([ItemEdits.dueMove]); null while none is
-     * typed for them to go to. One typed on the form stays where it was put.
+     * What the time typed does to the reminders [view] has: its due time as on its own screen ([ItemEdits.dueMove]), and the start
+     * of what begins in the same way. Null while none is typed for them to go to. One typed on the form stays where it was put.
      */
     fun dueMove(view: UserData.ItemView, typed: Draft): ItemEdits.DueMove? {
         val drawn = draftOf(view)
         if (typed.moments() == drawn.moments()) return null
-        val to = (ItemCreate.datesOf(typed) as? ItemCreate.Dated.At)?.dueAt ?: return null
-        val from = ItemEdits.dateValue(ItemEdits.valueOf(view.row, ItemEdits.DUE))
+        val dates = ItemCreate.datesOf(typed) as? ItemCreate.Dated.At ?: return null
+        val to = dates.startsAt ?: dates.dueAt ?: return null
+        val from = ItemEdits.dateValue(ItemEdits.valueOf(view.row, if (dates.startsAt != null) STARTS else ItemEdits.DUE))
+        // The end alone was moved.
+        if (ItemEdits.dueText(to) == ItemEdits.dueText(from)) return null
         val (held, added) = typed.reminders.partition { it in drawn.reminders }
         val move = ItemEdits.dueMove(held, from, to, typed.moveReminders)
         val ringing = if (takesReminders(view)) (move.reminders ?: held) + added else ItemEdits.readable(fieldsOf(view))
         return move.copy(late = Reminders.late(to, ringing.distinct()))
     }
 
-    /** Whether [view] has a due time, and reminders left on the form that may move with it. */
+    /** Whether [view] has a due time or a start the form asks, and reminders left on the form that may move with it. */
     fun movesReminders(view: UserData.ItemView, typed: Draft): Boolean =
-        draftOf(view).run { dates == Dates.DUE && date.isNotEmpty() && typed.reminders.any { it in reminders } }
+        draftOf(view).run { date.isNotEmpty() && typed.reminders.any { it in reminders } }
 
     /** The reminders as they are once [typed] is saved. */
     private fun remindersOf(view: UserData.ItemView, typed: Draft): List<Instant> {

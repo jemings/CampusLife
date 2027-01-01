@@ -377,6 +377,7 @@
     <string name="item_due_reshaped">리마인더는 옮기지 않습니다. 종일과 시각 사이는 얼마나 옮길지 정할 수 없습니다.</string>
     <string name="item_due_merged">옮기면 같은 시각이 되는 리마인더 둘은 하나로 둡니다.</string>
     <string name="item_due_late">저장하면 마감 뒤에 울릴 리마인더: %1$s</string>
+    <string name="item_start_late">저장하면 시작 뒤에 울릴 리마인더: %1$s</string>
     <string name="item_late">마감 뒤에 울리는 리마인더: %1$s</string>
     <string name="item_save">저장</string>
     <string name="item_cancel">취소</string>

@@ -119,6 +119,27 @@ class ItemChangeTest {
         assertEquals("with no due time there is nowhere to move", setOf("due_at"), changed(assignment) { copy(date = "", time = "") }.keys)
     }
 
+    /** What begins late is late for the same reminders as what is due late (D55). */
+    @Test
+    fun `a start moved takes the reminders along as a due time does, and an end moved leaves them`() {
+        val held = Instant.parse("2026-04-19T23:00:00Z")
+        for (kind in listOf("exam", "event")) {
+            val of = item(
+                kind, """{"course_id":"$COURSE","reminders":["2026-04-19T23:00:00.000Z"]}""", ""","starts_at":"2026-04-20T01:00:30.000Z","ends_at":"2026-04-20T02:00:00.000Z"""",
+            )
+            fun move(type: ItemCreate.Draft.() -> ItemCreate.Draft) = ItemChange.dueMove(of, ItemChange.draftOf(of).type())
+            assertEquals(kind, true, ItemChange.movesReminders(of, ItemChange.draftOf(of)))
+            val earlier = changed(of) { copy(time = "09:00", endTime = "10:00") }
+            assertEquals(kind, setOf("starts_at", "ends_at", "fields.reminders"), earlier.keys)
+            assertEquals(kind, """["2026-04-19T21:59:30.000Z"]""", earlier["fields.reminders"])
+            assertEquals(kind, setOf("starts_at"), changed(of) { copy(time = "09:00", moveReminders = false) }.keys)
+            assertEquals("the end alone", setOf("ends_at"), changed(of) { copy(endTime = "11:30") }.keys)
+            assertEquals(null, move { copy(endTime = "11:30") })
+            assertEquals(null to listOf(held), move { copy(time = "07:30", moveReminders = false) }?.run { reminders to late })
+            assertEquals("from a moment to a day there is no length", true, move { copy(time = "", endTime = "") }?.reshaped)
+        }
+    }
+
     @Test
     fun `the form tells where the reminders go, which ring too late, and why they stay`() {
         fun move(type: ItemCreate.Draft.() -> ItemCreate.Draft) = ItemChange.dueMove(assignment, ItemChange.draftOf(assignment).type())

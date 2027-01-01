@@ -265,6 +265,18 @@ class ItemCreateScreenTest {
     }
 
     @Test
+    fun `a start moved on the form says where the reminders go, or which ring too late`() {
+        change("exam", """"starts_at":"2026-03-05T10:00:00.000Z","ends_at":"2026-03-05T11:00:00.000Z","fields":{"course_id":"$COURSE","reminders":["2026-03-04T23:00:00.000Z"]}""")
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).assertIsOn()
+        type(CREATE_DATE, "2026-03-03")
+
+        compose.onNodeWithText(context.getString(R.string.item_due_moved, "2026-03-03 08:00")).assertExists()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.item_start_late, "2026-03-05 08:00")).assertExists()
+        compose.onNodeWithText(context.getString(R.string.item_due_late, "2026-03-05 08:00")).assertDoesNotExist()
+    }
+
+    @Test
     fun `an Item whose course is gone says so, and its words are changed without another`() {
         change("assignment", """"fields":{"course_id":"$COURSE"}""")
         compose.onNodeWithText(text(R.string.create_course_gone)).assertExists()

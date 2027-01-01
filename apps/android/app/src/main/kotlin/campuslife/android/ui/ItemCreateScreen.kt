@@ -91,7 +91,8 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
         } else {
             if (draft.asks != ItemCreate.Dates.NONE) Dates(draft, creator, typable)
             form.of?.let { of ->
-                RemindersWithDue(ItemChange.movesReminders(of, draft), draft.moveReminders, ItemChange.dueMove(of, draft), typable) { on ->
+                val isStart = draft.asks == ItemCreate.Dates.SPAN
+                RemindersWithDue(ItemChange.movesReminders(of, draft), draft.moveReminders, ItemChange.dueMove(of, draft), typable, isStart) { on ->
                     creator.type { it.copy(moveReminders = on) }
                 }
             }
