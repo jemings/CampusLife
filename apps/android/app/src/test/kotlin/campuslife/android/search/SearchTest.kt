@@ -292,6 +292,26 @@ class SearchTest {
         assertEquals(listOf("트리 글"), model.open.value?.others)
     }
 
+    /** What was read of an original is held for as long as a row names it, and no longer. */
+    @Test
+    fun `the words of a shared text are let go with its row`() {
+        var reads = 0
+        val reader = IndexReader {
+            reads++
+            "트리 글"
+        }
+        val row = CachedRow("attachment", "two", 2, """{"capture_id":"c","role":"text","blob_sha256":"$SHA"}""")
+
+        reader.read(listOf(row))
+        reader.readShared()
+        reader.read(listOf(row, row.copy(id = "three")))
+        reader.readShared()
+        assertEquals(1, reads)
+        reader.read(emptyList())
+
+        assertTrue(reader.read(listOf(row)).pending)
+    }
+
     private fun attachmentOf(capture: String): String =
         graph.db.cache().rowsOf("attachment").single { capture in it.data }.id
 
