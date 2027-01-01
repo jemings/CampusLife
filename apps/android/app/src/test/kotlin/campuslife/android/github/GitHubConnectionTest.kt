@@ -264,6 +264,23 @@ class GitHubConnectionTest {
     }
 
     @Test
+    fun `a request for tokens that GitHub turned away is not one whose answer was lost`() {
+        val busy = FakeGitHub.answer(429, FakeGitHub.message("limit"))
+        val address = gitHub.approve(connection.begin())
+        gitHub.instead = { busy }
+        assertThrows(GitHubTrouble.Forbidden::class.java) { connection.returned(address) }
+        assertEquals(Connection.None, onDisk)
+
+        gitHub.instead = { null }
+        rig.approved(connection)
+        val held = connection.now()
+        gitHub.expire()
+        gitHub.instead = { if (it.url.host == GitHubUrl.WEB) busy else null }
+        assertThrows(GitHubTrouble.Forbidden::class.java) { user(connection) }
+        assertEquals(held, onDisk)
+    }
+
+    @Test
     fun `an approval whose answer was lost is told of by the end, before and after another one`() {
         fun lost(connection: GitHubConnection) {
             val address = gitHub.approve(connection.begin())
@@ -653,6 +670,68 @@ class GitHubConnectionTest {
 
         assertEquals(Left.Valid(time.toEpochMilli() + 28_800_000, time.toEpochMilli() + 15_897_600_000), left)
         assertFalse(rig.file.exists())
+    }
+
+    @Test
+    fun `disconnecting deletes the tokens also where the phone has no room for the word that goes before`() {
+        rig.approved(connection)
+        connection.choose(CHOSEN)
+        File(rig.file.parentFile, "${rig.file.name}.partial").mkdirs()
+
+        assertEquals(Left.Nothing, connection.disconnect())
+
+        assertFalse(rig.file.exists())
+        assertEquals(Connection.None, connection.now())
+        assertEquals(0, gitHub.valid)
+    }
+
+    @Test
+    fun `an end that GitHub refused is not said to be one`() {
+        for (status in listOf(403, 422, 503)) {
+            rig.approved(connection)
+            gitHub.instead = { if (it.url.text.endsWith("/credentials/revoke")) FakeGitHub.answer(status, FakeGitHub.message("no")) else null }
+
+            assertTrue("$status", connection.disconnect() is Left.Valid)
+
+            gitHub.instead = { null }
+            assertEquals(Connection.None, onDisk)
+        }
+    }
+
+    @Test
+    fun `an approval begun while GitHub is told of the end is not taken back with it`() {
+        rig.approved(connection)
+        var page: GitHubUrl? = null
+        gitHub.instead = { null.also { _ -> if (it.url.text.endsWith("/credentials/revoke")) page = connection.begin() } }
+
+        connection.disconnect()
+
+        gitHub.instead = { null }
+        assertEquals(Returned.APPROVED, connection.returned(gitHub.approve(page!!)))
+        assertEquals(200, user(connection).status)
+    }
+
+    /** A worker asked for it, and another account approved before the answer was there. */
+    @Test
+    fun `the name of an account is not put on the approval that came after its tokens`() {
+        rig.approved(connection)
+        connection.choose(CHOSEN.copy(account = null))
+        val first = gitHub.user.login
+        gitHub.onTheWayBack = {
+            if (it.url.text.endsWith("/user")) {
+                gitHub.onTheWayBack = {}
+                gitHub.revokeAll()
+                assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+                gitHub.user = gitHub.account()
+                rig.approved(connection)
+            }
+        }
+
+        assertEquals(first, connection.account())
+
+        assertEquals(CHOSEN.copy(account = null), connection.now().chosen)
+        assertEquals(gitHub.user.login, connection.account())
+        assertEquals(gitHub.user.login, connection.now().chosen?.account)
     }
 
     @Test

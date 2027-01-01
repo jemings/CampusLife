@@ -16,6 +16,7 @@ import java.io.File
 import java.time.Instant
 import kotlin.concurrent.thread
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -71,8 +72,11 @@ class BackupWalkTest {
                 check(model.state.value.asks && partsOf(model.state.value).any { it is Part.Spoken && it.waited }) { "GitHub is asked ${ask.method} ${ask.url} while the screen has ${model.state.value}" }
                 answered(ask)
             })
-            return BackupModel(connection, CoroutineScope(Dispatchers.Unconfined))
+            return BackupModel(connection, CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, failure -> crash = failure }))
         }
+
+        /** What would have ended the app. */
+        private var crash: Throwable? = null
 
         private fun answered(ask: Ask) = if (random.nextInt(10) >= lost) gitHub.send(ask) else throw GitHubTrouble.Offline().also { if (done) gitHub.send(ask) }
 
@@ -188,6 +192,7 @@ class BackupWalkTest {
         }
 
         private fun holds() {
+            crash?.let { throw it }
             val now = state
             see(now)
             trail += now.javaClass.simpleName

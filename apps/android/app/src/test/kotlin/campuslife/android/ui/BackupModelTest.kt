@@ -20,13 +20,17 @@ import campuslife.android.ui.BackupState.Choosing
 import campuslife.android.ui.BackupState.Using
 import java.io.File
 import java.time.Instant
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,7 +64,13 @@ class BackupModelTest {
 
     /** The app as it starts anew on what is on the disk. */
     private fun process(dispatcher: CoroutineDispatcher = Dispatchers.Unconfined, http: GitHubHttp = Unhurried(gitHub) { elapsed }) =
-        BackupModel(rig.process(http), CoroutineScope(dispatcher))
+        BackupModel(rig.process(http), CoroutineScope(dispatcher + CoroutineExceptionHandler { _, failure -> crashes += failure }))
+
+    /** What would have ended the app. */
+    private val crashes = Collections.synchronizedList(mutableListOf<Throwable>())
+
+    @After
+    fun nothingCrashed() = assertEquals(emptyList<Throwable>(), crashes)
 
     private fun pageOf(model: BackupModel): GitHubUrl = model.state.value.page!!.also { model.opened() }
 
@@ -841,6 +851,40 @@ class BackupModelTest {
     }
 
     @Test
+    fun `leaving the screen while changing makes it unknown how the one chosen stands`() {
+        gitHub.install(gitHub.repo(), gitHub.repo())
+        approve()
+        model.choose(listed.reach.repositories.first())
+        model.change()
+        assertTrue(listed.instead is Using.Fit)
+
+        model.unseen()
+        model.changeNot()
+
+        assertEquals(Using.Unknown(model.connected.value!!.chosen!!, null, null), state)
+    }
+
+    /** What is done first ends after the press, which has not had its turn yet. */
+    @Test
+    fun `a press that waits for its turn is said to be under way until it is done`() {
+        gitHub.install()
+        val turns = StandardTestDispatcher()
+        rig.approved()
+        val waits = process(turns)
+        waits.look()
+        turns.scheduler.advanceUntilIdle()
+        val during = mutableListOf<Boolean>()
+        gitHub.instead = { null.also { during += waits.state.value.asks } }
+
+        waits.noBrowser()
+        waits.make()
+        turns.scheduler.advanceUntilIdle()
+
+        assertTrue(waits.state.value is Using.Fit)
+        assertTrue("$during", during.isNotEmpty() && during.all { it })
+    }
+
+    @Test
     fun `an approval that ends while a repository is made says to connect again`() {
         gitHub.install(gitHub.repo(), gitHub.repo())
         approve()
@@ -883,7 +927,7 @@ class BackupModelTest {
         // Approved, and long ago: the clock is asked twice, before and after that could be said.
         model.connect()
         val page = pageOf(model)
-        val late = BackupModel(rig.process(), CoroutineScope(Dispatchers.Unconfined))
+        val late = process()
         late.look()
         time = time.plusSeconds(3601)
         atClock = { during += late.state.value }
