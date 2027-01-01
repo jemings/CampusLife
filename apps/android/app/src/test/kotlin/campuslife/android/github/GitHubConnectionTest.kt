@@ -293,7 +293,7 @@ class GitHubConnectionTest {
         rig.approved(connection)
         val held = connection.now()
         gitHub.expire()
-        gitHub.instead = away
+        gitHub.instead = { if (it.url.host == GitHubUrl.WEB) away(it) else null }
         assertThrows(GitHubTrouble.Unreached::class.java) { user(connection) }
         assertEquals(held, onDisk)
 
@@ -316,6 +316,25 @@ class GitHubConnectionTest {
 
         rig.approved(rig.process())
 
+        assertEquals(WISH, onDisk.wish)
+    }
+
+    @Test
+    fun `nor does one that the phone cannot store forget it`() {
+        rig.approved(connection)
+        connection.wish(WISH)
+        gitHub.revokeAll()
+        assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+        val address = gitHub.approve(connection.begin())
+        val partial = File(rig.file.parentFile, "${rig.file.name}.partial")
+        gitHub.onTheWayBack = { if (it.url.host == GitHubUrl.WEB) partial.mkdirs() }
+
+        assertThrows(GitHubTrouble.NotKept::class.java) { connection.returned(address) }
+
+        assertEquals(WISH, connection.now().wish)
+        partial.delete()
+        gitHub.onTheWayBack = {}
+        rig.approved(connection)
         assertEquals(WISH, onDisk.wish)
     }
 

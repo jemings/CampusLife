@@ -49,10 +49,14 @@ class BackupWishTest {
         "Listed, changing" to LIST + ("CHANGE_NOT" to Then.ENDS) + AWAY,
         "Listed, question" to ASKED + ("the end" to Then.ENDS) + AWAY,
         "Listed, question, changing" to ASKED + ("CHANGE_NOT" to Then.ENDS) + AWAY,
+        "Listed, typed" to LIST + ("the end" to Then.ENDS) + AWAY + ANOTHER_NAME,
+        "Listed, changing, typed" to LIST + ("CHANGE_NOT" to Then.ENDS) + AWAY + ANOTHER_NAME,
+        "Listed, question, typed" to ASKED + ("the end" to Then.ENDS) + AWAY + ANOTHER_NAME,
+        "Listed, question, changing, typed" to ASKED + ("CHANGE_NOT" to Then.ENDS) + AWAY + ANOTHER_NAME,
         "MustRenew" to mapOf("CONNECT" to Then.KEEPS, "the end" to Then.ENDS) + AWAY,
         "MustRenew, changing" to mapOf("CONNECT" to Then.KEEPS, "the end" to Then.ENDS) + AWAY,
         "AtGitHub" to mapOf("CONNECT" to Then.KEEPS, "CANCEL" to Then.ENDS) + AWAY + AT_GITHUB,
-        "AtGitHub, changing" to mapOf("CONNECT" to Then.KEEPS, "CANCEL" to Then.ENDS) + AWAY + AT_GITHUB,
+        "AtGitHub, changing" to mapOf("CONNECT" to Then.KEEPS, "CANCEL" to Then.ENDS) + AWAY + AT_GITHUB + ("approved by an account with one repository" to Then.KEEPS),
         "NoBrowser" to mapOf("CONNECT" to Then.KEEPS, "CANCEL" to Then.ENDS) + AWAY + AT_GITHUB,
     )
 
@@ -117,6 +121,7 @@ class BackupWishTest {
                     model.opened(noBrowser = true)
                 }
             }
+            if ("typed" in where) model.rename("other")
             check(model.state.value.javaClass.simpleName == where.substringBefore(",")) { "$where is ${model.state.value}" }
             check(("question" in where) == ((model.state.value as? Choosing.Listed)?.question != null))
         }
@@ -149,7 +154,11 @@ class BackupWishTest {
             val parts = partsOf(model.state.value, waited = true)
             val pressed = parts.flatMap { part ->
                 when (part) {
-                    is Part.Button -> listOf(if (part.press is Press.Open) "a page" else part.press.toString()).filter { part.enabled }
+                    is Part.Button -> when (part.press) {
+                        is Press.Open -> listOf("a page")
+                        Press.Of.MAKE -> listOf("MAKE", "MAKE, refused", "MAKE, offline")
+                        else -> listOf(part.press.toString())
+                    }.filter { part.enabled }
                     is Part.Row -> if (part.found.id == papers.id) listOf("a row of other things") else listOf("a row", "a row, offline")
                     is Part.NameField -> listOf("a name")
                     is Part.End -> listOf("the end")
@@ -163,13 +172,23 @@ class BackupWishTest {
         private fun does(what: String) {
             when (what) {
                 "the end" -> model.disconnect()
-                "a page" -> Unit
+                "a page" -> model.opened()
                 "a name" -> model.rename("other")
                 "a row" -> pressRow(sketches)
                 "a row of other things" -> pressRow(papers)
                 "a row, offline" -> {
                     gitHub.instead = { throw GitHubTrouble.Offline() }
                     pressRow(sketches)
+                    gitHub.instead = { null }
+                }
+                "MAKE, refused" -> {
+                    gitHub.instead = { if (it.method == "POST" && it.url.text.endsWith("/user/repos")) FakeGitHub.answer(403, FakeGitHub.message("no")) else null }
+                    model.make()
+                    gitHub.instead = { null }
+                }
+                "MAKE, offline" -> {
+                    gitHub.instead = { throw GitHubTrouble.Offline() }
+                    model.make()
                     gitHub.instead = { null }
                 }
                 "folded" -> {
@@ -185,6 +204,19 @@ class BackupWishTest {
                     model.returned(gitHub.approve(page!!))
                     check(model.state.value is Choosing && gitHub.asked.none { mark in it || "campuslife-backup" in it }) { "${model.state.value} after ${gitHub.asked}" }
                     gitHub.user = first
+                    ended()
+                }
+                "approved by an account with one repository" -> {
+                    val first = gitHub.user
+                    val installed = gitHub.installations.toList()
+                    gitHub.user = gitHub.account()
+                    gitHub.installations.clear()
+                    val only = gitHub.repo().also { gitHub.install(it) }
+                    model.returned(gitHub.approve(page!!))
+                    check(changes == (model.connected.value!!.chosen?.repository?.id != only.id)) { "${model.state.value}" }
+                    gitHub.user = first
+                    gitHub.installations.clear()
+                    gitHub.installations += installed
                     ended()
                 }
                 "declined" -> model.returned(gitHub.decline(page!!))
@@ -219,7 +251,7 @@ class BackupWishTest {
                 Then.ENDS -> {
                     assertNotEquals("still on the disk", mark, wish?.mark)
                     val chosen = onDisk().chosen?.repository?.id
-                    if (!what.startsWith("a row") && what != "the end" && what != "USE_EVEN_SO") assertEquals("another is chosen", before, chosen)
+                    if (!what.startsWith("a row") && what !in CHOOSES && what != "the end") assertEquals("another is chosen", before, chosen)
                     val late = comes(stays = true)
                     assertNotEquals("chosen although it was given up", late, model.connected.value!!.chosen?.repository?.id)
                     another()
@@ -248,13 +280,19 @@ class BackupWishTest {
         val AT_GITHUB = mapOf(
             "approved" to Then.KEEPS, "approved by another account" to Then.KEEPS, "declined" to Then.ENDS, "turned away by GitHub" to Then.KEEPS,
             "too late" to Then.KEEPS, "another address" to Then.KEEPS,
+            // The only one there is becomes the chosen one by itself, where none was chosen before.
+            "approved by an account with one repository" to Then.ENDS,
         )
+
+        /** Once GitHub has said that the one asked for before is not there, one of another name takes its place, whether it is made or not. */
+        val ANOTHER_NAME = mapOf("MAKE" to Then.ENDS, "MAKE, refused" to Then.ENDS)
+        val CHOOSES = setOf("MAKE", "USE_EVEN_SO", "approved by an account with one repository")
         val LIST = mapOf(
-            "a row" to Then.ENDS, "a row, offline" to Then.ENDS, "a row of other things" to Then.ENDS, "a name" to Then.KEEPS, "MAKE" to Then.MAKES, "a page" to Then.KEEPS,
+            "a row" to Then.ENDS, "a row, offline" to Then.ENDS, "a row of other things" to Then.ENDS, "a name" to Then.KEEPS, "MAKE" to Then.MAKES, "MAKE, refused" to Then.KEEPS, "MAKE, offline" to Then.KEEPS, "a page" to Then.KEEPS,
             "LOOK" to Then.KEEPS,
         )
         val ASKED = mapOf(
-            "USE_NONE" to Then.KEEPS, "USE_EVEN_SO" to Then.ENDS, "a name" to Then.KEEPS, "MAKE" to Then.MAKES, "a page" to Then.KEEPS, "LOOK" to Then.KEEPS,
+            "USE_NONE" to Then.KEEPS, "USE_EVEN_SO" to Then.ENDS, "a name" to Then.KEEPS, "MAKE" to Then.MAKES, "MAKE, refused" to Then.KEEPS, "MAKE, offline" to Then.KEEPS, "a page" to Then.KEEPS, "LOOK" to Then.KEEPS,
         )
     }
 }

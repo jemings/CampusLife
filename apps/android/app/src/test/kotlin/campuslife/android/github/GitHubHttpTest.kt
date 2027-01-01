@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.NoRouteToHostException
@@ -144,6 +145,9 @@ class GitHubHttpTest {
             val thrown = assertThrows(GitHubTrouble::class.java) { http.send(Ask("POST", GitHubUrl.api("/user/repos"), "ghu_synthetic", Payload("application/json", ByteArray(2)))) }
             assertEquals(2, opened.last().taken.size())
             assertTrue("$failure after it was sent", thrown.mayBeDone)
+            answers += { cut = failure }
+            val halfway = assertThrows(GitHubTrouble::class.java) { http.send(Ask("POST", GitHubUrl.api("/user/repos"), "ghu_synthetic", Payload("application/json", ByteArray(2)))) }
+            assertTrue("$failure while it was sent", halfway.mayBeDone)
         }
     }
 
@@ -224,6 +228,9 @@ class GitHubHttpTest {
         /** There is no connection, for this reason. */
         var unreached: IOException? = null
 
+        /** It ends while the body is sent, for this reason. */
+        var cut: IOException? = null
+
         /** It ends before the answer, for this reason. */
         var fails: IOException? = null
         var ends: () -> Unit = {}
@@ -255,6 +262,9 @@ class GitHubHttpTest {
 
         override fun getErrorStream(): InputStream = stream
 
-        override fun getOutputStream() = taken.also { connect() }
+        override fun getOutputStream(): OutputStream = taken.also {
+            connect()
+            cut?.let { throw it }
+        }
     }
 }
