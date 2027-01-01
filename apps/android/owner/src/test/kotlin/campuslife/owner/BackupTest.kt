@@ -28,6 +28,25 @@ class BackupTest {
         }
     }
 
+    /** GitHub says the sha of its bytes, which are the phone's, and that it is a program: the folder's sha is another for that. */
+    @Test
+    fun `a row whose file has another mode is sent again`() {
+        val rows = (1..40).map { BackedRow("relation", "r-$it", it.toLong(), "{}", null, null) }
+        val files = BackupFiles(Moment(ID, ID, 40, rows), Said("phone", "2027-01-02T00:00:00.000Z", null))
+        val other = changes(emptyMap(), { path, _ -> error("$path is asked for") }, files).keys.first()
+        fun there(path: String, entry: GitEntry) = when {
+            path == other -> entry.copy(mode = "100755")
+            other.startsWith("$path/") -> entry.copy(sha = "0".repeat(40))
+            else -> entry
+        }
+        val asked = mutableListOf<String>()
+        val listing = GitListing { path, _ -> files.folder(path).mapValues { (name, entry) -> there("$path/$name", entry) }.also { asked += path } }
+
+        val top = files.top.mapValues { (name, entry) -> there("${BackupShape.FOLDER}/$name", entry) }
+        assertEquals(setOf(other), changes(top, listing, files).keys)
+        assertEquals(listOf("campuslife/rows", "campuslife/rows/relation", other.substringBeforeLast('/')), asked)
+    }
+
     /** Of what was not read at one moment, or is not sound, nothing is made that a restore would refuse. */
     @Test
     fun `rows a reader would refuse make no files`() {

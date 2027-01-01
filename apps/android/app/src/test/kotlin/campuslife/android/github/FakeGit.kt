@@ -54,6 +54,9 @@ class FakeGit(private val branch: () -> String) {
 
     fun treeOf(commit: String): String = commits.getValue(commit).tree
 
+    /** The [tree] with nothing of the [name] at its top. */
+    fun without(tree: String, name: String): String = write(flat(tree).filterKeys { it.substringBefore('/') != name })
+
     /** GitHub lets go of what no branch leads to. */
     fun collectGarbage() {
         val kept = HashSet<String>()

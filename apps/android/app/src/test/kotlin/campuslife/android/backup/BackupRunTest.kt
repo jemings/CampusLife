@@ -190,6 +190,29 @@ class BackupRunTest {
         assertEquals(4, times)
     }
 
+    /** The parent is the commit that was looked at: with any other, what came after it would go without a word. */
+    @Test
+    fun `a commit that comes before any request stays`() {
+        rig.repo.files["README.md"] = "mine"
+        some()
+        rig.made()
+        var at = 0
+        do {
+            rig.phone.write("item", "id-0", "changed $at")
+            rig.asked()
+            var left = at
+            gitHub.instead = { if (left-- == 0) rig.repo.files["README.md"] = "theirs $at"; null }
+
+            rig.made()
+
+            gitHub.instead = { null }
+            if (left < 0) assertEquals("before request $at", "theirs $at", rig.repo.files["README.md"])
+            assertEquals("before request $at", rig.rows(), rig.rowsOf(rig.head))
+            at++
+        } while (left < 0)
+        assertTrue("$at", at > 10)
+    }
+
     @Test
     fun `a branch that takes no commit is told from one that moved`() {
         some()
@@ -220,6 +243,19 @@ class BackupRunTest {
         rig.repo.git.makesOf = { it }
         rig.made()
         assertEquals(rig.rows(), rig.rowsOf(rig.head))
+    }
+
+    /** The rows are right, and what the user has beside them is not: that is no backup either. */
+    @Test
+    fun `a tree without what the user has in the repository is never committed`() {
+        some()
+        rig.repo.files["README.md"] = "mine"
+        rig.repo.files["notes/a.md"] = "mine too"
+        rig.repo.git.makesOf = { rig.repo.git.without(it, "notes") }
+
+        assertEquals(Halt.Stopped.MADE_OTHERWISE, rig.halted())
+
+        assertEquals(setOf("README.md", "notes/a.md"), rig.repo.files.keys)
     }
 
     /** GitHub applied what comes before what goes, say: the second time they are two requests. */
@@ -373,8 +409,8 @@ class BackupRunTest {
             repeat(700) { rig.phone.write("relation", "r-$it") }
             rig.asked()
             var done = 0
-            if (count == 0) rig.repo.visibility = "public"
-            gitHub.onTheWayBack = { ask -> if (ask.method != "GET" && ++done == count) rig.repo.visibility = "public" }
+            // The first write of all comes after the branch was looked for.
+            gitHub.onTheWayBack = { ask -> if (if (count == 0) "/git/ref" in ask.url.text else ask.method != "GET" && ++done == count) rig.repo.visibility = "public" }
 
             assertEquals(Halt.Unfit(Unfit.PUBLIC), rig.halted())
 

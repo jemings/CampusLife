@@ -162,13 +162,13 @@ class BackupsTest {
         gitHub.instead = { null }
         gitHub.asked.clear()
         rig.backups = rig.process()
+        // The client of a new process knows of no limit.
+        rig.net.elapsedMs += Duration.ofMinutes(31).toMillis()
 
         pass(Duration.ofMinutes(29))
         assertEquals(Backups.Ran.AGAIN, run())
         assertEquals(emptyList<String>(), gitHub.asked)
         pass(Duration.ofMinutes(2))
-        // The client of the same process counts for itself.
-        rig.net.elapsedMs += Duration.ofMinutes(31).toMillis()
         assertEquals(Backups.Ran.ENDED, run())
         assertEquals(rig.rows(), rig.backedUp())
     }

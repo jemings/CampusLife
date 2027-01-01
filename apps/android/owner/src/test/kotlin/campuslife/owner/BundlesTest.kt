@@ -29,6 +29,11 @@ class BundlesTest {
         assertEquals(listOf(9, 4, 2, 1), asked)
         assertEquals("0", bundles.next()!!.single().first)
         assertEquals(9, sizes(bundles).sum())
+
+        // What goes has no length, and is halved by its number.
+        val gone = Bundles(changes(-1, -1, -1, -1))
+        assertTrue(gone.halve())
+        assertEquals(listOf(2, 2), sizes(gone))
     }
 
     @Test
