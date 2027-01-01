@@ -1,0 +1,19 @@
+{
+  "about": "The name is the sha256 of other bytes.",
+  "sha256": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "state": "uploaded",
+          "size": 11,
+          "digest": "sha256:4386b50234c119c505480eeb2c87eadba593933ed571e2b0a15432b940767e9e",
+          "bytes": [{"text": "다른 것\n"}]
+        }
+      ]
+    }
+  ],
+  "answer": "wrong_bytes"
+}

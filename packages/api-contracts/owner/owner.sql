@@ -56,9 +56,9 @@ CREATE TABLE tombstone (
 
 -- The first content of every Item, Tag, recall and Capture ever created, deleted or not: the sha256 of the canonical JSON
 -- of a create's data or a capture.commit's capture. The same content again is applied without a write, other content under
--- the id is id_reuse. A Relation has none, as its id is its content. It has no rev: a backup that reads what is newer than
--- a change_seq takes the content of an (entity, id) with that id's row or tombstone, and a restore needs it, as a row does
--- not say what it was created from.
+-- the id is id_reuse. A Relation has none, as its id is its content. It has no rev: a backup takes the content of an
+-- (entity, id) into the file of that id's row or tombstone, and a restore needs it, as a row does not say what it was
+-- created from.
 CREATE TABLE created_content (
     entity TEXT NOT NULL,
     id TEXT NOT NULL,

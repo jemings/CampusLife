@@ -1,0 +1,38 @@
+{
+  "about": "The first release was full after the second part.",
+  "sha256": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab.1of3",
+          "state": "uploaded",
+          "size": 7,
+          "digest": "sha256:6c273fb26b50ff3a8ab38238cfab5e78a51de56313c4325ef8f78bc6dab5613f",
+          "bytes": [{"text": "처음 "}]
+        },
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab.2of3",
+          "state": "uploaded",
+          "size": 10,
+          "digest": "sha256:7c4ff2e2fd2fa7f9138dfab6043b3b28f13ffdda08f59c43dec15d6cfd61fbb6",
+          "bytes": [{"text": "가운데 "}]
+        }
+      ]
+    },
+    {
+      "tag_name": "campuslife-originals-2",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab.3of3",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:2f25494e407db6769759eb188e54d030678ecca3ac5d2ae0b2a23f18b321735c",
+          "bytes": [{"text": "끝\n"}]
+        }
+      ]
+    }
+  ],
+  "answer": "whole"
+}
