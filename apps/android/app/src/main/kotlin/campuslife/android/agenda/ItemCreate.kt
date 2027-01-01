@@ -152,8 +152,8 @@ object ItemCreate {
 
     /**
      * [draft] as the form shows it: what the chosen kind and repeat hide is kept for when they are chosen back, but it
-     * neither goes out nor decides the save. What is due has no end, a repeat no single date, time or reminders, a single
-     * Item no weekdays or rule times, and what is of no course no course.
+     * neither goes out nor decides the save. What is due has no end, a repeat no single date, time or reminders, and a single
+     * Item no weekdays or rule times.
      */
     fun shown(draft: Draft): Draft {
         val used = if (draft.repeats) {
@@ -161,12 +161,11 @@ object ItemCreate {
         } else {
             draft.copy(repeat = false, weekdays = emptySet(), start = "", end = "", from = "", until = "")
         }
-        val dated = when (used.asks) {
+        return when (used.asks) {
             Dates.SPAN -> used
             Dates.DUE -> used.copy(endDate = "", endTime = "")
             Dates.NONE -> used.copy(date = "", time = "", endDate = "", endTime = "", reminders = emptyList())
         }
-        return if (dated.kind in TAKES_COURSE) dated else dated.copy(courseId = null)
     }
 
     private fun single(draft: Draft): Checked {
