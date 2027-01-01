@@ -6,6 +6,8 @@ import campuslife.android.HubRows
 import campuslife.android.HubRows.id
 import campuslife.android.data.UserData
 import campuslife.android.data.memoryDatabase
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stop
 import campuslife.android.search.Hit
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
@@ -51,11 +53,13 @@ class SearchDetailsTest {
 
     private fun step(holds: (Step?) -> Boolean) = eventually(evidence.material) { holds(it?.step) }
 
-    private fun file(at: Int, sha256: String, name: String) {
+    private fun file(at: Int, sha256: String, name: String, type: String = "text/plain") {
         rig.here(sha256, "내용 $at")
         store.db.cache().put(HubRows.captured(at, "2026-03-02T01:00:00.000Z", origin = "import"))
-        store.db.cache().put(HubRows.attachment(at + 1, at, sha256, "file", name, "text/plain"))
+        store.db.cache().put(HubRows.attachment(at + 1, at, sha256, "file", name, type))
     }
+
+    private fun recording(at: Int, sha256: String) = file(at, sha256, "특강 $at.m4a", "audio/mp4")
 
     private fun open(at: Int): Boolean = details.open(Hit.keyOf(Hit.What.FILE, id(at)), null)
 
@@ -73,6 +77,21 @@ class SearchDetailsTest {
 
         showing(SECOND)
         assertFalse(FIRST in rig.asked)
+    }
+
+    @Test
+    fun `a recording looked for as the app is left opens and rests, and the next one pressed sounds`() {
+        open(21)
+        details.hush()
+        recording(20, FIRST)
+        recording(30, SECOND)
+
+        eventually(evidence.heard) { it?.playing is Playing.Silent }
+        assertEquals(Playing.Paused(Stop.AWAY), evidence.heard.value?.playing)
+        assertNull(rig.sounds.sounding())
+
+        open(31)
+        eventually(evidence.heard) { it?.playing == Playing.Sounding }
     }
 
     @Test
@@ -116,9 +135,8 @@ class SearchDetailsTest {
         showing(SECOND)
     }
 
-    @Test
-    fun `while the user is asked where to save an original of a lecture, the search left ends it`() {
-        file(20, FIRST, "하나.txt")
+    /** The lecture that the file is of, open, and the user asked where to save the original. */
+    private fun openLecture(): LecturesModel {
         store.db.cache().put(HubRows.lecture(1, "3강"))
         store.db.cache().put(HubRows.relation("attachment:${id(21)}", "about", "item:${id(1)}"))
         val lectures = details.lectures
@@ -126,12 +144,37 @@ class SearchDetailsTest {
         val lecture = Hit(Hit.What.ITEM, id(1), ItemKind.LECTURE_SESSION, "3강", course = null, day = null, progress = null, others = emptyList())
         assertTrue(details.open(lecture.key, lecture))
         lectures.export(Subject.Shelved(eventually(lectures.detail) { it?.files?.size == 1 }!!.files.single()))
+        return lectures
+    }
+
+    @Test
+    fun `while the user is asked where to save an original of a lecture, the search left ends it`() {
+        file(20, FIRST, "하나.txt")
+        val lectures = openLecture()
         eventually(lectures.material) { it?.step == Step.Choosing }
 
         details.close()
 
         assertNull(lectures.material.value)
         assertNull(lectures.open.value)
+    }
+
+    @Test
+    fun `an original of a lecture that is being written is written to its end, though the search is left`() {
+        file(20, FIRST, "하나.txt")
+        val lectures = openLecture()
+        val written = CountDownLatch(1)
+        rig.beforeSave = { written.await(10, TimeUnit.SECONDS) }
+        lectures.chosen(eventually(lectures.material) { it?.step == Step.Choosing }!!.subject.key, Uri.parse("content://saved"))
+        eventually(lectures.material) { it?.step == Step.Saving }
+
+        assertTrue("back goes nowhere", details.back())
+        details.close()
+        assertEquals(Step.Saving, lectures.material.value?.step)
+
+        written.countDown()
+        eventually(lectures.material) { it?.step == Step.Saved }
+        assertEquals(1, rig.saved.size)
     }
 
     private companion object {

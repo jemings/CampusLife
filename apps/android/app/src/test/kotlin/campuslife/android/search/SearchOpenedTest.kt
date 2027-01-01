@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollTo
@@ -29,6 +30,8 @@ import campuslife.android.data.EntityRef
 import campuslife.android.data.Lectures
 import campuslife.android.goTo
 import campuslife.android.lectures.Lecture
+import campuslife.android.lectures.Playing
+import campuslife.android.lectures.Stop
 import campuslife.android.play.Sounds
 import campuslife.android.record.mpeg4
 import campuslife.android.ui.AGENDA_CREATE
@@ -69,6 +72,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -398,6 +402,146 @@ class SearchOpenedTest {
     }
 
     @Test
+    fun `a form typed on in the search waits at its Item as another destination is gone to`() = rig.launched {
+        offMain { shelf.task("트리 과제") }
+        rig.search("트리")
+        rig.press("트리 과제")
+        typeOnForm(" 급함")
+
+        compose.goTo(Destination.CAPTURE)
+        compose.waitForIdle()
+
+        assertNull(graph.agenda.creator.form.value)
+        assertEquals(listOf("트리 과제 급함"), graph.agenda.creator.waiting.value.values.map { form -> form.draft.title })
+    }
+
+    @Test
+    fun `a form put back on the tab and given up is gone`() = rig.launched {
+        offMain { shelf.task("트리 과제") }
+        compose.goTo(Destination.AGENDA)
+        it.onActivity { graph.agenda.creator.start() }
+        rig.waitFor(hasTestTag(CREATE_TITLE))
+        compose.onNode(hasTestTag(CREATE_TITLE)).performTextInput("중간 보고서")
+        rig.search("트리")
+        rig.press("트리 과제")
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
+        compose.goTo(Destination.AGENDA)
+        rig.waitFor(hasText("중간 보고서") and hasTestTag(CREATE_TITLE))
+
+        it.onActivity { graph.agenda.creator.cancel() }
+        compose.waitForIdle()
+
+        assertEquals(0, graph.agenda.creator.waiting.value.size)
+    }
+
+    @Test
+    @Config(qualifiers = SearchRig.UNFOLDED)
+    fun `the search button pressed in the search changes nothing`() = rig.launched {
+        offMain {
+            shelf.task("트리 과제")
+            bind(shelf.note("다른 메모"), lecture("4강"), "4강")
+        }
+        rig.search("트리")
+        rig.press("트리 과제")
+        offMain { bind(shelf.note("트리 메모"), lecture("3강"), "3강") }
+        rig.press(text(R.string.item_edit))
+        rig.waitFor(hasTestTag(CREATE_SCREEN))
+
+        rig.press(hasContentDescription(app.getString(R.string.search)))
+
+        compose.onNode(hasTestTag(CREATE_SCREEN)).assertExists()
+        assertEquals("트리", graph.search.words.value)
+        assertNotNull(graph.binding.state.value.undo)
+    }
+
+    private val arrow get() = hasContentDescription(app.getString(R.string.search_back))
+
+    /** One way back (One UI): the arrow beside the words is the system's. */
+    @Test
+    @Config(qualifiers = SearchRig.UNFOLDED)
+    fun `the arrow goes back a step as the system does, and leaves the search last`() = rig.launched {
+        offMain { bind(sound("특강.m4a"), lecture("3강 트리"), "3강 트리") }
+        rig.search("3강")
+        listenInLecture("3강 트리", "특강.m4a")
+
+        rig.press(arrow)
+        assertEquals(false, isSounding)
+        rig.waitFor(hasTestTag(LECTURE_PAGE))
+
+        rig.press(arrow)
+        compose.onNode(hasTestTag(LECTURE_PAGE)).assertDoesNotExist()
+        rig.waitFor(rig.result("3강 트리"))
+
+        rig.press(arrow)
+        compose.onNode(rig.field).assertDoesNotExist()
+    }
+
+    /** The results stand beside it: there is no room for the lectures too. */
+    @Test
+    @Config(qualifiers = SearchRig.UNFOLDED)
+    fun `a lecture of the search is alone beside the results`() = rig.launched {
+        offMain { lecture("3강 트리") }
+        rig.search("3강")
+        rig.press("3강 트리")
+
+        rig.waitFor(hasTestTag(LECTURE_PAGE))
+
+        compose.onNode(hasTestTag(LECTURES_LIST)).assertDoesNotExist()
+        compose.onNode(hasTestTag(SEARCH_RESULTS)).assertExists()
+    }
+
+    @Test
+    fun `words open in the search are deleted for good from there`() = rig.launched {
+        offMain { shelf.note("트리 메모") }
+        rig.search("트리")
+        rig.press("트리 메모")
+
+        rig.press(hasContentDescription(app.getString(R.string.for_good_named, app.getString(R.string.things_text, "")).trim(), substring = true))
+        rig.press(text(R.string.for_good) and hasAnyAncestor(isDialog()))
+
+        rig.waitFor(text(R.string.search_none))
+    }
+
+    /** What is pressed is looked for first, and has no part in the player until it is found (#179 decision 4). */
+    @Test
+    fun `a recording pressed as the app is left is silent behind another app, and open as it is back`() {
+        offMain {
+            repeat(1500) { shelf.file("자료 $it.txt", "$it") }
+            sound("특강.m4a")
+        }
+        shown { screen ->
+            rig.search("특강")
+            rig.waitFor(rig.result("특강.m4a"))
+            val key = graph.search.found.value!!.hits.single().key
+            compose.runOnUiThread { graph.search.open(key) }
+            screen.pause().stop()
+
+            val heard = graph.searchDetails.stock.evidence.heard
+            runBlocking { withTimeout(10_000) { heard.first { it?.playing is Playing.Silent || isSounding } } }
+
+            assertEquals(false, isSounding)
+            assertEquals(Playing.Paused(Stop.AWAY), heard.value?.playing)
+            screen.start().resume()
+            rig.waitFor(text(R.string.player_play))
+        }
+    }
+
+    @Test
+    fun `an original saved from the search asks where`() {
+        offMain { shelf.file("자료.bin", "\u0000\u0001\u0002") }
+        shown { screen ->
+            rig.search("자료")
+            rig.press("자료.bin")
+            rig.press(hasContentDescription(app.getString(R.string.materials_save_named, "자료.bin")))
+
+            var asked: Intent? = null
+            rig.until { shadowOf(screen.get()).nextStartedActivity.also { asked = it } != null }
+
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked?.action)
+        }
+    }
+
+    @Test
     fun `the to-do tab has the Item open that it had before one was open in the search`() = rig.launched {
         var ours = ""
         offMain {
@@ -620,6 +764,43 @@ class SearchOpenedTest {
             assertEquals("", graph.search.words.value)
         }
     }
+
+    @Test
+    fun `a lecture open in the search is open there after the process is gone`() {
+        offMain { lecture("3강 트리") }
+        afterProcess({
+            rig.search("3강")
+            rig.press("3강 트리")
+            rig.waitFor(hasTestTag(LECTURE_PAGE))
+        }) { rig.waitFor(hasTestTag(LECTURE_PAGE)) }
+    }
+
+    private fun formOfTheTabAfterProcess(first: () -> Unit) {
+        var ours = ""
+        offMain {
+            ours = shelf.task("보고서")
+            shelf.task("트리 과제")
+        }
+        afterProcess({
+            compose.goTo(Destination.AGENDA)
+            compose.runOnUiThread { graph.agenda.open(ours) }
+            typeOnForm(" 급함")
+            rig.search("트리")
+            rig.press("트리 과제")
+            rig.waitFor(hasTestTag(ITEM_SCREEN))
+        }) {
+            first()
+            compose.goTo(Destination.AGENDA)
+            rig.waitFor(hasText("보고서 급함") and hasTestTag(CREATE_TITLE))
+        }
+    }
+
+    @Test
+    fun `a form of the tab is open there after the process went under the search`() =
+        formOfTheTabAfterProcess { rig.until { graph.agenda.creator.waiting.value.isNotEmpty() } }
+
+    @Test
+    fun `a form of the tab is open there though the search is left before the forms are read again`() = formOfTheTabAfterProcess {}
 
     @Test
     fun `after the process is gone the results are where they were`() {

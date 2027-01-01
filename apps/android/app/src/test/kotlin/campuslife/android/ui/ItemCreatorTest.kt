@@ -243,6 +243,25 @@ class ItemCreatorTest {
         }
     }
 
+    /** Its Item is read beside the screen, where a notification may have opened another meanwhile. */
+    @Test
+    fun `a form that comes back after something else was opened waits, and one that comes before is open`() {
+        val before = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        before.change(LECTURE)
+        before.type { it.copy(title = "트리 순회") }
+        for (isLate in listOf(false, true)) {
+            val held = Held()
+            val creator = ItemCreator({ _, _ -> emptyList() }, scope(held))
+            creator.restore(before.saved()!!) { LECTURE }
+            if (isLate) creator.setAside()
+
+            held.runAll()
+
+            assertEquals("late: $isLate", if (isLate) null else "트리 순회", creator.form.value?.draft?.title)
+            assertEquals(listOf("트리 순회"), creator.typed().map { it.draft.title })
+        }
+    }
+
     /** It was typed since the process began, and what the one before saved is older. */
     @Test
     fun `what comes back does not take the place of what is typed for the same since`() {

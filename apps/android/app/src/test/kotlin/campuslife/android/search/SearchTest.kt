@@ -430,6 +430,10 @@ class SearchTest {
 
             override fun close() = Unit
 
+            override fun gone() = Unit
+
+            override fun hush() = Unit
+
             override fun saved(): Bundle? = null
 
             override fun restore(saved: Bundle) = Unit
@@ -463,6 +467,10 @@ class SearchTest {
             override fun back() = false
 
             override fun close() = Unit
+
+            override fun gone() = Unit
+
+            override fun hush() = Unit
 
             override fun saved(): Bundle? {
                 model.type("비밀")
