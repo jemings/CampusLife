@@ -32,3 +32,6 @@ class RigGround(private val rig: GitHubRig, private val released: Boolean = true
 
     override fun secret(): String? = rig.gitHub.secret.takeIf { released }
 }
+
+/** As the press on "GitHub 연결" does. */
+fun GitHubConnection.begin(): GitHubUrl = held().begin()

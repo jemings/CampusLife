@@ -280,6 +280,90 @@ class GitHubConnectionTest {
         assertEquals(held, onDisk)
     }
 
+    /** No name was resolved, or no connection made: the code and the refresh token are still on this phone alone. */
+    @Test
+    fun `a request for tokens that never left the phone leaves nothing behind at GitHub`() {
+        val away = { _: Ask -> throw GitHubTrouble.Unreached() }
+        val address = gitHub.approve(connection.begin())
+        gitHub.instead = away
+        assertThrows(GitHubTrouble.Unreached::class.java) { connection.returned(address) }
+        assertEquals(Connection.None, onDisk)
+
+        gitHub.instead = { null }
+        rig.approved(connection)
+        val held = connection.now()
+        gitHub.expire()
+        gitHub.instead = away
+        assertThrows(GitHubTrouble.Unreached::class.java) { user(connection) }
+        assertEquals(held, onDisk)
+
+        gitHub.instead = { null }
+        assertEquals(Left.Nothing, connection.disconnect())
+        assertEquals(0, gitHub.valid)
+    }
+
+    /** A wish can be open then, which the next approval takes up. */
+    @Test
+    fun `an approval whose answer was lost keeps the repository that was asked for`() {
+        rig.approved(connection)
+        connection.wish(WISH)
+        gitHub.revokeAll()
+        assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+        val address = gitHub.approve(connection.begin())
+        gitHub.onTheWayBack = { throw GitHubTrouble.Offline() }
+        assertThrows(GitHubTrouble.Offline::class.java) { connection.returned(address) }
+        gitHub.onTheWayBack = {}
+
+        rig.approved(rig.process())
+
+        assertEquals(WISH, onDisk.wish)
+    }
+
+    @Test
+    fun `settling a wish leaves one that was made since, and ends its own also without an approval`() {
+        rig.approved(connection)
+        connection.wish(WISH)
+        val second = WISH.copy(mark = "second")
+        connection.wish(second)
+
+        connection.settled(WISH)
+        assertEquals(second, onDisk.wish)
+
+        gitHub.revokeAll()
+        assertThrows(GitHubTrouble.Ended::class.java) { user(connection) }
+        assertEquals(second, onDisk.wish)
+        connection.settled(second)
+        assertEquals(Connection.MustRenew(null, loose = false), onDisk)
+    }
+
+    private fun lostExchange() {
+        val address = gitHub.approve(connection.begin())
+        gitHub.onTheWayBack = { throw GitHubTrouble.Offline() }
+        assertThrows(GitHubTrouble.Offline::class.java) { connection.returned(address) }
+        gitHub.onTheWayBack = {}
+        rig.approved(connection)
+    }
+
+    @Test
+    fun `a refresh does not forget an approval whose answer was lost before`() {
+        lostExchange()
+        gitHub.expire()
+
+        connection.account()
+
+        assertEquals(Left.Valid(null, null), connection.disconnect())
+    }
+
+    @Test
+    fun `nor does an approval that ended`() {
+        lostExchange()
+        gitHub.revokeAll()
+        assertThrows(GitHubTrouble.Ended::class.java) { connection.account() }
+
+        assertEquals(Connection.MustRenew(null, loose = true), onDisk)
+        assertEquals(Left.Valid(null, null), connection.disconnect())
+    }
+
     @Test
     fun `an approval whose answer was lost is told of by the end, before and after another one`() {
         fun lost(connection: GitHubConnection) {
@@ -699,6 +783,35 @@ class GitHubConnectionTest {
     }
 
     @Test
+    fun `under a connection that was ended no approval is begun`() {
+        rig.approved(connection)
+        val before = connection.held()
+        connection.disconnect()
+
+        assertThrows(GitHubTrouble.Ended::class.java) { before.begin() }
+
+        assertEquals(Connection.None, onDisk)
+        assertTrue(connection.held().begin().text.contains("/login/oauth/authorize?"))
+    }
+
+    @Test
+    fun `a refresh that GitHub turns away after the end brings no connection back`() {
+        rig.approved(connection)
+        gitHub.expire()
+        gitHub.instead = { ask ->
+            if (ask.url.host == GitHubUrl.WEB) {
+                connection.disconnect()
+                throw GitHubTrouble.Limited(60)
+            }
+            null
+        }
+
+        assertThrows(GitHubTrouble.Ended::class.java) { connection.account() }
+
+        assertEquals(Connection.None to Connection.None, connection.now() to onDisk)
+    }
+
+    @Test
     fun `an approval begun while GitHub is told of the end is not taken back with it`() {
         rig.approved(connection)
         var page: GitHubUrl? = null
@@ -754,5 +867,6 @@ class GitHubConnectionTest {
 
     private companion object {
         val CHOSEN = Chosen("someone", Repository(7, 8, "someone/notes", made = true))
+        val WISH = Wish("first", 8, "campuslife-backup")
     }
 }

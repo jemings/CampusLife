@@ -3,11 +3,14 @@ package campuslife.android.github
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -138,42 +141,55 @@ class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openCo
         throw GitHubTrouble.Strange("sent round by ${url.host}")
     }
 
-    private fun once(ask: Ask, url: GitHubUrl, asking: Asking): Answer = try {
-        val connection = connect(URI(url.text).toURL()).also(asking::opened)
+    private fun once(ask: Ask, url: GitHubUrl, asking: Asking): Answer {
+        var reached = false
         try {
-            connection.apply {
-                requestMethod = ask.method
-                instanceFollowRedirects = false
-                useCaches = false
-                connectTimeout = CONNECT_MS
-                readTimeout = READ_MS
-                setRequestProperty("User-Agent", "CampusLife")
-                setRequestProperty("Accept", if (url.host == GitHubUrl.API) "application/vnd.github+json" else "application/json")
-                if (url.host == GitHubUrl.API) setRequestProperty("X-GitHub-Api-Version", API_VERSION)
-                ask.token?.let { setRequestProperty("Authorization", "Bearer $it") }
-                ask.body?.let { body ->
-                    doOutput = true
-                    setRequestProperty("Content-Type", body.type)
-                    // A body of a told length is sent once: the platform would send one it holds again, unasked, and a refresh
-                    // token or a new repository counts each time.
-                    setFixedLengthStreamingMode(body.length)
-                    outputStream.use { out -> body.open().use { it.copyTo(out) } }
+            val connection = connect(URI(url.text).toURL()).also(asking::opened)
+            try {
+                connection.apply {
+                    requestMethod = ask.method
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    connectTimeout = CONNECT_MS
+                    readTimeout = READ_MS
+                    setRequestProperty("User-Agent", "CampusLife")
+                    setRequestProperty("Accept", if (url.host == GitHubUrl.API) "application/vnd.github+json" else "application/json")
+                    if (url.host == GitHubUrl.API) setRequestProperty("X-GitHub-Api-Version", API_VERSION)
+                    ask.token?.let { setRequestProperty("Authorization", "Bearer $it") }
+                    ask.body?.let { body ->
+                        doOutput = true
+                        setRequestProperty("Content-Type", body.type)
+                        // A body of a told length is sent once: the platform would send one it holds again, unasked, and a refresh
+                        // token or a new repository counts each time.
+                        setFixedLengthStreamingMode(body.length)
+                    }
+                    connect()
+                    reached = true
+                    ask.body?.let { body -> outputStream.use { out -> body.open().use { it.copyTo(out) } } }
                 }
+                val status = connection.responseCode
+                val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it.lowercase() to values.last() } }.toMap()
+                val stream = if (status >= 400) connection.errorStream else connection.inputStream
+                return Answer(status, headers, stream?.use(::whole) ?: ByteArray(0))
+            } finally {
+                connection.disconnect()
             }
-            val status = connection.responseCode
-            val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it.lowercase() to values.last() } }.toMap()
-            val stream = if (status >= 400) connection.errorStream else connection.inputStream
-            Answer(status, headers, stream?.use(::whole) ?: ByteArray(0))
-        } finally {
-            connection.disconnect()
+        } catch (failure: IOException) {
+            // The cause stays out: its text may hold what was sent or answered.
+            throw if (reached) troubleOf(failure) else unreached(failure) ?: troubleOf(failure)
         }
-    } catch (failure: IOException) {
-        // The cause stays out: its text may hold what was sent or answered.
-        throw when (failure) {
-            is SocketTimeoutException -> GitHubTrouble.Slow()
-            is SSLException -> GitHubTrouble.NotTrusted()
-            else -> GitHubTrouble.Offline()
-        }
+    }
+
+    private fun troubleOf(failure: IOException): GitHubTrouble = when (failure) {
+        is SocketTimeoutException -> GitHubTrouble.Slow()
+        is SSLException -> GitHubTrouble.NotTrusted()
+        else -> GitHubTrouble.Offline()
+    }
+
+    /** What [failure] says while the connection is being made, if it is that there is none; the request goes only over one. */
+    private fun unreached(failure: IOException): GitHubTrouble? = when (failure) {
+        is UnknownHostException, is ConnectException, is NoRouteToHostException, is SocketTimeoutException -> GitHubTrouble.Unreached()
+        else -> null
     }
 
     private fun whole(stream: InputStream): ByteArray {

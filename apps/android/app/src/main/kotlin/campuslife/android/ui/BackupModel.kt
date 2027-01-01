@@ -11,6 +11,7 @@ import campuslife.android.github.Repositories
 import campuslife.android.github.Repositories.Choice
 import campuslife.android.github.Repositories.Wished
 import campuslife.android.github.Unfit
+import campuslife.android.github.Wish
 import campuslife.android.github.chosen
 import campuslife.android.github.tokens
 import campuslife.android.ui.BackupState.Approving
@@ -75,13 +76,18 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         }
     }
 
+    /** "다시 확인": a look that the user asks for, and so what the press before came to is over. */
+    fun lookAgain() {
+        current.update { it.unsaid() }
+        look()
+    }
+
     /** The screen left the front. */
     fun unseen() {
         fronts.incrementAndGet()
         current.update {
             when (it) {
                 is Using.Asked -> it
-                is Using.Unknown -> it
                 is Using -> it.doubted()
                 is Choosing -> it.with(it.news, it.instead?.doubted())
                 else -> it
@@ -94,7 +100,7 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         val from = current.value
         work {
             if (isOver(from) || connection.now().tokens != null) return@work
-            show(AtGitHub(connection.begin()))
+            show(AtGitHub(approval.begin()))
         }
     }
 
@@ -125,16 +131,19 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         }
     }
 
-    fun choose(found: Found) = press<Choosing.Listed>({ it.fresh() }) { choose(it.reach.account.login, found, evenSo = false) }
+    fun choose(found: Found) = press<Choosing.Listed>({ it.fresh() }, Said::NotDone) { choose(it.reach.account.login, found, evenSo = false) }
 
     /** The repository that holds other things is chosen all the same. */
-    fun chooseEvenSo() = press<Choosing.Listed>({ if (it.question == null) it else it.fresh() }) { from ->
+    fun chooseEvenSo() = press<Choosing.Listed>({ if (it.question == null) it else it.fresh() }, Said::NotDone) { from ->
         from.question?.let { choose(from.reach.account.login, it, evenSo = true) }
     }
 
     fun chooseNone() = press<Choosing.Listed>({ it.copy(question = null) })
 
-    fun rename(name: String) = current.update { if (it is Choosing.Listed) it.copy(name = NewName(name, typed = true)) else it }
+    /** Of the name before, only that GitHub has one which the app does not see stays as true while another is typed. */
+    fun rename(name: String) = current.update {
+        if (it is Choosing.Listed) it.copy(name = NewName(name, typed = true, it.name.fault as? NewName.Fault.Hidden)) else it
+    }
 
     /** Makes the repository of the name that is offered or typed. One that the account has already is not asked for. */
     fun make() = press<Choosing.Listed>(
@@ -142,23 +151,36 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
             val name = from.offered.trim()
             when {
                 !from.reach.makes -> from
-                !Repositories.isName(name) -> from.copy(news = null, name = from.name.copy(fault = NewName.Fault.REFUSED))
+                !Repositories.isName(name) -> from.copy(news = null, name = from.name.copy(fault = NewName.Fault.Refused))
                 from.reach.lists(name) -> from.copy(news = null, name = after(name))
                 else -> from.fresh()
             }
         },
+        Said::NotDone,
     ) { from ->
         val front = fronts.get()
         became(repositories.make(from.reach.account, from.offered.trim()), front)
     }
 
     /** Shows the other repositories; the one chosen stays until another is. */
-    fun change() = press<Using>({ Choosing.Unlisted(instead = it, News.Asked) }) { list() }
+    fun change() = press<Using>({ Choosing.Unlisted(instead = it.with(said = null), News.Asked()) }) { list() }
 
-    fun changeNot() = press<Choosing>({ it.instead ?: it })
+    /** Leaves the one chosen in its place. What the user asked for instead of it is taken back, and comes no more by itself. */
+    fun changeNot() {
+        val from = pressed<Choosing> { it.instead ?: it } ?: return
+        if (from.instead == null) return
+        work {
+            try {
+                approval.now().wish?.let(approval::settled)
+            } catch (failure: IOException) {
+                Log.w(TAG, "that a repository is no longer asked for was not stored", failure)
+                change { if (it is Using) from.with(Said.NotDone(Said.NotStored)) else it }
+            }
+        }
+    }
 
     /** Goes on with the chosen repository under the account it went to, which the user was told of. */
-    fun keep() = press<Using>({ if (it is Using.Moved) it.asked() else it }) { from ->
+    fun keep() = press<Using>({ if (it is Using.Moved) it.unsaid().asked() else it }, Said::NotDone) { from ->
         if (from is Using.Moved) choose(approval.account(), from.to, evenSo = true)
     }
 
@@ -203,7 +225,7 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
 
     /** One thing the user asked for, from its turn to its end. It shows nothing more once the user has disconnected. */
     private inner class Turn(private val begun: Since) {
-        /** The connection this began under, which is not the one that is made after an end. */
+        /** The connection this began under, which is not the one that is made after an end, nor makes one then. */
         val approval = connection.held()
         val repositories = Repositories(approval)
 
@@ -219,6 +241,12 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
             change { it.at(now, said) }
         }
 
+        /** As [rest], where it was kept from going on by [said]. Under an approval what the last press came to goes before that. */
+        fun restOver(said: Said) {
+            val now = connection.now()
+            change { it.at(now, (it.said as? Said.Answer).takeIf { now.tokens != null } ?: said) }
+        }
+
         /** Whether a press that was made on [from] has nothing to go by any more: the user saw it once, and it was pressed twice. */
         fun isOver(from: BackupState): Boolean = from != Reading && current.value != from
 
@@ -226,13 +254,13 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         fun lookNow() {
             val now = connection.now()
             if (now.tokens == null) return change { if (it.isOf(now)) it else it.at(now, null) }
-            change { it.at(now, null).asked() }
+            change { it.at(now, it.said).asked() }
             if (now is Connection.Connected) {
                 val front = fronts.get()
                 val using = standing()
                 change { from ->
                     val seen = if (fronts.get() == front) using else using.doubted()
-                    if (from is Choosing) from.with(from.news, seen) else seen
+                    if (from is Choosing) from.with(from.news, seen) else seen.with(from.said as? Said.NotDone)
                 }
             }
             if (current.value is Choosing) list()
@@ -254,7 +282,7 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         /** Reads what the account shows, and takes what needs no choice: the repository that was asked for before, or the only one. */
         fun list() {
             val reach = repositories.reach()
-            if (!reach.installed) return change { if (it is Choosing) Choosing.Uninstalled(reach.account.login, it.instead, news = null) else it }
+            if (!reach.installed) return change { if (it is Choosing) Choosing.Uninstalled(reach.account.login, it.instead, news = it.said as? Said.Answer) else it }
             change {
                 when (it) {
                     is Choosing.Listed -> it.copy(reach = reach, question = reach.repositories.firstOrNull { now -> now.id == it.question?.id && now.unfit == null })
@@ -265,11 +293,11 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
             val front = fronts.get()
             repositories.settle(reach.account)?.let { return became(it, front) }
             // The one that was asked for and is not there may still come.
-            val awaited = approval.now().wish?.account == reach.account.id
-            val only = reach.repositories.singleOrNull()?.takeIf { it.unfit == null && reach.narrow == null && !reach.unread && !awaited }
+            val awaited = approval.now().wish?.takeIf { it.account == reach.account.id }
+            val only = reach.repositories.singleOrNull()?.takeIf { it.unfit == null && reach.narrow == null && !reach.unread && awaited == null }
             val listed = current.value as? Choosing.Listed
             if (only != null && listed != null && listed.instead == null && listed.question == null) return choose(reach.account.login, only, evenSo = false)
-            change { if (it is Choosing) it.with(news = null) else it }
+            change { if (it is Choosing) it.with(it.heard(awaited)) else it }
         }
 
         fun choose(account: String, found: Found, evenSo: Boolean) {
@@ -281,9 +309,12 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         fun became(wished: Wished, front: Int) = when (wished) {
             is Wished.Ours -> took(wished.choice, front, wished.late)
             // What the user has typed meanwhile is another name.
-            is Wished.Taken -> listed { it.copy(news = null, name = if (it.name.typed && it.offered.trim() != wished.name) it.name else after(wished.name)) }
-            is Wished.NoName -> listed { it.copy(news = null, name = NewName(wished.name, typed = true, NewName.Fault.REFUSED)) }
-            is Wished.Hidden -> listed { it.copy(news = Said.Hidden(wished.name)) }
+            is Wished.Taken -> listed { it.copy(news = it.heard(null), name = if (it.hasTyped(wished.name)) it.name else after(wished.name)) }
+            is Wished.NoName -> listed { it.copy(news = null, name = NewName(wished.name, typed = true, NewName.Fault.Refused)) }
+            is Wished.Hidden -> listed {
+                val name = if (it.hasTyped(wished.name)) it.name else after(wished.name)
+                it.copy(news = null, name = name.copy(fault = NewName.Fault.Hidden(wished.name)))
+            }
             is Wished.Unknown -> listed { it.copy(news = Said.MaybeMade(wished.name)) }
         }
 
@@ -310,19 +341,27 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
      * A press counts where the screen offers it, and that is where nothing is under way: [to] is what is seen at once. Where that is
      * GitHub being asked, [step] does the asking, for what was pressed on.
      */
-    private inline fun <reified S : BackupState> press(to: (S) -> BackupState, noinline step: Turn.(S) -> Unit = {}) {
+    private inline fun <reified S : BackupState> press(
+        to: (S) -> BackupState,
+        noinline failed: (Said.Reason) -> Said = { it },
+        noinline step: Turn.(S) -> Unit = {},
+    ) {
+        var asks = false
+        val from = pressed<S> { from -> to(from).also { asks = it.asks } } ?: return
+        if (asks) work(failed) { step(from) }
+    }
+
+    /** Goes [to] what is seen at once, and says what was pressed on; null where the press does not count. */
+    private inline fun <reified S : BackupState> pressed(to: (S) -> BackupState): S? {
         while (true) {
-            val from = current.value as? S ?: return
-            if (from.asks) return
-            val next = to(from)
-            if (!current.compareAndSet(from, next)) continue
-            if (next.asks) work { step(from) }
-            return
+            val from = current.value as? S ?: return null
+            if (from.asks) return null
+            if (current.compareAndSet(from, to(from))) return from
         }
     }
 
     /** Runs [step] after those before it. It ends with what is seen at rest; what goes wrong is said, and ends it: only the user starts it again. */
-    private fun work(step: Turn.() -> Unit) {
+    private fun work(failed: (Said.Reason) -> Said = { it }, step: Turn.() -> Unit) {
         val begun = since
         scope.launch {
             begun.turns.withLock {
@@ -331,10 +370,10 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
                 try {
                     turn.step()
                 } catch (failure: GitHubTrouble) {
-                    turn.rest(Said.Trouble(failure))
+                    turn.restOver(failed(Said.Trouble(failure)))
                 } catch (failure: IOException) {
                     Log.w(TAG, "the connection was not stored", failure)
-                    turn.rest(Said.NotStored)
+                    turn.restOver(failed(Said.NotStored))
                 }
             }
         }
@@ -344,10 +383,20 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         const val TAG = "BackupModel"
 
         /** As GitHub is asked for something new, what was said of a name before is over. */
-        fun Choosing.Listed.fresh(): Choosing.Listed = copy(news = News.Asked, name = name.copy(fault = null))
+        fun Choosing.Listed.fresh(): Choosing.Listed = copy(news = News.Asked(), name = name.copy(fault = null))
+
+        /** What is still to be said once the repositories are read, while the one of [wish] is waited for and not there. */
+        fun Choosing.heard(wish: Wish?): Said.Answer? = when (val said = said as? Said.Answer) {
+            is Said.NotDone, is Said.Refused, Said.NoBrowser -> said
+            is Said.MaybeMade, is Said.NotMade, null ->
+                wish?.takeUnless { this is Choosing.Listed && name.fault is NewName.Fault.Hidden }?.let { Said.NotMade(it.name) }
+        }
+
+        /** Whether another name than [asked] was typed meanwhile, which is not to be written over. */
+        fun Choosing.Listed.hasTyped(asked: String): Boolean = name.typed && offered.trim() != asked
 
         /** The name to offer where [taken] is another repository's. */
-        fun after(taken: String) = NewName(Repositories.nextName(taken), fault = NewName.Fault.TAKEN)
+        fun after(taken: String) = NewName(Repositories.nextName(taken), fault = NewName.Fault.Taken)
 
         /** Whether this is a case of the connection as it is [now], while there are no tokens. */
         fun BackupState.isOf(now: Connection): Boolean = when (now) {
@@ -359,15 +408,23 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
 
         /** What is seen of the connection as it is [now] when nothing is under way. A choice the user has begun stays; what GitHub said of the chosen repository does not. */
         fun BackupState.at(now: Connection, said: Said?): BackupState = when (now) {
-            Connection.None -> Unconnected(said as? Said.Apart)
+            Connection.None -> Unconnected(said.apart())
             is Connection.UnderWay -> AtGitHub(said = said as? Said.Waiting)
-            is Connection.MustRenew -> MustRenew(now.chosen?.repository?.name, said as? Said.Apart)
+            is Connection.MustRenew -> MustRenew(now.chosen?.repository?.name, said.apart(), now.wish?.name)
             is Connection.Unchosen -> (said as? Said.Choosing).let { if (this is Choosing) with(it, instead = null) else Choosing.Unlisted(instead = null, it) }
             is Connection.Connected -> {
                 val before = if (this is Choosing) instead else this as? Using
                 val note = before?.note.takeIf { before?.chosen?.repository?.id == now.chosen.repository.id }
-                if (this is Choosing && instead != null) with(said as? Said.Choosing, Using.Unknown(now.chosen, said = null, note)) else Using.Unknown(now.chosen, said as? Said.InUse, note)
+                val unasked = Using.Unknown(now.chosen, said = null, note)
+                when {
+                    this is Choosing && instead != null -> with(said as? Said.Choosing, unasked)
+                    // The process before this one, or the approval, ended as the user was changing.
+                    this !is Using && now.wish != null -> Choosing.Unlisted(unasked, said as? Said.Choosing)
+                    else -> unasked.copy(said = said as? Said.InUse)
+                }
             }
         }
+
+        private fun Said?.apart(): Said.Apart? = if (this is Said.NotDone) why else this as? Said.Apart
     }
 }

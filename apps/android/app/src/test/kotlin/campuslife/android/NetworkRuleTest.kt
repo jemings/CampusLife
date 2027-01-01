@@ -64,11 +64,14 @@ class NetworkRuleTest {
         for (module in MODULES) assertTrue(module, sources.any { it.startsWith(File(module, "src/main")) })
         assertEquals(
             setOf(
+                "GitHubHttp.kt" to "java.net.ConnectException",
                 "GitHubHttp.kt" to "java.net.HttpURLConnection",
+                "GitHubHttp.kt" to "java.net.NoRouteToHostException",
                 "GitHubHttp.kt" to "java.net.SocketTimeoutException",
                 "GitHubHttp.kt" to "java.net.URI",
                 "GitHubHttp.kt" to "java.net.URISyntaxException",
                 "GitHubHttp.kt" to "java.net.URL",
+                "GitHubHttp.kt" to "java.net.UnknownHostException",
                 "GitHubHttp.kt" to "javax.net.ssl.SSLException",
                 "GitHubHttp.kt" to ".openConnection(",
                 "GitHubHttp.kt" to "toURL(",

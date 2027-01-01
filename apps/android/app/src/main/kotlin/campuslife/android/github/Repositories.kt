@@ -117,15 +117,18 @@ class Repositories(private val approval: Approval) {
         data class Refused(val name: String?, val why: Unfit) : Choice
     }
 
-    /** Chooses the repository [id] for the account of that name, if GitHub still describes it as fit. */
+    /**
+     * Chooses the repository [id] for the account of that name, if GitHub still describes it as fit. One that was asked for before is
+     * waited for no more, whatever GitHub says: this is the user's last word.
+     */
     fun choose(account: String, id: Long, evenSo: Boolean = false): Choice {
+        val wish = approval.now().wish?.also(approval::settled)
         val described = look(id) ?: return Choice.Refused(null, Unfit.GONE)
         val found = described.found
         found.unfit?.let { return Choice.Refused(found.name, it) }
         val holds = holds(id)
         if (holds == Holds.OTHER && !evenSo) return Choice.HoldsOther(found)
-        val now = approval.now()
-        val made = now.chosen?.repository?.takeIf { it.id == id }?.made ?: now.wish?.let(described::isOf) ?: false
+        val made = approval.now().chosen?.repository?.takeIf { it.id == id }?.made ?: wish?.let(described::isOf) ?: false
         return take(account, found, made, backup = holds == Holds.BACKUP)
     }
 

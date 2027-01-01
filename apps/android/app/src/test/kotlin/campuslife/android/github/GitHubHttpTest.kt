@@ -4,7 +4,9 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -106,6 +108,7 @@ class GitHubHttpTest {
     fun `each way a connection fails is told apart, and brings no text of its own along`() {
         val failures = mapOf(
             UnknownHostException("ghu_secret") to GitHubTrouble.Offline::class.java,
+            ConnectException("ghu_secret") to GitHubTrouble.Offline::class.java,
             IOException("ghu_secret") to GitHubTrouble.Offline::class.java,
             SocketTimeoutException("ghu_secret") to GitHubTrouble.Slow::class.java,
             SSLHandshakeException("ghu_secret") to GitHubTrouble.NotTrusted::class.java,
@@ -115,6 +118,32 @@ class GitHubHttpTest {
             val thrown = assertThrows(trouble) { http.send(Ask("GET", GitHubUrl.api("/user"))) }
             assertNull(thrown.cause)
             assertFalse(thrown.stackTraceToString().contains("ghu_secret"))
+        }
+    }
+
+    /** The platform says the same of both by the same names; only where there was no connection yet is it sure that nothing was sent. */
+    @Test
+    fun `what was not sent for want of a connection is told apart, and nothing else is`() {
+        val failures = mapOf(
+            UnknownHostException("ghu_secret") to GitHubTrouble.Unreached::class.java,
+            ConnectException("ghu_secret") to GitHubTrouble.Unreached::class.java,
+            NoRouteToHostException("ghu_secret") to GitHubTrouble.Unreached::class.java,
+            SocketTimeoutException("ghu_secret") to GitHubTrouble.Unreached::class.java,
+            IOException("ghu_secret") to GitHubTrouble.Offline::class.java,
+            SSLHandshakeException("ghu_secret") to GitHubTrouble.NotTrusted::class.java,
+        )
+        for ((failure, trouble) in failures) {
+            answers += { unreached = failure }
+            val thrown = assertThrows(trouble) { http.send(Ask("POST", GitHubUrl.api("/user/repos"), "ghu_synthetic", Payload("application/json", ByteArray(2)))) }
+            assertEquals(trouble != GitHubTrouble.Unreached::class.java, thrown.mayBeDone)
+            assertEquals(0, opened.last().taken.size())
+            assertFalse(thrown.stackTraceToString().contains("ghu_secret"))
+        }
+        for (failure in failures.keys) {
+            answers += { fails = failure }
+            val thrown = assertThrows(GitHubTrouble::class.java) { http.send(Ask("POST", GitHubUrl.api("/user/repos"), "ghu_synthetic", Payload("application/json", ByteArray(2)))) }
+            assertEquals(2, opened.last().taken.size())
+            assertTrue("$failure after it was sent", thrown.mayBeDone)
         }
     }
 
@@ -191,6 +220,11 @@ class GitHubHttpTest {
     private class FakeConnection(url: URL) : HttpURLConnection(url) {
         val sent = mutableMapOf<String, String>()
         val taken = ByteArrayOutputStream()
+
+        /** There is no connection, for this reason. */
+        var unreached: IOException? = null
+
+        /** It ends before the answer, for this reason. */
         var fails: IOException? = null
         var ends: () -> Unit = {}
         var stream: InputStream = ByteArrayInputStream(ByteArray(0))
@@ -203,7 +237,7 @@ class GitHubHttpTest {
             told = mapOf<String?, List<String>>(null to listOf("HTTP/1.1 $status")) + headers.associate { (name, value) -> name to listOf(value) }
         }
 
-        override fun connect() = Unit
+        override fun connect() = unreached?.let { throw it } ?: Unit
 
         override fun disconnect() = ends()
 
@@ -221,6 +255,6 @@ class GitHubHttpTest {
 
         override fun getErrorStream(): InputStream = stream
 
-        override fun getOutputStream() = taken
+        override fun getOutputStream() = taken.also { connect() }
     }
 }

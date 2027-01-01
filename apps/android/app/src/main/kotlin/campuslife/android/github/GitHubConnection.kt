@@ -69,27 +69,10 @@ class GitHubConnection(
 
     override fun now(): Connection = synchronized(lock) { current.value ?: file.read().also { current.value = it } }
 
-    /** Begins an approval and says where the user gives it. One begun before no longer counts. */
-    fun begin(): GitHubUrl = synchronized(lock) {
-        val from = now()
-        check(from.tokens == null) { "an approval is asked for over one that holds" }
-        val attempt = Attempt.made(random, clock.millis())
-        put(Connection.UnderWay(attempt, from.ended))
-        GitHubUrl.web(
-            "/login/oauth/authorize?" + form(
-                "client_id" to CLIENT_ID,
-                "redirect_uri" to ComingBack.ADDRESS,
-                "state" to attempt.state,
-                "code_challenge" to attempt.challenge,
-                "code_challenge_method" to "S256",
-            ),
-        )
-    }
-
-    /** The user gives up the approval under way. */
+    /** The user gives up the approval under way, and what was to be made under it. */
     fun cancel() = synchronized(lock) {
         val from = now()
-        if (from is Connection.UnderWay) put(from.before())
+        if (from is Connection.UnderWay) put(from.takenBack())
     }
 
     enum class Returned { APPROVED, DECLINED, LATE, NOT_OURS }
@@ -115,8 +98,9 @@ class GitHubConnection(
         }
         when (back) {
             is ComingBack.Refused -> {
-                put(from.before())
-                if (back.error == "access_denied") Returned.DECLINED else throw refusal(back.error)
+                val isTheUser = back.error == "access_denied"
+                put(if (isTheUser) from.takenBack() else from.before())
+                if (isTheUser) Returned.DECLINED else throw refusal(back.error)
             }
             is ComingBack.Approved -> {
                 val tokens = exchanged(back, from)
@@ -146,12 +130,32 @@ class GitHubConnection(
      * The present connection for a work of many steps: once the user has ended it, each request and each change that work still
      * makes throws [GitHubTrouble.Ended], and none touches the connection that was made since.
      */
-    fun held(): Approval = synchronized(lock) { Held(ends) }
+    fun held(): Held = synchronized(lock) { Held(ends) }
 
-    private inner class Held(private val end: Int) : Approval {
+    inner class Held internal constructor(private val end: Int) : Approval {
         private fun <T> still(step: GitHubConnection.() -> T): T = synchronized(lock) {
             if (end != ends) throw GitHubTrouble.Ended()
             this@GitHubConnection.step()
+        }
+
+        /**
+         * Begins an approval and says where the user gives it. One begun before no longer counts. There is no other way to begin one,
+         * so that none comes of a press which the user has ended.
+         */
+        fun begin(): GitHubUrl = still {
+            val from = now()
+            check(from.tokens == null) { "an approval is asked for over one that holds" }
+            val attempt = Attempt.made(random, clock.millis())
+            put(Connection.UnderWay(attempt, from.ended))
+            GitHubUrl.web(
+                "/login/oauth/authorize?" + form(
+                    "client_id" to CLIENT_ID,
+                    "redirect_uri" to ComingBack.ADDRESS,
+                    "state" to attempt.state,
+                    "code_challenge" to attempt.challenge,
+                    "code_challenge_method" to "S256",
+                ),
+            )
         }
 
         override fun now(): Connection = still { now() }
@@ -392,6 +396,8 @@ class GitHubConnection(
     }
 
     private fun Connection.UnderWay.before(): Connection = renews ?: Connection.None
+
+    private fun Connection.UnderWay.takenBack(): Connection = renews?.copy(wish = null) ?: Connection.None
 
     /** On the disk first: what the app goes by is never ahead of what the next process will find. */
     private fun put(connection: Connection) {

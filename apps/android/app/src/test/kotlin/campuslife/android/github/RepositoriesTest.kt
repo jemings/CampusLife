@@ -245,6 +245,34 @@ class RepositoriesTest {
     }
 
     @Test
+    fun `a limit does not take the mark from a wish that may still arrive`() {
+        gitHub.install()
+        gitHub.instead = { if (it.method == "POST") throw GitHubTrouble.Offline() else null }
+        assertThrows(GitHubTrouble.Offline::class.java) { repositories.make(mine, "campuslife-backup") }
+        val wish = connection.now().wish!!
+
+        for (trouble in listOf(GitHubTrouble.Limited(60), GitHubTrouble.Unreached())) {
+            gitHub.instead = { if (it.method == "POST") throw trouble else null }
+            assertThrows(trouble::class.java) { repositories.make(mine, "campuslife-backup") }
+            assertEquals(wish, connection.now().wish)
+        }
+    }
+
+    @Test
+    fun `a wish that GitHub turned away, or never heard of, is none`() {
+        gitHub.install()
+        for (trouble in listOf(GitHubTrouble.Limited(60), GitHubTrouble.Unreached())) {
+            gitHub.instead = { if (it.method == "POST") throw trouble else null }
+            assertThrows(trouble::class.java) { repositories.make(mine, "campuslife-backup") }
+            assertNull(connection.now().wish)
+        }
+        gitHub.revokeAll()
+        gitHub.instead = { null }
+        assertThrows(GitHubTrouble.Ended::class.java) { repositories.make(mine, "campuslife-backup") }
+        assertEquals(Connection.MustRenew(null, loose = false), connection.now())
+    }
+
+    @Test
     fun `one that GitHub has and does not show is called hidden, and taken as soon as it shows`() {
         gitHub.install()
         loseAnswersOnMaking()
@@ -337,6 +365,9 @@ class RepositoriesTest {
 
         sayNothingAfterMaking()
         repositories.make(mine, "second")
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        assertThrows(GitHubTrouble.Offline::class.java) { repositories.choose(me, notes.id) }
+        assertNull("the user's last word, whatever comes of it", connection.now().wish)
         gitHub.instead = { null }
         assertFalse((repositories.choose(me, notes.id) as Choice.Made).chosen.repository.made)
         assertNull(connection.now().wish)

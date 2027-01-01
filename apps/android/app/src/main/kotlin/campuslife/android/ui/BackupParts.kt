@@ -50,7 +50,7 @@ sealed interface Press {
     enum class Of(val does: BackupModel.() -> Unit) : Press {
         CONNECT(BackupModel::connect),
         CANCEL(BackupModel::cancel),
-        LOOK(BackupModel::look),
+        LOOK(BackupModel::lookAgain),
         CHANGE(BackupModel::change),
         CHANGE_NOT(BackupModel::changeNot),
         KEEP(BackupModel::keep),
@@ -83,7 +83,7 @@ fun partsOf(state: BackupState, waited: Boolean = false, sought: String = ""): L
         BackupState.Approving -> line(R.string.backup_approving)
         is BackupState.MustRenew -> {
             line(R.string.backup_renew)
-            state.repository?.let { line(R.string.backup_renew_same, it) }
+            if (state.wished != null) line(R.string.backup_renew_wished, state.wished) else state.repository?.let { line(R.string.backup_renew_same, it) }
             button(R.string.backup_renew_press, Press.Of.CONNECT, loud = true)
             add(Part.End(R.string.backup_end_what_ended))
         }
@@ -97,7 +97,7 @@ private fun MutableList<Part>.spoken(state: BackupState) {
     val said = state.said
     val lines = buildList {
         said?.let { add(Part.Line(wordsOf(it), isWrong = it != Said.Disconnected)) }
-        (state as? Choosing.Listed)?.name?.fault?.let { add(Part.Line(Sentence(wordsOf(it)), isWrong = true)) }
+        (state as? Choosing.Listed)?.name?.fault?.let { add(Part.Line(wordsOf(it), isWrong = true)) }
         (state as? Using)?.note?.let { add(Part.Line(Sentence(wordsOf(it)))) }
     }
     add(Part.Spoken(lines, waited = state.asks))
@@ -233,7 +233,8 @@ private fun wordsOf(said: Said): Sentence = when (said) {
     is Said.Refused -> Sentence(wordsOf(said.why)).let { why -> if (said.name == null) why else Sentence(R.string.backup_unfit_of, said.name, why) }
     is Said.StillValid -> Sentence(R.string.backup_said_valid, untilOf(said.left))
     is Said.MaybeMade -> Sentence(R.string.backup_said_maybe_made, said.name)
-    is Said.Hidden -> Sentence(R.string.backup_said_hidden, said.name)
+    is Said.NotMade -> Sentence(R.string.backup_said_not_made, said.name)
+    is Said.NotDone -> wordsOf(said.why)
 }
 
 @StringRes
@@ -242,13 +243,14 @@ private fun wordsOf(note: Note): Int = when (note) {
     Note.MADE_BEFORE -> R.string.backup_said_made_before
 }
 
-@StringRes
-private fun wordsOf(fault: NewName.Fault): Int = when (fault) {
-    NewName.Fault.TAKEN -> R.string.backup_said_name_taken
-    NewName.Fault.REFUSED -> R.string.backup_said_name_refused
+private fun wordsOf(fault: NewName.Fault): Sentence = when (fault) {
+    NewName.Fault.Taken -> Sentence(R.string.backup_said_name_taken)
+    NewName.Fault.Refused -> Sentence(R.string.backup_said_name_refused)
+    is NewName.Fault.Hidden -> Sentence(R.string.backup_said_hidden, fault.name)
 }
 
 private fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
+    is GitHubTrouble.Unreached -> Sentence(R.string.backup_trouble_unreached)
     is GitHubTrouble.Offline -> Sentence(R.string.backup_trouble_offline)
     is GitHubTrouble.Slow -> Sentence(R.string.backup_trouble_slow)
     is GitHubTrouble.NotTrusted -> Sentence(R.string.backup_trouble_not_trusted)
@@ -280,6 +282,7 @@ fun wordsOf(unfit: Unfit): Int = when (unfit) {
 private fun leftOf(said: Said?): Left.Valid? = when (said) {
     is Said.StillValid -> said.left
     is Said.Trouble -> leftOf(said.why)
+    is Said.NotDone -> leftOf(said.why)
     else -> null
 }
 

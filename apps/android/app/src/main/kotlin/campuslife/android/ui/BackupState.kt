@@ -39,21 +39,32 @@ sealed interface BackupState {
         override val asks get() = true
     }
 
-    /** There is no approval any more; [repository] is the name of the one chosen under it. */
-    data class MustRenew(val repository: String?, override val said: Said.Apart? = null) : BackupState
+    /**
+     * There is no approval any more; [repository] is the name of the one chosen under it, and [wished] of one that was asked for and
+     * may still come.
+     */
+    data class MustRenew(val repository: String?, override val said: Said.Apart? = null, val wished: String? = null) : BackupState
 
     /** The tokens are gone from the phone, and GitHub is told so. */
     data object Ending : BackupState {
         override val asks get() = true
     }
 
-    /** The user is to choose a repository. */
+    /**
+     * The user is to choose a repository. This is where one that was asked for and may still come is waited for, and where the user
+     * takes that back (D56).
+     */
     sealed interface Choosing : BackupState {
         /** The one that stays until another is chosen, as it stands; null while there is none. */
         val instead: Using?
         val news: News?
-        override val asks get() = news == News.Asked
-        override val said get() = news as? Said.Choosing
+        override val asks get() = news is News.Asked
+        override val said: Said.Choosing?
+            get() = when (val news = news) {
+                is News.Asked -> news.after
+                is Said.Choosing -> news
+                null -> null
+            }
 
         /** What the account shows is not known. */
         data class Unlisted(override val instead: Using?, override val news: News?) : Choosing
@@ -74,21 +85,24 @@ sealed interface BackupState {
         }
     }
 
-    /** [chosen] is the repository the backup will go to. Each case is what GitHub says of that one since the screen came to the front. */
+    /**
+     * [chosen] is the repository the backup will go to, and no other is waited for. Each case is what GitHub says of that one since
+     * the screen came to the front.
+     */
     sealed interface Using : BackupState {
         val chosen: Chosen
         val note: Note?
 
-        data class Asked(override val chosen: Chosen, override val note: Note?) : Using {
+        data class Asked(override val chosen: Chosen, override val note: Note?, override val said: Said.NotDone? = null) : Using {
             override val asks get() = true
         }
 
-        data class Fit(override val chosen: Chosen, override val note: Note?) : Using
+        data class Fit(override val chosen: Chosen, override val note: Note?, override val said: Said.NotDone? = null) : Using
 
-        data class Refused(override val chosen: Chosen, val why: Unfit, override val note: Note?) : Using
+        data class Refused(override val chosen: Chosen, val why: Unfit, override val note: Note?, override val said: Said.NotDone? = null) : Using
 
         /** It belongs to another account now, as [to]. */
-        data class Moved(override val chosen: Chosen, val to: Found, override val note: Note?) : Using
+        data class Moved(override val chosen: Chosen, val to: Found, override val note: Note?, override val said: Said.NotDone? = null) : Using
 
         data class Unknown(override val chosen: Chosen, override val said: Said.InUse?, override val note: Note?) : Using
     }
@@ -96,7 +110,8 @@ sealed interface BackupState {
 
 /** What stands above a choice: that GitHub is being asked, or what the last thing asked came to. */
 sealed interface News {
-    data object Asked : News
+    /** [after] is what the last press came to, which is still said. */
+    data class Asked(val after: Said.Answer? = null) : News
 }
 
 /** What the last thing the user did came to. Each can be said only where it is true: [Apart], [Waiting], [Choosing] or [InUse]. */
@@ -113,6 +128,12 @@ sealed interface Said {
     /** While there is a chosen repository. */
     sealed interface InUse : Said
 
+    /** What a press came to under an approval. It stays until the next press, whatever is read meanwhile and however often the phone is folded. */
+    sealed interface Answer : Choosing
+
+    /** Why something did not come about. By itself it is why what the screen shows could not be read, and over as soon as it can. */
+    sealed interface Reason : Apart, Choosing, InUse
+
     data object Declined : Apart
 
     data object Late : Apart
@@ -126,19 +147,22 @@ sealed interface Said {
     data object NotThisOne : Waiting
 
     /** The repository called [name], if GitHub still tells it, cannot be chosen. */
-    data class Refused(val name: String?, val why: Unfit) : Choosing
+    data class Refused(val name: String?, val why: Unfit) : Answer
 
     /** GitHub did not say whether the repository of that [name] was made. */
-    data class MaybeMade(val name: String) : Choosing
+    data class MaybeMade(val name: String) : Answer
 
-    /** GitHub has one of that [name] and does not show it to the app: the one that was asked for, or another. */
-    data class Hidden(val name: String) : Choosing
+    /** The repository of that [name] was asked for, and GitHub shows none yet. */
+    data class NotMade(val name: String) : Answer
 
-    data object NotStored : Apart, Waiting, Choosing, InUse
+    /** What was pressed was not done. */
+    data class NotDone(val why: Reason) : Answer, InUse
 
-    data object NoBrowser : Apart, Choosing
+    data object NotStored : Reason, Waiting
 
-    data class Trouble(val why: GitHubTrouble) : Apart, Choosing, InUse
+    data object NoBrowser : Apart, Answer
+
+    data class Trouble(val why: GitHubTrouble) : Reason
 }
 
 /** What stays true of the chosen repository while it is the one. */
@@ -152,12 +176,15 @@ enum class Note {
 
 /** The name for a new repository: [text] as it was [typed], or the first from [text] on that is free. */
 data class NewName(val text: String = PROPOSED, val typed: Boolean = false, val fault: Fault? = null) {
-    enum class Fault {
+    sealed interface Fault {
         /** The name before this one is another repository's. */
-        TAKEN,
+        data object Taken : Fault
 
         /** GitHub takes no such name. */
-        REFUSED,
+        data object Refused : Fault
+
+        /** GitHub has one of that other [name] and does not show it to the app: the one that was asked for, or another. */
+        data class Hidden(val name: String) : Fault
     }
 
     companion object {
@@ -173,12 +200,29 @@ internal fun BackupState.Choosing.with(news: News?, instead: BackupState.Using? 
     is BackupState.Choosing.Listed -> copy(instead = instead, news = news)
 }
 
-/** The same, as GitHub is asked about it. */
+/** The same repository, with [said] as what the last press came to. */
+internal fun BackupState.Using.with(said: Said.NotDone?): BackupState.Using = when (this) {
+    is BackupState.Using.Asked -> copy(said = said)
+    is BackupState.Using.Fit -> copy(said = said)
+    is BackupState.Using.Refused -> copy(said = said)
+    is BackupState.Using.Moved -> copy(said = said)
+    is BackupState.Using.Unknown -> copy(said = said)
+}
+
+/** The same, as GitHub is asked about it. What the last press came to stays. */
 internal fun BackupState.asked(): BackupState = when (this) {
-    is BackupState.Using -> BackupState.Using.Asked(chosen, note)
-    is BackupState.Choosing -> with(News.Asked)
+    is BackupState.Using -> BackupState.Using.Asked(chosen, note, said as? Said.NotDone)
+    is BackupState.Choosing -> with(News.Asked(said as? Said.Answer))
+    else -> this
+}
+
+/** The same, as the user presses anew and nothing is under way: what was said before is over. */
+internal fun BackupState.unsaid(): BackupState = when {
+    asks -> this
+    this is BackupState.Using -> with(said = null)
+    this is BackupState.Choosing -> with(news = null)
     else -> this
 }
 
 /** The same, without what GitHub said of the chosen repository before. */
-internal fun BackupState.Using.doubted(said: Said.InUse? = null): BackupState.Using = BackupState.Using.Unknown(chosen, said, note)
+internal fun BackupState.Using.doubted(): BackupState.Using = BackupState.Using.Unknown(chosen, said as? Said.InUse, note)

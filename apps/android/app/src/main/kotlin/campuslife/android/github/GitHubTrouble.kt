@@ -8,8 +8,11 @@ sealed class GitHubTrouble(said: String) : Exception(said) {
     /** Whether GitHub may have done what was asked all the same: its answer did not come, or says nothing of that. */
     val mayBeDone: Boolean get() = this is Offline || this is Slow || this is NotTrusted || this is Down || this is Strange
 
-    /** No answer came: no network, or one that ended midway, so what was asked may have been done. */
-    class Offline : GitHubTrouble("no connection to GitHub")
+    /** There was no connection to ask over, so GitHub never heard of it. */
+    class Unreached : GitHubTrouble("no connection to GitHub")
+
+    /** The connection ended midway and no answer came, so what was asked may have been done. */
+    class Offline : GitHubTrouble("the connection to GitHub ended")
 
     /** As [Offline], but GitHub was reached and did not answer in time. */
     class Slow : GitHubTrouble("GitHub did not answer in time")
