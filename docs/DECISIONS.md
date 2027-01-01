@@ -2938,7 +2938,7 @@ GET  /v1/blobs/{sha}              Range 지원, ETag = sha256
   - 없으면 다시 만들 수 있고, 같은 이름이면 같은 표식으로 합니다. 앞의 요청이 늦게 도착해도 알아보기 위해서입니다. 읽지도 못하면 모른다고 말하고, 알기 전에는 어떤 이름으로도 새로 만들지 않습니다.
   - 이름은 쓰인다고 하는데 보이지 않으면 보이지 않는다고 말합니다. 답이 늦는 것인지 앱이 볼 수 없는 다른 저장소인지 GitHub가 가르지 않기 때문입니다.
   - 목록에 있는 이름은 보내지 않습니다. 채워 두는 이름은 목록에 없는 첫 이름입니다.
-  - 다른 저장소를 고르거나 연결을 끊으면 만들려던 것은 그만둡니다. 만들려던 것이 없어진 동안에는 하나뿐인 다른 저장소도 스스로 고르지 않습니다(*구현자 판단*).
+  - 다른 저장소를 고르거나 연결을 끊으면 만들려던 것은 그만둡니다. 만들려던 것이 GitHub에 없는 동안에는 하나뿐인 다른 저장소도 스스로 고르지 않습니다(*구현자 판단*).
   - 출처: `description`은 비공개 저장소의 답에도 늘 있는 값입니다. [Create a repository for the authenticated user](https://docs.github.com/en/rest/repos/repos?apiVersion=2026-03-10#create-a-repository-for-the-authenticated-user)와 [Get a repository](https://docs.github.com/en/rest/repos/repos?apiVersion=2026-03-10#get-a-repository)의 schema가 required로 적었고, 읽는 데는 Metadata read만 필요합니다. 옛 이름은 [Renaming a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)에 있습니다(2027-01-02에 읽음).
   - 버린 안: 이름으로 알아보기. 같은 이름의 공개 저장소나 다른 계정의 것을 앱이 만든 것으로 잘못 압니다.
 - **올려도 되는지는 `Repositories.standing()` 하나가 답하고, 올리기 전마다 묻습니다.** 공개, 회사 전체 공개(internal), 보관됨, 막힘, 쓰기 권한 없음, 없어짐, 다른 계정으로 옮겨짐은 거절입니다. GitHub가 답하지 않으면 허락이 아닙니다.
