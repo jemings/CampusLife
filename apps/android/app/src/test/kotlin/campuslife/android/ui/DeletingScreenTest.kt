@@ -201,6 +201,11 @@ class DeletingScreenTest {
         val words = text(R.string.materials_open_named, text(R.string.things_text, "2026-03-02 10:00"))
         val states = listOf(
             Triple(capture(OriginType.RECORD, sound("가"), photo), listOf(text(R.string.deleting_photos_stay, 1), text(R.string.deleting_no_sound_stays)), listOf(noSound)),
+            Triple(
+                capture(OriginType.RECORD, sound("차"), photo, one("카")),
+                listOf(text(R.string.deleting_photos_stay, 1), text(R.string.deleting_others_stay, 1)),
+                listOf(here, text(R.string.materials_open_named, "카.pdf")),
+            ),
             Triple(capture(OriginType.RECORD, sound("나"), note = "살린 녹음"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
             Triple(capture(OriginType.RECORD, sound("다")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
             Triple(capture(OriginType.SHARE, one("라"), one("마"), one("바")), listOf(text(R.string.deleting_others_stay, 2)), listOf(here, "마.pdf")),
@@ -220,7 +225,7 @@ class DeletingScreenTest {
         for ((capture, says, shows) in states) {
             row.value = phone.captures.listed().single { it.id == capture }
             compose.waitUntil(TIMEOUT) { stock.value?.of(capture).orEmpty().isNotEmpty() }
-            val thing = stock.value!!.of(capture).sortedBy { it.id == capture }.first { it !is Thing.Photo && (it !is Thing.File || it.entry.attachment.originalFilename!! in "라.pdf 사.pdf 아.pdf 자.pdf") }
+            val thing = stock.value!!.of(capture).first { it is Thing.Sound || it is Thing.File && it.entry.attachment.originalFilename!! in "라.pdf 사.pdf 아.pdf 자.pdf" }
             model.ask(thing, "원본")
             val whole = if (thing is Thing.Sound) arrayOf(text(R.string.deleting_whole_recording)) else emptyArray()
             assertSays(text(R.string.deleting_goes), *whole, *says.toTypedArray(), text(R.string.deleting_copies_stay))

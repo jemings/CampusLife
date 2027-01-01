@@ -276,6 +276,18 @@ class CaptureScreenTest {
         }
     }
 
+    /** What was taken in is read from more rows, and is the older one for a while. */
+    @Test
+    fun `a photo just taken is not said to be deleted while what was taken in is not read anew`() {
+        withScreen(emptyFlow(), shelf = flowOf(emptyList())) { capture, _ ->
+            capture.keepPhoto(capture.shutter().also { it.file.writeText("칠판") })
+
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(context.getString(R.string.capture_kind_camera)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(context.getString(R.string.capture_only_here)).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.capture_deleted)).assertDoesNotExist()
+        }
+    }
+
     @Test
     fun `a photo asked for while a material is open shows the camera, and closing it shows the material at its page`() {
         withScreen(flowOf(Opened.Ready(folder.newFile("slides.pdf")))) { capture, materials ->
