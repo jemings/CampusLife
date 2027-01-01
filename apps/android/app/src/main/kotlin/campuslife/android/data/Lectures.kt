@@ -64,11 +64,8 @@ class Lectures(
                 items.observeItem(session),
                 db.cache().observeRelationsOf(ref).map { rowsOf(ref, it) },
                 db.captures().observeHolding(ref).map { drafts -> drafts.any { it.records(ref) } },
-                items.observeItems().map { shown -> shown.filter { it.kind == ItemKind.FLASHCARD }.associate { it.id to it.title } }.distinctUntilChanged(),
-            ) { held, rows, unfinished, fronts ->
-                { read: FeedRead -> detailOf(session, held, rows, unfinished, read, rows.cards.mapNotNull { id -> fronts[id]?.let { LectureCard(id, it) } }) }
-            },
-        ) { detail, read -> detail(read) }
+            ) { held, rows, unfinished -> Triple(held, rows, unfinished) },
+        ) { (held, rows, unfinished), read -> detailOf(session, held, rows, unfinished, read) }
             .conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
@@ -149,8 +146,7 @@ class Lectures(
         val photos: List<LecturePhoto>,
         val recordings: List<LectureRecording>,
         val words: List<Thing.Words>,
-        /** The Items about it, by their ids. */
-        val cards: List<String>,
+        val cards: List<LectureCard>,
     )
 
     /**
@@ -184,7 +180,8 @@ class Lectures(
             recordings = recordingsOf(inputs, attachments, captures),
             words = (captures.values - attachments.mapNotNullTo(HashSet()) { captures[it.captureId] }).filter { "$CAPTURE${it.id}" in about }
                 .mapNotNull(::wordsOf).sortedWith(compareBy({ it.at }, { it.id })),
-            cards = about.filter { it.startsWith(ITEM) }.map { it.removePrefix(ITEM) },
+            cards = about.filter { it.startsWith(ITEM) }.mapNotNull { items.item(it.removePrefix(ITEM)) }.filter { it.kind == ItemKind.FLASHCARD }
+                .map { LectureCard(it.id, it.title) }.sortedWith(compareBy({ it.front }, { it.id })),
         )
     }
 
@@ -215,7 +212,7 @@ class Lectures(
             }
             .sortedWith(compareBy<LectureRecording, Instant?>(nullsLast<Instant>()) { it.at }.thenBy { it.capture })
 
-    private fun detailOf(session: String, held: UserData.Held, rows: Rows, unfinished: Boolean, read: FeedRead, cards: List<LectureCard>): LectureDetail {
+    private fun detailOf(session: String, held: UserData.Held, rows: Rows, unfinished: Boolean, read: FeedRead): LectureDetail {
         val item = held.item?.takeIf { it.kind == ItemKind.LECTURE_SESSION }
         val lecture = item?.let(::lectureOf)
         return LectureDetail(
@@ -229,7 +226,7 @@ class Lectures(
             photos = rows.photos,
             recordings = rows.recordings,
             words = rows.words,
-            cards = cards.sortedWith(compareBy({ it.front }, { it.id })),
+            cards = rows.cards,
             unfinished = unfinished,
             read = read,
         )
