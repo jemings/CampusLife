@@ -453,11 +453,13 @@ class GitHubConnectionTest {
         val hangs = CountDownLatch(1)
         val begun = CountDownLatch(1)
         val slow = rig.process({ ask ->
-            if (ask.url.text.endsWith("/access_token") && begun.count == 1L) {
-                begun.countDown()
-                hangs.await()
+            // GitHub has given the new pair, and the answer is on its way.
+            gitHub.send(ask).also {
+                if (ask.url.text.endsWith("/access_token") && begun.count == 1L) {
+                    begun.countDown()
+                    hangs.await()
+                }
             }
-            gitHub.send(ask)
         })
         rig.approved()
         gitHub.expire()

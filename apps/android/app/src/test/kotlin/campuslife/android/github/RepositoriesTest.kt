@@ -305,7 +305,8 @@ class RepositoriesTest {
 
         val standing = repositories.standing() as Standing.Fit
 
-        assertEquals(second.id to second.id, standing.chosen.repository.id to connection.now().chosen?.repository?.id)
+        assertEquals(second.id to second.fullName, standing.chosen.repository.let { it.id to it.name })
+        assertEquals(standing.chosen, connection.now().chosen)
     }
 
     @Test

@@ -290,6 +290,33 @@ class BackupScreenTest {
     }
 
     @Test
+    fun `while GitHub is asked for what an approval gives, the screen says that and not how to connect`() {
+        gitHub.install(gitHub.repo())
+        val turns = StandardTestDispatcher()
+        val waits = rig.process().let { BackupModel(it, Repositories(it), CoroutineScope(turns)) }
+        compose.setContent { BackupScreen(waits, {}) }
+        turns.scheduler.advanceUntilIdle()
+        compose.runOnIdle { waits.connect() }
+        turns.scheduler.advanceUntilIdle()
+        val page = GitHubUrl.of(compose.runOnIdle { browser()!! }.dataString!!)!!
+        var checked = false
+        gitHub.instead = { ask ->
+            if (ask.url.text.endsWith("/access_token")) {
+                reads(R.string.backup_approving)
+                compose.onNode(hasText(text(R.string.backup_connect))).assertDoesNotExist()
+                checked = true
+            }
+            null
+        }
+
+        waits.returned(gitHub.approve(page))
+        turns.scheduler.advanceUntilIdle()
+
+        assertTrue(checked)
+        compose.onNode(hasText(text(R.string.backup_approving))).assertDoesNotExist()
+    }
+
+    @Test
     fun `an approval that was not kept says so, and the way to end it at GitHub where that was not told`() {
         show()
         press(R.string.backup_connect)
