@@ -54,7 +54,7 @@ class ItemCreator(
         /** The Item it changes, as it was drawn; null for a new one. */
         val of: UserData.ItemView? = null,
         /** What it opened with. */
-        private val began: ItemCreate.Draft = draft,
+        internal val began: ItemCreate.Draft = draft,
     ) {
         /** What tells it from another set aside: the Item it changes, or the lecture its card is for; null for any other new one. */
         val key: String? get() = of?.id ?: draft.lecture?.id
