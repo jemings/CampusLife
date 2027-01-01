@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -18,7 +19,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
@@ -48,6 +48,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowDialog
 
 /** A file and a lecture given another name (D55), over the store. */
 @RunWith(AndroidJUnit4::class)
@@ -217,8 +218,11 @@ class RenamingTest {
         model.file(HubRows.id(11))
         asked()
 
-        assertEquals(listOf(true, false), listOf(1_000, 600_000).map { model.type("a".repeat(it)); model.saved() != null })
+        assertEquals(listOf(true, false), listOf(9_000, 11_000).map { model.type("a".repeat(it)); model.saved() != null })
     }
+
+    /** The back of the phone, which the window of the dialog has while it shows. */
+    private fun pressBack() = compose.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
 
     /** Back, or a press beside the dialog, may be made by mistake (D55). */
     @Test
