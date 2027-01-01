@@ -251,7 +251,7 @@ class AppGraph(
 
     /** Empties [trace] of what is [gone]; those of the store the owner has emptied. */
     private fun clear(trace: Trace, gone: Deleting.Gone): Unit = when (trace) {
-        Trace.RECORDING_FOLDER -> recordings.forget(gone.recordings)
+        Trace.RECORDING_FOLDER -> recordings.forget(gone.recordings, gone.originals)
         Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
         Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
         Trace.EXCERPTS -> excerpts.clear()

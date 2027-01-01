@@ -2,6 +2,7 @@ package campuslife.android.record
 
 import campuslife.android.campus.Campus
 import campuslife.android.capture.PHOTO_MIME
+import campuslife.android.data.BlobFiles
 import campuslife.android.data.Captures
 import campuslife.android.data.Captures.Seal
 import campuslife.android.data.syncDirectory
@@ -250,15 +251,22 @@ class Recordings(
     }
 
     /**
-     * Deletes what is left of the folders of the Captures [captureIds], which hold all of it: a folder that could not be deleted as
-     * its recording was sealed, or as the one revived from it was. One that cannot be deleted now either throws.
+     * Deletes what is left here of the sound [sha256s], which is stored and is to be deleted for good: [recover] would revive it from a
+     * folder whose Capture is gone. The folders of the Captures [captureIds] go whole: each could not be deleted as its recording was
+     * sealed, or as the one revived from it was. A recording not stored yet keeps what it has. What cannot be deleted throws.
      */
     @Synchronized
-    fun forget(captureIds: Set<String>) {
+    fun forget(captureIds: Set<String>, sha256s: Set<String>) {
         for (dir in root.listFiles { file -> file.isDirectory }.orEmpty()) {
             val pair = File(dir, REVIVED_AS)
             val of = if (captures.sealOf(dir.name) == null && pair.isFile) pair.readText() else dir.name
-            if (of !in captureIds || captures.sealOf(of) != Seal.SEALED) continue
+            val seal = captures.sealOf(of)
+            if (seal == Seal.OPEN) continue
+            if (seal == null || of !in captureIds) {
+                val going = segmentFiles(dir).filter { BlobFiles.sha256Of(it) in sha256s }
+                for (segment in going) Files.delete(segment.toPath())
+                if (going.isEmpty() || soundFiles(dir).isNotEmpty()) continue
+            }
             delete(dir)
             if (dir.exists()) throw IOException("the folder ${dir.name} of a recording to be deleted is there still")
         }
