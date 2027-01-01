@@ -446,9 +446,12 @@ def test_the_next_backup_changes_the_files_of_what_was_written_since_and_the_man
     assert {path for path, data in second["files"].items() if data != first["files"].get(path)} == written | {MANIFEST}
 
 
-@pytest.mark.parametrize("name", ["written/after_a_purge", "written/after_a_purge_that_keeps"])
-def test_the_backup_after_a_purge_holds_no_word_of_what_it_took_and_those_of_what_stays(name):
-    first, second = fixture("written/small"), fixture(name)
+@pytest.mark.parametrize(("before", "name"), [
+    ("written/small", "written/after_a_purge"), ("written/small", "written/after_a_purge_that_keeps"),
+    ("written/after_a_file_is_named", "written/after_a_capture_purge"),
+])
+def test_the_backup_after_a_purge_holds_no_word_of_what_it_took_and_those_of_what_stays(before, name):
+    first, second = fixture(before), fixture(name)
 
     def said_in(files, word):
         return [path for path, data in files.items() if word in f"{path}\n{data.decode()}"]
@@ -460,6 +463,19 @@ def test_the_backup_after_a_purge_holds_no_word_of_what_it_took_and_those_of_wha
     for word in second["stays"]:
         assert said_in(first["files"], word)
         assert said_in(second["files"], word)
+
+
+def test_the_title_of_a_file_and_the_record_of_a_deleted_capture_are_in_the_backup():
+    """Both came with D55: the title is of the row, and the record says when it went and the hash of what it first was, and no word of it."""
+    capture, photo = "c0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000001"
+    named, gone = fixture("written/after_a_file_is_named")["files"], fixture("written/after_a_capture_purge")["files"]
+
+    assert json.loads(named[path_of("attachment", photo)])["data"]["title"] == "트리를 그린 칠판"
+    for entity, id in (("capture", capture), ("attachment", photo)):
+        record = json.loads(gone[path_of(entity, id)])
+        assert (record["deleted"], "data" in record) == (True, False)
+        assert "purged_at" in record
+        assert ("content_sha256" in record) == (entity == "capture")
 
 
 def test_a_row_is_the_same_bytes_however_its_members_and_numbers_were_written():

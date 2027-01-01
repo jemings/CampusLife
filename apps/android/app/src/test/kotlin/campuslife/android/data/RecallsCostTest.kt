@@ -9,6 +9,7 @@ import campuslife.android.HubRows
 import campuslife.android.cards.Deck
 import campuslife.android.data.Recalls.Recorded
 import campuslife.android.ui.CardsModel
+import campuslife.android.ui.ItemCreator
 import campuslife.android.ui.ModelStore
 import campuslife.android.ui.TestClock
 import campuslife.wire.Rating
@@ -45,7 +46,7 @@ class RecallsCostTest {
             assertEquals(Looper.getMainLooper(), Looper.myLooper())
             val clock = TestClock { NOW }
             val recalls = Recalls(db)
-            val model = CardsModel(recalls, clock, store.scope(Dispatchers.Default))
+            val model = CardsModel(recalls, clock, store.scope(Dispatchers.Default), ItemCreator(UserData(db)::createAll, store.scope()))
             val screen: CoroutineScope = store.scope(Dispatchers.Default)
 
             val from = System.nanoTime()

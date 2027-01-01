@@ -3,12 +3,15 @@ package campuslife.android
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
+import campuslife.android.data.EntityRef
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.Trace
@@ -16,14 +19,19 @@ import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.createItem
 import campuslife.android.data.everything
 import campuslife.android.data.lose
+import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.Thing
+import campuslife.android.ui.CampusModel.Editing
+import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.DeletingModel
+import campuslife.android.ui.toBundle
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Progress
@@ -37,6 +45,7 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -46,6 +55,7 @@ import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -75,7 +85,28 @@ class EveryTraceTest {
         Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
+        Trace.FORMS -> words().any { SECRET in it }
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+    }
+
+    /** What each model keeps of what the user typed or was shown, and would save with the screen. */
+    private fun words(): List<String> = graph.run {
+        listOf(
+            agenda.creator.typed(), cards.writer.typed(), inbox.begun.value, renaming.asked.value, campus.forms.value, trash.state.value.undo, binding.state.value.undo?.to,
+            lectures.open.value, lectures.material.value, stock.open.value, stock.evidence.material.value, citations.state.value, citations.evidence.material.value,
+            deleting.state.value, quickNote.state.value,
+        ).map { "$it" } + saved()
+    }
+
+    /** The saved state of each, as the system writes it. */
+    private fun saved(): List<String> = graph.run {
+        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved())
+    }.map { bundle ->
+        val parcel = Parcel.obtain().apply { writeBundle(bundle) }
+        val bytes = parcel.marshall()
+        parcel.recycle()
+        // Text is written in two bytes a letter, and where it begins is not told.
+        String(bytes, Charsets.UTF_16LE) + String(bytes.copyOfRange(1, bytes.size), Charsets.UTF_16LE) + String(bytes, Charsets.UTF_8)
     }
 
     /** The files under [folder] of the app that hold the [SECRET]. */
@@ -91,7 +122,7 @@ class EveryTraceTest {
 
     private fun ask() = Excerpts.Ask(page, Excerpts.Extraction(PAGE_TEXT, EXTRACTION_SHA), null)
 
-    /** A sound, a photo and two files, with their secret in every place there is; returns the four Captures. */
+    /** A sound, a photo, two files and a quick note with a photo, with their secret in every place there is; returns the five Captures. */
     private fun fill(): List<String> {
         val sound = graph.captures.capture(Origin(OriginType.RECORD), listOf(incoming("$SECRET 소리", AttachmentRole.AUDIO_SEGMENT)))
         File(app.filesDir, "${AppGraph.RECORDINGS}/$sound").mkdirs()
@@ -107,12 +138,19 @@ class EveryTraceTest {
             val made = createItem(ItemData(ItemKind.TASK, "$SECRET 할 일", body = "$SECRET 글", fields = fields))
             apply(CreateRelation(UUID.randomUUID().toString(), "item:$made|evidence|capture:$text", RelationData("item:$made", RelationType.EVIDENCE, "capture:$text")))
         }
+        // Half changed, and left for another.
+        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.type { it.copy(body = "짧게") }
+        graph.agenda.creator.setAside()
+        // Made into no Item yet, each from what its Capture says.
+        val noted = graph.captures.capture(Origin(OriginType.SHARE), listOf(incoming("$SECRET 메모의 사진", AttachmentRole.PHOTO)), url = "https://example.invalid/$SECRET", userNote = "$SECRET 메모")
+        for (capture in listOf(text, noted)) graph.inbox.type(capture) { it.copy(title = "$SECRET 정리", kind = "task") }
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         graph.alarms.replan()
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }
             .filter { it.action == AlarmScheduler.ACTION_FIRE }.forEach(graph.alarms::fired)
         runBlocking { graph.excerpts.of(ask()).last() }
-        return listOf(sound, photo, text, file)
+        return listOf(sound, photo, text, file, noted)
     }
 
     private fun sealedSound(sound: String): Pair<String, File> {
@@ -174,22 +212,155 @@ class EveryTraceTest {
         val captures = fill()
         assertEquals("the places that never held it, so that this shows nothing of them", emptyList<Trace>(), Trace.entries.filterNot(::holds))
 
+        val noted = Thing.Words(captureOf(captures.last()))
+
         for (capture in captures) {
-            val thing: Thing = stock().of(capture).single()
+            val words = Thing.Words(captureOf(capture))
+            val thing = if (words.text.isNotEmpty()) words else stock().of(capture).single()
             graph.deleting.ask(thing, "원본")
             val asked = runBlocking { withTimeout(10_000) { graph.deleting.state.mapNotNull { it.asked }.first() } }
             assertEquals("all that was made of it goes along", asked.plan.made.map { it.id }.toSet(), asked.together)
             graph.deleting.confirm()
         }
         // What is asked waits for the deletion before it.
-        val gone = Thing.Words(wireJson.decodeFromString(Capture.serializer(), graph.db.cache().rowsOf("capture").first().data))
-        graph.deleting.ask(gone, "원본")
+        graph.deleting.ask(noted, "원본")
         runBlocking { withTimeout(10_000) { graph.deleting.state.first { it.told != null } } }
 
         assertEquals(emptyList<Trace>(), Trace.entries.filter(::holds))
         assertEquals(emptyList<String>(), filesWithSecret())
-        assertEquals("the Captures stay", captures.toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
+        assertEquals("the Captures whose originals went stay, and the one with the note does not", captures.dropLast(1).toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
     }
+
+    /** A half-typed name, a form of a course, what can be taken back and what is open all say it. */
+    @Test
+    fun `no model keeps the name of a lecture, a course or a file that is deleted for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "$SECRET 과목", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "$SECRET 강의", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = graph.captures.capture(Origin(OriginType.IMPORT), listOf(incoming("자료", AttachmentRole.FILE, "$SECRET.txt")))
+        val file = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single() as Thing.File
+
+        until { graph.campus.timetable.value.courses.isNotEmpty() }
+        val draft = CourseDraft.of(graph.campus.timetable.value.courses.single())
+        graph.campus.edit(Editing.Course(course, draft))
+        graph.campus.type(Editing.Course(course, draft.copy(room = "새 강의실")))
+        val named = Lecture(lecture, "$SECRET 강의", LocalDate.parse("2026-03-02"), course)
+        graph.lectures.open(named)
+        graph.binding.bind(file, named)
+        until { graph.binding.state.value.undo != null }
+        graph.stock.evidence.view(file.entry)
+        graph.renaming.lecture(lecture)
+        until { graph.stock.evidence.material.value != null && graph.renaming.asked.value != null }
+        for (id in listOf(course, lecture)) graph.trash.throwAway(id, "$SECRET 항목")
+        until { graph.trash.state.value.undo?.itemId == lecture }
+        assertEquals(6, listOf(graph.campus.forms.value, graph.lectures.open.value, graph.binding.state.value.undo?.to, graph.stock.open.value, graph.renaming.asked.value, graph.trash.state.value).count { SECRET in "$it" })
+
+        graph.renaming.file(file.id)
+        until { graph.renaming.asked.value?.of?.id == file.id }
+        graph.deleting.ask(file, "$SECRET.txt")
+        until { graph.deleting.state.value.asked != null }
+        graph.deleting.confirm()
+        until { graph.stock.open.value?.name == null && graph.renaming.asked.value == null }
+        graph.renaming.lecture(lecture)
+        graph.trash.deleteForGood(setOf(course, lecture))
+
+        until { words().none { SECRET in it } }
+    }
+
+    /** One may change one's mind for as long as the trash keeps it. */
+    @Test
+    fun `what is typed over what is in the trash is there as that is restored, the process dead or not, and ends as it goes for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "자료구조", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "1강", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val (task, other) = listOf("보고서", "다른 일").map { make(ItemKind.TASK, it, """{"progress":"planned"}""") }
+        val ofLecture = ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture(lecture, "1강"))
+        fun typed() = graph.run {
+            listOf(
+                renaming.asked.value?.typed, agenda.creator.typed().singleOrNull()?.draft?.body, agenda.editor.reminder.value?.date,
+                agenda.editor.due.value?.date, cards.writer.typed().singleOrNull()?.draft?.title,
+            )
+        }
+        val all = listOf("트리의 순회", "한 쪽", "2026-03-04", "2026-03-05", "루트란?")
+        graph.renaming.lecture(lecture)
+        until { graph.renaming.asked.value != null }
+        graph.renaming.type(all[0])
+        graph.renaming.setAside()
+        graph.agenda.creator.run { change(graph.items.item(task)!!); type { it.copy(body = all[1]) }; setAside() }
+        graph.agenda.editor.run { typeReminder(task, all[2], ""); startDue(graph.items.item(task)!!); typeDue(all[3], "") }
+        graph.cards.writer.run { start(ofLecture); type { it.copy(title = all[4]) }; setAside() }
+        for (id in listOf(lecture, task, other)) graph.items.delete(EntityRef(MutableEntity.ITEM, id))
+
+        graph.trash.deleteForGood(setOf(other))
+        until { graph.db.cache().get("item", other) == null }
+        graph.upkeep.run()
+        // The names are in an order of their own, and nothing tells that one was looked at and stays.
+        repeat(20) {
+            Thread.sleep(20)
+            assertEquals(all, typed())
+        }
+
+        val saved = graph.run { listOf(renaming.saved(), agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved()) }.map { it!! }
+        graph.renaming.close()
+        graph.agenda.creator.forget { false }
+        graph.agenda.editor.forget { false }
+        graph.cards.writer.forget { false }
+        graph.cards.writer.cancel()
+        graph.renaming.restore(saved[0])
+        graph.agenda.restore(saved[1])
+        graph.agenda.editor.restore(saved[2])
+        graph.cards.writer.restore(saved[3], graph.items::itemOrTrashed)
+        until { typed() == all }
+
+        for (id in listOf(lecture, task)) graph.items.restore(EntityRef(MutableEntity.ITEM, id))
+        graph.cards.writer.start(ofLecture)
+        assertEquals(all[4], graph.cards.writer.form.value?.draft?.title)
+        graph.renaming.lecture(lecture)
+        until { graph.renaming.asked.value?.run { isOpen && this.typed == all[0] } == true }
+
+        for (id in listOf(lecture, task)) graph.items.delete(EntityRef(MutableEntity.ITEM, id))
+        graph.trash.deleteForGood(setOf(lecture, task))
+        until { typed().all { it == null } }
+    }
+
+    /** The app may live on for the thirty days an Item is in the trash. */
+    @Test
+    fun `what goes for good by itself takes what was typed over it along`() = offMain {
+        val item = graph.items.create(ItemData(ItemKind.TASK, "$SECRET 할 일", fields = TaskFields(Progress.PLANNED).toJson()))
+        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.type { it.copy(body = "짧게") }
+        graph.agenda.editor.typeReminder(item, "2026-03-05", "08:00")
+        graph.items.delete(EntityRef(MutableEntity.ITEM, item))
+        graph.owner.letGo(setOf(item))
+
+        graph.upkeep.run()
+
+        assertEquals(emptyList<Any>(), graph.agenda.creator.typed())
+        assertEquals(null, graph.agenda.editor.reminder.value)
+    }
+
+    /** What can be taken back names them, and would for the ten seconds it stands. */
+    @Test
+    fun `no undo names a lecture that goes for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "자료구조", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "$SECRET 강의", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = graph.captures.capture(Origin(OriginType.IMPORT), listOf(incoming("자료", AttachmentRole.FILE, "자료.txt")))
+        val file = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single()
+        graph.binding.bind(file, Lecture(lecture, "$SECRET 강의", LocalDate.parse("2026-03-02"), course))
+        runBlocking { withTimeout(10_000) { graph.binding.state.first { it.undo != null } } }
+        graph.trash.throwAway(lecture, "$SECRET 강의")
+        runBlocking { withTimeout(10_000) { graph.trash.state.first { it.undo != null } } }
+        graph.owner.letGo(setOf(lecture))
+
+        graph.upkeep.run()
+
+        assertEquals(listOf(null, null), listOf(graph.binding.state.value.undo, graph.trash.state.value.undo))
+    }
+
+    private fun captureOf(id: String) = wireJson.decodeFromString(Capture.serializer(), graph.db.cache().get("capture", id)!!.data)
+
+    private fun until(holds: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!holds()) delay(20) } }
 
     /** Room refuses the main thread. */
     private fun offMain(work: () -> Unit) {

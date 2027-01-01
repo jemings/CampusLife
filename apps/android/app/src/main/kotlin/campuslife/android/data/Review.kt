@@ -1,7 +1,9 @@
 package campuslife.android.data
 
+import campuslife.android.agenda.ItemCreate
 import campuslife.wire.Artifact
 import campuslife.wire.ArtifactType
+import campuslife.wire.AssignmentFields
 import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CachedEntity
@@ -28,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -89,19 +92,32 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
      * Makes an Item of [kind] titled [title] from an unclassified Capture: the Item and an evidence Relation from it to the
      * Capture, which leaves the Inbox at once (decision 5). Its body is what the Capture says in words ([wordsOf]), as no list
      * shows the Capture's any more. Returns the Item's id, or null when the Capture is not unclassified, as after the first of
-     * two presses. Makes nothing and throws an IOException while one of those texts cannot be read.
+     * two presses. Makes nothing and throws an IOException while one of those texts cannot be read. An assignment is of
+     * [courseId], and is not made when that course is in the trash or gone.
      */
-    fun makeItem(captureId: String, title: String, kind: ItemKind): String? {
-        require(kind in MADE_KINDS) { "a Capture is not made a ${kind.value}" }
+    fun makeItem(captureId: String, title: String, kind: ItemKind, courseId: String? = null): String? {
+        val fields = when (kind) {
+            ItemKind.TASK -> TaskFields(Progress.PLANNED).toJson()
+            ItemKind.ASSIGNMENT -> AssignmentFields(requireNotNull(courseId) { "an assignment has a course" }).toJson()
+            ItemKind.OPPORTUNITY -> JsonObject(emptyMap())
+            else -> throw IllegalArgumentException("a Capture is not made a ${kind.value}")
+        }
         require(title.isNotBlank()) { "an Item has a title" }
         return owner.write {
-            if (!unclassified(captureId)) return@write null
+            if (!unclassified(captureId) || (kind in ItemCreate.OF_COURSE && !isHere(checkNotNull(courseId)))) return@write null
             val words = wordsOf(captureId).ifEmpty { null }?.let(::bodyOf)
-            val item = createItem(ItemData(kind = kind, title = title, body = words, fields = MADE.getValue(kind)))
+            val item = createItem(ItemData(kind = kind, title = title, body = words, fields = fields))
             val relation = RelationData("item:$item", RelationType.EVIDENCE, "capture:$captureId")
             apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|${relation.type.value}|${relation.to}", relation))
             item
         }
+    }
+
+    /** Whether the Capture [id] is here with a file, a note or an address of its own; one deleted for good is not. */
+    fun hasWords(id: String): Boolean {
+        val row = db.cache().get(EntityName.CAPTURE.value, id) ?: return false
+        val capture = wireJson.decodeFromString(Capture.serializer(), row.data)
+        return capture.userNote != null || capture.url != null || attachmentsOf(id).isNotEmpty()
     }
 
     /** The text of the original [sha256]; an IOException when it cannot be read. */
@@ -127,6 +143,10 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
     private fun attachmentsOf(captureId: String): List<Attachment> = db.cache().holding(EntityName.ATTACHMENT.value, captureId)
         .map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
         .filter { it.captureId == captureId }
+
+    /** Whether the Item [id] is here and not in the trash. */
+    private fun isHere(id: String): Boolean =
+        db.cache().get(EntityName.ITEM.value, id)?.let { wireJson.parseToJsonElement(it.data).jsonObject["deleted_at"] ?: JsonNull } == JsonNull
 
     /** Whether [captureId] is here and unclassified, as the Inbox decides it, read from that Capture's anchors alone. */
     private fun unclassified(captureId: String): Boolean {
@@ -187,15 +207,10 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
         private const val IDS_PER_QUERY = 500
 
         /**
-         * The kinds an unclassified Capture is made into (decision 5) and the fields each begins with, in the order a screen offers
-         * them: those the "할 일" list shows with no date. An event needs a date and an assignment a course, which the Inbox does
-         * not ask for, and no list shows the rest yet.
+         * The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them: those the "할 일" list
+         * shows with no date. An event and an exam need a date, which the Inbox does not ask for, and no list shows the rest.
          */
-        private val MADE: Map<ItemKind, JsonObject> = mapOf(
-            ItemKind.TASK to TaskFields(Progress.PLANNED).toJson(),
-            ItemKind.OPPORTUNITY to JsonObject(emptyMap()),
-        )
-        val MADE_KINDS: Set<ItemKind> get() = MADE.keys
+        val MADE_KINDS: Set<ItemKind> = setOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY)
     }
 }
 

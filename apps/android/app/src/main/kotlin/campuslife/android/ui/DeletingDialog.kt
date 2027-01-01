@@ -29,15 +29,15 @@ import campuslife.android.R
 import campuslife.android.data.Deleting
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.Thing
+import campuslife.wire.ItemKind
 
 /** What asks to delete a thing for good, by the name it is shown under; null where nothing is deleted. The question shows over any screen. */
 val LocalDeletion = staticCompositionLocalOf<((Thing, String) -> Unit)?> { null }
 
-/** The button that asks to delete [thing], called [name] there. Words in no file have none: no purge is of them. */
+/** The button that asks to delete [thing], called [name] there; of words, with the whole of the Capture they are in. */
 @Composable
 internal fun DeletesThing(thing: Thing, name: String, enabled: Boolean = true) {
     val ask = LocalDeletion.current ?: return
-    if (thing is Thing.Words) return
     val named = stringResource(R.string.for_good_named, name)
     TextButton(
         { ask(thing, name) },
@@ -62,19 +62,27 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
     val state by model.state.collectAsStateWithLifecycle()
     val asked = state.asked ?: return
     val plan = asked.plan
-    ForGood(stringResource(R.string.deleting_ask, asked.name), onClose = model::close, onConfirm = model::confirm) {
+    val isCapture = plan.whole != null
+    val question = if (isCapture) R.string.deleting_ask_capture else R.string.deleting_ask
+    ForGood(stringResource(question, asked.name), onClose = model::close, onConfirm = model::confirm) {
         if (asked.again) Text(stringResource(R.string.deleting_again), color = MaterialTheme.colorScheme.error)
-        Text(stringResource(R.string.deleting_goes))
+        Text(stringResource(if (isCapture) R.string.deleting_goes_capture else R.string.deleting_goes))
+        if (isCapture) Text(stringResource(R.string.deleting_whole_capture))
+        if (plan.withPhotos > 0) Text(stringResource(R.string.deleting_with_photos, plan.withPhotos))
+        if (plan.withFiles > 0) Text(stringResource(R.string.deleting_with_files, plan.withFiles))
         if (plan.recordings.isNotEmpty()) Text(stringResource(R.string.deleting_whole_recording))
         for (at in plan.cutRecordings) Text(stringResource(R.string.deleting_cut_recording, stringResource(R.string.lectures_recording, takenAt(at))))
         if (plan.twins > 0) Text(stringResource(R.string.deleting_twins, plan.twins))
         if (plan.alsoIn > 0) Text(stringResource(R.string.deleting_also_in, plan.alsoIn))
+        if (plan.staysElsewhere > 0) Text(stringResource(R.string.deleting_stays_elsewhere, plan.staysElsewhere))
         val (held, made) = plan.made.partition { it.isHeld }
         val (holding, beside) = made.partition { it.mayHoldIt }
-        for ((items, why) in listOf(holding to R.string.deleting_made, beside to R.string.deleting_made_beside)) {
+        val ofIt = if (isCapture) R.string.deleting_made_capture else R.string.deleting_made
+        for ((items, why) in listOf(holding to ofIt, beside to R.string.deleting_made_beside)) {
             if (items.isNotEmpty()) Text(stringResource(why))
             for (item in items) Together(item, item.id in asked.together) { model.choose(item.id, it) }
         }
+        if (made.any { it.kind == ItemKind.FLASHCARD && it.id in asked.together }) Text(stringResource(R.string.deleting_recalls))
         for (item in held) Text(stringResource(R.string.deleting_held, item.title))
         if (plan.photosStay > 0) Text(stringResource(R.string.deleting_photos_stay, plan.photosStay))
         if (plan.othersStay > 0) Text(stringResource(R.string.deleting_others_stay, plan.othersStay))
@@ -86,7 +94,7 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
 
 /** What is left of the record of its own Capture, as [CaptureList] shows it then; nothing of one that never was, or that its other originals show. */
 private fun recordLinesOf(plan: Deleting.Plan): List<Int> = listOfNotNull(
-    R.string.deleting_no_sound_stays.takeIf { plan.photosStay > 0 && plan.othersStay == 0 },
+    R.string.deleting_no_sound_stays.takeIf { plan.photosStay > 0 && plan.othersStay == 0 && !plan.wordsStay },
     R.string.deleting_words_stay.takeIf { plan.wordsStay },
     R.string.deleting_record_stays.takeIf { plan.captures > 0 && plan.photosStay == 0 && plan.othersStay == 0 && !plan.wordsStay },
 )
@@ -107,11 +115,11 @@ internal fun deletingLine(model: DeletingModel): StatusLine? {
     val told = state.told ?: return null
     return StatusLine("deleting:$told") {
         val text = when (told.why) {
-            DeletingModel.Why.UNFINISHED -> R.string.deleting_unfinished
-            DeletingModel.Why.GONE -> R.string.deleting_gone
+            DeletingModel.Why.UNFINISHED -> if (told.isCapture) R.string.deleting_unfinished_capture else R.string.deleting_unfinished
+            DeletingModel.Why.GONE -> if (told.isCapture) R.string.deleting_gone_capture else R.string.deleting_gone
             DeletingModel.Why.FILES_LEFT -> R.string.deleting_files_left
-            DeletingModel.Why.FAILED -> R.string.deleting_failed
+            DeletingModel.Why.FAILED -> if (told.isCapture) R.string.deleting_failed_capture else R.string.deleting_failed
         }
-        ToldLine(stringResource(text, told.name), stringResource(R.string.for_good), model::dismissTold, Modifier.padding(horizontal = 16.dp))
+        ToldLine(stringResource(text, told.name.orEmpty()), stringResource(R.string.for_good), model::dismissTold, Modifier.padding(horizontal = 16.dp))
     }
 }

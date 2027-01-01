@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -36,7 +38,10 @@ import campuslife.android.record.Recordings
 import campuslife.android.record.mpeg4
 import campuslife.android.record.unfinished
 import campuslife.android.ui.AGENDA_CREATE
+import campuslife.android.ui.CREATE_BODY
+import campuslife.android.ui.CREATE_DATE
 import campuslife.android.ui.CREATE_SAVE
+import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.HOME_RECORD
 import campuslife.android.ui.INBOX_LIST
@@ -45,10 +50,13 @@ import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.PHOTO_TAG
 import campuslife.android.ui.Photo
 import campuslife.android.ui.QUICK_NOTE_TEXT
+import campuslife.android.ui.RENAME_FIELD
+import campuslife.android.ui.RENAME_SAVE
 import campuslife.android.ui.ShareActivity
 import campuslife.android.ui.THINGS_LIST
 import campuslife.android.ui.photoOf
 import campuslife.wire.CourseFields
+import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.LocalTimeRule
@@ -56,6 +64,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -237,6 +246,90 @@ class AloneTest {
             val words = String("비밀 보고서".toByteArray(), Charsets.ISO_8859_1)
             compose.waitUntil(TIMEOUT) { app.dataDir.walk().none { it.isFile && words in it.readText(Charsets.ISO_8859_1) } }
         }
+    }
+
+    /** With no computer to make them on (#311, D55): what a semester asks for, changed once, and a note that was not to stay. */
+    @Test
+    // Unfolded: in a window 411dp wide Robolectric draws even the library's plainest text field in a dialog without end.
+    @Config(qualifiers = "w750dp-h832dp")
+    fun `an assignment, an exam and a card are made by hand and changed, a lecture is named, and a note goes for good`() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        awaitUpkeep()
+        val today = LocalDate.now(ZoneId.of(DISPLAY_ZONE))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            store { Campus(app.graph.items).addCourse("자료구조", CourseFields(scheduleSlots = listOf(ALWAYS))) }
+            record("강의".toByteArray())
+
+            form(ItemKind.ASSIGNMENT, CREATE_TITLE to "트리 과제", CREATE_BODY to "3장 연습 문제", CREATE_DATE to "${today.plusDays(60)}")
+            press(hasText("나중 1개 펼치기"))
+            press(hasText("트리 과제"))
+            press(hasText(app.getString(R.string.item_edit)))
+            type(CREATE_TITLE, "트리 과제 2")
+            press(hasTestTag(CREATE_SAVE))
+            waitFor(hasText("트리 과제 2"))
+            press(hasText(app.getString(R.string.item_back)))
+            form(ItemKind.EXAM, CREATE_TITLE to "중간고사", CREATE_DATE to "$today")
+            waitFor(hasText("중간고사"))
+
+            openLecture("자료구조")
+            press(hasText(app.getString(R.string.rename)))
+            type(RENAME_FIELD, "트리의 순회")
+            press(hasTestTag(RENAME_SAVE))
+            waitFor(hasText("트리의 순회", substring = true))
+            press(hasText(app.getString(R.string.cards_make)))
+            waitFor(hasText("자료구조") and isSelected() and hasAnyAncestor(hasTestTag(CREATE_SCREEN)))
+            type(CREATE_TITLE, "전위 순회란?")
+            type(CREATE_BODY, "루트를 먼저 들르는 순회")
+            press(hasTestTag(CREATE_SAVE))
+            waitFor(hasText(app.getString(R.string.cards_start, 1)))
+
+            compose.goTo(Destination.HOME)
+            press(hasText(app.getString(R.string.home_note)))
+            compose.onNode(hasTestTag(QUICK_NOTE_TEXT)).performTextInput("비밀 메모")
+            press(hasText(app.getString(R.string.item_save)))
+            waitFor(hasText(app.getString(R.string.capture_kept)))
+            compose.goTo(Destination.CAPTURE)
+            waitFor(hasTestTag(THINGS_LIST))
+            press(named(R.string.for_good_named, R.string.things_text) and hasAnyAncestor(hasTestTag(THINGS_LIST)))
+            sayYes()
+            compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText("비밀 메모", substring = true)).fetchSemanticsNodes().isEmpty() }
+        }
+        startProcessAgain()
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.goTo(Destination.AGENDA)
+            waitFor(hasText("중간고사"))
+            press(hasText("나중 1개 펼치기"))
+            press(hasText("트리 과제 2"))
+            waitFor(hasText("3장 연습 문제"))
+            openLecture("트리의 순회")
+            press(hasText("전위 순회란?"))
+            waitFor(hasText("루트를 먼저 들르는 순회"))
+        }
+        val words = String("비밀 메모".toByteArray(), Charsets.ISO_8859_1)
+        assertEquals(emptyList<File>(), app.dataDir.walk().filter { it.isFile && words in it.readText(Charsets.ISO_8859_1) }.toList())
+    }
+
+    /** Makes an Item of [kind], of the one course there is, with each text in its field. */
+    private fun form(kind: ItemKind, vararg texts: Pair<String, String>) {
+        compose.goTo(Destination.AGENDA)
+        press(hasTestTag(AGENDA_CREATE))
+        val here = hasAnyAncestor(hasTestTag(CREATE_SCREEN))
+        press(hasText(app.getString(if (kind == ItemKind.EXAM) R.string.kind_exam else R.string.kind_assignment)) and here)
+        press(hasText("자료구조") and here)
+        for ((tag, text) in texts) type(tag, text)
+        press(hasTestTag(CREATE_SAVE))
+        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTestTag(CREATE_SCREEN)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun type(tag: String, text: String) {
+        waitFor(hasTestTag(tag))
+        compose.onNode(hasTestTag(tag)).performTextReplacement(text)
+    }
+
+    private fun openLecture(title: String) {
+        compose.goTo(Destination.LECTURES)
+        press(hasText(title, substring = true))
     }
 
     private fun throwAway(task: String) {

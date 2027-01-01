@@ -40,6 +40,7 @@ EMPTY = {"change_seq": 0, "entity_cache": [], "tombstone": [], "created_content"
 
 JOURNAL_MEMBERS = {
     "attachment": "attachments", "artifact": "artifacts", "suggestion": "suggestions", "relation": "relations", "item": "items", "recall": "recalls",
+    "capture": "captures",
 }
 """The member of the Hub's purge_journal that names a purged row; it names no ConflictRecord."""
 
@@ -48,6 +49,8 @@ END_OF_TIME = datetime.max.replace(microsecond=999_000, tzinfo=UTC)
 
 NOBODY = "00000000-0000-4000-8000-000000000000"
 """The device of a vector that names none, as no Mutation comes with it."""
+
+Purging = Callable[[Database, BlobStore], Awaitable[Sequence[purge.Purged]]]
 
 
 @contextmanager
@@ -184,26 +187,38 @@ class Hub:
     def purge(self, vector: dict) -> dict:
         """result, removed_blobs and after of a purge vector. One with a batch (owner_cases.py) has it applied first: then also
         results, the answers beside the rows of after, and why the purge was refused, null when it was not."""
+        chosen = vector["purge"]
+
+        async def of_blob(db: Database, blobs: BlobStore) -> list[purge.Purged]:
+            return [await purge.purge_blob(db, blobs, chosen["blob_sha256"], delete_items=chosen["item_ids"], hooks=purge.PurgeHooks())]
+
+        return self._purged(vector, of_blob)
+
+    def purge_capture(self, vector: dict) -> dict:
+        """What purge gives, of a purge_capture vector."""
+        return self._purged(vector, lambda db, blobs: purge.purge_capture(db, blobs, vector["capture_id"], hooks=purge.PurgeHooks()))
+
+    def _purged(self, vector: dict, ask: Purging) -> dict:
         if "batch" not in vector:
-            return self._purge(vector)[0]
+            return self._purge(vector, ask)[0]
         applied = self.apply(vector)
         answered = applied["after"].pop("answered")
-        purged, why = self._purge({**vector, "before": applied["after"]})
+        purged, why = self._purge({**vector, "before": applied["after"]}, ask)
         return {**purged, "results": applied["results"], "why": why, "after": {**purged["after"], "answered": answered}}
 
-    def _purge(self, vector: dict) -> tuple[dict, str | None]:
-        before, chosen = vector["before"], vector["purge"]
+    def _purge(self, vector: dict, ask: Purging) -> tuple[dict, str | None]:
+        before = vector["before"]
 
         async def use(db: Database, blobs: BlobStore) -> tuple[dict, str | None]:
             await db.write(lambda tx: _seed(tx, vector, NOBODY))
             try:
-                purged = await purge.purge_blob(db, blobs, chosen["blob_sha256"], delete_items=chosen["item_ids"], hooks=purge.PurgeHooks())
+                purged = await ask(db, blobs)
             except purge.PurgeRefused as refused:
-                why = "nothing_held" if "holds no Blob" in str(refused) else "item_not_reached"
+                why = "item_not_reached" if "does not reach" in str(refused) else "nothing_held"
                 return {"result": "refused", "removed_blobs": [], "after": await db.read(lambda snap: _rows(snap, _purged_at(before)))}, why
             gone = await db.read(lambda snap: snap.execute("SELECT entity, id FROM sync_index WHERE deleted AND rev > ?", (before["change_seq"],)).fetchall())
             purged_at = {**_purged_at(before), **dict.fromkeys(gone, vector["now"])}
-            return {"result": "purged", "removed_blobs": list(purged.target.blobs), "after": await db.read(lambda snap: _rows(snap, purged_at))}, None
+            return {"result": "purged", "removed_blobs": [blob for each in purged for blob in each.target.blobs], "after": await db.read(lambda snap: _rows(snap, purged_at))}, None
 
         with _clock_at(vector["now"]):
             return self._with_database(use)

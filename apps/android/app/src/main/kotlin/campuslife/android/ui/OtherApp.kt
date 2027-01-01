@@ -22,13 +22,14 @@ import androidx.compose.ui.semantics.semantics
 import campuslife.android.R
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OriginalsProvider
+import campuslife.android.data.shownName
 import campuslife.android.ui.MaterialsModel.Subject
 
 /** An original as it leaves the app: its bytes [blob], what it is called, and the [types] an app may know it as, the likeliest first. */
 data class Original(val blob: String, val name: String?, val types: List<String>) {
     companion object {
         fun of(entry: MaterialShelf.Entry): Original =
-            entry.attachment.run { Original(blobSha256, originalFilename, typesOf(detectedMime, declaredMime)) }
+            entry.attachment.run { Original(blobSha256, shownName, typesOf(detectedMime, declaredMime)) }
 
         fun of(subject: Subject): Original = when (subject) {
             is Subject.Shelved -> of(subject.entry)

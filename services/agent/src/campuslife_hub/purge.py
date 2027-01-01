@@ -90,6 +90,8 @@ class PurgeTarget:
     """The annotation layers that went, those a layer.resolve had removed included (#17)."""
     uploads: tuple[str, ...] = ()
     """The upload sessions that ended with the Blobs, whose chunks go."""
+    captures: tuple[str, ...] = ()
+    """The Captures whose rows went (purge_capture)."""
 
     def to_json(self) -> str:
         return json.dumps({member.name: list(getattr(self, member.name)) for member in fields(self)}, sort_keys=True)
@@ -204,6 +206,15 @@ def _listed(values: Iterable[str]) -> str:
 
 def _ids(runner: Tx | Snapshot, sql: str, params: Sequence[object] | dict[str, object]) -> set[str]:
     return {identifier for (identifier,) in runner.execute(sql, params)}
+
+
+def _relations_at(runner: Tx | Snapshot, ends: Iterable[str]) -> set[str]:
+    return _ids(
+        runner,
+        "SELECT id FROM relations WHERE json_extract(data, '$.from') IN (SELECT value FROM json_each(:ends))"
+        " OR json_extract(data, '$.to') IN (SELECT value FROM json_each(:ends))",
+        {"ends": _listed(ends)},
+    )
 
 
 @dataclass(frozen=True)
@@ -415,12 +426,7 @@ def _reach(runner: Tx | Snapshot, sha256: str, items: Iterable[str]) -> _Reached
         {f"blob:{sha}" for sha in blobs} | {f"attachment:{i}" for i in attachments} | {f"artifact:{i}" for i in artifacts}
         | {f"suggestion:{i}" for i in suggestions} | {f"item:{i}" for i in items}
     )
-    relations = _ids(
-        runner,
-        "SELECT id FROM relations WHERE json_extract(data, '$.from') IN (SELECT value FROM json_each(:ends))"
-        " OR json_extract(data, '$.to') IN (SELECT value FROM json_each(:ends))",
-        {"ends": _listed(ends)},
-    )
+    relations = _relations_at(runner, ends)
     snapshots_of = {
         subject.removeprefix("capture:")
         for (subject,) in runner.execute(
@@ -486,7 +492,7 @@ def plan(runner: Tx | Snapshot, sha256: str) -> PurgePlan:
 def _subjects(target: PurgeTarget) -> list[str]:
     return [
         *(f"attachment:{i}" for i in target.attachments), *(f"artifact:{i}" for i in target.artifacts),
-        *(f"capture:{i}" for i in target.snapshots_of),
+        *(f"capture:{i}" for i in (*target.snapshots_of, *target.captures)),
     ]
 
 
@@ -590,9 +596,44 @@ def _purge(tx: Tx, sha256: str, chosen: tuple[str, ...]) -> tuple[str, PurgeTarg
     for job_id in waited_for:
         if jobs.is_released(jobs.get(tx, job_id)):
             jobs.owe_end_hooks(tx, job_id, was_about=was_about)
+    return _journal(tx, target, now), target, tuple(marked), cancelled
+
+
+def _journal(tx: Tx, target: PurgeTarget, now: str) -> str:
     journal_id = str(uuid.uuid4())
     tx.execute("INSERT INTO purge_journal (id, target, registered_at) VALUES (?, ?, ?)", (journal_id, target.to_json(), now))
-    return journal_id, target, tuple(marked), cancelled
+    return journal_id
+
+
+def _purge_capture(tx: Tx, capture_id: str) -> list[tuple[str, PurgeTarget, tuple[str, ...], tuple[str, ...]]]:
+    """A purge of each Blob that is a file of this Capture alone, by sha256, and then what is left: the Attachments whose Blobs
+    another Capture holds too, the Relations at them and at the Capture, and the Capture."""
+    ref = EntityRef(Entity.CAPTURE, capture_id)
+    subject = f"{Entity.CAPTURE}:{capture_id}"
+    if store.get(tx, ref) is None:
+        raise PurgeRefused(f"the Hub holds no Capture {capture_id}")
+    if _ids(tx, "SELECT id FROM artifacts WHERE json_extract(data, '$.subject_ref') = ?", (subject,)):
+        raise PurgeRefused(f"an Artifact is about the Capture {capture_id}")
+    alone = _ids(
+        tx, "SELECT blob_sha256 FROM attachments WHERE capture_id = ? AND blob_sha256 NOT IN (SELECT blob_sha256 FROM attachments WHERE capture_id != ?)",
+        (capture_id, capture_id),
+    )
+    purges = [_purge(tx, sha256, ()) for sha256 in sorted(alone)]
+    attachments = _ids(tx, "SELECT id FROM attachments WHERE capture_id = ?", (capture_id,))
+    relations = _relations_at(tx, {f"attachment:{i}" for i in attachments} | {subject})
+    target = PurgeTarget(attachments=tuple(sorted(attachments)), relations=tuple(sorted(relations)), captures=(capture_id,))
+    now = now_instant()
+    _forget_approvals(tx, target)
+    target = replace(target, jobs=_jobs_on(tx, target))
+    cancelled = _cancel_jobs_on(tx, target)
+    gone = [*(EntityRef(Entity.ATTACHMENT, identifier) for identifier in target.attachments), ref]
+    for each in (*(EntityRef(Entity.RELATION, identifier) for identifier in target.relations), *gone):
+        store.write(tx, each, None)
+    conflict_records.purge_with(tx, gone)
+    marked = {item["id"]: item for item, sources in _written_items(tx) if subject in sources.cited and "evidence_purged_at" not in item}
+    for item_id, item in marked.items():
+        store.write(tx, EntityRef(Entity.ITEM, item_id), {**item, "evidence_purged_at": now})
+    return [*purges, (_journal(tx, target, now), target, tuple(marked), cancelled)]
 
 
 async def _finish(db: Database, blobs: BlobStore, hooks: PurgeHooks, journal_id: str, target: PurgeTarget) -> Finish:
@@ -634,7 +675,21 @@ async def purge_blob(db: Database, blobs: BlobStore, sha256: str, *, delete_item
     return Purged(journal_id, finish.failed_hooks, finish.kept, finish.wal_kept, target, marked, cancelled)
 
 
+async def purge_capture(db: Database, blobs: BlobStore, capture_id: str, *, hooks: PurgeHooks) -> tuple[Purged, ...]:
+    """Purge a Capture with what the user typed or shared in it (#311): its row, its files, and the bytes no other Capture holds; an entry
+    for each journal row. PurgeRefused, writing nothing, when the Hub has no row of it or an Artifact is about it.
+
+    The phone's rule (D55), which the Hub answers the owner vectors with; no screen of the Hub asks for it."""
+    from . import page_matches
+
+    purges = await db.write(lambda tx: _purge_capture(tx, capture_id))
+    await page_matches.plan(db)
+    finished = [(await _finish(db, blobs, hooks, journal_id, target), target, marked, cancelled) for journal_id, target, marked, cancelled in purges]
+    return tuple(Purged(each.journal_id, each.failed_hooks, each.kept, each.wal_kept, target, marked, cancelled) for each, target, marked, cancelled in finished)
+
+
 _JOURNALED = {
+    Entity.CAPTURE: "captures",
     Entity.ATTACHMENT: "attachments",
     Entity.ARTIFACT: "artifacts",
     Entity.SUGGESTION: "suggestions",

@@ -22,12 +22,12 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     val about: String get() = text("about")
 
     /** What the Hub said, in a word: the type of a file, null when it is refused, or whether a purge was. */
-    val answer: String? get() = textOrNull(if (operation == "purge") "result" else "detected_mime")
+    val answer: String? get() = textOrNull(if (operation in PURGES) "result" else "detected_mime")
 
     /** What this module answers otherwise than the Hub, a line for each difference; none when it answers the same. */
     fun differences(newStore: () -> SeededStore): List<String> = when (operation) {
         "apply" -> applied(newStore())
-        "purge" -> purged(newStore())
+        in PURGES -> purged(newStore())
         "expire" -> expired(newStore())
         "media_type" -> compare("detected_mime", mediaType(FileOf(bytes), textOrNull("original_filename"), textOrNull("declared_mime")).asJson())
         "canonical_json" -> canonicalJson(text("json")).let { compare("canonical", it.asJson()) + compare("sha256", sha256Hex(it).asJson()) }
@@ -47,15 +47,19 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     private fun purged(store: SeededStore): List<String> {
         store.load(stateOf(vector.getValue("before").jsonObject, emptyList()))
         val batch = vector["batch"]?.let { compare("results", results(store)) }
-        val asked = vector.getValue("purge").jsonObject
-        val items = asked.getValue("item_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
-        val purge = owner(store).purge(asked.getValue("blob_sha256").jsonPrimitive.content, items)
+        val purge = if (operation == "purge_capture") owner(store).purgeCapture(text("capture_id")) else purgedBlob(store)
         val removed = (purge as? Purge.Purged)?.removedBlobs.orEmpty()
         val after = vector.getValue("after").jsonObject
         return batch.orEmpty() + compare("result", JsonPrimitive(if (purge is Purge.Purged) "purged" else "refused")) +
             compare("removed_blobs", JsonArray(removed.map(::JsonPrimitive))) + compareRows(after, store.state()) +
             (if (batch == null) emptyList() else compare("why", (purge as? Purge.Refused)?.why?.name?.lowercase().asJson()) + compareAnswers(after, store.state())) +
             contentOfWhatIsGone(store.state())
+    }
+
+    private fun purgedBlob(store: SeededStore): Purge {
+        val asked = vector.getValue("purge").jsonObject
+        val items = asked.getValue("item_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
+        return owner(store).purge(asked.getValue("blob_sha256").jsonPrimitive.content, items)
     }
 
     /** As a purge, a case of the generator has a batch, which came at an earlier time. */
@@ -143,6 +147,8 @@ class OwnerVector(val name: String, val operation: String, private val vector: J
     override fun toString(): String = "$operation/$name: $vector"
 
     companion object {
+        private val PURGES = setOf("purge", "purge_capture")
+
         /** Every file of owner/vectors. */
         fun files(root: File): List<OwnerVector> = root.walk().filter { it.isFile }.sorted().map { file ->
             val (operation, name) = file.relativeTo(root).invariantSeparatorsPath.removeSuffix(".json").split('/', limit = 2)

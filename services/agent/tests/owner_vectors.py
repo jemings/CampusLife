@@ -42,12 +42,13 @@ def _blobs_in(steps: Sequence[object]) -> list[str]:
     return [blob for blob in scenarios.BLOBS if blob in said]
 
 
-def _after(hub: Hub, given: Sequence[dict | scenarios.At | scenarios.Purge], stored: list[str]) -> tuple[dict, list[str], list[dict]]:
+def _after(hub: Hub, given: Sequence[dict | scenarios.At | scenarios.Purge | scenarios.PurgeCapture], stored: list[str]) -> tuple[dict, list[str], list[dict]]:
     """The rows, the Blobs and the answers of an owner that did what was given."""
     rows, answers = EMPTY, []
     for step in given:
-        if isinstance(step, scenarios.Purge):
-            said = hub.purge({"now": scenarios.GIVEN_AT, "stored_blobs": stored, "before": rows, "purge": _purge(step)})
+        if isinstance(step, scenarios.Purge | scenarios.PurgeCapture):
+            asked = {"now": scenarios.GIVEN_AT, "stored_blobs": stored, "before": rows}
+            said = hub.purge(asked | {"purge": _purge(step)}) if isinstance(step, scenarios.Purge) else hub.purge_capture(asked | {"capture_id": step.capture})
             stored = _without(stored, said["removed_blobs"])
         else:
             now, step = (step.now, step.mutation) if isinstance(step, scenarios.At) else (scenarios.GIVEN_AT, step)
@@ -78,6 +79,11 @@ def _purge_vector(hub: Hub, asked: scenarios.PurgeOf) -> dict:
     return {"about": asked.about, "now": scenarios.NOW, "stored_blobs": _without(stored, asked.lost), "before": rows, "purge": _purge(asked.purge)}
 
 
+def _purge_capture_vector(hub: Hub, asked: scenarios.PurgeOfCapture) -> dict:
+    rows, stored, _ = _after(hub, asked.given, _blobs_in(asked.given))
+    return {"about": asked.about, "now": scenarios.NOW, "stored_blobs": _without(stored, asked.lost), "before": rows, "capture_id": asked.capture}
+
+
 def _expire_vector(hub: Hub, asked: scenarios.Expire) -> dict:
     rows, _, _ = _after(hub, asked.given, _blobs_in(asked.given))
     return {"about": asked.about, "now": asked.now, "before": rows} | ({} if asked.items is None else {"item_ids": list(asked.items)})
@@ -88,6 +94,8 @@ def _asked(hub: Hub) -> Iterator[tuple[str, str, dict]]:
         yield "apply", name, _apply_vector(hub, apply)
     for name, purge in scenarios.PURGE.items():
         yield "purge", name, _purge_vector(hub, purge)
+    for name, purge in scenarios.PURGE_CAPTURE.items():
+        yield "purge_capture", name, _purge_capture_vector(hub, purge)
     for name, expire in scenarios.EXPIRE.items():
         yield "expire", name, _expire_vector(hub, expire)
     for name, file in scenarios.MEDIA_TYPE.items():

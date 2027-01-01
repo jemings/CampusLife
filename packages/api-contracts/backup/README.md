@@ -10,7 +10,7 @@ draft release campuslife-originals-<n> 의 첨부            원본. <sha256>, �
 
 - `h`는 행의 `id`(UTF-8)의 sha256을 소문자 hex로 쓴 것입니다. 모든 entity에 같은 규칙입니다. id는 파일 안에 있습니다. `<entity>`는 `[a-z][a-z_]*`, 64자까지이고 모르는 entity도 같습니다.
 - 모든 파일의 바이트는 `canonical_json`입니다(줄 끝 없음). 그래서 바뀌지 않은 행은 git에 같은 blob입니다. vector는 `owner/vectors/canonical_json`입니다.
-- 행은 변경 피드의 행(`sync/changes_page` `$defs/change`)에 둘을 더한 것입니다: `purged_at`(purge로 지워진 때), `content_sha256`(처음 만든 내용의 sha256. Capture, Item, Tag, recall에는 지운 뒤에도 꼭 있음).
+- 행은 변경 피드의 행(`sync/changes_page` `$defs/change`)에 둘을 더한 것입니다: `purged_at`(purge로 지워진 때), `content_sha256`(처음 만든 내용의 sha256. Capture, Item, Tag, recall에는 지운 뒤에도 꼭 있음). 기록째 지운 Capture(D55)의 삭제 기록에도 이 둘이 있고, 글은 없습니다. 사용자가 붙인 파일의 이름(Attachment의 `title`)은 행의 `data`에 있습니다.
 - **영구 규칙: 어느 `format`의 매니페스트도 `campuslife/backup.json`에 있는 `manifest_bytes`(10,000) 이하의 JSON object이고, 맨 바깥에 `format`이 1 이상의 정수로 있습니다.** 그래야 옛 앱도 모르는 것임을 압니다. 나중 format이 더 말할 것이 있으면 다른 파일에 둡니다.
 - 매니페스트의 field와 까닭은 스키마에 적었습니다. commit, 첨부, 계정, 저장소의 이름은 부르지 않습니다.
 - `limits.json`은 한도(바이트)와 나누는 크기입니다. `tree_entries`, `tree_bytes`, `part_bytes`, `release_assets`는 쓰는 쪽만, `part_choices`는 읽는 쪽만 봅니다. 읽는 쪽은 이름의 `<k>of<m>`만 믿습니다.
@@ -115,7 +115,7 @@ commit을 하나 정해 그 tree만 읽습니다. 경로를 휴대폰의 파일 
 
 | 종류 | 확인할 것 |
 |---|---|
-| `written` | `store`와 매니페스트로 `files`를 바이트까지 같게 만들고, `files`에서 `store`를 다시 만듦. `after_a_purge`와 `after_a_purge_that_keeps`는 `small`의 다음 백업이고, `forgotten`의 말이 없고 `stays`의 말이 있음 |
+| `written` | `store`와 매니페스트로 `files`를 바이트까지 같게 만들고, `files`에서 `store`를 다시 만듦. `after_a_purge`와 `after_a_purge_that_keeps`는 `small`의, `after_a_capture_purge`는 `after_a_file_is_named`의 다음 백업이고, `forgotten`의 말이 없고 `stays`의 말이 있음 |
 | `read` | `files`에서 `store`를 만듦. `repository_id`에서 읽었을 때 `made_by_app` |
 | `refused` | `files`를 `reason`과 `path`로 거절함 |
 | `next` | head가 `commit`이고 그 tree가 `head`일 때 `store`와 `manifest`의 다음 commit이 바꾸는 것 `sent`(없앨 파일은 `null`이고 먼저 보냄, commit하지 않으면 `sent`가 `null`), 그 뒤 `campuslife/rows`의 git sha `rows_tree`(행이 없으면 `null`). 묻거나 멈추면 `reason` |

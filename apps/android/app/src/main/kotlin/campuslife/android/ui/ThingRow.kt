@@ -24,8 +24,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
+import campuslife.android.data.EntityRef
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.beginningOf
+import campuslife.android.data.shownName
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.OpensAs
@@ -34,6 +36,7 @@ import campuslife.android.lectures.holds
 import campuslife.android.lectures.isSharedText
 import campuslife.android.ui.MaterialsModel.Session
 import campuslife.android.ui.MaterialsModel.Subject
+import campuslife.wire.MutableEntity
 
 /** What a list does with what it shows; [binding] is null in one that binds nothing to a lecture. */
 class OnThing(val open: (Thing) -> Unit, val save: (MaterialShelf.Entry) -> Unit, val binding: BindingModel? = null)
@@ -55,7 +58,7 @@ internal fun EvidenceActions.onThing(binding: BindingModel? = null) = OnThing(
 /** What [thing] is called: a file by its name, and what has none by what it is and when it was taken in. */
 @Composable
 internal fun titleOf(thing: Thing): String = when (thing) {
-    is Thing.File -> thing.entry.attachment.originalFilename
+    is Thing.File -> thing.entry.attachment.shownName
         ?: if (thing.entry.isSharedText) stringResource(R.string.things_text, takenAt(thing.at)) else stringResource(R.string.materials_unnamed)
     is Thing.Photo -> stringResource(R.string.lectures_photo, takenAt(thing.at))
     is Thing.Sound -> stringResource(R.string.lectures_recording, takenAt(thing.at))
@@ -122,7 +125,10 @@ internal fun ThingRow(
                 val save = stringResource(R.string.materials_save_named, name)
                 OutlinedButton({ on.save(thing.entry) }, Modifier.semantics { contentDescription = save }, free) { Text(stringResource(R.string.materials_save)) }
             }
-            if (on.binding != null) BindsThing(thing, name, of, on.binding)
+            // The one open keeps the name it was opened under until it is closed.
+            if (thing is Thing.File) Renames(name, EntityRef(MutableEntity.ATTACHMENT, thing.entry.attachment.id), free && open?.let { thing.isOpen(it.subject.key) } != true)
+            // A tie of their whole Capture would hold its files too: those are bound each by itself.
+            if (on.binding != null && !(thing is Thing.Words && thing.hasFiles)) BindsThing(thing, name, of, on.binding)
             DeletesThing(thing, name, free)
         }
     }

@@ -68,7 +68,7 @@ class Binding(private val owner: OwnerDevice, private val items: UserData) {
     /** The refs that are [thing]. */
     private fun partsOf(thing: Thing, ties: Set<Tie>): Set<String> = when (thing) {
         is Thing.File, is Thing.Photo -> setOf("$ATTACHMENT${thing.id}")
-        is Thing.Words -> setOf("$CAPTURE${thing.id}")
+        is Thing.Words -> setOf("$CAPTURE${thing.capture}")
         is Thing.Sound -> {
             fun of(ref: String) = ties.filter { it.from == ref }.map { it.to }.toSet()
             val held = attachmentsIn(thing.capture)

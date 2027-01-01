@@ -1,0 +1,103 @@
+{
+  "about": "The user names a file, renames it and takes the name away. What it was called as it came is the client's to write, once, and no patch changes it.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "device_id": "d0000000-0000-4000-8000-000000000001",
+  "stored_blobs": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "answered": [],
+  "before": {
+    "change_seq": 2,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "original_filename": "week3.png",
+          "role": "photo"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "012d0ea70cc49bf1b224e72ce71fcb3b7df9a8f1a09d1889dbe95da1d396b22d"}]
+  },
+  "batch": [
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000002",
+      "op": "patch",
+      "entity": "attachment",
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "set": {"title": {"from": null, "to": "3주차 강의자료.png"}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000003",
+      "op": "patch",
+      "entity": "attachment",
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "set": {"title": {"from": "3주차 강의자료.png", "to": "트리.png"}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000004",
+      "op": "patch",
+      "entity": "attachment",
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "set": {"title": {"from": "트리.png", "to": null}}
+    },
+    {
+      "mutation_id": "f0000000-0000-4000-8000-000000000005",
+      "op": "patch",
+      "entity": "attachment",
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "set": {"original_filename": {"from": "week3.png", "to": "트리.png"}}
+    }
+  ],
+  "results": [
+    {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["title"]},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied", "applied_fields": ["title"]},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied", "applied_fields": ["title"]},
+    {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "owner"}
+  ],
+  "after": {
+    "change_seq": 5,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "share"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 5,
+        "data": {
+          "blob_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "image/jpeg",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "original_filename": "week3.png",
+          "role": "photo"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "012d0ea70cc49bf1b224e72ce71fcb3b7df9a8f1a09d1889dbe95da1d396b22d"}],
+    "answered": [
+      {"mutation_id": "f0000000-0000-4000-8000-000000000002", "result": "applied", "applied_fields": ["title"]},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000003", "result": "applied", "applied_fields": ["title"]},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000004", "result": "applied", "applied_fields": ["title"]},
+      {"mutation_id": "f0000000-0000-4000-8000-000000000005", "result": "rejected", "reason": "owner"}
+    ]
+  }
+}

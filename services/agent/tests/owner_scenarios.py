@@ -55,13 +55,18 @@ class Purge:
 
 
 @dataclass(frozen=True)
+class PurgeCapture:
+    capture: str
+
+
+@dataclass(frozen=True)
 class Apply:
     """A batch for the applier. lost: the Blobs named in it or given that the owner has no file of by then. forgotten: the
     answers to what was given are remembered no more. rows: a before no Mutation makes, in place of given."""
 
     about: str
     batch: tuple[dict, ...]
-    given: tuple[dict | Purge, ...] = ()
+    given: tuple[dict | Purge | PurgeCapture, ...] = ()
     lost: tuple[str, ...] = ()
     forgotten: bool = False
     rows: Mapping | None = None
@@ -76,6 +81,16 @@ class PurgeOf:
     given: tuple[dict | Purge, ...] = ()
     lost: tuple[str, ...] = ()
     held: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PurgeOfCapture:
+    """lost: the Blobs given whose files are gone since."""
+
+    about: str
+    given: tuple[dict | Purge | PurgeCapture, ...]
+    capture: str = CAPTURE
+    lost: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -524,6 +539,16 @@ APPLY: dict[str, Apply] = {
         (patch(2, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "cloud_allowed")}), patch(3, "attachment", FIRST_FILE, {"cloud_policy": change("local_only", "blocked")})),
         given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO, captured_at=GIVEN_AT, captured_at_precision="exact"),)),),
     ),
+    "patch_file_title": Apply(
+        "The user names a file, renames it and takes the name away. What it was called as it came is the client's to write, once, and no patch changes it.",
+        (
+            patch(2, "attachment", FIRST_FILE, {"title": change(None, "3주차 강의자료.png")}),
+            patch(3, "attachment", FIRST_FILE, {"title": change("3주차 강의자료.png", "트리.png")}),
+            patch(4, "attachment", FIRST_FILE, {"title": change("트리.png", None)}),
+            patch(5, "attachment", FIRST_FILE, {"original_filename": change("week3.png", "트리.png")}),
+        ),
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO, original_filename="week3.png"),)),),
+    ),
     "patch_file_column_the_owner_fills": Apply(
         "detected_mime is not the user's to write.", (patch(2, "attachment", FIRST_FILE, {"detected_mime": change(None, "image/png")}),),
         given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
@@ -647,6 +672,14 @@ APPLY: dict[str, Apply] = {
     ),
     "commit_with_a_file_id_in_use": Apply(
         "A file of another Capture has the id.", (commit(2, OTHER_CAPTURE, (photo(FIRST_FILE, OTHER_PHOTO),)),), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)),),
+    ),
+    "writes_to_a_purged_capture": Apply(
+        "A Capture the user destroyed does not come back: the same commit again is applied and writes nothing, other words under its id are refused, a change of it is refused and keeps nothing of what was sent, and nothing can be tied to it.",
+        (
+            commit(3, CAPTURE, user_note="강의실이 바뀜"), commit(4, CAPTURE, user_note="다른 글"), patch(5, "capture", CAPTURE, {"cloud_policy": change(None, "blocked")}),
+            relation(6, f"item:{TASK}", "evidence", f"capture:{CAPTURE}"),
+        ),
+        given=(commit(1, CAPTURE, user_note="강의실이 바뀜"), TASK_ITEM | {"mutation_id": m(2)}, PurgeCapture(CAPTURE)),
     ),
     "commit_after_its_photo_was_purged": Apply(
         "The same Capture again is applied and writes nothing: the photo, whose file is gone, is not asked for. Another Capture may use the id of the purged file.",
@@ -833,6 +866,64 @@ PURGE: dict[str, PurgeOf] = {
     "an_item_not_written_from_it": PurgeOf(
         "An Item goes only when it was written from what goes: refused whole, and the photo stays.", Purge(PHOTO, (TASK,)), given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), TASK_ITEM | {"mutation_id": m(2)}),
     ),
+}
+
+QUICK_NOTE = commit(1, CAPTURE, user_note="강의실이 바뀜")
+CITES_THE_RECORDING = cites({"kind": "media_time", "capture": CAPTURE, "start_ms": 6200, "end_ms": 14800})
+
+PURGE_CAPTURE: dict[str, PurgeOfCapture] = {
+    "quick_note": PurgeOfCapture(
+        "What was typed is in the row alone, and the row goes. The task made of it stays as it is, in the trash too, and is not marked: no field of it names the Capture. Its Relation goes.",
+        given=(
+            QUICK_NOTE, TASK_ITEM | {"mutation_id": m(2)}, relation(3, f"item:{TASK}", "evidence", f"capture:{CAPTURE}"),
+            NOTE_ITEM | {"mutation_id": m(4)}, relation(5, f"item:{NOTE}", "evidence", f"capture:{CAPTURE}"), delete(6, "item", NOTE),
+            commit(7, OTHER_CAPTURE, user_note="남는 메모"),
+        ),
+    ),
+    "address_with_an_open_record": PurgeOfCapture(
+        "An open record of the Capture does not keep it, as one of a file does not: the user destroyed it. The record goes with it, and so does the Relation to its lecture.",
+        given=(COURSE_ITEM, commit(2, CAPTURE, url="https://example.invalid/notice/17", about=(COURSE,)), patch(3, "capture", CAPTURE, {"cloud_policy": change("blocked", "cloud_allowed")})),
+    ),
+    "note_with_its_photos": PurgeOfCapture(
+        "Its files go with it, and with them the bytes no other Capture holds. Of the photo that another holds the bytes stay, and so does that Capture's file of them. The note that cites what went is marked, the one that cites what stays is not.",
+        given=(
+            commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO), photo(SECOND_FILE, OTHER_PHOTO)), user_note="칠판"), commit(2, OTHER_CAPTURE, (photo(THIRD_FILE, PHOTO),)),
+            BOARD_NOTE | {"mutation_id": m(3)}, item(4, OTHER_NOTE, "note", "다른 칠판", fields=cites({"kind": "document", "blob": OTHER_PHOTO})),
+            relation(5, f"item:{NOTE}", "evidence", f"attachment:{FIRST_FILE}"), relation(6, f"item:{NOTE}", "about", f"item:{OTHER_NOTE}"),
+            patch(7, "attachment", FIRST_FILE, {"cloud_policy": change("blocked", "cloud_allowed")}),
+        ),
+    ),
+    "the_same_photo_twice_in_it": PurgeOfCapture(
+        "Two of its files are one Blob that no other Capture holds: it goes once.",
+        given=(commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO), photo(SECOND_FILE, PHOTO)), user_note="두 번"),),
+    ),
+    "recording": PurgeOfCapture(
+        "A recording goes with its parts and the photo taken in it. The note that cites a time of it is marked.",
+        given=(
+            commit(1, CAPTURE, (segment(FIRST_FILE, AUDIO, 0), segment(SECOND_FILE, OTHER_AUDIO, 1), photo(THIRD_FILE, PHOTO)), origin={"type": "record"}, user_note="3주차"),
+            item(2, NOTE, "note", "3주차 정리", fields=CITES_THE_RECORDING),
+        ),
+    ),
+    "recording_whose_sound_another_holds": PurgeOfCapture(
+        "The sound stays with the other Capture, and the recording a note cites is gone all the same: the note is marked. One that cites the bytes still has them.",
+        given=(
+            commit(1, CAPTURE, (segment(FIRST_FILE, AUDIO, 0),), origin={"type": "record"}), commit(2, OTHER_CAPTURE, (segment(SECOND_FILE, AUDIO, 0),), origin={"type": "import"}),
+            item(3, NOTE, "note", "3주차 정리", fields=CITES_THE_RECORDING), item(4, OTHER_NOTE, "note", "소리", fields=cites({"kind": "media_time", "blob": AUDIO, "start_ms": 0, "end_ms": 1})),
+        ),
+    ),
+    "recording_whose_sound_went_before": PurgeOfCapture(
+        "The note that cites a time of it was marked as its sound went, and keeps the time of that: nothing it was written from goes now. The one written since is marked now.",
+        given=(
+            commit(1, CAPTURE, (segment(FIRST_FILE, AUDIO, 0),), origin={"type": "record"}, user_note="3주차"), item(2, NOTE, "note", "3주차 정리", fields=CITES_THE_RECORDING),
+            Purge(AUDIO), item(3, OTHER_NOTE, "note", "늦은 정리", fields=CITES_THE_RECORDING),
+        ),
+    ),
+    "one_whose_file_was_purged": PurgeOfCapture("Its file was purged before, and the row of what was typed with it is what is left to go.", given=(
+        commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),), user_note="칠판"), Purge(PHOTO),
+    )),
+    "one_whose_file_is_lost": PurgeOfCapture("The bytes are not there and are among those to remove, as in a purge of them.", given=(PHOTO_CAPTURE,), lost=(PHOTO,)),
+    "one_that_is_gone": PurgeOfCapture("It is gone already: refused, and nothing changes.", given=(QUICK_NOTE, PurgeCapture(CAPTURE), commit(2, OTHER_CAPTURE, user_note="남는 메모"))),
+    "one_that_never_was": PurgeOfCapture("The owner has no such Capture: refused.", given=(TASK_ITEM,)),
 }
 
 EXPIRE: dict[str, Expire] = {

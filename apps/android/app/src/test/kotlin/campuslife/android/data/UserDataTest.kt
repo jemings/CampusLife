@@ -1,9 +1,11 @@
 package campuslife.android.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.HubRows
 import campuslife.android.agenda.ItemEdits
 import campuslife.wire.CourseFields
 import campuslife.wire.CreateItem
+import campuslife.wire.CreateRelation
 import campuslife.wire.Delete
 import campuslife.wire.Item
 import campuslife.wire.ItemData
@@ -70,6 +72,22 @@ class UserDataTest {
         val creates = sent().map { it as CreateItem }
         assertEquals(ids, creates.map { it.id })
         assertEquals(made, creates.map { it.data })
+    }
+
+    @Test
+    fun `an Item made about a lecture is tied to it in one write, and made alone once that is in the trash`() {
+        var writes = 0
+        val all = UserData(db) { writes += 1 }
+        val card = ItemData(kind = ItemKind.FLASHCARD, title = "루트란?", fields = JsonObject(emptyMap()))
+        db.cache().put(HubRows.lecture(1, "트리", course = 5))
+
+        val tied = all.createAll(listOf(card), about = HubRows.id(1)).single()
+        assertEquals(1, writes)
+        db.cache().put(HubRows.lecture(1, "트리", course = 5, deleted = true))
+        val alone = all.createAll(listOf(card), about = HubRows.id(1)).single()
+
+        assertEquals(listOf("item:$tied|about|item:${HubRows.id(1)}"), sent().filterIsInstance<CreateRelation>().map { it.id })
+        assertEquals(setOf(tied, alone), all.items().map { it.id }.toSet())
     }
 
     @Test

@@ -43,7 +43,7 @@ class BindingTest {
 
     private fun of(lecture: Int): LectureDetail = now(lectures.observe(id(lecture)))
 
-    private fun bind(thing: Int, lecture: Int?): Binding.Made? = binding.bind(stock().things.single { it.id == id(thing) }, lecture?.let(::id))
+    private fun bind(thing: Int, lecture: Int?): Binding.Made? = binding.bind(stock().things.single { it.id.endsWith(id(thing)) }, lecture?.let(::id))
 
     private fun about(from: String, item: Int) = HubRows.relation(from, "about", "item:${id(item)}")
 

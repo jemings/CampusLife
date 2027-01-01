@@ -11,7 +11,7 @@ class UnreadableMutation(message: String) : IllegalArgumentException(message)
 /** An op of the contract the owner does not apply yet: suggestion.* (#315) and layer.* (#316). */
 class UnsupportedOp(op: String) : IllegalArgumentException("the owner does not apply $op yet")
 
-/** What [Owner.purge] did. */
+/** What [Owner.purge] or [Owner.purgeCapture] did. */
 sealed interface Purge {
     /**
      * The rows are gone. [removedBlobs] are the Blobs no row names any more: the caller writes them down in the transaction and
@@ -23,13 +23,13 @@ sealed interface Purge {
     data class Refused(val why: Why) : Purge
 
     enum class Why {
-        /** The owner has no Attachment of the Blob and no file of it. */
+        /** The owner has no Attachment of the Blob and no file of it, or no row of the Capture. */
         NOTHING_HELD,
 
         /** An Item chosen to go was not written from the Blob, or is not there. */
         ITEM_NOT_REACHED,
 
-        /** An Artifact or a layer names the Blob. This module cannot take one yet (#315, #316), and its Blob stays with it. */
+        /** An Artifact or a layer names the Blob, or an Artifact the Capture. This module cannot take one yet (#315, #316), and what it names stays. */
         STILL_NAMED,
     }
 }
@@ -82,6 +82,13 @@ class Owner(
      */
     fun purge(sha256: String, itemIds: Set<String> = emptySet()): Purge =
         store.transaction { tables -> purge(Rows(tables), sha256, itemIds, instantText(now()), holdsFile(sha256)) }
+
+    /**
+     * Removes every trace of a Capture (D55): what the user typed or shared in it, its Attachments, the Blobs no other Capture holds,
+     * each as [purge] removes one, and the Relations of what goes. The Items made from it stay, and those that cite it as a
+     * recording or cite one of its Blobs that went are marked. The same commit sent again brings nothing back.
+     */
+    fun purgeCapture(id: String): Purge = store.transaction { tables -> purgeCapture(Rows(tables), id, instantText(now())) }
 
     /**
      * Lets go of every Item that was in the trash for more than thirty days, and returns the ids of those that went. Each goes in

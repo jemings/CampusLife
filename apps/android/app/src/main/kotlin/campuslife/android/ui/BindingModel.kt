@@ -65,6 +65,12 @@ class BindingModel(private val data: Binding, list: Flow<LectureList>, private v
     /** The screens with such rows are left: what was bound is no longer "right after". */
     fun forgetUndo() = now.update { it.copy(undo = null) }
 
+    /** What was bound to a lecture that is not [here] any more is not taken back. */
+    fun forget(here: (lectureId: String) -> Boolean) {
+        val gone = now.value.undo?.takeIf { it.to != null && !here(it.to.id) } ?: return
+        now.update { if (it.undo === gone) it.copy(undo = null) else it }
+    }
+
     fun dismissTold() = now.update { it.copy(told = null) }
 
     /** Whether the press that asks may write now; not while another's is on its way to the store. */

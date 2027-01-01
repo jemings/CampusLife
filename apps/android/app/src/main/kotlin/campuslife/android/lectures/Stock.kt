@@ -54,9 +54,13 @@ sealed interface Thing {
         override val whole: Locator? get() = recording.first?.let { Locator.MediaTime(1, MediaAnchor.Blob(it), 0, 1) }
     }
 
-    /** What a Capture with no file says: a quick note, or an address another app shared. */
-    data class Words(val of: Capture) : Thing {
-        override val id: String get() = of.id
+    /**
+     * What a Capture says itself: a quick note, or a note or an address that came with files when it [hasFiles], which are
+     * things of their own beside it.
+     */
+    data class Words(val of: Capture, val hasFiles: Boolean = false) : Thing {
+        /** A recording has the id of its Capture. */
+        override val id: String get() = "words:${of.id}"
         override val capture: String get() = of.id
         override val at: Instant get() = of.createdAt
         override val opens: OpensAs get() = OpensAs.TEXT

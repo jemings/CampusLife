@@ -3,6 +3,7 @@ package campuslife.android.data
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
+import campuslife.android.lectures.LectureCard
 import campuslife.android.lectures.LectureDetail
 import campuslife.android.lectures.LecturePhoto
 import campuslife.android.lectures.LectureRecording
@@ -134,10 +135,36 @@ class LecturesTest {
         val opens = stock.things.associate { it.id to it.opens }
         val files = listOf(OpensAs.PAGES, null, OpensAs.TEXT, OpensAs.SOUND, OpensAs.PICTURE, null, null)
         assertEquals(files, (41..47).map { opens.getValue(id(it)) })
-        assertEquals(OpensAs.TEXT to OpensAs.TEXT, opens[id(51)] to opens[id(60)])
-        assertEquals(listOf(51, 41, 42, 43, 44, 45, 46, 47, 31, 20, 60).map(::id), stock.listed.map { it.id })
+        assertEquals(OpensAs.TEXT to OpensAs.TEXT, opens[id(51)] to stock.of(id(60)).single().opens)
+        assertEquals(listOf(51, 41, 42, 43, 44, 45, 46, 47, 31, 20).map(::id), stock.listed.dropLast(1).map { it.id })
+        assertEquals(id(60), stock.listed.last().capture)
         assertEquals(setOf(id(10), id(12)), (stock.things - stock.listed.toSet()).map { it.id }.toSet())
         assertEquals("내일 휴강", (stock.of(id(60)).single() as Thing.Words).text)
+    }
+
+    /** As a share with a note, and a recording taken up again after the database was lost, which says so in its note. */
+    @Test
+    fun `the words of a record with files are in the stock beside them, each thing under an id of its own`() {
+        put(
+            HubRows.lecture(SESSION, "3주차"),
+            HubRows.capture(10, "칠판과 함께 온 메모"),
+            HubRows.attachment(11, 10, blob(11), "file", "1.pdf", "application/pdf"),
+            HubRows.attachment(12, 10, blob(12), "photo"),
+            HubRows.capture(20, "되살린 녹음"),
+            HubRows.part(21, 20, blob(21), 0),
+            about("attachment:${id(21)}"),
+            HubRows.capture(30, "글만"),
+            HubRows.captured(40, "2026-03-02T04:00:00.000Z", origin = "import"),
+            HubRows.attachment(41, 40, blob(41), "file", "2.pdf", "application/pdf"),
+        )
+
+        val stock = runBlocking { withTimeout(10_000) { lectures.observeStock().first() } }
+
+        val words = stock.listed.filterIsInstance<Thing.Words>()
+        assertEquals(mapOf("칠판과 함께 온 메모" to true, "되살린 녹음" to true, "글만" to false), words.associate { it.text to it.hasFiles })
+        assertEquals(listOf(3, 2, 1, 1), listOf(10, 20, 30, 40).map { stock.of(id(it)).size })
+        assertEquals(stock.things.size, stock.things.map { it.id }.toSet().size)
+        assertEquals("the sound alone is of the lecture", listOf(id(20)), stock.things.filter { stock.lecturesOf(it).isNotEmpty() }.map { it.id })
     }
 
     /** As the shelf of the iPad ties them: whichever way the Relation is drawn, and from the file, its Capture or its Blob. */
@@ -178,6 +205,17 @@ class LecturesTest {
 
         assertEquals(NoteVersion(id(42), blob(42), Instant.parse("2026-03-04T05:00:00Z")), detail.current)
         assertEquals(listOf(id(43), id(41)), detail.earlier.map { it.id })
+    }
+
+    @Test
+    fun `a lecture has the cards about it as they are called now, and none that is in the trash`() {
+        put(HubRows.lecture(SESSION, "트리"), HubRows.flashcard(801, "잎이란?"), HubRows.flashcard(802, "루트란?"), HubRows.flashcard(803, "그래프란?"), HubRows.task(804, "읽기"))
+        put(about("item:${id(801)}"), about("item:${id(802)}"), about("item:${id(804)}"))
+        assertEquals(listOf("루트란?", "잎이란?"), detail { it.cards.size == 2 }.cards.map { it.front })
+
+        put(HubRows.flashcard(801, "리프란?"), HubRows.flashcard(802, "루트란?", deleted = true))
+
+        assertEquals(listOf(LectureCard(id(801), "리프란?")), detail { it.cards.size == 1 }.cards)
     }
 
     @Test

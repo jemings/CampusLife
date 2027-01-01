@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.data.lose
@@ -13,6 +14,7 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
+import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.InboxModel
@@ -20,6 +22,7 @@ import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.lectureOf
 import campuslife.android.ui.materialOf
 import campuslife.android.ui.toBundle
+import campuslife.wire.ItemKind
 import campuslife.wire.Locator
 import java.io.File
 import java.time.Instant
@@ -30,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,6 +172,7 @@ class MainActivityRestoreTest {
     /** The system makes the activity again from what it saved, and then hands it the notification's intent. */
     @Test
     fun `a notification after the process is gone opens what it names, and what was typed is there`() {
+        cached(HubRows.capture(5, "칠판 사진"))
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
         val typed = app.graph.inbox.begun.value
@@ -188,6 +193,7 @@ class MainActivityRestoreTest {
     /** What was typed on the Inbox is the model's too, and goes with the process unless the activity saves it. */
     @Test
     fun `what was being typed on the Inbox comes back after the process is gone, and not over what a live one holds`() {
+        for (row in listOf(HubRows.capture(5, "칠판 사진"), HubRows.capture(4, "공고"))) cached(row)
         val inbox = app.graph.inbox
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
@@ -211,6 +217,175 @@ class MainActivityRestoreTest {
         val since = live.begun.value
         Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(kept).pause().stop().destroy()
         assertEquals(since, live.begun.value)
+    }
+
+    /** The form of a new Item was left for an Item beside it, whose own is open (#15 decision 15): both are half written. */
+    @Test
+    fun `the forms half written on the 할 일 tab come back after the process is gone, each over its Item`() {
+        cached(HubRows.task(4, "보고서"))
+        val agenda = app.graph.agenda
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        agenda.creator.start()
+        agenda.creator.type { it.copy(kind = ItemKind.EXAM, title = "중간고사", body = "1~6장", courseId = OTHER, date = "2026-04-20", endTime = "11:15") }
+        agenda.creator.typeReminder("2026-04-19", "08:00")
+        agenda.creator.addReminder()
+        agenda.creator.typeReminder("2026-04-20", "")
+        val new = agenda.creator.form.value
+        first.get().openItem(HubRows.id(4))
+        agenda.creator.change(runBlocking { withTimeout(TIMEOUT) { agenda.items.first { it != null } } }!!.single { it.id == HubRows.id(4) })
+        agenda.creator.type { it.copy(title = "고친 보고서") }
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        val after = app.graph.agenda
+
+        val changed = runBlocking { withTimeout(TIMEOUT) { after.creator.form.first { it != null } } }
+        assertEquals(listOf(HubRows.id(4), "고친 보고서"), listOf(changed?.of?.id, changed?.draft?.title))
+        assertEquals(HubRows.id(4), after.openItem.value)
+        after.creator.start()
+        assertEquals(new?.draft to new?.reminder, after.creator.form.value?.run { draft to reminder })
+        again.pause().stop().destroy()
+    }
+
+    /** Typed, and then a lecture looked up. */
+    @Test
+    fun `what is typed on an Item is there after another destination, a fold and the death of the process`() {
+        cached(HubRows.task(4, "보고서"))
+        val agenda = app.graph.agenda
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        first.get().openItem(HubRows.id(4))
+        val item = runBlocking { withTimeout(TIMEOUT) { agenda.items.first { it != null } } }!!.single()
+        agenda.editor.startDue(item)
+        agenda.editor.typeDue("2026-03-07", "19:00")
+        agenda.editor.moveRemindersWithDue(false)
+        agenda.editor.typeReminder(item.id, "2026-03-06", "08")
+        agenda.creator.change(item)
+        agenda.creator.type { it.copy(body = "길게 적은 본문") }
+        fun said(of: AgendaModel) = listOf(
+            of.openItem.value, of.creator.form.value?.draft?.body, of.editor.due.value?.run { listOf(date, time, moveReminders) }, of.editor.reminder.value,
+        )
+        val typed = said(agenda)
+        first.get().takePhoto()
+        Robolectric.flushForegroundThreadScheduler()
+        assertEquals(typed, said(agenda))
+        first.recreate()
+        assertEquals(typed, said(agenda))
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        val after = app.graph.agenda
+        runBlocking { withTimeout(TIMEOUT) { after.creator.form.first { it != null }; after.editor.due.first { it != null } } }
+
+        assertEquals(MainActivity.Destination.CAPTURE, again.get().shown)
+        assertEquals(typed, said(after))
+        again.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a name half typed comes back after the process is gone, over whatever shows`() {
+        cached(HubRows.lecture(1, "강의 3", course = 5))
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        app.graph.renaming.lecture(HubRows.id(1))
+        runBlocking { withTimeout(TIMEOUT) { app.graph.renaming.asked.first { it != null } } }
+        app.graph.renaming.type("트리 순")
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals("트리 순", runBlocking { withTimeout(TIMEOUT) { app.graph.renaming.asked.first { it != null } } }?.typed)
+        again.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a card half made for a lecture comes back after the process is gone`() {
+        cached(HubRows.lecture(1, "트리", course = 5))
+        val writer = app.graph.cards.writer
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        writer.start(ItemCreate.CARD.copy(courseId = HubRows.id(5), lecture = ItemCreate.OfLecture(HubRows.id(1), "트리")))
+        writer.type { it.copy(title = "루트란?", body = "부모가 없는 노드") }
+        val typed = writer.form.value?.draft
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals(typed, runBlocking { withTimeout(TIMEOUT) { app.graph.cards.writer.form.first { it != null } } }?.draft)
+        again.pause().stop().destroy()
+    }
+
+    /** It may be taken out again within its thirty days. */
+    @Test
+    fun `a card half made for a lecture in the trash comes back after the process is gone`() {
+        cached(HubRows.lecture(1, "트리", course = 5, deleted = true))
+        val writer = app.graph.cards.writer
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        writer.start(ItemCreate.CARD.copy(courseId = HubRows.id(5), lecture = ItemCreate.OfLecture(HubRows.id(1), "트리")))
+        writer.type { it.copy(title = "루트란?", body = "부모가 없는 노드") }
+        val typed = writer.form.value?.draft
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals(typed, runBlocking { withTimeout(TIMEOUT) { app.graph.cards.writer.form.first { it != null } } }?.draft)
+        again.pause().stop().destroy()
+    }
+
+    /** What a card says is the deck's: a state saved as the card was reviewed would keep it once the card is deleted for good. */
+    @Test
+    fun `a review put away saves nothing of what its card says`() {
+        cached(HubRows.flashcard(1, "스택은?"))
+        val cards = app.graph.cards
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        runBlocking {
+            val screen = launch(start = CoroutineStart.UNDISPATCHED) { cards.deck.collect {} }
+            withTimeout(TIMEOUT) { cards.deck.first { it != null } }
+            screen.cancel()
+        }
+        cards.start(course = null, every = false)
+        val saved = first.stopped()
+
+        val parcel = Parcel.obtain().apply { writeBundle(saved) }
+        val bytes = parcel.marshall()
+        parcel.recycle()
+        assertEquals(HubRows.id(1), cards.state.value.round?.card)
+        for (charset in listOf(Charsets.UTF_8, Charsets.UTF_16LE)) assertFalse("스택은?" in String(bytes, charset) + String(bytes.copyOfRange(2, bytes.size), charset))
+    }
+
+    /** Else the same Items would be made a second time. */
+    @Test
+    fun `a form being stored as the state was saved does not come back`() {
+        val creator = app.graph.agenda.creator
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        creator.start()
+        creator.type { it.copy(title = "보고서") }
+        lateinit var saved: Bundle
+        app.graph.db.whileBusy {
+            creator.save()
+            saved = first.stopped()
+        }
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertNull(app.graph.agenda.creator.form.value)
+        again.pause().stop().destroy()
+    }
+
+    /** A state too long ends the app as it is put away. */
+    @Test
+    fun `a form that says more than the system keeps is left out of what it saves`() {
+        val agenda = app.graph.agenda
+        agenda.creator.start()
+        agenda.creator.type { it.copy(title = "보고서", body = "가".repeat(100_001)) }
+        assertNull(agenda.creator.saved())
+
+        agenda.creator.type { it.copy(body = "가".repeat(1_000)) }
+        assertEquals(1, agenda.creator.saved()?.size())
+        agenda.leave()
     }
 
     /** A phone call in the middle of forty cards: the card asked about is there, turned as it was. */
@@ -296,6 +471,9 @@ class MainActivityRestoreTest {
 
     @Test
     fun `what is open on the capture tab and in the settings comes back after the process is gone, and not over a live one`() {
+        // What is not here is deleted, and the look as the process begins has its name forgotten.
+        cached(HubRows.attachment(31, 30, LectureRows.PDF, "file", LectureRows.FILE, "application/pdf"))
+        File(app.filesDir, "${AppGraph.BLOBS}/${"d1".repeat(32)}").apply { parentFile!!.mkdirs() }.writeText("%PDF-1.7")
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         val taken = OpenMaterial(HubRows.id(31), LectureRows.FILE, Place.Page(6))
         val unnamed = OpenMaterial("d1".repeat(32), "2027-01-01 04.27 d1d1d1d1.pdf", Place.Page(2), drawing = Drawing(setOf(2, 5), Drawing.End(5)))

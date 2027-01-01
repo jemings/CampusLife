@@ -60,5 +60,33 @@ internal fun purge(rows: Rows, sha256: String, chosen: Set<String>, now: String,
     return Purge.Purged(listOf(sha256))
 }
 
+/**
+ * Removes the Capture [id]: each Blob that is a file of it alone, by sha256, as [purge] does, and then what is left of it. The
+ * writes of that have the order of a purge: Relations, Attachments whose Blobs another Capture holds too, the Capture,
+ * ConflictRecords, then the Items marked that are not yet: one that lost the sound before keeps the time of that. Everything is
+ * judged before the first write.
+ */
+internal fun purgeCapture(rows: Rows, id: String, now: String): Purge {
+    val capture = Ref(Entity.CAPTURE, id)
+    if (rows.get(capture) == null) return Purge.Refused(Purge.Why.NOTHING_HELD)
+
+    fun files() = rows.holding(Entity.ATTACHMENT, id).filter { (_, attachment) -> attachment["capture_id"].textOrNull() == id }
+    val alone = files().map { (_, attachment) -> attachment.getValue("blob_sha256").text }.distinct().sorted().filter { sha256 ->
+        rows.holding(Entity.ATTACHMENT, sha256).none { (_, other) -> other["blob_sha256"].textOrNull() == sha256 && other["capture_id"].textOrNull() != id }
+    }
+    val isNamed = alone.any { sha256 -> NOT_TAKEN.any { entity -> rows.tables.rowsHolding(entity, sha256).any { sha256 in it.data } } } ||
+        rows.holding(Entity.ARTIFACT, id).any { (_, artifact) -> artifact["subject_ref"].textOrNull() == "$capture" }
+    if (isNamed) return Purge.Refused(Purge.Why.STILL_NAMED)
+    for (sha256 in alone) purge(rows, sha256, chosen = emptySet(), now, hasFile = true)
+
+    val gone = byId(files().map { it.first }) + capture
+    val records = gone.flatMap { ref -> rows.holding(Entity.CONFLICT_RECORD, "$ref").filter { (_, record) -> targetOf(record) == ref } }.map { it.first }
+    for (ref in relationsAt(rows, gone.map(Ref::toString).toSet()) + gone + byId(records)) rows.bury(ref, purgedAt = now)
+    val citing = rows.holding(Entity.ITEM, id).toMap()
+        .filterValues { Sources.of(it).cites(setOf("$capture")) && EVIDENCE_PURGED_AT !in it }
+    for (ref in byId(citing.keys)) rows.write(ref, JsonObject(citing.getValue(ref) + (EVIDENCE_PURGED_AT to JsonPrimitive(now))))
+    return Purge.Purged(alone)
+}
+
 /** What can name a Blob and is not taken here: an Artifact by its content or its inputs, a layer by its PDF, strokes or drawing. */
 private val NOT_TAKEN = listOf(Entity.ARTIFACT, Entity.ANNOTATION_LAYER)

@@ -10,6 +10,7 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.WrittenPage
 import campuslife.android.data.over
 import campuslife.android.data.purged
+import campuslife.android.data.shownName
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -163,7 +164,7 @@ class MaterialsModel(
         /** A file on the shelf: views what its Material opens, saves its original. */
         data class Shelved(val entry: MaterialShelf.Entry) : Subject {
             override val key: String get() = entry.attachment.id
-            override val name: String? get() = entry.attachment.originalFilename
+            override val name: String? get() = entry.attachment.shownName
         }
 
         /**
@@ -325,6 +326,19 @@ class MaterialsModel(
             val blob = now?.takeIf { it.step is Step.Showing }?.let(::blobOf) ?: return@flatMapLatest emptyFlow()
             feed.purged(held(blob)).filter { it }.map { blob }
         }
+
+    /** The open of [key] has no name any more. */
+    fun forgetName(key: String) {
+        synchronized(lock) {
+            val now = current.value?.takeIf { it.subject.key == key } ?: return
+            current.value = now.copy(
+                subject = when (val of = now.subject) {
+                    is Subject.Shelved -> Subject.Shelved(of.entry.copy(attachment = of.entry.attachment.copy(title = null, originalFilename = null)))
+                    is Subject.Cited -> of.copy(name = null)
+                },
+            )
+        }
+    }
 
     private fun closePurged(blob: String) {
         synchronized(lock) {

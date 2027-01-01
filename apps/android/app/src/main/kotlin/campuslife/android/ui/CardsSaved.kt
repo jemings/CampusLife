@@ -19,7 +19,6 @@ internal fun State.toBundle(): Bundle = Bundle().also { out ->
                 putString(COURSE, round.course)
                 putBoolean(EVERY, round.every)
                 putString(CARD, round.card)
-                putString(FRONT, round.front)
                 putBoolean(REVEALED, round.revealed)
                 putInt(RATED, round.rated)
             },
@@ -36,7 +35,6 @@ internal fun cardsOf(saved: Bundle): State {
                 of.getString(COURSE),
                 of.getBoolean(EVERY),
                 of.getString(CARD),
-                of.getString(FRONT).orEmpty(),
                 revealed = of.getBoolean(REVEALED),
                 rated = of.getInt(RATED),
             )
@@ -51,6 +49,5 @@ private const val ROUND = "round"
 private const val ID = "id"
 private const val EVERY = "every"
 private const val CARD = "card"
-private const val FRONT = "front"
 private const val REVEALED = "revealed"
 private const val RATED = "rated"

@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
@@ -37,7 +38,9 @@ import campuslife.android.data.listed
 import campuslife.android.data.lose
 import campuslife.android.lectures.Stock
 import campuslife.android.lectures.Thing
+import campuslife.wire.Attachment
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
@@ -94,6 +97,8 @@ class DeletingScreenTest {
     private fun capture(origin: OriginType, vararg files: Pair<String, NewFile>, note: String? = null, url: String? = null): String =
         phone.captures.capture(Origin(origin), files.map { (content, file) -> Incoming({ content.byteInputStream() }, file) }, url = url, userNote = note)
 
+    private fun wordsOf(capture: String) = Thing.Words(wireJson.decodeFromString(Capture.serializer(), phone.db.cache().get("capture", capture)!!.data))
+
     private fun file(role: AttachmentRole, name: String? = null, seq: Long? = null) = NewFile(role, CloudPolicy.LOCAL_ONLY, filename = name, seq = seq)
 
     private fun task(capture: String, title: String): String = Review(phone.owner, phone.files).makeItem(capture, title, ItemKind.TASK)!!
@@ -137,16 +142,41 @@ class DeletingScreenTest {
     private fun assertSays(vararg ids: String) {
         ids.forEach { waitFor(hasText(it)) }
         val all = listOf(
-            text(R.string.deleting_goes), text(R.string.deleting_again), text(R.string.deleting_whole_recording), text(R.string.deleting_made),
-            text(R.string.deleting_made_beside), text(R.string.deleting_record_stays), text(R.string.deleting_no_sound_stays), text(R.string.deleting_words_stay),
-            text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
-        ) + (1..3).flatMap { count -> listOf(R.string.deleting_also_in, R.string.deleting_twins, R.string.deleting_photos_stay, R.string.deleting_others_stay).map { text(it, count) } }
+            text(R.string.deleting_goes), text(R.string.deleting_goes_capture), text(R.string.deleting_again), text(R.string.deleting_whole_recording),
+            text(R.string.deleting_made), text(R.string.deleting_made_capture), text(R.string.deleting_made_beside), text(R.string.deleting_record_stays),
+            text(R.string.deleting_no_sound_stays), text(R.string.deleting_words_stay), text(R.string.deleting_whole_capture), text(R.string.deleting_copies_stay),
+            text(R.string.for_good_damaged),
+        ) + (1..3).flatMap { count ->
+            listOf(
+                R.string.deleting_also_in, R.string.deleting_twins, R.string.deleting_photos_stay, R.string.deleting_others_stay,
+                R.string.deleting_with_photos, R.string.deleting_with_files, R.string.deleting_stays_elsewhere,
+            ).map { text(it, count) }
+        }
         assertEquals(ids.toSet(), all.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() }.toSet() + ids.filter { it !in all })
         assertEquals(ids.count { CUT in it }, compose.onAllNodes(hasText(CUT, substring = true)).fetchSemanticsNodes().size)
     }
 
     /** Answers the question with the button [id] of it. */
     private fun press(id: Int) = compose.onNode(hasText(text(id)) and hasAnyAncestor(isDialog())).performClick()
+
+    /** Its recalls are in the answer of no other question (#325 review, row 13). */
+    @Test
+    fun `it says that the recalls of a card that goes along go too, and not of one kept or of what is no card`() {
+        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        task(capture, "읽기")
+        val row = phone.db.cache().attachmentsOf(emptySet(), setOf(capture), emptySet()).single()
+        val blob = wireJson.decodeFromString(Attachment.serializer(), row.data).blobSha256
+        val cited = wireJson.parseToJsonElement("""{"refs":[{"key":"1","locators":[{"v":1,"kind":"document","blob":"$blob"}]}]}""").jsonObject
+        phone.items.create(ItemData(ItemKind.FLASHCARD, "공지의 마감은?", fields = cited))
+        show()
+
+        ask("공지.txt")
+        waitFor(hasText(text(R.string.deleting_recalls)))
+        compose.onNode(hasText("공지의 마감은?", substring = true)).performScrollTo().performClick()
+
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.deleting_recalls)).assertDoesNotExist()
+    }
 
     @Test
     fun `it says all that goes and all that stays, and deletes along what is still checked`() {
@@ -211,11 +241,15 @@ class DeletingScreenTest {
             Triple(capture(OriginType.SHARE, one("라"), one("마"), one("바")), listOf(text(R.string.deleting_others_stay, 2)), listOf(here, "마.pdf")),
             Triple(capture(OriginType.SHARE, one("사"), note = "적은 말"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
             Triple(capture(OriginType.SHARE, one("아"), url = "https://example.invalid/a"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
-            // The words stay in the row, and the list shows the other file alone.
             Triple(
                 capture(OriginType.SHARE, one("타"), one("파"), note = "함께 적은 말"),
                 listOf(text(R.string.deleting_others_stay, 1), text(R.string.deleting_words_stay)),
-                listOf(here, text(R.string.materials_open_named, "파.pdf")),
+                listOf(here, text(R.string.materials_open_named, "파.pdf"), words),
+            ),
+            Triple(
+                capture(OriginType.RECORD, sound("하"), "판서" to file(AttachmentRole.PHOTO), note = "사진과 적은 말"),
+                listOf(text(R.string.deleting_photos_stay, 1), text(R.string.deleting_words_stay)),
+                listOf(here, words),
             ),
             Triple(capture(OriginType.SHARE, one("자")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
         )
@@ -410,7 +444,8 @@ class DeletingScreenTest {
         ask("공지.txt")
         waitFor(hasText(text(R.string.deleting_goes)))
         press(R.string.for_good)
-        waitFor(hasText(text(R.string.deleting_files_left, "공지.txt")))
+        waitFor(hasText(text(R.string.deleting_files_left)))
+        assertEquals("what is gone is not named any more", null, model.state.value.told?.name)
     }
 
     @Test
@@ -427,14 +462,65 @@ class DeletingScreenTest {
     }
 
     @Test
-    fun `a quick note, which is in no file, has no button that would delete it`() {
-        capture(OriginType.MANUAL, note = "내일 휴강")
-        capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+    fun `a quick note is asked about as the record it is, and goes`() {
+        val capture = capture(OriginType.MANUAL, note = "내일 휴강")
+        task(capture, "함께 지울 일")
+        val words = wordsOf(capture)
+        show()
+        waitFor(hasText("내일 휴강"))
+        compose.onNode(hasText(text(R.string.for_good))).performScrollTo().performClick()
+
+        assertSays(text(R.string.deleting_goes_capture), text(R.string.deleting_made_capture), text(R.string.deleting_whole_capture), text(R.string.deleting_copies_stay))
+        compose.onAllNodes(hasText("원본", substring = true) and hasAnyAncestor(isDialog())).assertCountEquals(0)
+        store.fillDisk()
+        press(R.string.for_good)
+        compose.waitUntil(TIMEOUT) { model.state.value.told != null }
+        waitFor(hasText(text(R.string.deleting_failed_capture, model.state.value.told!!.name!!)))
+        store.freeDisk()
+
+        compose.onNode(hasText(text(R.string.for_good))).performScrollTo().performClick()
+        waitFor(hasText(text(R.string.deleting_goes_capture)))
+        press(R.string.for_good)
+        waitFor(hasText(text(R.string.materials_none)))
+        assertEquals(emptyList<String>(), phone.items.items().map { it.title })
+        compose.runOnIdle { model.ask(words, "내일 휴강") }
+        waitFor(hasText(text(R.string.deleting_gone_capture)))
+        assertEquals(null, model.state.value.told?.name)
+    }
+
+    /** Before anything of it is deleted: else its words would be in no list while its files are there. */
+    @Test
+    fun `the words of a record with a file are read in the list, and go with the record`() {
+        capture(OriginType.SHARE, "공지" to file(AttachmentRole.FILE, "공지.txt"), note = "3층 게시판에서")
+        show()
+        waitFor(hasText("3층 게시판에서"))
+        val words = hasContentDescription(" 글 ", substring = true)
+        compose.onNode(words and hasText(text(R.string.materials_open))).performScrollTo().performClick()
+        waitFor(hasText("3층 게시판에서") and hasAnyAncestor(isDialog()))
+        press(R.string.capture_close)
+
+        compose.onNode(words and hasText(text(R.string.for_good))).performScrollTo().performClick()
+        assertSays(text(R.string.deleting_goes_capture), text(R.string.deleting_whole_capture), text(R.string.deleting_with_files, 1), text(R.string.deleting_copies_stay))
+        press(R.string.for_good)
+
+        waitFor(hasText(text(R.string.materials_none)))
+        assertEquals(emptySet<String>(), phone.files.all())
+        assertEquals(emptyList<Any>(), phone.db.cache().rowsOf("capture"))
+    }
+
+    @Test
+    fun `it counts what else a record holds, and what of that another record keeps`() {
+        val photo = file(AttachmentRole.PHOTO)
+        val whole = capture(OriginType.SHARE, "칠판" to photo, "창문" to photo, "공지" to file(AttachmentRole.FILE, "공지.txt"), note = "내일 휴강")
+        capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "같은 공지.txt"))
         show()
 
-        waitFor(hasText("내일 휴강"))
-        waitFor(hasText("공지.txt"))
-        assertEquals(1, compose.onAllNodes(hasText(text(R.string.for_good))).fetchSemanticsNodes().size)
+        compose.runOnIdle { model.ask(wordsOf(whole), "내일 휴강") }
+
+        assertSays(
+            text(R.string.deleting_goes_capture), text(R.string.deleting_whole_capture), text(R.string.deleting_with_photos, 2),
+            text(R.string.deleting_with_files, 1), text(R.string.deleting_stays_elsewhere, 1), text(R.string.deleting_copies_stay),
+        )
     }
 
     private companion object {

@@ -1,0 +1,36 @@
+{
+  "about": "Its file was purged before, and the row of what was typed with it is what is left to go.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": [],
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"type": "share"},
+          "user_note": "칠판"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 3, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "26995f37567f45ce8918be161d45380a9b68bfd9bbef33ed7407a081f94beb85"}]
+  },
+  "capture_id": "c0000000-0000-4000-8000-000000000001",
+  "result": "purged",
+  "removed_blobs": [],
+  "after": {
+    "change_seq": 4,
+    "entity_cache": [],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 3, "purged_at": "2026-03-02T00:00:00.000Z"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 4, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "26995f37567f45ce8918be161d45380a9b68bfd9bbef33ed7407a081f94beb85"}]
+  }
+}

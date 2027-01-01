@@ -290,7 +290,7 @@ class AgendaModelTest {
         assertEquals(mapOf(PROGRESS to SetEntry(Seen.Value(JsonPrimitive("planned")), JsonPrimitive("completed"))), sentPatch().set)
     }
 
-    /** #15 decision 15, both ways: the form opened closes the Item with what was typed on it, and an Item opened ends the form. */
+    /** #15 decision 15, both ways: the form opened closes the Item, and an Item opened ends the form. */
     @Test
     fun `the create form open means no Item open, and close closes whichever is`() {
         pull(task(TASK, "보고서", "planned"))
@@ -300,7 +300,7 @@ class AgendaModelTest {
         model.creator.start()
 
         assertNull(model.openItem.value)
-        assertNull(model.editor.reminder.value)
+        assertEquals("what was typed on it stays", TASK, model.editor.reminder.value?.itemId)
         model.creator.type { it.copy(title = "새 일") }
         model.creator.start()
         assertEquals("새 일", model.creator.form.value?.draft?.title)
@@ -339,16 +339,10 @@ class AgendaModelTest {
     }
 
     @Test
-    fun `a form cancelled, closed by back, stored or left does not come back, nor one held as the tab is left`() {
+    fun `a form cancelled or stored does not come back`() {
         pull(task(TASK, "보고서", "planned"))
         val ends = mapOf<String, () -> Unit>(
             "cancelled" to { model.creator.cancel() },
-            "back" to { model.close() },
-            "left" to { model.leave() },
-            "held, then left" to {
-                model.open(TASK)
-                model.leave()
-            },
             "stored" to { assertTrue(model.creator.save()) },
         )
         for ((how, end) in ends) {
@@ -362,6 +356,75 @@ class AgendaModelTest {
             assertEquals(how, "", model.creator.form.value?.draft?.title)
             model.creator.cancel()
         }
+    }
+
+    /** Esc is back on a folding keyboard, and the back gesture is easily made while folding (D55). */
+    @Test
+    fun `back keeps what is typed on a form, and says that it waits until it is opened again`() {
+        pull(task(TASK, "보고서", "planned"))
+        val view = UserData(db).items().single { it.id == TASK }
+        model.creator.start()
+        model.close()
+        assertEquals("nothing typed", emptyMap<String?, Any>(), model.creator.waiting.value)
+
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일") }
+        model.close()
+        model.open(TASK)
+        model.creator.change(view)
+        model.creator.type { it.copy(body = "길게 적은 본문") }
+        model.close()
+        assertNull(model.creator.form.value)
+        assertEquals(TASK, model.openItem.value)
+        assertEquals(setOf(null, TASK), model.creator.waiting.value.keys)
+
+        model.creator.change(view)
+        assertEquals("길게 적은 본문", model.creator.form.value?.draft?.body)
+        assertEquals(setOf<String?>(null), model.creator.waiting.value.keys)
+        model.creator.cancel()
+        model.creator.start()
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+        assertEquals(emptySet<String?>(), model.creator.waiting.value.keys)
+    }
+
+    /** One looks something up on another destination in between (D55). */
+    @Test
+    fun `what is typed is there as the tab is back, and what nothing is typed on closes`() {
+        pull(task(TASK, "보고서", "planned"))
+        fun view() = UserData(db).items().single { it.id == TASK }
+
+        model.creator.start()
+        model.leave()
+        assertNull(model.creator.form.value)
+
+        model.creator.start()
+        model.creator.type { it.copy(title = "새 일") }
+        model.leave()
+        assertEquals("새 일", model.creator.form.value?.draft?.title)
+
+        model.open(TASK)
+        model.leave()
+        model.creator.change(view())
+        model.leave()
+        assertNull("nothing typed", model.creator.form.value)
+        model.creator.change(view())
+        model.creator.type { it.copy(body = "길게 적은 본문") }
+        model.leave()
+        assertEquals("길게 적은 본문", model.creator.form.value?.draft?.body)
+
+        model.open(TASK)
+        model.editor.startDue(view())
+        model.leave()
+        assertNull("nothing typed", model.editor.due.value)
+        model.editor.startDue(view())
+        model.editor.typeDue("2026-03-07", "19:00")
+        model.editor.typeReminder(TASK, "2026-03-06", "")
+        model.leave()
+        assertEquals("2026-03-07" to "2026-03-06", model.editor.run { due.value?.date to reminder.value?.date })
+        assertEquals(TASK, model.openItem.value)
+
+        model.creator.start()
+        assertEquals("the one set aside", "새 일", model.creator.form.value?.draft?.title)
     }
 
     /** Stored, it would be made a second time; failed, [ItemCreator.lost] tells of it. */
@@ -512,7 +575,7 @@ class AgendaModelTest {
             live.creator.start()
             live.creator.type { it.copy(title = "보고서") }
             live.creator.save()
-            live.leave()
+            live.creator.cancel()
             held.runAll()
             assertEquals(ItemCreator.Lost("보고서", 1), live.creator.lost.value)
 
@@ -589,6 +652,22 @@ class AgendaModelTest {
         patch(TASK, DUE, JsonPrimitive("2026-03-07T01:00:00.000Z"), JsonPrimitive("2026-03-05T01:00:00.000Z"))
         assertEquals(emptyMap<String, Set<String>>(), lost())
         assertFalse(rowWhen(TASK) { !it.conflicted }.conflicted)
+    }
+
+    /** All that "고치기" writes may be lost (D55). */
+    @Test
+    fun `the title, the body, the start, the end and the course a change lost show the line too`() {
+        val (moment, course) = listOf("2026-03-06T01:00:00.000Z", "00000000-0000-4000-8000-000000000001").map(::JsonPrimitive)
+        pull(
+            """{"id":"$TASK","kind":"exam","schema_version":1,"title":"중간고사","body":"1장","starts_at":"2026-03-05T01:00:00.000Z",
+                "ends_at":"2026-03-05T02:00:00.000Z","fields":{"course_id":"00000000-0000-4000-8000-000000000002"},"rev":1}""",
+        )
+        val lost = HashSet<String>()
+        for ((key, to) in listOf("title" to course, "body" to course, "starts_at" to moment, "ends_at" to moment, "fields.course_id" to course)) {
+            patch(TASK, key, to, seen = JsonNull)
+            lost += key
+            assertEquals(mapOf(TASK to lost), lost())
+        }
     }
 
     /** A due time saved with the reminders it moved, the owner writing the due time and keeping another device's reminders. */

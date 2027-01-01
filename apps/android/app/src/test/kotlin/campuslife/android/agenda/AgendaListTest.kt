@@ -1,6 +1,7 @@
 package campuslife.android.agenda
 
 import campuslife.android.agenda.AgendaList.Bucket
+import campuslife.android.agenda.AgendaList.Fold
 import campuslife.android.data.UserData
 import campuslife.wire.Agenda
 import campuslife.wire.ItemKind
@@ -151,6 +152,29 @@ class AgendaListTest {
         assertEquals(listOf("오늘 완료", "접수가 지난 기회", "하지 않은 일"), list.rows.map { it.title })
         assertEquals(listOf(Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.DUE, null), list.done.map { it.role })
         assertEquals(listOf(false, true, true, true, true), list.done.map { it.checkable && it.checked })
+    }
+
+    /** #311: an Item is never out of reach for its date (D55). The buckets hold 14 days back and 27 ahead. */
+    @Test
+    fun `what is open and beyond the buckets is past, the latest first, or to come, the soonest first`() {
+        val list = of(
+            task("지난해 일", due = date("2025-03-04")),
+            task("14일 전", due = date("2026-02-18")),
+            task("15일 전", due = date("2026-02-17")),
+            task("27일 뒤", due = date("2026-03-31")),
+            item("여름 시험", "exam", starts = date("2026-06-20"), fields = """{"course_id":"$COURSE"}"""),
+            task("28일 뒤", due = date("2026-04-01")),
+            task("끝낸 것", progress = "completed", due = date("2025-03-04")),
+            item("지난 접수", "opportunity", starts = date("2026-01-01"), due = date("2026-05-01"), fields = """{"progress":"planned"}"""),
+            item("열린 접수", "opportunity", starts = date("2026-01-01"), due = date("2026-03-05"), fields = """{"progress":"planned"}"""),
+            item("강의", "lecture_session", fields = """{"course_id":"$COURSE","date":{"date":"2026-06-04","tz":"Asia/Seoul"}}"""),
+        )
+
+        assertEquals(listOf("15일 전", "지난해 일"), list.folded[Fold.PAST]?.map { it.title })
+        assertEquals(listOf("28일 뒤", "지난 접수", "여름 시험"), list.folded[Fold.LATER]?.map { it.title })
+        assertEquals(listOf(Agenda.Role.DUE, Agenda.Role.DUE, Agenda.Role.HAPPENS), list.folded[Fold.LATER]?.map { it.role })
+        assertEquals(listOf("14일 전", "열린 접수", "27일 뒤"), list.rows.map { it.title })
+        assertEquals(listOf("끝낸 것"), list.done.map { it.title })
     }
 
     @Test

@@ -44,6 +44,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.agenda.ItemChange
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.UserData
 import campuslife.wire.Agenda
@@ -51,6 +53,7 @@ import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.Progress
 import campuslife.wire.Reminders
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -66,6 +69,8 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     val list by model.list.collectAsStateWithLifecycle()
     val undo by model.lastCheck.collectAsStateWithLifecycle()
     val creating by model.creator.form.collectAsStateWithLifecycle()
+    val waiting by model.creator.waiting.collectAsStateWithLifecycle()
+    val courses by model.courses.collectAsStateWithLifecycle()
     val lost by model.creator.lost.collectAsStateWithLifecycle()
     val editsFailed by model.editor.failed.collectAsStateWithLifecycle()
     // A day turned while the screen was away buckets the list anew. Leaving the tab ends "되돌리기" (MainActivity), and a
@@ -73,7 +78,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.lookAgain() }
     // Kept here, as one pane has the list go while something is open.
     val scrolled = rememberLazyListState()
-    var doneShown by rememberSaveable { mutableStateOf(false) }
+    var unfolded by rememberSaveable { mutableStateOf(emptySet<AgendaList.Fold>()) }
     val detailOpen = creating != null || open != null
     BackHandler(enabled = detailOpen, onBack = model::close)
     Panes(
@@ -81,7 +86,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
         detailOpen,
         modifier,
         detailTitle = when {
-            creating != null -> stringResource(R.string.agenda_create)
+            creating != null -> stringResource(if (creating?.of == null) R.string.agenda_create else R.string.item_edit)
             open != null -> items?.let { shown -> shown.firstOrNull { it.id == open }?.title ?: stringResource(R.string.item_missing) }
             else -> null
         },
@@ -97,18 +102,19 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 onDismissLost = model.creator::dismissLost,
                 state = scrolled,
                 onCreate = model.creator::start,
+                isFormWaiting = null in waiting,
                 open = open,
                 // The one open says so itself.
                 editsFailed = items.orEmpty().filter { it.id in editsFailed && it.id != open },
                 onDismissEdit = model.editor::dismissFailed,
-                doneShown = doneShown,
-                onShowDone = { doneShown = it },
+                unfolded = unfolded,
+                onFold = { unfolded = if (it in unfolded) unfolded - it else unfolded + it },
             )
         },
         detail = {
             val id = open
             when {
-                creating != null -> ItemCreateScreen(model.creator)
+                creating != null -> key(creating?.id) { ItemCreateScreen(model.creator, courses) }
                 // Each Item from its top, and not where the one before it was scrolled to.
                 id != null -> key(id) {
                     ItemScreen(
@@ -116,6 +122,8 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                         conflicted = id in conflicted,
                         onClose = model::close,
                         editor = model.editor,
+                        onEdit = model.creator::change,
+                        isFormWaiting = id in waiting,
                         beyondBody = model.beyondBody,
                         onThrowAway = onThrowAway?.let {
                             { view ->
@@ -130,6 +138,10 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
         },
     )
 }
+
+/** Says that something half typed waits where this stands: nothing else tells of it. */
+@Composable
+internal fun Waits() = Text(stringResource(R.string.campus_edit_kept), style = MaterialTheme.typography.bodySmall)
 
 /** What the Item screen shows of an Item: [Missing] when this device does not have it (#117 decision 8). */
 sealed interface ItemShown {
@@ -147,7 +159,8 @@ sealed interface ItemShown {
  * however far it is scrolled, "되돌리기" while the last check can be taken back ([undoable]), and what the store failed
  * (#205): a create form's save [lost] after the form closed until [onDismissLost], and the last edit or check of each of
  * [editsFailed] until [onDismissEdit]. A row pressed is reported through [onOpen]; the list opens nothing, and shows the
- * rows of the Item [open] as selected. At its end stand the done Items, in sight while [doneShown].
+ * rows of the Item [open] as selected. At its end stand those no bucket has, in sight while [unfolded]. Under what makes a new
+ * one it says when a form half typed [isFormWaiting] there.
  */
 @Composable
 fun AgendaRows(
@@ -162,11 +175,12 @@ fun AgendaRows(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     onCreate: (() -> Unit)? = null,
+    isFormWaiting: Boolean = false,
     open: String? = null,
     editsFailed: List<UserData.ItemView> = emptyList(),
     onDismissEdit: (itemId: String) -> Unit = {},
-    doneShown: Boolean = false,
-    onShowDone: (Boolean) -> Unit = {},
+    unfolded: Set<AgendaList.Fold> = emptySet(),
+    onFold: (AgendaList.Fold) -> Unit = {},
 ) = Column(modifier.fillMaxSize()) {
     val line = Modifier.padding(horizontal = 16.dp)
     StatusArea(
@@ -204,10 +218,13 @@ fun AgendaRows(
     ) {
         if (onCreate != null) {
             item(key = "create") {
-                TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
+                Column {
+                    TextButton(onClick = onCreate, modifier = Modifier.testTag(AGENDA_CREATE)) { Text(stringResource(R.string.agenda_create)) }
+                    if (isFormWaiting) Waits()
+                }
             }
         }
-        if (list.rows.isEmpty() && list.done.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
+        if (list.rows.isEmpty() && list.folded.isEmpty()) item(key = "empty") { Text(stringResource(R.string.agenda_empty)) }
         for (bucket in AgendaList.Bucket.entries) {
             val rows = list.buckets[bucket].orEmpty()
             if (rows.isEmpty()) continue
@@ -216,13 +233,16 @@ fun AgendaRows(
             }
             items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
         }
-        if (list.done.isNotEmpty()) {
-            item(key = "done") {
-                TextButton(onClick = { onShowDone(!doneShown) }, modifier = Modifier.testTag(AGENDA_DONE).semantics { heading() }) {
-                    Text(stringResource(if (doneShown) R.string.agenda_done_hide else R.string.agenda_done_show, list.done.size))
+        for (fold in AgendaList.Fold.entries) {
+            val rows = list.folded[fold].orEmpty()
+            if (rows.isEmpty()) continue
+            val isShown = fold in unfolded
+            item(key = "fold:${fold.name}") {
+                TextButton(onClick = { onFold(fold) }, modifier = Modifier.testTag(AGENDA_FOLD + fold.name).semantics { heading() }) {
+                    Text(stringResource(if (isShown) R.string.agenda_hide else R.string.agenda_show, stringResource(foldName(fold)), rows.size))
                 }
             }
-            if (doneShown) items(list.done, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
+            if (isShown) items(rows, key = { agendaRowKey(it) }) { row -> AgendaRow(row, row.itemId == open, onOpen, onCheck, onUncheck) }
         }
     }
 }
@@ -271,7 +291,8 @@ internal fun AgendaRowText(row: AgendaList.Row, modifier: Modifier = Modifier, d
 /**
  * The Item [shown]: its kind, progress, dates and reminders in Seoul, its body and what the Capture it was made of says
  * [beyondBody]; with an [editor], its progress, its reminders and its due time change here (#117 decision 6). Null while the
- * Items are read. [onThrowAway] throws it away.
+ * Items are read. [onEdit] opens the form that changes it, which may be one half typed that [isFormWaiting], and [onThrowAway]
+ * throws it away.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -281,6 +302,8 @@ fun ItemScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     editor: ItemEditor? = null,
+    onEdit: ((UserData.ItemView) -> Unit)? = null,
+    isFormWaiting: Boolean = false,
     beyondBody: (itemId: String) -> String? = { null },
     onThrowAway: ((UserData.ItemView) -> Unit)? = null,
 ) {
@@ -290,8 +313,11 @@ fun ItemScreen(
     ) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onClose) { Text(stringResource(R.string.item_back)) }
+            val isTypingDue = shown is ItemShown.Here && editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == shown.view.id
+            if (onEdit != null && shown is ItemShown.Here) TextButton({ onEdit(shown.view) }, enabled = !isTypingDue) { Text(stringResource(R.string.item_edit)) }
             if (onThrowAway != null && shown is ItemShown.Here) TextButton({ onThrowAway(shown.view) }) { Text(stringResource(R.string.trash_throw)) }
         }
+        if (isFormWaiting) Waits()
         when (shown) {
             null -> Text(stringResource(R.string.agenda_loading))
             ItemShown.Missing -> Text(stringResource(R.string.item_missing))
@@ -325,7 +351,7 @@ private fun ItemDetails(view: UserData.ItemView, conflicted: Boolean, editor: It
     val typingDue = editor?.due?.collectAsStateWithLifecycle()?.value?.itemId == view.id
     val remindersEdited = dated?.takeIf { held != null && !typingDue }
     item.dueAt?.let { Text("${stringResource(R.string.cell_due_at)} · ${shown(it)}") }
-    if (dated != null) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
+    if (dated != null && (ItemCreate.Dates.of(view.kind) != ItemCreate.Dates.SPAN || item.dueAt != null)) DueEdit(view, item.allDay == true, canMove = item.dueAt != null && !held.isNullOrEmpty(), dated)
     val reminders = held ?: ItemEdits.readable(item.fields)
     if (reminders.isNotEmpty() || dated != null) Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
     if (dated != null && held == null) Text(stringResource(R.string.item_reminders_unread), style = MaterialTheme.typography.bodySmall)
@@ -391,34 +417,30 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
             modifier = Modifier.testTag(ITEM_DUE_TIME),
         )
     }
-    Text(stringResource(R.string.item_due_shape), style = MaterialTheme.typography.bodySmall)
-    if (canMove) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = typing.moveReminders,
-                onCheckedChange = editor::moveRemindersWithDue,
-                modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS),
-                enabled = typable,
-            )
-            Text(stringResource(R.string.item_due_move_reminders))
-        }
-    }
-    (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move?.let { plan ->
-        plan.reminders?.let { moved ->
-            Text(stringResource(R.string.item_due_moved, moved.sorted().joinToString(", ") { shown(DateValue.At(it)) }))
-        }
-        if (plan.notMoved) Text(stringResource(R.string.item_due_not_moved))
-        if (plan.merged) Text(stringResource(R.string.item_due_merged))
-        if (plan.late.isNotEmpty()) {
-            Text(
-                stringResource(R.string.item_due_late, plan.late.sorted().joinToString(", ") { shown(DateValue.At(it)) }),
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
+    if (ItemChange.draftOf(view).dates == ItemCreate.Dates.DUE) Text(stringResource(R.string.item_due_shape), style = MaterialTheme.typography.bodySmall)
+    RemindersWithDue(canMove, typing.moveReminders, (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move, typable, onMoves = editor::moveRemindersWithDue)
     Row {
         TextButton(onClick = { editor.saveDue(view) }, enabled = typable) { Text(stringResource(R.string.item_save)) }
         TextButton(onClick = editor::cancelDue) { Text(stringResource(R.string.item_cancel)) }
+    }
+}
+
+/** Whether the reminders go with a due time being typed, or a start when it [isStart], asked where there [canMove] any, and what [move] does to them. */
+@Composable
+internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.DueMove?, enabled: Boolean, isStart: Boolean = false, onMoves: (Boolean) -> Unit) {
+    fun listed(reminders: List<Instant>) = reminders.sorted().joinToString(", ") { shown(DateValue.At(it)) }
+    if (canMove) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = moves, onCheckedChange = onMoves, modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS), enabled = enabled)
+            Text(stringResource(R.string.item_due_move_reminders))
+        }
+    }
+    if (move == null) return
+    move.reminders?.let { Text(stringResource(R.string.item_due_moved, listed(it))) }
+    if (move.notMoved) Text(stringResource(if (move.reshaped) R.string.item_due_reshaped else R.string.item_due_not_moved))
+    if (move.merged) Text(stringResource(R.string.item_due_merged))
+    if (move.late.isNotEmpty()) {
+        Text(stringResource(if (isStart) R.string.item_start_late else R.string.item_due_late, listed(move.late)), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -449,6 +471,7 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
     val refused by editor.refusal.collectAsStateWithLifecycle()
     val why = refused?.takeIf { it.itemId == itemId }?.why ?: return
     val text = when (why) {
+        ItemEdits.Refusal.TOO_LONG -> R.string.words_too_long
         ItemEdits.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time
         ItemEdits.Refusal.ALREADY_THERE -> R.string.item_refused_already_there
         ItemEdits.Refusal.OUT_OF_YEARS -> R.string.item_refused_out_of_years
@@ -489,11 +512,18 @@ private fun shown(value: DateValue): String = when (value) {
 
 private val SHOWN_AT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of(DISPLAY_ZONE))
 
+private fun foldName(fold: AgendaList.Fold): Int = when (fold) {
+    AgendaList.Fold.LATER -> R.string.agenda_far
+    AgendaList.Fold.PAST -> R.string.agenda_long_past
+    AgendaList.Fold.DONE -> R.string.agenda_done
+}
+
 /** The key, and test tag, of a row of the list. */
 fun agendaRowKey(row: AgendaList.Row): String = "agenda:${row.key}"
 
 const val AGENDA_LIST = "agenda-list"
-const val AGENDA_DONE = "agenda-done"
+/** Before the name of an [AgendaList.Fold]. */
+const val AGENDA_FOLD = "agenda-fold-"
 const val ITEM_SCREEN = "item-screen"
 const val ITEM_DUE_DATE = "item-due-date"
 const val ITEM_DUE_TIME = "item-due-time"
