@@ -39,7 +39,7 @@ def test_the_cases_reach_every_answer():
 @pytest.mark.parametrize("operation", ["purge", "purge_capture"])
 def test_a_purge_takes_what_an_answered_mutation_wrote(operation):
     """Else nothing would ask whether the Outbox loses its content too (D50)."""
-    lines, _ = owner_cases.written(owner_cases.SEED, [(operation, number) for number in range(100)])
+    lines, _ = owner_cases.written(owner_cases.SEED, [(operation, number) for number in range(300)])
     taken = 0
     for _, line in lines:
         case = json.loads(line)
