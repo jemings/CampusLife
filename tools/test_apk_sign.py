@@ -24,6 +24,7 @@ LICENCES = {
     **{name: (TOOLS.parent / "apps/android/app/src/main/resources" / name).read_text(encoding="utf-8") for name in apk_check.LICENCES},
 }
 PASSWORD = "only-for-this-test"
+CLIENT_SECRET = "a-client-secret-only-for-this-test"
 
 SDK = os.environ.get("ANDROID_HOME")
 if os.environ.get("CAMPUSLIFE_REQUIRE_ANDROID_SDK") == "1" and not SDK:
@@ -88,7 +89,7 @@ class SignedApkTest(unittest.TestCase):
         (self.sdk / "build-tools/1.0.0/aapt2").symlink_to(real / "aapt2")
         (self.sdk / "build-tools/1.0.0/apksigner").write_text(f"""#!/bin/sh
 echo "$@" >> "{self.commands}"
-[ "$1" != sign ] || {{ stat -c %a "{self.folder}/signing-key" "{self.folder}/signing-key/key"; env | grep -o ^KEYSTORE_BASE64; }} >> "{self.seen}"
+[ "$1" != sign ] || {{ stat -c %a "{self.folder}/signing-key" "{self.folder}/signing-key/key"; env | grep -oE "^(KEYSTORE_BASE64|GH_APP_CLIENT_SECRET)"; }} >> "{self.seen}"
 exec "{real}/apksigner" "$@"
 """)
         (self.sdk / "build-tools/1.0.0/apksigner").chmod(0o755)
@@ -101,7 +102,7 @@ exec "{real}/apksigner" "$@"
         return run(sys.executable, self.folder / "tools/apk_sign.py", *arguments, env={**os.environ, "GITHUB_OUTPUT": str(self.outputs), "ANDROID_HOME": str(self.sdk), **environment})
 
     def sign(self, key: str = "right", apk: Path | None = None, *, sha256: str | None = None, **environment) -> subprocess.CompletedProcess:
-        secrets = {"KEYSTORE_BASE64": base64.b64encode(self.keys[key][0].read_bytes()).decode(), "KEYSTORE_PASSWORD": PASSWORD}
+        secrets = {"KEYSTORE_BASE64": base64.b64encode(self.keys[key][0].read_bytes()).decode(), "KEYSTORE_PASSWORD": PASSWORD, "GH_APP_CLIENT_SECRET": CLIENT_SECRET}
         apk = apk or self.apk
         ran = self.program("sign", apk, sha256 or apk_sign.sha256_of(apk), self.signed, self.key_folder, **{**secrets, **environment})
         self.assertFalse(self.key_folder.exists(), "the key is still on the disk")
@@ -111,9 +112,12 @@ exec "{real}/apksigner" "$@"
         return ran
 
     def by_hand(self, *signers: str, apk: Path | None = None, options: tuple[str, ...] = ()) -> Path:
-        """Signed by apksigner without the program."""
+        """Signed by apksigner without the program, but with the client secret in it."""
+        released = shutil.copyfile(apk or self.apk, self.folder / "released.apk")
+        with zipfile.ZipFile(released, "a") as opened:
+            opened.writestr(apk_sign.CLIENT_SECRET_ENTRY, CLIENT_SECRET)
         each = [part for name in signers for part in ("--next-signer", "--ks", self.keys[name][0], "--ks-pass", f"pass:{PASSWORD}", "--v1-signer-name", name)][1:]
-        ok(apk_check.newest_aapt2().with_name("apksigner"), "sign", *each, *options, "--out", self.signed, apk or self.apk)
+        ok(apk_check.newest_aapt2().with_name("apksigner"), "sign", *each, *options, "--out", self.signed, released)
         return self.signed
 
     def assertStops(self, ran: subprocess.CompletedProcess, *said: str) -> None:
@@ -144,6 +148,28 @@ exec "{real}/apksigner" "$@"
         for broken in ("%%%", "키"):
             self.assertStops(self.sign(KEYSTORE_BASE64=broken), "ANDROID_KEYSTORE_BASE64", "signing_key.py upload")
         self.assertFalse(self.signed.exists())
+
+    def test_the_client_secret_is_in_the_signed_apk_and_in_no_other(self):
+        before = self.apk.read_bytes()
+        ran = self.sign(GH_APP_CLIENT_SECRET=f"{CLIENT_SECRET}\n")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        with zipfile.ZipFile(self.signed) as opened:
+            self.assertEqual(opened.read("assets/github-app-secret").decode(), CLIENT_SECRET)
+        self.assertEqual(self.apk.read_bytes(), before)
+        self.assertEqual(self.outputs.read_text(), f"sha256={apk_sign.sha256_of(self.signed)}\n")
+
+    def test_without_the_client_secret_or_with_one_in_the_open_nothing_is_signed(self):
+        for broken in ("", " ", "a b", "비밀"):
+            self.assertStops(self.sign(GH_APP_CLIENT_SECRET=broken), "GH_APP_CLIENT_SECRET", "docs/RELEASE.md")
+        known = shutil.copyfile(self.apk, self.folder / "known.apk")
+        with zipfile.ZipFile(known, "a") as opened:
+            opened.writestr(apk_sign.CLIENT_SECRET_ENTRY, "x")
+        self.assertStops(self.sign(apk=known), "새로 만드세요")
+        self.assertFalse(self.signed.exists())
+
+    def test_the_check_refuses_an_apk_that_cannot_connect_github(self):
+        ok(apk_check.newest_aapt2().with_name("apksigner"), "sign", "--ks", self.keys["right"][0], "--ks-pass", f"pass:{PASSWORD}", "--out", self.signed, self.apk)
+        self.assertStops(self.program("check", self.signed, "1.2.3"), "assets/github-app-secret")
 
     def test_an_apk_that_is_not_the_one_that_was_checked_is_not_signed(self):
         self.assertStops(self.sign(sha256="0" * 64), "android 검사를 통과한 파일")
