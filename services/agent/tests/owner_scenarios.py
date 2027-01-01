@@ -911,6 +911,13 @@ PURGE_CAPTURE: dict[str, PurgeOfCapture] = {
             item(3, NOTE, "note", "3주차 정리", fields=CITES_THE_RECORDING), item(4, OTHER_NOTE, "note", "소리", fields=cites({"kind": "media_time", "blob": AUDIO, "start_ms": 0, "end_ms": 1})),
         ),
     ),
+    "recording_whose_sound_went_before": PurgeOfCapture(
+        "The note that cites a time of it was marked as its sound went, and keeps the time of that: nothing it was written from goes now. The one written since is marked now.",
+        given=(
+            commit(1, CAPTURE, (segment(FIRST_FILE, AUDIO, 0),), origin={"type": "record"}, user_note="3주차"), item(2, NOTE, "note", "3주차 정리", fields=CITES_THE_RECORDING),
+            Purge(AUDIO), item(3, OTHER_NOTE, "note", "늦은 정리", fields=CITES_THE_RECORDING),
+        ),
+    ),
     "one_whose_file_was_purged": PurgeOfCapture("Its file was purged before, and the row of what was typed with it is what is left to go.", given=(
         commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),), user_note="칠판"), Purge(PHOTO),
     )),

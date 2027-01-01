@@ -630,7 +630,7 @@ def _purge_capture(tx: Tx, capture_id: str) -> list[tuple[str, PurgeTarget, tupl
     for each in (*(EntityRef(Entity.RELATION, identifier) for identifier in target.relations), *gone):
         store.write(tx, each, None)
     conflict_records.purge_with(tx, gone)
-    marked = {item["id"]: item for item, sources in _written_items(tx) if subject in sources.cited and item.get("evidence_purged_at") != now}
+    marked = {item["id"]: item for item, sources in _written_items(tx) if subject in sources.cited and "evidence_purged_at" not in item}
     for item_id, item in marked.items():
         store.write(tx, EntityRef(Entity.ITEM, item_id), {**item, "evidence_purged_at": now})
     return [*purges, (_journal(tx, target, now), target, tuple(marked), cancelled)]

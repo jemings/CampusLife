@@ -70,10 +70,11 @@ class DeletingTest {
     private fun photo(content: String) =
         phone.captures.capture(Origin(OriginType.CAMERA), listOf(Incoming({ content.byteInputStream() }, PHOTO)))
 
-    private fun recording(sounds: List<String>, photos: List<String> = emptyList()) = phone.captures.capture(
+    private fun recording(sounds: List<String>, photos: List<String> = emptyList(), note: String? = null) = phone.captures.capture(
         Origin(OriginType.RECORD),
         sounds.mapIndexed { at, sound -> Incoming({ sound.byteInputStream() }, NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = at.toLong())) } +
             photos.map { Incoming({ it.byteInputStream() }, PHOTO) },
+        userNote = note,
     )
 
     private fun things(capture: String): List<Thing> = runBlocking { Lectures(phone.db, phone.items).observeStock().first() }.of(capture)
@@ -265,13 +266,40 @@ class DeletingTest {
         assertEquals(Deleting.Answer.Gone, deleting.plan(whole))
     }
 
+    /** Its sound went before, for which the first was marked; the other was made since. */
+    @Test
+    fun `no Item changes that is not named, and one that lost the sound before keeps the time of that`() {
+        val capture = recording(listOf("소리"), note = "강의실이 바뀜")
+        fun cites(title: String) = citing(title, """{"v":1,"kind":"media_time","capture":"$capture","start_ms":0,"end_ms":1000}""")
+        fun row(id: String) = phone.items.item(id)!!.row
+        val marked = cites("3분의 카드")
+        things(capture).first { it is Thing.Sound }.let { deleting.delete(it, asked(it), emptySet()) }
+        val since = cites("나중에 만든 카드")
+        val before = listOf(marked, since).map(::row)
+        assertEquals(listOf(true, false), before.map { "evidence_purged_at" in it })
+        phone.time.pass(Duration.ofMinutes(5))
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        deleting.delete(whole, plan, emptySet())
+
+        assertEquals(setOf(marked, since), plan.made.mapTo(HashSet()) { it.id })
+        assertEquals(listOf(true, false), listOf(marked, since).map(::row).zip(before) { after, was -> after == was })
+    }
+
+    @Test
+    fun `a sound that another Capture has too is said to stay there`() {
+        val capture = recording(listOf("소리", "둘째"), note = "강의실이 바뀜")
+        shared("소리" to AttachmentRole.FILE)
+
+        val plan = asked(Thing.Words(captureOf(capture)))
+
+        assertEquals(1 to setOf(original("둘째")), plan.staysElsewhere to plan.originals)
+    }
+
     @Test
     fun `an Item that only cites a moment of a recording is named when the whole Capture goes`() {
-        val capture = phone.captures.capture(
-            Origin(OriginType.RECORD),
-            listOf(Incoming({ "소리".byteInputStream() }, NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))),
-            userNote = "강의실이 바뀜",
-        )
+        val capture = recording(listOf("소리"), note = "강의실이 바뀜")
         citing("3분의 카드", """{"v":1,"kind":"media_time","capture":"$capture","start_ms":0,"end_ms":1000}""")
 
         assertEquals(mapOf("3분의 카드" to true), chosen(Thing.Words(captureOf(capture))))

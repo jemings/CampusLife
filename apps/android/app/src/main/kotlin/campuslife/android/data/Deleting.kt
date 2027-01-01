@@ -138,7 +138,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
                 originals,
                 recordings,
                 // What is made of it has its words copied, whatever its files are.
-                made = madeOf(own, originals + recordings, setOf(capture), cut = emptyList()).map { it.copy(mayHoldIt = true) },
+                made = madeOf(own, originals + capture, setOf(capture), cut = emptyList()).map { it.copy(mayHoldIt = true) },
                 whole = capture,
                 withPhotos = own.count { it.role == AttachmentRole.PHOTO },
                 withFiles = own.count { it.role != AttachmentRole.PHOTO && it.role != AttachmentRole.AUDIO_SEGMENT },

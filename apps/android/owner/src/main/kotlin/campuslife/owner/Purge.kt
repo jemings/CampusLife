@@ -63,7 +63,8 @@ internal fun purge(rows: Rows, sha256: String, chosen: Set<String>, now: String,
 /**
  * Removes the Capture [id]: each Blob that is a file of it alone, by sha256, as [purge] does, and then what is left of it. The
  * writes of that have the order of a purge: Relations, Attachments whose Blobs another Capture holds too, the Capture,
- * ConflictRecords, then the Items marked. Everything is judged before the first write.
+ * ConflictRecords, then the Items marked that are not yet: one that lost the sound before keeps the time of that. Everything is
+ * judged before the first write.
  */
 internal fun purgeCapture(rows: Rows, id: String, now: String): Purge {
     val capture = Ref(Entity.CAPTURE, id)
@@ -82,7 +83,7 @@ internal fun purgeCapture(rows: Rows, id: String, now: String): Purge {
     val records = gone.flatMap { ref -> rows.holding(Entity.CONFLICT_RECORD, "$ref").filter { (_, record) -> targetOf(record) == ref } }.map { it.first }
     for (ref in relationsAt(rows, gone.map(Ref::toString).toSet()) + gone + byId(records)) rows.bury(ref, purgedAt = now)
     val citing = rows.holding(Entity.ITEM, id).toMap()
-        .filterValues { Sources.of(it).cites(setOf("$capture")) && it[EVIDENCE_PURGED_AT].textOrNull() != now }
+        .filterValues { Sources.of(it).cites(setOf("$capture")) && EVIDENCE_PURGED_AT !in it }
     for (ref in byId(citing.keys)) rows.write(ref, JsonObject(citing.getValue(ref) + (EVIDENCE_PURGED_AT to JsonPrimitive(now))))
     return Purge.Purged(alone)
 }
