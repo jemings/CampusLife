@@ -42,6 +42,6 @@ class RoomOwnerComparisonTest {
         const val SHOWN = 5
 
         /** The operations that write to a store; the others are the module's own (OwnerComparisonTest). */
-        val LEAST = mapOf("apply" to 3000, "purge" to 900, "expire" to 900)
+        val LEAST = mapOf("apply" to 3000, "purge" to 900, "purge_capture" to 900, "expire" to 900)
     }
 }

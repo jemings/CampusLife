@@ -32,8 +32,8 @@ class OwnerComparisonTest {
         const val STACK = 1500
 
         /** A run says nothing of an operation it leaves out, nor of files that are all alike. */
-        val LEAST = mapOf("apply" to 3000, "purge" to 900, "media_type" to 1800, "canonical_json" to 300, "expire" to 900)
-        val KINDS = mapOf("purge" to 2, "media_type" to 20)
+        val LEAST = mapOf("apply" to 3000, "purge" to 900, "purge_capture" to 900, "media_type" to 1800, "canonical_json" to 300, "expire" to 900)
+        val KINDS = mapOf("purge" to 2, "purge_capture" to 2, "media_type" to 20)
 
         /** The shortest are the easiest to cut down to a vector. */
         const val SHOWN = 5
