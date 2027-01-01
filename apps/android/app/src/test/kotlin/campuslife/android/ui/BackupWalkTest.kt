@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.github.Answer
 import campuslife.android.github.Ask
 import campuslife.android.github.Connection
 import campuslife.android.github.ConnectionFile
@@ -10,6 +11,7 @@ import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.GitHubUrl
 import campuslife.android.github.Repositories
 import campuslife.android.github.chosen
+import campuslife.android.github.tokens
 import campuslife.android.ui.BackupState.Choosing
 import campuslife.android.ui.BackupState.Using
 import java.io.File
@@ -19,6 +21,8 @@ import kotlin.random.Random
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,14 +44,14 @@ class BackupWalkTest {
         val been = mutableSetOf<String>()
         repeat(WALKS) { seed -> Walk(Random(seed), been).run { "walk $seed: $it" } }
 
-        // Two that are said are too rare to walk into: BackupModelTest goes there.
+        // What is taken out is too rare to walk into: BackupModelTest goes there.
         assertEquals(
             setOf(
                 "Reading", "Unconnected", "AtGitHub", "NoBrowser", "Approving", "MustRenew", "Ending", "Unlisted", "Uninstalled", "Listed", "Asked", "Fit", "Refused", "Moved", "Unknown",
-                "said Declined", "said NotThisOne", "said Trouble", "said MaybeMade", "said StillValid", "said Disconnected", "said NoBrowser",
-                "fault TAKEN", "fault REFUSED", "note HOLDS_BACKUP", "note MADE_BEFORE", "question",
+                "said Declined", "said NotThisOne", "said Trouble", "said NotDone", "said MaybeMade", "said StillValid", "said Disconnected", "said NoBrowser",
+                "fault Taken", "fault Refused", "note HOLDS_BACKUP", "note MADE_BEFORE", "question", "a wish taken back",
             ),
-            been - "said Hidden" - "said Refused",
+            been - "said Refused" - "said NotMade" - "fault Hidden",
         )
     }
 
@@ -62,6 +66,10 @@ class BackupWalkTest {
         private var done = false
         private var requests = 0
         private var page: GitHubUrl? = null
+
+        /** The marks of what was asked for and is not any more, and the repository that the user presses on. */
+        private val takenBack = mutableSetOf<String>()
+        private var pressed: Long? = null
         private var model = process()
         private val state get() = model.state.value
 
@@ -78,7 +86,12 @@ class BackupWalkTest {
         /** What would have ended the app. */
         private var crash: Throwable? = null
 
-        private fun answered(ask: Ask) = if (random.nextInt(10) >= lost) gitHub.send(ask) else throw GitHubTrouble.Offline().also { if (done) gitHub.send(ask) }
+        private fun answered(ask: Ask): Answer {
+            if (random.nextInt(10) >= lost) return gitHub.send(ask)
+            if (!done && random.nextBoolean()) throw GitHubTrouble.Unreached()
+            if (done) gitHub.send(ask)
+            throw GitHubTrouble.Offline()
+        }
 
         /** A repository as users have them: new, with things of the user's own, or with a backup. */
         private fun repo() = gitHub.repo(files = listOf(arrayOf(), arrayOf("diary.md"), arrayOf("campuslife/backup.json")).random(random))
@@ -105,7 +118,7 @@ class BackupWalkTest {
         private fun step() {
             when (random.nextInt(16)) {
                 0, 1 -> did("the network") { lost = listOf(0, 0, 5, 10).random(random).also { done = random.nextInt(4) > 0 } }
-                2 -> did("the front") { if (random.nextBoolean()) model.unseen() else model.look() }
+                2 -> fold()
                 3 -> did("another process") {
                     if (random.nextInt(8) == 0) rig.key.lose()
                     model = process()
@@ -115,6 +128,14 @@ class BackupWalkTest {
                 6, 7 -> back()
                 else -> if (state is BackupState.AtGitHub && random.nextInt(4) > 0) back() else press()
             }
+        }
+
+        private fun fold() {
+            val said = state.said
+            val chosen = model.connected.value?.chosen?.repository?.id
+            did("the front") { if (random.nextBoolean()) model.unseen() else model.look() }
+            val connection = model.connected.value!!
+            if ((said is Said.NotDone || said is Said.Refused) && connection.tokens != null && connection.chosen?.repository?.id == chosen) assertEquals("the answer to a press", said, state.said)
         }
 
         private fun changeAtGitHub() {
@@ -129,7 +150,7 @@ class BackupWalkTest {
                 6 -> mine.randomOrNull(random)?.let { did("given away") { it.owner = gitHub.account() } }
                 7 -> mine.randomOrNull(random)?.let { did("renamed") { it.name = FakeGitHub.word("name") } }
                 // Repositories of the account that the app does not see.
-                else -> did("hidden") { gitHub.taken += listOf("campuslife-backup", "campuslife-backup-2", "mine").random(random) }
+                else -> did("hidden") { gitHub.taken += model.connected.value?.wish?.name ?: listOf("campuslife-backup", "campuslife-backup-2", "mine").random(random) }
             }
         }
 
@@ -154,16 +175,20 @@ class BackupWalkTest {
                 .filter { it is Part.Button && it.enabled || it is Part.Row && it.enabled && it.found.unfit == null || it is Part.End && random.nextInt(4) == 0 || it is Part.NameField }
                 // The names are others in every run, and a seed is to be the same walk.
                 .sortedBy { part -> (part as? Part.Row)?.let { row -> gitHub.installations.flatMap { it.repositories }.indexOfFirst { it.id == row.found.id } } ?: -1 }
-            when (val part = offered.randomOrNull(random)) {
+            // One button among many, and the one with the most to go wrong after it.
+            val makes = offered.filter { it is Part.Button && it.press == Press.Of.MAKE }
+            when (val part = (offered + makes + makes + makes).randomOrNull(random)) {
                 is Part.Button -> when (val press = part.press) {
                     is Press.Of -> {
+                        if (press == Press.Of.USE_EVEN_SO) pressed = (before as Choosing.Listed).question?.id
                         did("$press") { press.does(model) }
-                        val saidAlready = press == Press.Of.MAKE && (before as Choosing.Listed).name.fault == NewName.Fault.REFUSED
+                        val saidAlready = press == Press.Of.MAKE && (before as Choosing.Listed).name.fault == NewName.Fault.Refused
                         assertTrue("$press does nothing in $before", state != before || requests > asked || saidAlready)
                     }
                     is Press.Open -> did("a page") { if (random.nextInt(3) == 0) model.noBrowser() }
                 }
                 is Part.Row -> {
+                    pressed = part.found.id
                     did("a repository") { model.choose(part.found) }
                     assertTrue("nothing is asked of ${part.found}", requests > asked)
                 }
@@ -184,11 +209,28 @@ class BackupWalkTest {
         private fun did(what: String, how: () -> Unit) {
             trail += what
             val asked = requests
+            val before = model.connected.value
             how()
+            wished(before, model.connected.value!!)
             val using = state as? Using.Fit ?: return
             if (requests == asked) return
             val repo = gitHub.installations.flatMap { it.repositories }.single { it.id == using.chosen.repository.id }
             assertEquals("$using", "private" to using.chosen.repository.ownerId, repo.visibility to repo.owner.id)
+        }
+
+        /** What the user took back comes by no way but a press on it, or as the only one there is. */
+        private fun wished(before: Connection?, now: Connection) {
+            val seen = gitHub.installations.flatMap { it.repositories }
+            val chosen = now.chosen?.repository?.id
+            if (chosen != null && chosen != before?.chosen?.repository?.id && chosen != pressed) {
+                assertTrue("taken back, and chosen by itself", seen.single { it.id == chosen }.description !in takenBack || seen.size == 1)
+            }
+            pressed = null
+            val wish = before?.wish?.takeIf { it != now.wish } ?: return
+            if (seen.none { it.id == chosen && it.description == wish.mark }) {
+                takenBack += wish.mark
+                been += "a wish taken back"
+            }
         }
 
         private fun holds() {
@@ -201,9 +243,9 @@ class BackupWalkTest {
             val fits = when (now) {
                 is BackupState.Unconnected -> connection == Connection.None
                 is BackupState.AtGitHub, BackupState.NoBrowser -> connection is Connection.UnderWay
-                is BackupState.MustRenew -> connection is Connection.MustRenew && connection.chosen?.repository?.name == now.repository
+                is BackupState.MustRenew -> connection is Connection.MustRenew && connection.chosen?.repository?.name == now.repository && connection.wish?.name == now.wished
                 is Choosing -> if (connection is Connection.Connected) now.instead?.chosen == connection.chosen else connection is Connection.Unchosen && now.instead == null
-                is Using -> connection is Connection.Connected && now.chosen == connection.chosen
+                is Using -> connection is Connection.Connected && now.chosen == connection.chosen && connection.wish == null
                 BackupState.Reading, BackupState.Approving, BackupState.Ending -> false
             }
             assertTrue("$now over $connection", fits)
@@ -220,45 +262,101 @@ class BackupWalkTest {
             been += state.javaClass.simpleName
             state.said?.let { been += "said ${it.javaClass.simpleName}" }
             (state as? Using)?.note?.let { been += "note $it" }
-            (state as? Choosing.Listed)?.name?.fault?.let { been += "fault $it" }
+            (state as? Choosing.Listed)?.name?.fault?.let { been += "fault ${it.javaClass.simpleName}" }
             if ((state as? Choosing.Listed)?.question != null) been += "question"
         }
     }
 
-    /** The user disconnects before or after each single request of a refresh, a look, a change and a making. */
+    /** What GitHub answers as the connection ends under a request: what it does for it, before or after, or that it does not. */
+    private enum class Meanwhile(val refusal: Answer? = null) {
+        BEFORE, AFTER,
+        NOT_KNOWN(FakeGitHub.answer(401, FakeGitHub.message("Bad credentials"))),
+        FORBIDDEN(FakeGitHub.answer(403, FakeGitHub.message("no"))),
+        LIMITED(FakeGitHub.answer(429, FakeGitHub.message("limit"), "retry-after" to "60")),
+        MISSING(FakeGitHub.answer(404, FakeGitHub.message("Not Found"))),
+        INVALID(FakeGitHub.answer(422, FakeGitHub.message("no"))),
+        DOWN(FakeGitHub.answer(502, FakeGitHub.message("no"))),
+        ENDED(FakeGitHub.answer(200, buildJsonObject { put("error", "bad_refresh_token") })),
+    }
+
+    /** The user disconnects at each single request of a refresh, a look, a choice, a change and a making, and may connect another account at once. */
     @Test
-    fun `no connection comes back and no token is left, wherever the user disconnects`() {
-        var runs = 0
-        for (after in listOf(false, true)) for (at in 0 until 30) {
-            val gitHub = FakeGitHub(clock)
-            val rig = GitHubRig(gitHub, File(folder.newFolder(), "connection"), clock)
+    fun `no connection comes back and no token is left, wherever the user disconnects, and the next connection is its own`() {
+        for (again in listOf(false, true)) for (meanwhile in Meanwhile.entries) {
+            val cuts = generateSequence(0) { it + 1 }.map { at -> Cut(meanwhile, again, at).run() }.takeWhile { it != null }.toList()
+            assertTrue("$meanwhile: $cuts", cuts.size >= 12 && cuts.any { "/login/oauth/access_token" in it!! } && cuts.last()!!.startsWith("POST") && "/user/repos" in cuts.last()!!)
+        }
+    }
+
+    private inner class Cut(private val meanwhile: Meanwhile, private val again: Boolean, private val at: Int) {
+        private val gitHub = FakeGitHub(clock)
+        private val rig = GitHubRig(gitHub, File(folder.newFolder(), "connection"), clock)
+        private var count = 0
+        private var cut: String? = null
+        private var cutting = false
+        private lateinit var next: FakeGitHub.Repo
+        private lateinit var access: String
+        private lateinit var model: BackupModel
+
+        private fun answer(ask: Ask): Answer {
+            if (cutting || ask.url.text.endsWith("/credentials/revoke") || count++ != at) return gitHub.send(ask)
+            if (meanwhile == Meanwhile.AFTER) return gitHub.send(ask).also { end(ask) }
+            end(ask)
+            return meanwhile.refusal ?: gitHub.send(ask)
+        }
+
+        private fun end(ask: Ask) {
+            cut = "${ask.method} ${ask.url}"
+            cutting = true
+            thread {
+                model.disconnect()
+                if (again) connectAnother()
+            }.join(20_000)
+            cutting = false
+        }
+
+        private fun connectAnother() {
+            gitHub.user = gitHub.account()
+            gitHub.installations.clear()
+            next = gitHub.repo()
+            gitHub.install(next)
+            model.connect()
+            val page = model.state.value.page!!
+            model.opened()
+            model.returned(gitHub.approve(page))
+            access = model.connected.value!!.tokens!!.access
+        }
+
+        /** The request that it was ended under, if there was one. */
+        fun run(): String? {
             gitHub.install(gitHub.repo(), gitHub.repo())
             rig.approved().also { connection -> Repositories(connection).run { choose(gitHub.user.login, reach().repositories.first().id) } }
             gitHub.expire()
-            var count = 0
-            var cut: String? = null
-            lateinit var model: BackupModel
-            fun end(ask: Ask) {
-                cut = ask.url.text
-                thread { model.disconnect() }.join(5_000)
-            }
-            val connection = rig.process({ ask ->
-                val mine = if (ask.url.text.endsWith("/credentials/revoke")) -1 else count++
-                if (mine == at && !after) end(ask)
-                gitHub.send(ask).also { if (mine == at && after) end(ask) }
-            })
+            val connection = rig.process(::answer)
             model = BackupModel(connection, CoroutineScope(Dispatchers.Unconfined))
-            model.look()
-            model.change()
-            model.make()
-            if (cut == null) continue
-            runs++
-            val where = "request $at, $cut, ${if (after) "after" else "before"} GitHub's answer"
-            assertEquals(where, Connection.None, connection.now())
-            assertEquals(where, Connection.None, ConnectionFile(rig.file, rig.key.sealer).read())
-            assertEquals(where, 0, gitHub.valid)
+            val steps = listOf(
+                model::look,
+                model::change,
+                { model.choose((model.state.value as Choosing.Listed).reach.repositories.last()) },
+                model::change,
+                model::make,
+            )
+            for (step in steps) if (cut == null) step()
+            val where = "request $at, $cut, $meanwhile${if (again) ", and another account" else ""}"
+            if (cut == null) return null
+            val now = connection.now()
+            assertEquals(where, now, ConnectionFile(rig.file, rig.key.sealer).read())
+            val state = model.state.value
+            if (again) {
+                assertEquals(where, access to next.id, now.tokens?.access to now.chosen?.repository?.id)
+                assertEquals(where, next.id, (state as Using.Fit).chosen.repository.id)
+            } else {
+                assertEquals(where, Connection.None to BackupState.Unconnected::class, now to state::class)
+            }
+            assertEquals(where, if (again) 1 else 0, gitHub.valid)
+            assertEquals("$where: nothing is made for the one from before", emptyList<String>(), gitHub.own.filter { again && it != next }.map { it.name })
+            return cut
         }
-        assertTrue("$runs", runs >= 14)
     }
 
     private companion object {
