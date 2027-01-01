@@ -9,6 +9,7 @@ import campuslife.android.data.Captures.NewFile
 import campuslife.android.lectures.Thing
 import campuslife.owner.contentOfWhatIsGone
 import campuslife.wire.AttachmentRole
+import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
@@ -69,10 +70,11 @@ class DeletingTest {
     private fun photo(content: String) =
         phone.captures.capture(Origin(OriginType.CAMERA), listOf(Incoming({ content.byteInputStream() }, PHOTO)))
 
-    private fun recording(sounds: List<String>, photos: List<String> = emptyList()) = phone.captures.capture(
+    private fun recording(sounds: List<String>, photos: List<String> = emptyList(), note: String? = null) = phone.captures.capture(
         Origin(OriginType.RECORD),
         sounds.mapIndexed { at, sound -> Incoming({ sound.byteInputStream() }, NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = at.toLong())) } +
             photos.map { Incoming({ it.byteInputStream() }, PHOTO) },
+        userNote = note,
     )
 
     private fun things(capture: String): List<Thing> = runBlocking { Lectures(phone.db, phone.items).observeStock().first() }.of(capture)
@@ -145,7 +147,7 @@ class DeletingTest {
         assertEquals(setOf(original("다른 사진")), phone.files.all())
         assertEquals(1, things(other).size)
         val gone = Deleting.Gone(plan.originals, emptySet())
-        assertEquals(listOf(Trace.RECORDING_FOLDER, Trace.PHOTO_FOLDER, Trace.EXCERPTS, Trace.NOTIFICATIONS).map { it to gone }, cleared)
+        assertEquals(listOf(Trace.RECORDING_FOLDER, Trace.PHOTO_FOLDER, Trace.EXCERPTS, Trace.FORMS, Trace.NOTIFICATIONS).map { it to gone }, cleared)
     }
 
     @Test
@@ -214,6 +216,154 @@ class DeletingTest {
         assertEquals(emptyList<String>(), filesWith("비밀 하나"))
         assertEquals("the rest is there", 20, phone.items.items().size)
     }
+
+    /** What was typed or shared is in no file: it goes with its Capture (D55). */
+    @Test
+    fun `a quick note goes for good with the Items chosen, and its words are in no place any more`() {
+        val capture = words("비밀 하나", "https://example.invalid/비밀")
+        val goes = task(capture, "함께 지울 일")
+        val stays = alsoMade(capture, "남길 메모", "비밀 아닌 말")
+        val other = words("남는 글")
+
+        val plan = asked(thing(capture))
+        assertEquals(capture, plan.whole)
+        assertEquals(emptySet<String>(), plan.originals)
+        assertEquals(setOf(goes, stays), plan.made.map { it.id }.toSet())
+        assertFalse("the words go", plan.wordsStay)
+
+        assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), plan, setOf(goes)))
+
+        assertNothingLeftOf("비밀 하나")
+        assertNothingLeftOf("example.invalid")
+        assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+        assertEquals(listOf(stays), phone.items.items().map { it.id })
+        assertEquals(listOf(other), runBlocking { review.observe().first() }.captures.map { it.id })
+        assertEquals(Trace.entries - setOf(Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE), cleared.map { it.first })
+    }
+
+    @Test
+    fun `a Capture goes with what was taken in with it, but for what another has too`() {
+        val capture = phone.captures.capture(
+            Origin(OriginType.SHARE),
+            listOf(
+                Incoming({ "칠판".byteInputStream() }, PHOTO), Incoming({ "같은 사진".byteInputStream() }, PHOTO),
+                Incoming({ "비밀 하나를 적은 글".byteInputStream() }, NewFile(AttachmentRole.TEXT, CloudPolicy.LOCAL_ONLY)),
+            ),
+            userNote = "비밀 하나",
+        )
+        val other = photo("같은 사진")
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        assertEquals(listOf(2, 1, 1), listOf(plan.withPhotos, plan.withFiles, plan.staysElsewhere))
+        assertEquals(setOf("칠판", "비밀 하나를 적은 글").map(::original).toSet(), plan.originals)
+
+        deleting.delete(whole, plan, emptySet())
+
+        assertNothingLeftOf("비밀 하나")
+        assertEquals(setOf(original("같은 사진")), phone.files.all())
+        assertEquals(1, things(other).size)
+        assertEquals(Deleting.Answer.Gone, deleting.plan(whole))
+    }
+
+    /** Its sound went before, for which the first was marked; the other was made since. */
+    @Test
+    fun `no Item changes that is not named, and one that lost the sound before keeps the time of that`() {
+        val capture = recording(listOf("소리"), note = "강의실이 바뀜")
+        fun cites(title: String) = citing(title, """{"v":1,"kind":"media_time","capture":"$capture","start_ms":0,"end_ms":1000}""")
+        fun row(id: String) = phone.items.item(id)!!.row
+        val marked = cites("3분의 카드")
+        things(capture).first { it is Thing.Sound }.let { deleting.delete(it, asked(it), emptySet()) }
+        val since = cites("나중에 만든 카드")
+        val before = listOf(marked, since).map(::row)
+        assertEquals(listOf(true, false), before.map { "evidence_purged_at" in it })
+        phone.time.pass(Duration.ofMinutes(5))
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        deleting.delete(whole, plan, emptySet())
+
+        assertEquals(setOf(marked, since), plan.made.mapTo(HashSet()) { it.id })
+        assertEquals(listOf(true, false), listOf(marked, since).map(::row).zip(before) { after, was -> after == was })
+    }
+
+    @Test
+    fun `a sound that another Capture has too is said to stay there`() {
+        val capture = recording(listOf("소리", "둘째"), note = "강의실이 바뀜")
+        shared("소리" to AttachmentRole.FILE)
+
+        val plan = asked(Thing.Words(captureOf(capture)))
+
+        assertEquals(1 to setOf(original("둘째")), plan.staysElsewhere to plan.originals)
+    }
+
+    @Test
+    fun `an Item that only cites a moment of a recording is named when the whole Capture goes`() {
+        val capture = recording(listOf("소리"), note = "강의실이 바뀜")
+        citing("3분의 카드", """{"v":1,"kind":"media_time","capture":"$capture","start_ms":0,"end_ms":1000}""")
+
+        assertEquals(mapOf("3분의 카드" to true), chosen(Thing.Words(captureOf(capture))))
+    }
+
+    /** It was written from what was shared elsewhere, whose whole is there still. */
+    @Test
+    fun `an Item of another Capture that cites a file of this one keeps what it says of its own whole`() {
+        val item = task(text("가".repeat(120_000)), "긴 글 읽기")
+        val capture = shared("칠판" to AttachmentRole.PHOTO, note = "칠판을 찍음")
+        val photo = things(capture).filterIsInstance<Thing.Photo>().single()
+        phone.owner.write {
+            val cites = RelationData("item:$item", RelationType.EVIDENCE, "attachment:${photo.id}")
+            apply(CreateRelation(UUID.randomUUID().toString(), "${cites.from}|evidence|${cites.to}", cites))
+        }
+        val before = body(item)
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        assertEquals(mapOf("긴 글 읽기" to true), chosen(whole))
+        deleting.delete(whole, plan, emptySet())
+
+        assertEquals(before, body(item))
+        assertTrue(before!!.contains("전체"))
+    }
+
+    /** Its words stay as the rest of a file does not, so the shortened copy no longer says where the whole is. */
+    @Test
+    fun `an Item that stays no longer says that the whole is in a text that went with its Capture`() {
+        val capture = text("가".repeat(120_000), note = "긴 글")
+        val stays = task(capture, "남길 일")
+        val whole = Thing.Words(captureOf(capture))
+
+        deleting.delete(whole, asked(whole), emptySet())
+
+        assertTrue(body(stays)!!.endsWith("전체가 든 원본은 영구 삭제했습니다.)"))
+    }
+
+    /** The other Capture is none the Item was made of: no screen leads from it there. */
+    @Test
+    fun `nor when another Capture has the same text`() {
+        val capture = text("가".repeat(120_000), note = "긴 글")
+        text("가".repeat(120_000))
+        val stays = task(capture, "남길 일")
+        val whole = Thing.Words(captureOf(capture))
+
+        deleting.delete(whole, asked(whole), emptySet())
+
+        assertEquals(null, review.beyondBody(stays))
+        assertTrue(body(stays)!!.takeLast(60), body(stays)!!.endsWith("전체가 든 원본은 영구 삭제했습니다.)"))
+    }
+
+    @Test
+    fun `a Capture whose photo a recording going on holds too stays until it has ended`() {
+        val capture = phone.captures.capture(Origin(OriginType.SHARE), listOf(Incoming({ "칠판".byteInputStream() }, PHOTO)), userNote = "칠판 메모")
+        val live = phone.captures.open(Origin(OriginType.RECORD))
+        phone.captures.addFile(live, "칠판".byteInputStream(), PHOTO)
+
+        assertEquals(Deleting.Answer.Unfinished, deleting.plan(Thing.Words(captureOf(capture))))
+    }
+
+    private fun words(note: String?, url: String? = null): String = phone.captures.capture(Origin(OriginType.MANUAL), emptyList(), userNote = note, url = url)
+
+    private fun captureOf(id: String): Capture = wireJson.decodeFromString(Capture.serializer(), phone.db.cache().get("capture", id)!!.data)
 
     /** The files of the app that hold [words] anywhere in their bytes. */
     private fun filesWith(words: String): List<String> {
@@ -434,7 +584,7 @@ class DeletingTest {
         assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), asked(thing(capture)), emptySet()))
 
         assertEquals(emptyList<Thing>(), things(capture))
-        assertEquals(listOf(Trace.EXCERPTS, Trace.NOTIFICATIONS), cleared.map { it.first }.takeLast(2))
+        assertEquals(listOf(Trace.EXCERPTS, Trace.FORMS, Trace.NOTIFICATIONS), cleared.map { it.first }.takeLast(3))
         statements.execSQL("DROP TRIGGER disk_full")
         phone.time.pass(Duration.ofDays(1))
         phone.owner.look()

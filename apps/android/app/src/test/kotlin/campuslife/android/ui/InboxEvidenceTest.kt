@@ -26,12 +26,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.CachedRow
+import campuslife.android.data.Captures
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
@@ -39,11 +41,18 @@ import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.Phone
 import campuslife.android.data.Review
 import campuslife.android.data.UserData
 import campuslife.android.data.memoryDatabase
+import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
+import campuslife.wire.AttachmentRole
+import campuslife.wire.CloudPolicy
 import campuslife.wire.Locator
 import campuslife.wire.Material
+import campuslife.wire.Origin
+import campuslife.wire.OriginType
 import java.io.File
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -125,7 +134,7 @@ class InboxEvidenceTest {
         }
     }
 
-    private fun sources() = EvidenceSources(
+    private fun sources(stock: Stock? = null) = EvidenceSources(
         cited,
         object : ExcerptSource {
             override fun kept(ask: Excerpts.Ask): Excerpt? = this@InboxEvidenceTest.kept
@@ -137,9 +146,35 @@ class InboxEvidenceTest {
             }
         },
         viewer = viewer,
+        stock = MutableStateFlow(stock),
     )
 
     private fun snapshotLine() = text(R.string.inbox_snapshot, "https://example.invalid/notice?p=1", "text/html", "2026-03-02 10:00")
+
+    /** One card is one thing, whatever it holds (D55). */
+    @Test
+    fun `a card with words on it has one button that deletes the whole of it, and one of a shared text alone deletes that`() {
+        Phone(folder.newFolder()).use { phone ->
+            fun shared(note: String?) = phone.captures.capture(
+                Origin(OriginType.SHARE),
+                listOf(Captures.Incoming({ "함께 온 글".byteInputStream() }, Captures.NewFile(AttachmentRole.TEXT, CloudPolicy.LOCAL_ONLY))),
+                userNote = note,
+            )
+            val noted = shared("내일 휴강")
+            val alone = shared(null)
+            val shown = runBlocking { Review(phone.owner, phone.files).observe().first() }
+            val stock = runBlocking { Lectures(phone.db, phone.items).observeStock().first() }
+            val pressed = mutableListOf<Thing>()
+            compose.setContent {
+                CompositionLocalProvider(LocalDeletion provides { thing, _ -> pressed += thing }) { InboxPanes(ONE_PANE, shown, NoInboxActions, sources = sources(stock)) }
+            }
+
+            for (button in compose.onAllNodesWithText(text(R.string.for_good)).run { fetchSemanticsNodes().indices.map(::get) }) button.performScrollTo().performClick()
+
+            assertEquals(setOf(noted to true, alone to false), pressed.map { it.capture to (it is Thing.Words) }.toSet())
+            assertEquals(2, pressed.size)
+        }
+    }
 
     @Test
     fun `a web snapshot's excerpt shows under its card, below what the snapshot says of the fetch`() {

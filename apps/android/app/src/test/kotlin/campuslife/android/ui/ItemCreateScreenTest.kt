@@ -1,8 +1,10 @@
 package campuslife.android.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,9 +18,11 @@ import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.UserData
 import campuslife.android.data.applied
+import campuslife.android.data.hold
 import campuslife.wire.CreateItem
 import campuslife.wire.DateValue
 import campuslife.wire.ItemKind
+import campuslife.wire.Patch
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -65,12 +69,50 @@ class ItemCreateScreenTest {
     fun close() = store.close()
 
     @Test
-    fun `the form makes a task or an event, and no other kind`() {
-        compose.onNodeWithText(text(R.string.kind_task)).assertExists()
-        compose.onNodeWithText(text(R.string.kind_event)).assertExists()
-        for (other in listOf(R.string.kind_assignment, R.string.kind_exam, R.string.kind_note)) {
+    fun `the form makes what has a time, and no other kind`() {
+        for (kind in listOf(R.string.kind_task, R.string.kind_assignment, R.string.kind_exam, R.string.kind_event)) {
+            compose.onNodeWithText(text(kind)).assertExists()
+        }
+        for (other in listOf(R.string.kind_note, R.string.kind_lecture_session, R.string.kind_course)) {
             compose.onNodeWithText(text(other)).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun `an assignment is made for the course chosen, with its body, and not without a course`() {
+        store.db.hold("""{"id":"$COURSE","kind":"course","schema_version":1,"title":"자료구조","fields":{},"rev":1}""")
+        compose.onNodeWithText(text(R.string.kind_assignment)).performClick()
+        compose.onNodeWithTag(CREATE_REPEAT).assertDoesNotExist()
+        type(CREATE_TITLE, "보고서")
+        type(CREATE_BODY, "세 쪽 이내")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.create_refused_no_course)).assertExists()
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("자료구조").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("자료구조").performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentCreates().size == 1 }
+
+        val made = sentCreates().single().data
+        assertEquals(listOf(ItemKind.ASSIGNMENT, "보고서", "세 쪽 이내"), listOf(made.kind, made.title, made.body))
+        assertEquals(Json.parseToJsonElement("""{"course_id":"$COURSE"}"""), made.fields)
+    }
+
+    @Test
+    fun `with no course to choose, an exam's form says where one is made`() {
+        compose.onNodeWithText(text(R.string.kind_exam)).performClick()
+
+        compose.onNodeWithText(text(R.string.create_no_course)).assertExists()
+    }
+
+    /** The repeat of a task is hidden as the form turns to an assignment, and holds nothing of it back. */
+    @Test
+    fun `a repeat chosen for a task and left as the form turns to an assignment takes no reminder from it`() {
+        model.creator.type { it.copy(repeat = true, kind = ItemKind.ASSIGNMENT) }
+        model.creator.typeReminder("2026-03-05", "08:00")
+        model.creator.addReminder()
+
+        assertEquals(listOf(Instant.parse("2026-03-04T23:00:00Z")), model.creator.form.value?.draft?.reminders)
     }
 
     @Test
@@ -202,6 +244,67 @@ class ItemCreateScreenTest {
         assertEquals(emptyList<Instant>(), model.creator.form.value?.draft?.reminders)
     }
 
+    /** As "마감 바꾸기" of the same Item does (D55). */
+    @Test
+    fun `a due time moved on the form says where the reminders go, or which ring too late`() {
+        change("assignment", """"due_at":"2026-03-05T10:00:00.000Z","fields":{"course_id":"$COURSE","reminders":["2026-03-04T23:00:00.000Z"]}""")
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).assertIsOn()
+        type(CREATE_DATE, "2026-03-03")
+
+        compose.onNodeWithText(context.getString(R.string.item_due_moved, "2026-03-03 08:00")).assertExists()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.item_due_late, "2026-03-05 08:00")).assertExists()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).performScrollTo().performClick()
+        type(CREATE_TIME, "")
+        compose.onNodeWithText(text(R.string.item_due_reshaped)).assertExists()
+        type(CREATE_TIME, "19:00")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { store.db.applied().isNotEmpty() }
+        assertEquals(setOf("due_at", "fields.reminders"), (store.db.applied().single() as Patch).set.keys)
+    }
+
+    @Test
+    fun `a start moved on the form says where the reminders go, or which ring too late`() {
+        change("exam", """"starts_at":"2026-03-05T10:00:00.000Z","ends_at":"2026-03-05T11:00:00.000Z","fields":{"course_id":"$COURSE","reminders":["2026-03-04T23:00:00.000Z"]}""")
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).assertIsOn()
+        type(CREATE_DATE, "2026-03-03")
+
+        compose.onNodeWithText(context.getString(R.string.item_due_moved, "2026-03-03 08:00")).assertExists()
+        compose.onNodeWithTag(ITEM_DUE_MOVE_REMINDERS).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.item_start_late, "2026-03-05 08:00")).assertExists()
+        compose.onNodeWithText(context.getString(R.string.item_due_late, "2026-03-05 08:00")).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an Item whose course is gone says so, and its words are changed without another`() {
+        change("assignment", """"fields":{"course_id":"$COURSE"}""")
+        compose.onNodeWithText(text(R.string.create_course_gone)).assertExists()
+        type(CREATE_TITLE, "고친 보고서")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+
+        compose.waitUntil(TIMEOUT) { store.db.applied().isNotEmpty() }
+        assertEquals(setOf("title"), (store.db.applied().single() as Patch).set.keys)
+    }
+
+    @Test
+    fun `a card being changed says that its recalls stay, and a new one does not`() {
+        compose.runOnIdle { model.creator.start(ItemCreate.CARD) }
+        compose.onNodeWithText(text(R.string.cards_changed_keeps)).assertDoesNotExist()
+
+        change("flashcard", """"fields":{}""")
+
+        compose.onNodeWithText(text(R.string.cards_changed_keeps)).assertExists()
+    }
+
+    /** Has the form over an Item of [kind] with [members]. */
+    private fun change(kind: String, members: String) {
+        store.db.hold("""{"id":"$ITEM","kind":"$kind","schema_version":1,"title":"보고서",$members,"rev":1}""")
+        val view = UserData(store.db).item(ITEM)!!
+        compose.runOnIdle { model.creator.change(view) }
+        compose.waitForIdle()
+    }
+
     private fun type(tag: String, value: String) {
         compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
     }
@@ -211,6 +314,8 @@ class ItemCreateScreenTest {
     private fun sentCreates(): List<CreateItem> = store.db.applied().map { it as CreateItem }
 
     private companion object {
+        const val COURSE = "00000000-0000-4000-8000-000000000099"
+        const val ITEM = "00000000-0000-4000-8000-0000000000b7"
         const val TIMEOUT = 10_000L
     }
 }

@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import android.os.Bundle
 import campuslife.android.agenda.AgendaList
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.EntityRef
@@ -43,7 +44,10 @@ class ItemEditor(
          * Its save is being stored: until that write ends the draft takes no typing and no second save (#205).
          */
         val saving: Boolean = false,
-    )
+    ) {
+        /** Whether the user typed or chose anything on it. */
+        internal val isTyped: Boolean get() = !moveReminders || (date to time) != ItemEdits.dueText(drawn.due)
+    }
 
     /**
      * The due time and reminders [startDue] drew: the `due_at` and `fields.reminders` JSON as cached, the shape and value
@@ -107,7 +111,7 @@ class ItemEditor(
     fun addReminder(view: UserData.ItemView) {
         if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
         val draft = reminderDraft.value?.takeIf { it.itemId == view.id } ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
-        val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
+        val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.noTime(draft.date, draft.time))
         writeReminders(view, stored = { reminderDraft.compareAndSet(draft, null) }) { held -> ItemEdits.added(held, at) }
     }
 
@@ -118,13 +122,17 @@ class ItemEditor(
 
     /** Starts typing a new due time for [view], from the one it shows, its reminders moving with it. */
     fun startDue(view: UserData.ItemView) {
+        dueDraft.value = dueOf(view)
+        refused.value = null
+    }
+
+    private fun dueOf(view: UserData.ItemView): DueDraft {
         val item = AgendaList.itemOf(view)
         val dueJson = ItemEdits.valueOf(view.row, ItemEdits.DUE)
         val remindersJson = ItemEdits.valueOf(view.row, ItemEdits.REMINDERS)
         val drawn = Drawn(dueJson, ItemEdits.dateValue(dueJson) ?: item?.dueAt, item?.allDay == true, remindersJson, view.mark)
         val (date, time) = ItemEdits.dueText(drawn.due)
-        dueDraft.value = DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
-        refused.value = null
+        return DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
     }
 
     fun typeDue(date: String, time: String) = editingDue { it.copy(date = date, time = time) }
@@ -222,13 +230,40 @@ class ItemEditor(
     }
 
     /**
-     * Ends the typing of a due time and a reminder, and what was refused: the Item screen closed, another Item opened or
-     * the tab left. A screen made again, as turned or folded, keeps them, as the model outlives it.
+     * The Item screen is closed, another Item opened or the tab left: a due time nothing was typed on closes, and what was typed
+     * is there as its Item is open again, unless one was typed for another Item since.
      */
-    fun clear() {
-        dueDraft.value = null
-        reminderDraft.value = null
+    fun leave() {
+        dueDraft.update { draft -> draft?.takeIf { it.isTyped } }
         refused.value = null
+    }
+
+    /** Ends what is typed for an Item that is not [here] any more: it was deleted for good. */
+    fun forget(here: (itemId: String) -> Boolean) {
+        dueDraft.update { draft -> draft?.takeIf { here(it.itemId) } }
+        reminderDraft.update { draft -> draft?.takeIf { here(it.itemId) } }
+    }
+
+    /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */
+    fun saved(): Bundle? {
+        val due = dueDraft.value?.takeIf { it.isTyped && !it.saving }?.run {
+            Bundle().apply {
+                putStringArray(DUE, arrayOf(itemId, date, time))
+                putBoolean(MOVE, moveReminders)
+            }
+        }
+        val reminder = reminderDraft.value?.run { Bundle().apply { putStringArray(REMINDER, arrayOf(itemId, date, time)) } }
+        return listOfNotNull(due, reminder).kept(FIELD_CHARS).takeUnless { it.isEmpty() }?.let { each -> Bundle().apply { each.forEach(::putAll) } }
+    }
+
+    /** Takes up what [saved] gave, over the due time as the Item has it now; over an Item that is gone since, nothing. */
+    fun restore(saved: Bundle) = writes.add {
+        fun typed(key: String) = saved.getStringArray(key)?.takeIf { it.size == 3 && data.itemOrTrashed(it[0]) != null }
+        typed(REMINDER)?.let { (id, date, time) -> reminderDraft.compareAndSet(null, ReminderDraft(id, date, time)) }
+        typed(DUE)?.let { (id, date, time) ->
+            val begun = data.itemOrTrashed(id)?.let(::dueOf) ?: return@let
+            dueDraft.compareAndSet(null, begun.copy(date = date, time = time, moveReminders = saved.getBoolean(MOVE)))
+        }
     }
 
     fun dismissFailed(itemId: String) = failing.update { it - itemId }
@@ -258,5 +293,11 @@ class ItemEditor(
             if (outcome.failed) tellFailed(itemId)
             ended(outcome)
         }
+    }
+
+    private companion object {
+        const val DUE = "due"
+        const val MOVE = "move"
+        const val REMINDER = "reminder"
     }
 }

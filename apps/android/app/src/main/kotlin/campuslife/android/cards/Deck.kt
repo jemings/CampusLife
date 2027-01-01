@@ -74,6 +74,9 @@ class Deck(cards: Cards, val today: LocalDate, chosen: String? = null) {
     val due: List<StudyCard> = of(course).filter { it.due(today) }
         .sortedWith(compareBy({ it.schedule == null }, { it.schedule?.nextOn }, { it.id }))
 
+    /** All of them, by their fronts. */
+    val all: List<StudyCard> = of(course).sortedWith(compareBy({ it.front }, { it.id }))
+
     /** When the next card is due; null when none has a day to come. */
     val nextOn: LocalDate? = of(course).mapNotNull { it.schedule?.nextOn }.filter { it > today }.minOrNull()
 

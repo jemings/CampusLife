@@ -1,0 +1,152 @@
+{
+  "about": "The sound stays with the other Capture, and the recording a note cites is gone all the same: the note is marked. One that cites the bytes still has them.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": ["b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"],
+  "before": {
+    "change_seq": 6,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000001", "origin": {"type": "record"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000001",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000002", "origin": {"type": "import"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000002",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 5,
+        "data": {
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 5,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 6,
+        "data": {
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "end_ms": 1, "kind": "media_time", "start_ms": 0, "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "소리"
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "10ba42731caaaccb883b9cee5861c3d72bbefe39c847b9adf97ede7eb517ba53"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "content_sha256": "8b635e786dc45aae061e49c169f2e78682090362b29331de03ad01f12f5d9475"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "cd05b90111edb0de5967d7366300f297862fb3e5d1b716f718fe062f2a1f4285"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "34f4b56730528e909514b05b1f38338fd661207eb6171a086595c9e0726c2765"}
+    ]
+  },
+  "capture_id": "c0000000-0000-4000-8000-000000000001",
+  "result": "purged",
+  "removed_blobs": [],
+  "after": {
+    "change_seq": 9,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {"created_at": "2026-03-02T00:00:00.000Z", "device_id": "d0000000-0000-4000-8000-000000000001", "id": "c0000000-0000-4000-8000-000000000002", "origin": {"type": "import"}}
+      },
+      {
+        "entity": "attachment",
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "rev": 4,
+        "data": {
+          "blob_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "capture_id": "c0000000-0000-4000-8000-000000000002",
+          "cloud_policy": "local_only",
+          "declared_mime": "audio/mp4",
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "role": "audio_segment",
+          "seq": 0
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000006",
+        "rev": 6,
+        "data": {
+          "fields": {
+            "refs": [{"key": "1", "locators": [{"blob": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "end_ms": 1, "kind": "media_time", "start_ms": 0, "v": 1}]}]
+          },
+          "id": "10000000-0000-4000-8000-000000000006",
+          "kind": "note",
+          "rev": 6,
+          "schema_version": 1,
+          "title": "소리"
+        }
+      },
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000004",
+        "rev": 9,
+        "data": {
+          "evidence_purged_at": "2026-03-02T01:00:00.000Z",
+          "fields": {"refs": [{"key": "1", "locators": [{"capture": "c0000000-0000-4000-8000-000000000001", "end_ms": 14800, "kind": "media_time", "start_ms": 6200, "v": 1}]}]},
+          "id": "10000000-0000-4000-8000-000000000004",
+          "kind": "note",
+          "rev": 9,
+          "schema_version": 1,
+          "title": "3주차 정리"
+        }
+      }
+    ],
+    "tombstone": [
+      {"entity": "attachment", "id": "a0000000-0000-4000-8000-000000000001", "rev": 7, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 8, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "10ba42731caaaccb883b9cee5861c3d72bbefe39c847b9adf97ede7eb517ba53"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "content_sha256": "8b635e786dc45aae061e49c169f2e78682090362b29331de03ad01f12f5d9475"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000004", "content_sha256": "cd05b90111edb0de5967d7366300f297862fb3e5d1b716f718fe062f2a1f4285"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000006", "content_sha256": "34f4b56730528e909514b05b1f38338fd661207eb6171a086595c9e0726c2765"}
+    ]
+  }
+}

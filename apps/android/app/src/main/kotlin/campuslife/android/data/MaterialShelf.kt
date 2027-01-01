@@ -40,7 +40,7 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
      * reads the database, so it runs off the main thread.
      */
     fun named(sha256: String): Named {
-        attachmentOf(sha256)?.let { return Named(it.originalFilename, it.detectedMime ?: it.declaredMime) }
+        attachmentOf(sha256)?.let { return Named(it.shownName, it.detectedMime ?: it.declaredMime) }
         val artifact = db.cache().holding(EntityName.ARTIFACT.value, sha256)
             .mapNotNull { row -> parse(row)?.let(::artifactOf) }
             .firstOrNull { it.contentBlob == sha256 } ?: return Named(null, null)
@@ -50,7 +50,7 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
             else -> null
         }
         val from = artifact.subjectRef.takeIf { it.startsWith(BLOB) }?.removePrefix(BLOB)
-        return Named(from?.let(::attachmentOf)?.originalFilename, type)
+        return Named(from?.let(::attachmentOf)?.shownName, type)
     }
 
     /** Whether a row here names the Blob [sha256] as a file or as what was made of one, as the cache changes. */
@@ -61,7 +61,7 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         val of = db.cache().holding(EntityName.ATTACHMENT.value, sha256)
             .mapNotNull { read(it, Attachment.serializer()) }
             .filter { it.blobSha256 == sha256 }
-        return of.firstOrNull { it.originalFilename != null } ?: of.firstOrNull()
+        return of.firstOrNull { it.shownName != null } ?: of.firstOrNull()
     }
 
     private fun artifactOf(json: JsonObject): Artifact? = try {
@@ -115,3 +115,6 @@ class MaterialShelf(private val db: CampusLifeDatabase) {
         const val BLOB = "blob:"
     }
 }
+
+/** What a file is called: as the user named it (D55), or else as it came; null when neither. Its type is read of the name it came with. */
+internal val Attachment.shownName: String? get() = title ?: originalFilename

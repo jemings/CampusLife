@@ -1,5 +1,6 @@
 package campuslife.android.agenda
 
+import campuslife.android.agenda.ItemCreate.Checked
 import campuslife.android.agenda.ItemCreate.Draft
 import campuslife.android.agenda.ItemCreate.Refusal
 import campuslife.wire.DateValue
@@ -23,11 +24,70 @@ import org.junit.Test
  */
 class ItemCreateTest {
     @Test
-    fun `a task and an event are made here, and no other kind`() {
-        assertEquals(listOf(ItemKind.TASK, ItemKind.EVENT), ItemCreate.KINDS)
-        for (kind in ItemFields.knownKinds - ItemCreate.KINDS.toSet() + ItemKind("club_meeting")) {
+    fun `what has a time is made here, and no other kind`() {
+        assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.EXAM, ItemKind.EVENT), ItemCreate.KINDS)
+        for (kind in ItemFields.knownKinds - ItemCreate.KINDS.toSet() - ItemKind.FLASHCARD + ItemKind("club_meeting")) {
             assertEquals(kind.value, refused(Refusal.NOT_A_KIND), ItemCreate.check(Draft(kind = kind, title = "x")))
         }
+    }
+
+    @Test
+    fun `an assignment is due for its course, with what was written of it, and has no progress until the user says so`() {
+        val made = single(Draft(kind = ItemKind.ASSIGNMENT, title = "보고서", courseId = COURSE, date = "2026-03-05", time = "23:59", body = "세 쪽 이내\n", reminders = listOf(Instant.parse("2026-03-04T23:00:00Z"))))
+
+        assertEquals(DateValue.At(Instant.parse("2026-03-05T14:59:00Z")), made.dueAt)
+        assertEquals(null, made.startsAt)
+        assertEquals("세 쪽 이내\n", made.body)
+        assertEquals(json("""{"course_id":"$COURSE","reminders":["2026-03-04T23:00:00.000Z"]}"""), made.fields)
+        assertEquals(json("""{"course_id":"$COURSE"}"""), single(Draft(kind = ItemKind.ASSIGNMENT, title = "날짜 없음", courseId = COURSE)).fields)
+        assertEquals(refused(Refusal.NO_COURSE), ItemCreate.check(Draft(kind = ItemKind.ASSIGNMENT, title = "x")))
+    }
+
+    @Test
+    fun `an exam starts and ends for its course, and a course left from it goes with no task`() {
+        val exam = Draft(kind = ItemKind.EXAM, title = "중간고사", courseId = COURSE, date = "2026-04-20", time = "10:00", endTime = "11:15")
+        val made = single(exam)
+
+        assertEquals(DateValue.At(Instant.parse("2026-04-20T01:00:00Z")), made.startsAt)
+        assertEquals(DateValue.At(Instant.parse("2026-04-20T02:15:00Z")), made.endsAt)
+        assertEquals(null, made.dueAt)
+        assertEquals(json("""{"course_id":"$COURSE"}"""), made.fields)
+        assertEquals(true, single(exam.copy(time = "", endTime = "")).allDay)
+        assertEquals(
+            json("""{"course_id":"$COURSE","reminders":["2026-04-19T23:00:00.000Z"]}"""),
+            single(exam.copy(reminders = listOf(Instant.parse("2026-04-19T23:00:00Z")))).fields,
+        )
+        assertEquals(refused(Refusal.NO_COURSE), ItemCreate.check(exam.copy(courseId = null)))
+        assertEquals(refused(Refusal.NO_START), ItemCreate.check(exam.copy(date = "", time = "", endTime = "")))
+        assertEquals(json("""{"progress":"planned"}"""), single(Draft(title = "할 일", courseId = COURSE)).fields)
+    }
+
+    /** "카드 복습" and the page of a lecture make one on the form of its own ([ItemCreate.KINDS] are those of "할 일"). */
+    @Test
+    fun `a card has its front and back, and a course or none`() {
+        val card = Draft(kind = ItemKind.FLASHCARD, title = " 스택은? ", body = "나중에 넣은 것이 먼저", courseId = COURSE)
+
+        assertEquals(ItemData(ItemKind.FLASHCARD, "스택은?", "나중에 넣은 것이 먼저", fields = json("""{"course_id":"$COURSE"}""")), single(card))
+        assertEquals(json("{}"), single(card.copy(courseId = null, date = "left", time = "over", reminders = List(2) { Instant.EPOCH })).fields)
+        assertEquals(null, single(card.copy(body = "")).body)
+        assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(card.copy(title = " ")))
+    }
+
+    /** As on the Hub's form, whose repeat is of times: an assignment is due once, and an exam is held once. */
+    @Test
+    fun `only a task and an event repeat`() {
+        val weekly = Draft(title = "x", courseId = COURSE, date = "2026-03-05", repeat = true, weekdays = setOf(1), start = "10:00", end = "11:00", from = "2026-03-02", until = "2026-03-30")
+
+        assertEquals(listOf(5, 1, 1, 5), ItemCreate.KINDS.map { (ItemCreate.check(weekly.copy(kind = it)) as Checked.Ok).items.size })
+    }
+
+    @Test
+    fun `what is written of an Item goes with each of a repeat, a blank one with none, and one longer than a row holds is refused`() {
+        val weekly = Draft(title = "x", body = "연습실", repeat = true, weekdays = setOf(1), start = "10:00", end = "11:00", from = "2026-03-02", until = "2026-03-09")
+
+        assertEquals(listOf("연습실", "연습실"), (ItemCreate.check(weekly) as Checked.Ok).items.map { it.body })
+        assertEquals(null, single(Draft(title = "x", body = " \n")).body)
+        assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(Draft(title = "x", body = "가".repeat(100_001))))
     }
 
     @Test
@@ -35,7 +95,13 @@ class ItemCreateTest {
         val made = single(Draft(kind = ItemKind.TASK, title = "  보고서 "))
         assertEquals(ItemData(kind = ItemKind.TASK, title = "보고서", fields = json("""{"progress":"planned"}""")), made)
         assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(Draft(title = "   ")))
-        assertEquals(refused(Refusal.TITLE_TOO_LONG), ItemCreate.check(Draft(title = "가".repeat(100_001))))
+        assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(Draft(title = "가".repeat(100_001))))
+        val long = "a".repeat(600_000)
+        val event = Draft(ItemKind.EVENT, "x", date = "2026-03-05", time = "10:00", endDate = "2026-03-05", endTime = "11:00")
+        for (typed in listOf(event.copy(date = long), event.copy(time = long), event.copy(endDate = long), event.copy(endTime = long))) assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(typed))
+        val weekly = Draft(title = "x", repeat = true, weekdays = setOf(1), start = "10:00", end = "11:00", from = "2026-03-02", until = "2026-03-30")
+        for (typed in listOf(weekly.copy(start = long), weekly.copy(end = long), weekly.copy(from = long), weekly.copy(until = long))) assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(typed))
+        assertEquals("what is hidden does not count", true, ItemCreate.check(weekly.copy(date = long)) is Checked.Ok)
     }
 
     @Test
@@ -224,4 +290,8 @@ class ItemCreateTest {
     private fun refused(why: Refusal) = ItemCreate.Checked.Refused(why)
 
     private fun json(text: String): JsonObject = Json.parseToJsonElement(text) as JsonObject
+
+    private companion object {
+        const val COURSE = "10000000-0000-4000-8000-000000000002"
+    }
 }

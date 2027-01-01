@@ -54,7 +54,7 @@ class CardsModelTest {
     @Test
     fun `a review asks each card due once, in one order, and ends with how many were rated`() {
         begin()
-        assertEquals(listOf(id(1), "스택은?", false), round().let { listOf(it.card, it.front, it.revealed) })
+        assertEquals(listOf(id(1), false), round().let { listOf(it.card, it.revealed) })
 
         rate(1, Rating.GOOD)
         assertEquals(listOf(id(2), false, 1), round().let { listOf(it.card, it.revealed, it.rated) })
@@ -128,7 +128,7 @@ class CardsModelTest {
         model.rate(id(1), Rating.GOOD)
         until { !round().storing && deck().cards(id(1), id(2)).isEmpty() }
 
-        assertEquals(id(1) to "스택은?", round().let { it.card to it.front })
+        assertEquals(id(1), round().card)
         assertEquals(0, rig.recorded().size)
         model.skip(id(1))
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -32,21 +33,30 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
+import campuslife.android.data.EntityRef
 import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialFiles.Reason
 import campuslife.android.data.Recalls
+import campuslife.android.data.UserData
+import campuslife.android.data.applied
 import campuslife.android.whileBusy
+import campuslife.wire.CreateItem
+import campuslife.wire.ItemKind
+import campuslife.wire.MutableEntity
+import campuslife.wire.Mutation
 import campuslife.wire.Rating
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -57,6 +67,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -403,11 +414,132 @@ class CardsScreenTest {
         press(text(R.string.cards_reveal))
         store.db.cache().remove("item", HubRows.id(1))
 
-        waitFor(format(R.string.cards_gone, STACK))
+        waitFor(text(R.string.cards_gone))
+        compose.onNodeWithText(STACK, substring = true).assertDoesNotExist()
         for (rating in RATINGS) assertTrue(compose.onAllNodes(rated(rating)).fetchSemanticsNodes().isEmpty())
         press(text(R.string.cards_next))
 
         sees(QUEUE, format(R.string.cards_left, 1))
+    }
+
+    /** Deleted for good, it is to be on no screen (D55). */
+    @Test
+    fun `a review put aside at a card that is gone says so without its words, and another can begin`() {
+        put(HubRows.flashcard(1, STACK), HubRows.flashcard(2, QUEUE))
+        show(ONE_PANE)
+        press(begin(2))
+        press(text(R.string.item_back))
+        sees(format(R.string.cards_set_aside, STACK))
+        store.db.cache().remove("item", HubRows.id(1))
+
+        waitFor(text(R.string.cards_set_aside_gone))
+        compose.onNodeWithText(STACK, substring = true).assertDoesNotExist()
+        press(begin(1))
+        sees(text(R.string.cards_quit_loses_place))
+        compose.onNodeWithText(text(R.string.cards_quit_yes)).performClick()
+        sees(QUEUE)
+    }
+
+    @Test
+    fun `a card is made by hand with its front, its back and a course or none`() {
+        show(ONE_PANE)
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_DATE).assertDoesNotExist()
+        compose.onNodeWithTag(CREATE_REMINDER_DATE).assertDoesNotExist()
+        compose.onNodeWithTag(CREATE_TITLE).performTextReplacement(STACK)
+        compose.onNodeWithTag(CREATE_BODY).performTextReplacement("나중에 넣은 것이 먼저 나온다.")
+        press(COURSE)
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+
+        waitFor(begin(1))
+        sees(STACK)
+        press(begin(1))
+        press(text(R.string.cards_reveal))
+        sees("나중에 넣은 것이 먼저 나온다.")
+        val made = store.db.applied().single() as CreateItem
+        assertEquals(listOf(ItemKind.FLASHCARD, STACK, """{"course_id":"${HubRows.id(10)}"}"""), made.data.run { listOf(kind, title, "$fields") })
+    }
+
+    @Test
+    fun `a card half made waits while a review goes on and after back, and its cancel ends it`() {
+        put(HubRows.flashcard(1, STACK))
+        show(TWO_PANES)
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).performTextReplacement(QUEUE)
+        press(begin(1))
+        sees(text(R.string.cards_reveal))
+        compose.onNodeWithTag(CREATE_TITLE).assertDoesNotExist()
+
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains(QUEUE)
+        compose.runOnUiThread(back::onBackPressed)
+
+        sees(text(R.string.cards_reveal))
+        assertEquals(emptyList<Mutation>(), store.db.applied())
+        sees(text(R.string.campus_edit_kept))
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains(QUEUE)
+        press(text(R.string.item_cancel))
+        sees(text(R.string.cards_reveal))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a card half changed is not told of under what makes a new one`() {
+        put(HubRows.flashcard(1, STACK))
+        show(ONE_PANE)
+        compose.runOnIdle {
+            model.writer.change(UserData(store.db).items().single())
+            model.writer.type { it.copy(title = QUEUE) }
+            model.writer.setAside()
+        }
+        assertEquals(setOf<String?>(HubRows.id(1)), model.writer.waiting.value.keys)
+
+        sees(text(R.string.cards_make))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+    }
+
+    /** The form would cover the card asked about. */
+    @Test
+    fun `a card half made waits as the review set aside goes on`() {
+        put(HubRows.flashcard(1, STACK))
+        show(TWO_PANES)
+        press(begin(1))
+        compose.runOnUiThread(back::onBackPressed)
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).performTextReplacement(QUEUE)
+
+        press(text(R.string.cards_resume))
+
+        sees(text(R.string.cards_reveal))
+        compose.onNodeWithTag(CREATE_TITLE).assertDoesNotExist()
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains(QUEUE)
+    }
+
+    /** One neither due nor got wrong is changed and thrown away from nowhere else. */
+    @Test
+    fun `every card is in a folded list, and one pressed there opens`() {
+        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-04T00:00:00.000Z"))
+        show(ONE_PANE)
+        compose.onNodeWithText(STACK).assertDoesNotExist()
+
+        press("모든 카드 1개 펼치기")
+        press(STACK)
+
+        assertEquals(listOf(HubRows.id(1)), opened)
+    }
+
+    @Test
+    fun `a card changed keeps its recalls and its day`() {
+        put(HubRows.flashcard(1, STACK), HubRows.recall(50, 1, "good", "2026-03-03T01:00:00.000Z"))
+        show(ONE_PANE)
+        val before = model.deck.value!!.card(HubRows.id(1))!!
+
+        UserData(store.db).patch(EntityRef(MutableEntity.ITEM, before.id), UserData.Drawn(mapOf("title" to JsonPrimitive(STACK)))) { mapOf("title" to JsonPrimitive(QUEUE)) }
+
+        compose.waitUntil(TIMEOUT) { model.deck.value!!.card(before.id)!!.front == QUEUE }
+        assertEquals(before.recalls to before.schedule, model.deck.value!!.card(before.id)!!.run { recalls to schedule })
     }
 
     @Test
@@ -544,7 +676,7 @@ class CardsScreenTest {
 
     /** A review set aside at the first card, whose rating the store failed. */
     private fun restoreFailed() =
-        model.restore(CardsModel.State(round = CardsModel.Round("review", null, false, HubRows.id(1), STACK, revealed = true, failed = true), open = false))
+        model.restore(CardsModel.State(round = CardsModel.Round("review", null, false, HubRows.id(1), revealed = true, failed = true), open = false))
 
     private fun snapshot(at: Int, blob: String, url: String) = CachedRow(
         "artifact",
@@ -791,7 +923,7 @@ class CardsScreenTest {
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             val at = place()
-            if (showing()) CardsScreen(layout, model, sources, place = at, onOpenItem = opened::add)
+            if (showing()) CardsScreen(layout, model, sources, courses = listOf(StudyCourse(HubRows.id(10), COURSE)), place = at, onOpenItem = opened::add)
         }
         compose.waitUntil(TIMEOUT) {
             busy.runAll()

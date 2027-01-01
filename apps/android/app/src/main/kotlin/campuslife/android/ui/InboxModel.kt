@@ -1,5 +1,7 @@
 package campuslife.android.ui
 
+import campuslife.android.agenda.ItemCreate
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.Review
 import campuslife.android.data.isTooLong
 import campuslife.wire.ItemKind
@@ -37,10 +39,19 @@ interface InboxActions {
  * [begun], here and not on the screen, so a Capture pressed beside it, a fold or another tab leaves it as it was (#15 decision 9).
  */
 class InboxModel(private val review: Review, private val scope: CoroutineScope) : InboxActions {
-    /** An Item being made of a Capture; [kind] is one of [Review.MADE_KINDS]. */
-    data class Make(val title: String = "", val kind: String? = null) {
+    /** An Item being made of a Capture; [kind] is one of [Review.MADE_KINDS], and [course] that of an assignment, by its id. */
+    data class Make(val title: String = "", val kind: String? = null, val course: String? = null) {
         /** Whether [title] is one an Item can have. */
         val titled: Boolean get() = title.isNotBlank() && !isTooLong(title)
+
+        /** Whether it is of a course, and none is chosen. */
+        val lacksCourse: Boolean get() = kind != null && course == null && ItemKind(kind) in ItemCreate.OF_COURSE
+
+        /** Whether it is all an Item needs. */
+        val isWhole: Boolean get() = titled && kind != null && !lacksCourse
+
+        /** Without a course that is not one of [courses], as it went to the trash since it was chosen. */
+        fun of(courses: List<StudyCourse>): Make = if (courses.any { it.id == course }) this else copy(course = null)
     }
 
     /** What the user began on the Inbox and the store has not taken, by the id of its Capture. */
@@ -95,7 +106,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
                 val make = held.makes[captureId]
                 val kind = make?.kind
                 try {
-                    taken = kind != null && make.titled && review.makeItem(captureId, make.title.trim(), ItemKind(kind)) != null
+                    taken = kind != null && make.isWhole && review.makeItem(captureId, make.title.trim(), ItemKind(kind), make.course) != null
                 } catch (unread: IOException) {
                     why = Failure.TEXT_UNREADABLE
                     throw unread
@@ -118,6 +129,12 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
     override fun dismissFailed(id: String) = beginning.update { it.copy(failed = it.failed - id) }
 
     override fun forget(id: String) = beginning.update { it.without(id) }
+
+    /** Ends what is typed on the Captures that have nothing of theirs here any more: it may be their words. */
+    fun forgetGone() {
+        val gone = beginning.value.makes.keys.filterNot(review::hasWords)
+        beginning.update { gone.fold(it) { begun, id -> begun.without(id) } }
+    }
 
     /**
      * Takes up what a process the system killed had begun, as the screen saved it. Only a process that begins is given one:

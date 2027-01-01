@@ -1,0 +1,82 @@
+{
+  "about": "An open record of the Capture does not keep it, as one of a file does not: the user destroyed it. The record goes with it, and so does the Relation to its lecture.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": [],
+  "before": {
+    "change_seq": 4,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      },
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "rev": 2,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000001",
+          "origin": {"type": "share"},
+          "url": "https://example.invalid/notice/17"
+        }
+      },
+      {
+        "entity": "relation",
+        "id": "capture:c0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 3,
+        "data": {
+          "from": "capture:c0000000-0000-4000-8000-000000000001",
+          "id": "capture:c0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+          "to": "item:10000000-0000-4000-8000-000000000001",
+          "type": "about"
+        }
+      },
+      {
+        "entity": "conflict_record",
+        "id": "f0000000-0000-4000-8000-000000000003",
+        "rev": 4,
+        "data": {
+          "entity_ref": "capture:c0000000-0000-4000-8000-000000000001",
+          "id": "f0000000-0000-4000-8000-000000000003",
+          "set": {"cloud_policy": {"from": "blocked", "to": "cloud_allowed"}}
+        }
+      }
+    ],
+    "tombstone": [],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "259fbefd30c329185e9e6268832fc4602a128e9155183360a5afcce263a0219f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"}
+    ]
+  },
+  "capture_id": "c0000000-0000-4000-8000-000000000001",
+  "result": "purged",
+  "removed_blobs": [],
+  "after": {
+    "change_seq": 7,
+    "entity_cache": [
+      {
+        "entity": "item",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "rev": 1,
+        "data": {"fields": {"room": "공학관 301"}, "id": "10000000-0000-4000-8000-000000000001", "kind": "course", "rev": 1, "schema_version": 1, "title": "자료구조"}
+      }
+    ],
+    "tombstone": [
+      {
+        "entity": "relation",
+        "id": "capture:c0000000-0000-4000-8000-000000000001|about|item:10000000-0000-4000-8000-000000000001",
+        "rev": 5,
+        "purged_at": "2026-03-02T01:00:00.000Z"
+      },
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 6, "purged_at": "2026-03-02T01:00:00.000Z"},
+      {"entity": "conflict_record", "id": "f0000000-0000-4000-8000-000000000003", "rev": 7, "purged_at": "2026-03-02T01:00:00.000Z"}
+    ],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "259fbefd30c329185e9e6268832fc4602a128e9155183360a5afcce263a0219f"},
+      {"entity": "item", "id": "10000000-0000-4000-8000-000000000001", "content_sha256": "39bad430572563cd70dd029b66110c617b607a1176be33f0d0b318bc822f863e"}
+    ]
+  }
+}

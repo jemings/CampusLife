@@ -40,6 +40,9 @@ class RoomOwnerStoreTest {
     fun `every purge vector is answered as the Hub answered it`() = replay("purge")
 
     @Test
+    fun `every purge_capture vector is answered as the Hub answered it`() = replay("purge_capture")
+
+    @Test
     fun `every expire vector is answered as the Hub answered it`() = replay("expire")
 
     @Test

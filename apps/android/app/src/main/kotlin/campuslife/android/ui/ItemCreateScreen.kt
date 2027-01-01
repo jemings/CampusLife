@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,20 +26,23 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
+import campuslife.android.agenda.ItemChange
 import campuslife.android.agenda.ItemCreate
+import campuslife.android.cards.StudyCourse
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.ItemKind
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * The create form of decision 7: a task or an event, once or each week. Once, it takes reminders; repeating, its dates
- * and times come from the repeat and it takes none, as on the Hub's repeat form. While its save is stored it takes no
- * typing and its cancel still closes it (#205).
+ * The form of decision 7: what has a time, once, or of a task or an event each week. Once, it takes reminders; repeating, its
+ * dates and times come from the repeat and it takes none, as on the Hub's repeat form. Over an Item it changes that (D55),
+ * whose kind stays; and it is the form of a card, which has no time. While its save is stored it takes no typing and its cancel still closes it (#205). [courses] are those an
+ * assignment or an exam is of.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
+fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier: Modifier = Modifier) {
     val open by creator.form.collectAsStateWithLifecycle()
     val saving by creator.savingForm.collectAsStateWithLifecycle()
     val lost by creator.lost.collectAsStateWithLifecycle()
@@ -49,9 +53,11 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        TextButton(onClick = creator::cancel) { Text(stringResource(R.string.item_back)) }
+        // This alone ends what is typed: back leaves it for the next time (D55).
+        TextButton(onClick = creator::cancel) { Text(stringResource(R.string.item_cancel)) }
         lost?.let { LostSave(it, creator::dismissLost) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val isCard = draft.kind == ItemKind.FLASHCARD
+        if (form.of != null || isCard) Text(kindName(draft.kind)) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in ItemCreate.KINDS) {
                 FilterChip(
                     selected = draft.kind == kind,
@@ -61,20 +67,51 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
                 )
             }
         }
-        Field(draft.title, R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = draft.repeat,
-                onCheckedChange = { on -> creator.type { it.copy(repeat = on) } },
-                modifier = Modifier.testTag(CREATE_REPEAT),
-                enabled = typable,
-            )
-            Text(stringResource(R.string.create_repeat))
+        draft.lecture?.let { Text(stringResource(R.string.cards_of_lecture, it.title), style = MaterialTheme.typography.bodySmall) }
+        Field(draft.title, if (isCard) R.string.cards_front else R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
+        if (draft.kind in ItemCreate.TAKES_COURSE) {
+            val has = { id: String -> courses.any { it.id == id } }
+            val chosen = form.withCourse(has).courseId
+            CourseChoice(courses, chosen, typable, canBeNone = draft.kind !in ItemCreate.OF_COURSE) { id -> creator.type { it.copy(courseId = id) } }
+            if (chosen != null && !has(chosen)) Text(stringResource(R.string.create_course_gone), style = MaterialTheme.typography.bodySmall)
         }
-        if (draft.repeat) Repeat(draft, creator, typable) else Once(draft, form.reminder, creator, typable)
+        val repeats = form.of == null && draft.kind in ItemCreate.REPEATED
+        if (repeats) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = draft.repeat,
+                    onCheckedChange = { on -> creator.type { it.copy(repeat = on) } },
+                    modifier = Modifier.testTag(CREATE_REPEAT),
+                    enabled = typable,
+                )
+                Text(stringResource(R.string.create_repeat))
+            }
+        }
+        if (repeats && draft.repeat) {
+            Repeat(draft, creator, typable)
+        } else {
+            if (draft.asks != ItemCreate.Dates.NONE) Dates(draft, creator, typable)
+            form.of?.let { of ->
+                val isStart = draft.asks == ItemCreate.Dates.SPAN
+                RemindersWithDue(ItemChange.movesReminders(of, draft), draft.moveReminders, ItemChange.dueMove(of, draft), typable, isStart) { on ->
+                    creator.type { it.copy(moveReminders = on) }
+                }
+            }
+            if (form.of?.let(ItemChange::takesReminders) ?: !isCard) ReminderFields(draft, form.reminder, creator, typable)
+        }
+        DraftField(
+            value = draft.body,
+            onValueChange = { value -> creator.type { it.copy(body = value) } },
+            modifier = Modifier.fillMaxWidth().testTag(CREATE_BODY),
+            label = { Text(stringResource(if (isCard) R.string.cards_back else R.string.cell_body)) },
+            enabled = typable,
+        )
+        if (isCard && form.of != null) Text(stringResource(R.string.cards_changed_keeps), style = MaterialTheme.typography.bodySmall)
         form.refusal?.let { Text(stringResource(refusalText(it)), color = MaterialTheme.colorScheme.error) }
         if (form.failed) Text(stringResource(R.string.create_failed), color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = { creator.save() }, enabled = saving == null, modifier = Modifier.testTag(CREATE_SAVE)) { Text(stringResource(R.string.create_save)) }
+        TextButton(onClick = { creator.save() }, enabled = saving == null, modifier = Modifier.testTag(CREATE_SAVE)) {
+            Text(stringResource(if (form.of == null) R.string.create_save else R.string.item_save))
+        }
     }
 }
 
@@ -83,19 +120,35 @@ fun ItemCreateScreen(creator: ItemCreator, modifier: Modifier = Modifier) {
 fun LostSave(lost: ItemCreator.Lost, onDismiss: () -> Unit, modifier: Modifier = Modifier) =
     ToldLine(stringResource(R.string.create_lost, lost.title, lost.count), lost.title, onDismiss, modifier)
 
+/** The course chosen of [courses], or none where it [canBeNone]. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Once(draft: ItemCreate.Draft, reminder: ItemCreator.Reminder, creator: ItemCreator, typable: Boolean) {
-    val task = draft.kind == ItemKind.TASK
-    Field(draft.date, if (task) R.string.create_task_date else R.string.create_event_date, CREATE_DATE, typable) { value ->
+internal fun CourseChoice(courses: List<StudyCourse>, chosen: String?, enabled: Boolean, canBeNone: Boolean = false, onChoose: (String?) -> Unit) {
+    Text(stringResource(R.string.kind_course), style = MaterialTheme.typography.titleSmall)
+    if (courses.isEmpty()) return Text(stringResource(R.string.create_no_course))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (canBeNone) FilterChip(selected = chosen == null, onClick = { onChoose(null) }, label = { Text(stringResource(R.string.create_course_none)) }, enabled = enabled)
+        for (course in courses) FilterChip(selected = course.id == chosen, onClick = { onChoose(course.id) }, label = { Text(course.title) }, enabled = enabled)
+    }
+}
+
+@Composable
+private fun Dates(draft: ItemCreate.Draft, creator: ItemCreator, typable: Boolean) {
+    val isDue = draft.asks == ItemCreate.Dates.DUE
+    Field(draft.date, if (isDue) R.string.create_task_date else R.string.create_event_date, CREATE_DATE, typable) { value ->
         creator.type { it.copy(date = value) }
     }
-    Field(draft.time, if (task) R.string.create_task_time else R.string.create_event_time, CREATE_TIME, typable) { value ->
+    Field(draft.time, if (isDue) R.string.create_task_time else R.string.create_event_time, CREATE_TIME, typable) { value ->
         creator.type { it.copy(time = value) }
     }
-    if (!task) {
+    if (!isDue) {
         Field(draft.endDate, R.string.create_event_end_date, CREATE_END_DATE, typable) { value -> creator.type { it.copy(endDate = value) } }
         Field(draft.endTime, R.string.create_event_end, CREATE_END, typable) { value -> creator.type { it.copy(endTime = value) } }
     }
+}
+
+@Composable
+private fun ReminderFields(draft: ItemCreate.Draft, reminder: ItemCreator.Reminder, creator: ItemCreator, typable: Boolean) {
     Text(stringResource(R.string.item_reminders), style = MaterialTheme.typography.titleSmall)
     for (at in draft.reminders.sorted()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -144,7 +197,8 @@ private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Bo
 @StringRes
 private fun refusalText(why: ItemCreate.Refusal): Int = when (why) {
     ItemCreate.Refusal.NO_TITLE -> R.string.create_refused_no_title
-    ItemCreate.Refusal.TITLE_TOO_LONG -> R.string.words_too_long
+    ItemCreate.Refusal.TOO_LONG -> R.string.words_too_long
+    ItemCreate.Refusal.NO_COURSE -> R.string.create_refused_no_course
     ItemCreate.Refusal.NOT_A_KIND -> R.string.create_refused_not_a_kind
     ItemCreate.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time
     ItemCreate.Refusal.NO_START -> R.string.create_refused_no_start
@@ -163,6 +217,7 @@ private val MOMENT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd 
 
 const val CREATE_SCREEN = "create-screen"
 const val CREATE_TITLE = "create-title"
+const val CREATE_BODY = "create-body"
 const val CREATE_REPEAT = "create-repeat"
 const val CREATE_DATE = "create-date"
 const val CREATE_TIME = "create-time"

@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 class InboxSavedTest {
     @Test
     fun `a kind this build does not offer is left out, and the rest is there`() {
-        for (kind in listOf("hologram", "note", "announcement", "assignment")) {
+        for (kind in listOf("hologram", "note", "announcement", "exam")) {
             val saved = Begun(makes = mapOf(FIRST to Make("3주차 판서", kind), SECOND to Make("공지", "opportunity"))).toBundle()
 
             assertEquals(Begun(makes = mapOf(FIRST to Make("3주차 판서"), SECOND to Make("공지", "opportunity"))), begunOf(saved))
@@ -21,10 +21,25 @@ class InboxSavedTest {
     }
 
     @Test
+    fun `the course chosen for an assignment is there`() {
+        val begun = Begun(makes = mapOf(FIRST to Make("보고서", "assignment", course = SECOND)))
+
+        assertEquals(begun, begunOf(begun.toBundle()))
+    }
+
+    @Test
     fun `a title no Item can have is not saved, and the rest is`() {
-        val makes = mapOf(FIRST to Make("가".repeat(100_001), "task"), SECOND to Make("가".repeat(100_000), "task"))
+        val makes = mapOf(FIRST to Make("가".repeat(100_001), "task"), SECOND to Make("가".repeat(99_000), "task"))
 
         assertEquals(Begun(makes = makes - FIRST), begunOf(Begun(makes = makes).toBundle()))
+    }
+
+    /** Each may be one an Item can have, and all of them more than the system keeps. */
+    @Test
+    fun `the titles together say no more than the system keeps, and those that fit are saved`() {
+        val makes = mapOf(FIRST to Make("가".repeat(60_000), "task"), SECOND to Make("나".repeat(60_000), "task"), HubRows.id(3) to Make("3주차 판서", "task"))
+
+        assertEquals(Begun(makes = makes - SECOND), begunOf(Begun(makes = makes).toBundle()))
     }
 
     @Test

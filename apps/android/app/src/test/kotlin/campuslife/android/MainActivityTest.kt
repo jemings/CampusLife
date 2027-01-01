@@ -322,27 +322,34 @@ class MainActivityTest {
         compose.onNodeWithText("과제 제출").assertExists()
     }
 
-    /** #117 PR4 first task 2: choosing another tab ends what was typed on the 할 일 tab, as it ends 되돌리기. */
+    /** Something is looked up in between (D55); "취소" alone ends what was typed. */
     @Test
-    fun `choosing another tab ends what was typed on the 할 일 tab`() {
+    fun `choosing another tab keeps what was typed on the 할 일 tab, and a form with nothing typed closes`() {
         val graph = (compose.activity.application as CampusLifeApplication).graph
         runBlocking(Dispatchers.IO) { graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
         agendaTab().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
         typeOnItem(graph)
+        val typed = graph.agenda.editor.run { due.value to reminder.value }
 
         tab(R.string.tab_settings)
         compose.waitForIdle()
 
-        assertNull(graph.agenda.editor.due.value)
-        assertNull(graph.agenda.editor.reminder.value)
+        assertEquals(typed, graph.agenda.editor.run { due.value to reminder.value })
 
         agendaTab().performClick()
         typeOnForm(graph)
-
         tab(R.string.tab_settings)
+        agendaTab().performClick()
         compose.waitForIdle()
 
+        compose.onNodeWithText("과제 제출").assertExists()
+        compose.runOnIdle {
+            graph.agenda.creator.cancel()
+            graph.agenda.creator.start()
+        }
+        tab(R.string.tab_settings)
+        compose.waitForIdle()
         assertNull(graph.agenda.creator.form.value)
     }
 

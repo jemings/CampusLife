@@ -66,6 +66,12 @@ class TrashModel(private val items: UserData, private val trash: Trash, private 
     /** Deletes [ids], which the user was asked about, for good. */
     fun deleteForGood(ids: Set<String>) = write(Told.NOT_DELETED) { trash.deleteForGood(ids) }
 
+    /** There is nothing to take back of an Item that is not [here] any more. */
+    fun forget(here: (itemId: String) -> Boolean) {
+        val gone = now.value.undo?.takeIf { !here(it.itemId) } ?: return
+        now.update { if (it.undo === gone) it.copy(undo = null) else it }
+    }
+
     fun dismissTold() = now.update { it.copy(told = null) }
 
     private fun write(orElse: Told, store: () -> Unit) {

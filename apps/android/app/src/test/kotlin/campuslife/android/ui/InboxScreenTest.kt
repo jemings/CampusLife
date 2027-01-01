@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
 import campuslife.android.capture.Shares
+import campuslife.android.cards.StudyCourse
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Phone
@@ -174,6 +176,54 @@ class InboxScreenTest {
         cached(wireJson.encodeToString(Capture.serializer(), capture("칠판 사진")), entity = "capture")
 
         assertEquals(1, runBlocking { withTimeout(5_000) { model().awaiting.first { it > 0 } } })
+    }
+
+    @Test
+    fun `an assignment is made of a capture once its course is chosen, and no other kind asks for one`() {
+        for (row in listOf(HubRows.capture(2, "보고서 안내"), HubRows.course(8, "자료구조"), HubRows.course(9, "선형대수"))) db.cache().put(row)
+        val model = model()
+        val courses = listOf(StudyCourse(HubRows.id(8), "자료구조"), StudyCourse(HubRows.id(9), "선형대수"))
+        compose.setContent { InboxScreen(ONE_PANE, model, courses = courses) }
+        waitFor("보고서 안내")
+        model.type(HubRows.id(2)) { it.copy(title = "보고서") }
+        compose.onNodeWithText(text(R.string.kind_task)).performScrollTo().performClick()
+        compose.onNodeWithText("선형대수").assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.kind_assignment)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
+        compose.onNodeWithText("선형대수").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
+
+        compose.waitUntil(5_000) { db.applied().size == 2 }
+        val made = db.applied().filterIsInstance<CreateItem>().single().data
+        assertEquals(listOf("보고서", """{"course_id":"${HubRows.id(9)}"}"""), listOf(made.title, "${made.fields}"))
+    }
+
+    /** In the trash or gone for good; it is there again as it was chosen once it is restored. */
+    @Test
+    fun `a course that went since it was chosen is not chosen any more, and the card says what is missing`() {
+        for (row in listOf(HubRows.capture(2, "보고서 안내"), HubRows.course(8, "자료구조"), HubRows.course(9, "선형대수", deleted = true))) db.cache().put(row)
+        val model = model()
+        var courses by mutableStateOf(listOf(StudyCourse(HubRows.id(8), "자료구조"), StudyCourse(HubRows.id(9), "선형대수")))
+        compose.setContent { InboxScreen(ONE_PANE, model, courses = courses) }
+        waitFor("보고서 안내")
+        model.type(HubRows.id(2)) { it.copy(title = "보고서", kind = "assignment", course = HubRows.id(9)) }
+
+        for (gone in listOf(HubRows.id(7), HubRows.id(9))) {
+            model.type(HubRows.id(2)) { it.copy(course = gone) }
+            model.makeItem(HubRows.id(2))
+            compose.waitUntil(5_000) { model.pressed.value.isEmpty() }
+            assertEquals("pressed before the screen showed it", emptyList<Any>(), db.applied())
+        }
+        compose.onNodeWithText(text(R.string.create_refused_no_course)).assertDoesNotExist()
+        courses = courses.take(1)
+
+        waitFor(text(R.string.create_refused_no_course))
+        compose.onNodeWithText(text(R.string.inbox_make)).assertIsNotEnabled()
+        compose.onNodeWithText("자료구조").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.create_refused_no_course)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.inbox_make)).performScrollTo().performClick()
+        compose.waitUntil(5_000) { db.applied().size == 2 }
     }
 
     @Test

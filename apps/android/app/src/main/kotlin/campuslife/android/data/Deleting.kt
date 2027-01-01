@@ -48,13 +48,17 @@ enum class Trace {
     /** The excerpts of originals the cards of "Inbox" and "카드 복습" showed. */
     EXCERPTS,
 
+    /** What is half typed over an Item, in memory until the form ends and in what the system keeps of a screen put away. */
+    FORMS,
+
     /** The alarms and the notifications that say the title of an Item. */
     NOTIFICATIONS,
 }
 
 /**
- * Deleting an original for good (D53). What may go, what goes with it and what stays is asked of the rows here alone: a screen
- * shows the [Plan] and gives back the one the user said yes to, and what the rows say otherwise by then is asked about again.
+ * Deleting an original for good (D53), or a Capture with all that is in it, which [Thing.Words] name (D55). What may go, what goes
+ * with it and what stays is asked of the rows here alone: a screen shows the [Plan] and gives back the one the user said yes to,
+ * and what the rows say otherwise by then is asked about again.
  * [clear] empties a place that is not the [owner]'s.
  */
 class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) -> Unit = { _, _ -> }) {
@@ -89,6 +93,13 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
         val othersStay: Int = 0,
         /** Whether what was typed or shared with it, a note or an address, stays. */
         val wordsStay: Boolean = false,
+        /** The Capture that goes whole, with what was typed or shared in it; null when originals alone go. */
+        val whole: String? = null,
+        /** The photos and the files that go with [whole]. */
+        val withPhotos: Int = 0,
+        val withFiles: Int = 0,
+        /** The files of [whole] whose bytes another Capture has too, where they stay. */
+        val staysElsewhere: Int = 0,
     )
 
     /** What there is to say to a wish to delete a [Thing]. */
@@ -112,10 +123,34 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
     /** Ends the transaction it is thrown in. */
     private class Otherwise(val answer: Answer) : RuntimeException()
 
-    fun plan(thing: Thing): Answer = db.inTransaction {
+    fun plan(thing: Thing): Answer = db.inTransaction { if (thing is Thing.Words) planOfWhole(thing) else planOfOriginal(thing) }
+
+    private fun planOfWhole(thing: Thing.Words): Answer {
+        val capture = thing.capture
+        if (db.cache().get(EntityName.CAPTURE.value, capture) == null) return Answer.Gone
         val own = partsOf(thing)
-        val originals = own.mapTo(HashSet()) { it.blobSha256 }.ifEmpty { unnamed(thing) ?: return@inTransaction Answer.Gone }
-        if (originals.any(db.captures()::hasBlob)) return@inTransaction Answer.Unfinished
+        val elsewhere = attachments(blobs = own.mapTo(HashSet()) { it.blobSha256 }).filter { it.captureId != capture }.mapTo(HashSet()) { it.blobSha256 }
+        val originals = own.mapTo(HashSet()) { it.blobSha256 } - elsewhere
+        if (originals.any(db.captures()::hasBlob)) return Answer.Unfinished
+        val recordings = own.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.mapTo(HashSet()) { it.captureId }
+        return Answer.Ask(
+            Plan(
+                originals,
+                recordings,
+                // What is made of it has its words copied, whatever its files are.
+                made = madeOf(own, originals + capture, setOf(capture), cut = emptyList()).map { it.copy(mayHoldIt = true) },
+                whole = capture,
+                withPhotos = own.count { it.role == AttachmentRole.PHOTO },
+                withFiles = own.count { it.role != AttachmentRole.PHOTO && it.role != AttachmentRole.AUDIO_SEGMENT },
+                staysElsewhere = own.count { it.blobSha256 in elsewhere },
+            ),
+        )
+    }
+
+    private fun planOfOriginal(thing: Thing): Answer {
+        val own = partsOf(thing)
+        val originals = own.mapTo(HashSet()) { it.blobSha256 }.ifEmpty { unnamed(thing) ?: return Answer.Gone }
+        if (originals.any(db.captures()::hasBlob)) return Answer.Unfinished
         val all = attachments(blobs = originals)
         val captures = all.mapTo(HashSet()) { it.captureId }
         val here = own.mapTo(HashSet()) { it.captureId }
@@ -123,7 +158,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
         val photos = if (thing is Thing.Sound) others.count { it.role == AttachmentRole.PHOTO } else 0
         val (cut, whole) = all.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }.distinct()
             .partition { recording -> soundOf(recording).any { it.blobSha256 !in originals } }
-        Answer.Ask(
+        return Answer.Ask(
             Plan(
                 originals,
                 recordings = whole.toSet(),
@@ -146,19 +181,21 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
         // The bytes are stored: what is left of them where they came from goes first, or a start after a death would take it in anew.
         for (place in Trace.entries.filter { it < Trace.ROWS }) clear(place, gone)
         val purge = try {
-            owner.purge(plan.originals) {
+            val first: OwnerDevice.Writing.() -> Unit = {
                 val now = plan(thing)
                 if (now != Answer.Ask(plan)) throw Otherwise(now)
                 val (going, staying) = plan.made.partition { it.id in together && !it.isHeld }
                 for (each in going) if (!each.isTrashed) apply(Delete(newId(), MutableEntity.ITEM, each.id))
                 check(letGo(going.mapTo(HashSet()) { it.id }).size == going.size) { "an Item chosen to go stayed" }
-                val shortened = madeOfWords(attachments(blobs = plan.originals))
+                // With the Capture goes the way to its text, though another has the same.
+                val shortened = if (plan.whole != null) evidencedBy(listOf("capture:${plan.whole}")) else madeOfWords(attachments(blobs = plan.originals))
                 for (each in staying) if (each.id in shortened) noLongerWhole(each)
             }
+            if (plan.whole == null) owner.purge(plan.originals, first) else owner.purgeCapture(plan.whole, first)
         } catch (changed: Otherwise) {
             return Outcome.Changed(changed.answer)
         }
-        check(purge is Purge.Purged) { "the owner refused to delete ${plan.originals}: $purge" }
+        check(purge is Purge.Purged) { "the owner refused to delete $plan: $purge" }
         for (place in Trace.entries.filter { it > Trace.DATABASE_FILE }) afterCommit { clear(place, gone) }
         return Outcome.Deleted(filesLeft = owner.holdsAny(plan.originals))
     }
@@ -177,7 +214,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
     private fun partsOf(thing: Thing): List<Attachment> = when (thing) {
         is Thing.File, is Thing.Photo -> attachments(ids = setOf(thing.id))
         is Thing.Sound -> soundOf(thing.capture)
-        is Thing.Words -> emptyList()
+        is Thing.Words -> attachments(captures = setOf(thing.capture))
     }
 
     private fun soundOf(capture: String): List<Attachment> = attachments(captures = setOf(capture)).filter { it.role == AttachmentRole.AUDIO_SEGMENT }

@@ -74,16 +74,32 @@ class ReviewTest {
     @Test
     fun `a capture is made into an Item of each kind offered, and the list of the "할 일" tab shows it`() {
         val kinds = Review.MADE_KINDS.toList()
-        assertEquals(listOf(ItemKind.TASK, ItemKind.OPPORTUNITY), kinds)
+        assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY), kinds)
         val captures = kinds.map { held(capture()) }
+        course()
 
-        val made = kinds.zip(captures).map { (kind, capture) -> kind to review.makeItem(capture, "항목", kind) }
+        val made = kinds.zip(captures).map { (kind, capture) -> kind to review.makeItem(capture, "항목", kind, courseId = COURSE) }
 
         val created = db.applied().filterIsInstance<CreateItem>()
         assertEquals(made.map { (kind, id) -> id to kind }, created.map { it.id to it.data.kind })
         val listed = AgendaList.of(UserData(db).items(), emptySet(), LocalDate.parse("2026-03-02")).rows
         assertEquals(made.map { (_, id) -> id }.toSet(), listed.map { it.itemId }.toSet())
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
+    }
+
+    @Test
+    fun `an assignment is made of a capture for its course, which the other kinds take none of`() {
+        val (assignment, task) = held(capture()) to held(capture())
+        // One that is gone is asked of an assignment alone.
+        review.makeItem(task, "할 일", ItemKind.TASK, COURSE)
+        assertEquals(null, review.makeItem(assignment, "보고서", ItemKind.ASSIGNMENT, COURSE))
+        course()
+        review.makeItem(assignment, "보고서", ItemKind.ASSIGNMENT, COURSE)
+
+        assertEquals(
+            listOf("""{"progress":"planned"}""", """{"course_id":"$COURSE"}"""),
+            db.applied().filterIsInstance<CreateItem>().map { "${it.data.fields}" },
+        )
     }
 
     @Test
@@ -298,6 +314,8 @@ class ReviewTest {
     private fun shown(): Review.Shown = runBlocking { review.observe().first() }
 
     /** Has the store hold the Suggestion or Capture [row]; returns its id. */
+    private fun course() = cache("item", COURSE, """{"id":"$COURSE","kind":"course","schema_version":1,"title":"자료구조","fields":{},"rev":1}""")
+
     private fun held(row: String): String {
         val json = wireJson.parseToJsonElement(row).jsonObject
         val id = json.getValue("id").jsonPrimitive.content
@@ -335,6 +353,7 @@ class ReviewTest {
             .replace("Z\"", ".000Z\"")
 
     private companion object {
+        const val COURSE = "6a0c2b1a-8d3e-4f6a-9b7c-2e1d0a9f8b7c"
         const val DEVICE = "5f0c2b1a-8d3e-4f6a-9b7c-2e1d0a9f8b7c"
         const val OLD_SNAPSHOT = "1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081"
         const val NEW_SNAPSHOT = "2c3d4e5f-6071-4829-8b3c-4d5e6f708192"

@@ -25,7 +25,8 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
 
     enum class Why { UNFINISHED, GONE, FILES_LEFT, FAILED }
 
-    data class Told(val why: Why, val name: String)
+    /** [name] is null once the thing is gone, as it may be its words; [isCapture] when it was a Capture with all that is in it. */
+    data class Told(val why: Why, val name: String?, val isCapture: Boolean = false)
 
     data class State(val asked: Asked? = null, val told: Told? = null)
 
@@ -36,7 +37,7 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
 
     fun ask(thing: Thing, name: String) {
         now.value = State()
-        work(name) { show(thing, name, deleting.plan(thing)) }
+        work(thing, name) { show(thing, name, deleting.plan(thing)) }
     }
 
     /** Whether the Item [id] goes with the original or stays. */
@@ -50,11 +51,11 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
     fun confirm() {
         val asked = now.value.asked ?: return
         close()
-        work(asked.name) {
+        work(asked.thing, asked.name) {
             when (val outcome = deleting.delete(asked.thing, asked.plan, asked.together)) {
                 is Deleting.Outcome.Changed -> show(asked.thing, asked.name, outcome.answer, asked)
                 is Deleting.Outcome.Deleted -> {
-                    if (outcome.filesLeft) tell(Why.FILES_LEFT, asked.name)
+                    if (outcome.filesLeft) tell(Why.FILES_LEFT, asked.thing, name = null)
                     deleted()
                 }
             }
@@ -68,8 +69,8 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
      * back; of those the user was asked about [before], what they chose.
      */
     private fun show(thing: Thing, name: String, answer: Deleting.Answer, before: Asked? = null) = when (answer) {
-        Deleting.Answer.Unfinished -> tell(Why.UNFINISHED, name)
-        Deleting.Answer.Gone -> tell(Why.GONE, name)
+        Deleting.Answer.Unfinished -> tell(Why.UNFINISHED, thing, name)
+        Deleting.Answer.Gone -> tell(Why.GONE, thing, name = null)
         is Deleting.Answer.Ask -> {
             val asked = before?.plan?.made.orEmpty().mapTo(HashSet()) { it.id }
             val together = answer.plan.made.filter { if (it.id in asked) it.id in before!!.together else it.mayHoldIt }.mapTo(HashSet()) { it.id }
@@ -77,7 +78,7 @@ class DeletingModel(private val deleting: Deleting, scope: CoroutineScope, priva
         }
     }
 
-    private fun tell(why: Why, name: String) = now.update { it.copy(told = Told(why, name)) }
+    private fun tell(why: Why, thing: Thing, name: String?) = now.update { it.copy(told = Told(why, name, isCapture = thing is Thing.Words)) }
 
-    private fun work(name: String, step: () -> Unit) = inOrder.add { if (written(step) != Written.STORED) tell(Why.FAILED, name) }
+    private fun work(thing: Thing, name: String, step: () -> Unit) = inOrder.add { if (written(step) != Written.STORED) tell(Why.FAILED, thing, name) }
 }

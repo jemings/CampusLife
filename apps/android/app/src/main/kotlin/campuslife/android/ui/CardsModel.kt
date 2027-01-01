@@ -59,6 +59,8 @@ class CardsModel(
     private val data: Recalls,
     private val clock: Clock,
     private val scope: CoroutineScope,
+    /** The form a card is made on. */
+    val writer: ItemCreator,
     private val today: Today = Today(clock),
 ) : CardsActions {
     /** One review, over the cards of [course], or all; [id] tells its recalls from another's ([Recalls.recallId]). */
@@ -66,10 +68,8 @@ class CardsModel(
         val id: String,
         val course: String?,
         val every: Boolean,
-        /** The card asked about; null once there is no other. */
+        /** The card asked about; null once there is no other. What it says is the deck's alone, so that it goes with the card. */
         val card: String?,
-        /** Its front as last shown, to say which it was once it is gone. */
-        val front: String,
         val revealed: Boolean = false,
         /** Its rating is on the way to the store. */
         val storing: Boolean = false,
@@ -110,7 +110,7 @@ class CardsModel(
 
     override fun start(course: String?, every: Boolean): Boolean {
         val first = deck.value?.next(course, every) ?: return false
-        now.update { it.copy(round = Round(UUID.randomUUID().toString(), course, every, first.id, first.front), open = true) }
+        now.update { it.copy(round = Round(UUID.randomUUID().toString(), course, every, first.id), open = true) }
         return true
     }
 
@@ -177,7 +177,7 @@ class CardsModel(
     /** This review at the first card after the one asked about. */
     private fun Round.onto(deck: Deck): Round {
         val next: StudyCard? = deck.next(course, every, after = card.orEmpty())
-        return copy(card = next?.id, front = next?.front.orEmpty(), revealed = false, storing = false, failed = false)
+        return copy(card = next?.id, revealed = false, storing = false, failed = false)
     }
 
     /** Changes the review going on, when it is still [round] and still asks about [cardId]. */

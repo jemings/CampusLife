@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
 import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.data.shownName
 import campuslife.android.lectures.Drawing
 import campuslife.android.ui.MaterialsModel.Purpose
 import campuslife.android.ui.MaterialsModel.Session
@@ -110,7 +111,7 @@ class SaveAs : ActivityResultContract<SaveAs.Request, Uri?>() {
  */
 internal fun saveRequestOf(subject: Subject, unnamed: String): SaveAs.Request = when (subject) {
     is Subject.Shelved -> SaveAs.Request(
-        subject.entry.attachment.originalFilename ?: unnamed,
+        subject.entry.attachment.shownName ?: unnamed,
         Original.of(subject.entry).types.first(),
     )
     is Subject.Cited -> when (val type = subject.mediaType) {

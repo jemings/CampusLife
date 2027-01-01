@@ -51,6 +51,8 @@ TO_BE_FORGOTTEN = ("비밀 칠판", "4815162342", "칠판에서 옮긴 글", sha
 """What the purge of the photo takes: its name, the words written from it into a note the user chose to delete along, and its sha256 as the original's."""
 STAYS = ("시험에 나온다고 함",)
 """The user's own words about the Capture the photo came in with."""
+NAMED = "트리를 그린 칠판"
+"""The title the user gave the photo."""
 
 BOARD_PHOTO = given.commit(
     4, given.CAPTURE,
@@ -111,6 +113,11 @@ AFTER_A_PURGE = (
     PASSWORD | {"mutation_id": given.m(53)},
 )
 """A patch of what a purge took keeps nothing of what it sent, where one of what left the trash does."""
+AFTER_A_CAPTURE_PURGE = (
+    BOARD_PHOTO | {"mutation_id": given.m(72)},
+    given.commit(73, given.CAPTURE, user_note="다른 글"),
+    given.patch(74, "attachment", given.FIRST_FILE, {"title": given.change(NAMED, "늦은 이름")}),
+)
 
 
 def _stores(hub: Hub) -> dict[str, dict]:
@@ -129,7 +136,9 @@ def _stores(hub: Hub) -> dict[str, dict]:
     purge = {"blob_sha256": sha256(BOARD), "item_ids": [COPIED]}
     purged = hub.purge({"now": given.LATER, "stored_blobs": asked["stored_blobs"], "before": small, "purge": purge})["after"]
     kept = hub.purge({"now": given.LATER, "stored_blobs": asked["stored_blobs"], "before": small, "purge": {**purge, "item_ids": []}})["after"]
-    return {"small": small, "after_a_purge": purged, "after_a_purge_that_keeps": kept, "one_more_write": applied(small, OLD_PHONES), "two_other_writes": applied(small, *NEW_PHONES), "one_new_row": applied(small, NEW_ROW), "another_new_row": applied(small, OTHER_NEW_ROW)}
+    named = applied(small, given.patch(71, "attachment", given.FIRST_FILE, {"title": given.change(None, NAMED)}))
+    whole = hub.purge_capture({"now": given.LATER, "stored_blobs": asked["stored_blobs"], "before": named, "capture_id": given.CAPTURE})["after"]
+    return {"small": small, "named": named, "after_a_capture_purge": whole, "after_a_purge": purged, "after_a_purge_that_keeps": kept, "one_more_write": applied(small, OLD_PHONES), "two_other_writes": applied(small, *NEW_PHONES), "one_new_row": applied(small, NEW_ROW), "another_new_row": applied(small, OTHER_NEW_ROW)}
 
 
 def _written(about: str, store: Mapping, said: Mapping) -> dict:
@@ -430,6 +439,11 @@ def _fixtures(hub: Hub) -> Iterator[tuple[str, dict]]:
         "The same purge where the user kept the note written from the photo: the note is marked, and its words and the sha256 in its Locator stay.",
         stores["after_a_purge_that_keeps"], {**SAID, "backed_up_at": given.LATER},
     ) | {"forgotten": [TO_BE_FORGOTTEN[0]], "stays": [*STAYS, *TO_BE_FORGOTTEN[1:]]}
+    yield "written/after_a_file_is_named", _written("The next backup of written/small, after the user gave the photo a title.", stores["named"], SAID)
+    yield "written/after_a_capture_purge", _written(
+        "The next backup of written/after_a_file_is_named, after the Capture was deleted with its note and its photo: a deletion record of each is left, and the note the user kept.",
+        stores["after_a_capture_purge"], {**SAID, "backed_up_at": given.LATER},
+    ) | {"forgotten": [NAMED, TO_BE_FORGOTTEN[0], *STAYS], "stays": list(TO_BE_FORGOTTEN[1:])}
     read = dict(_read(small, written["files"]))
     for name, fixture in read.items():
         yield f"read/{name}", fixture
@@ -442,6 +456,10 @@ def _fixtures(hub: Hub) -> Iterator[tuple[str, dict]]:
     blobs = [sha256(BOARD), sha256(FIRST_PART), sha256(SECOND_PART)]
     yield "answered/small", answered(hub, "A phone made from the backup answers what comes next as the first phone would.", "written/small", small, blobs, AFTER_A_RESTORE)
     yield "answered/after_a_purge", answered(hub, "What a purge took does not come back to a phone made from the backup.", "written/after_a_purge", purged, blobs[1:], AFTER_A_PURGE)
+    yield "answered/after_a_capture_purge", answered(
+        hub, "A deleted Capture does not come back to a phone made from the backup: the same commit again writes nothing, and other words under its id and a new title of its photo are refused.",
+        "written/after_a_capture_purge", stores["after_a_capture_purge"], blobs[1:], AFTER_A_CAPTURE_PURGE,
+    )
     yield "answered/from_a_newer_app", answered(
         hub, "An Item with a member this app does not know can be deleted and restored and not changed: the change is refused, and nothing of it is lost.",
         "read/from_a_newer_app", read["from_a_newer_app"]["store"], blobs,

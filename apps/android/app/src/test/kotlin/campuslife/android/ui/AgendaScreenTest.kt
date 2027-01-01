@@ -21,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.agenda.AgendaList
+import campuslife.android.agenda.AgendaList.Fold
 import campuslife.android.data.UserData
 import campuslife.wire.ItemKind
 import java.time.LocalDate
@@ -144,18 +145,18 @@ class AgendaScreenTest {
      */
     @Test
     fun `while its save is stored the form takes no typing and its cancel still closes it, and a form opened meanwhile takes typing`() {
-        val creator = ItemCreator({ items -> items.map { "id" } }, scope)
+        val creator = ItemCreator({ items, _ -> items.map { "id" } }, scope)
         creator.start()
         creator.type { it.copy(title = "보고서") }
         creator.save()
-        compose.setContent { ItemCreateScreen(creator) }
+        compose.setContent { ItemCreateScreen(creator, courses = emptyList()) }
 
         for (tag in listOf(CREATE_TITLE, CREATE_REPEAT, CREATE_DATE, CREATE_TIME, CREATE_REMINDER_DATE, CREATE_REMINDER_TIME, CREATE_SAVE)) {
             compose.onNodeWithTag(tag).assertIsNotEnabled()
         }
         compose.onNodeWithText(text(R.string.kind_event)).assertIsNotEnabled()
         compose.onNodeWithText(text(R.string.item_reminder_add)).assertIsNotEnabled()
-        compose.onNodeWithText(text(R.string.item_back)).assertIsEnabled().performClick()
+        compose.onNodeWithText(text(R.string.item_cancel)).assertIsEnabled().performClick()
         assertNull(creator.form.value)
 
         creator.start()
@@ -168,14 +169,14 @@ class AgendaScreenTest {
     /** #205 decision 1: the save of a form closed meanwhile failed: the form open now says so, not that its own failed. */
     @Test
     fun `a save lost after its form closed shows on the form open now, not as its own failure, and 닫기 ends it`() {
-        val creator = ItemCreator({ throw IllegalStateException("disk full") }, scope)
+        val creator = ItemCreator({ _, _ -> throw IllegalStateException("disk full") }, scope)
         creator.start()
         creator.type { it.copy(title = "보고서") }
         creator.save()
         creator.cancel()
         held.runAll()
         creator.start()
-        compose.setContent { ItemCreateScreen(creator) }
+        compose.setContent { ItemCreateScreen(creator, courses = emptyList()) }
 
         compose.onNodeWithText(text(R.string.create_lost, "보고서", 1)).assertExists()
         compose.onNodeWithText(text(R.string.create_failed)).assertDoesNotExist()
@@ -237,7 +238,7 @@ class AgendaScreenTest {
     fun `the done items are folded at the end until they are asked for, and are opened and unchecked as the others`() {
         val open = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2026-03-04T05:00:00.000Z\"")
         val done = view(READING, "읽기", "task", """{"progress":"completed"}""", due = "\"2026-03-02T05:00:00.000Z\"")
-        var shown by mutableStateOf(false)
+        var shown by mutableStateOf(emptySet<Fold>())
         compose.setContent {
             AgendaRows(
                 AgendaList.of(listOf(open, done), emptySet(), today),
@@ -248,8 +249,8 @@ class AgendaScreenTest {
                 onUncheck = { unchecked += it.itemId },
                 onUndo = {},
                 onDismissLost = {},
-                doneShown = shown,
-                onShowDone = { shown = it },
+                unfolded = shown,
+                onFold = { shown = if (it in shown) shown - it else shown + it },
             )
         }
 
@@ -266,12 +267,47 @@ class AgendaScreenTest {
     }
 
     @Test
+    fun `what is long past or far ahead is folded at the end, and is opened and checked from there`() {
+        val past = view(REPORT, "보고서", "task", """{"progress":"planned"}""", due = "\"2025-12-04T05:00:00.000Z\"")
+        val ahead = view(READING, "읽기", "task", """{"progress":"planned"}""", due = "\"2026-09-02T05:00:00.000Z\"")
+        var shown by mutableStateOf(emptySet<Fold>())
+        compose.setContent {
+            AgendaRows(
+                AgendaList.of(listOf(past, ahead), emptySet(), today),
+                undoable = false,
+                lost = null,
+                onOpen = { opened += it },
+                onCheck = { checked += it.itemId },
+                onUncheck = {},
+                onUndo = {},
+                onDismissLost = {},
+                unfolded = shown,
+                onFold = { shown = if (it in shown) shown - it else shown + it },
+            )
+        }
+
+        compose.onNodeWithText(text(R.string.agenda_empty)).assertDoesNotExist()
+        for (title in listOf("보고서", "읽기")) compose.onNodeWithText(title).assertDoesNotExist()
+        compose.onNodeWithText("지난 할 일 1개 펼치기").performClick()
+        compose.onNodeWithText("읽기").assertDoesNotExist()
+        compose.onNodeWithText("보고서").performClick()
+        compose.onNodeWithText("나중 1개 펼치기").performClick()
+        compose.onNodeWithContentDescription(text(R.string.agenda_check_named, "읽기")).performClick()
+        assertEquals(listOf(REPORT), opened)
+        assertEquals(listOf(READING), checked)
+
+        compose.onNodeWithText("지난 할 일 1개 접기").performClick()
+        compose.onNodeWithText("보고서").assertDoesNotExist()
+        compose.onNodeWithText("읽기").assertExists()
+    }
+
+    @Test
     fun `all of many done items are reached`() {
         val done = List(300) { n ->
             view("00000000-0000-4000-8000-%012x".format(n), "끝낸 일 $n", "task", """{"progress":"completed"}""", due = "\"2026-03-02T05:00:00.000Z\"")
         }
         compose.setContent {
-            AgendaRows(AgendaList.of(done, emptySet(), today), false, null, {}, {}, {}, {}, {}, doneShown = true)
+            AgendaRows(AgendaList.of(done, emptySet(), today), false, null, {}, {}, {}, {}, {}, unfolded = setOf(Fold.DONE))
         }
 
         compose.onNodeWithText("완료 300개 접기").assertExists()

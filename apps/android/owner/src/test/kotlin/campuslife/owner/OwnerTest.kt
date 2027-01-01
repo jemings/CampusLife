@@ -336,6 +336,36 @@ class OwnerTest {
     }
 
     @Test
+    fun `a Capture goes with its words in the Outbox too, and the same commit again brings nothing back`() {
+        applied(note(1, NOTE), commit(2, PHOTO to blob, OTHER_PHOTO to otherBlob))
+
+        assertEquals(Purge.Purged(listOf(blob, otherBlob).sorted()), owner.purgeCapture(CAPTURE))
+
+        assertFalse(SECRET in body(2))
+        assertEquals("applied", apply(commit(3, PHOTO to blob, OTHER_PHOTO to otherBlob)).single().said("result"))
+        assertFalse(SECRET in body(3))
+        assertEquals(listOf("item:$NOTE"), store.state().rows.map { "${it.ref}" })
+        assertEquals(Purge.Refused(Purge.Why.NOTHING_HELD), owner.purgeCapture(CAPTURE))
+    }
+
+    /** Judged before the first write: of two files the first would have gone. */
+    @Test
+    fun `a Capture stays whole while an Artifact or a layer names it or the last of its files`() {
+        applied(commit(1, PHOTO to blob, OTHER_PHOTO to otherBlob))
+        val last = maxOf(blob, otherBlob)
+        val rows = store.state()
+        for ((entity, data) in listOf(
+            Entity.ARTIFACT to """{"subject_ref":"capture:$CAPTURE"}""", Entity.ARTIFACT to """{"content_sha256":"$last"}""", Entity.ANNOTATION_LAYER to """{"target_blob_sha256":"$last"}""",
+        )) {
+            val state = rows.copy(rows = rows.rows + Row(Ref(entity, NOTE), 9, data), changeSeq = 9)
+            store.load(state)
+
+            assertEquals(data, Purge.Refused(Purge.Why.STILL_NAMED), owner.purgeCapture(CAPTURE))
+            assertEquals(state, store.state())
+        }
+    }
+
+    @Test
     fun `an Artifact of another Blob is no reason to refuse, though the store gives its row`() {
         val generous = MemoryStore(isGenerous = true)
         val state = OwnerState(1, listOf(Row(Ref(Entity.ARTIFACT, NOTE), 1, """{"content_sha256":"$otherBlob"}""")), emptyList(), emptyList(), emptyList())

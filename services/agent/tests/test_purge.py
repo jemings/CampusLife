@@ -1213,3 +1213,36 @@ async def test_fsck_finds_nothing_after_purges_that_reach_through_the_journal(tm
 
 async def test_an_item_that_names_no_input_asks_nothing_of_the_journal():
     assert purge.inputs_purged_at(None, {"progress": "inbox", "refs": []}) is None
+
+
+def link() -> dict:
+    return {"id": new_id(), "created_at": "2026-03-02T00:30:00.000Z", "origin": {"type": "share"}, "url": "https://example.invalid/notice/17", "links": [], "attachments": []}
+
+
+async def test_purging_a_capture_cancels_the_fetch_of_its_page_and_runs_the_hooks_with_the_target(db, device, blob_store):
+    """Its rows are in packages/api-contracts/owner/vectors/purge_capture."""
+    capture = link()
+    await apply(db, device, commit(capture))
+    fetch = await db.write(lambda tx: jobs.enqueue(tx, JobSpec("web_snapshot", f"capture:{capture['id']}", (), {}), Pipeline("web-1")))
+    hooks, seen = PurgeHooks(), []
+    hooks.register("seen", seen.append)
+
+    [purged] = await purge.purge_capture(db, blob_store, capture["id"], hooks=hooks)
+
+    assert (purged.target.captures, purged.cancelled, purged.finished) == ((capture["id"],), (fetch.id,), True)
+    assert seen == [purged.target]
+
+
+async def test_a_capture_an_artifact_is_about_is_refused_and_stays(db, device, blob_store, tmp_path):
+    capture = link()
+    await apply(db, device, commit(capture))
+    fetched = {"final_url": capture["url"], "media_type": "text/html"}
+    job = await db.write(lambda tx: jobs.enqueue(tx, JobSpec("web_snapshot", f"capture:{capture['id']}", (), {}), Pipeline("web-1")))
+    page = await store_bytes(blob_store, tmp_path, b"<p>synthetic</p>")
+    await db.write(lambda tx: artifacts.record(tx, job, "web_snapshot", page, fetched=fetched))
+    before = await feed(db)
+
+    with pytest.raises(PurgeRefused, match="an Artifact is about the Capture"):
+        await purge.purge_capture(db, blob_store, capture["id"], hooks=PurgeHooks())
+
+    assert await feed(db) == before

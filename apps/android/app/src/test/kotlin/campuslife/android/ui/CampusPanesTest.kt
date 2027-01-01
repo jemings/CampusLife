@@ -119,6 +119,12 @@ class CampusPanesTest {
         compose.onNodeWithText("고친 이름").assertDoesNotExist()
         row(FIRST).assertIsDisplayed()
         assertFalse(back.hasEnabledCallbacks())
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertExists()
+        press(FIRST)
+        title("고친 이름").assertIsDisplayed()
+
+        press(text(R.string.campus_cancel))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
         press(FIRST)
         title(FIRST).assertIsDisplayed()
     }

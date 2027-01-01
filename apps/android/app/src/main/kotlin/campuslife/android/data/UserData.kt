@@ -1,6 +1,8 @@
 package campuslife.android.data
 
+import campuslife.android.cards.StudyCourse
 import campuslife.wire.CreateItem
+import campuslife.wire.CreateRelation
 import campuslife.wire.Delete
 import campuslife.wire.ItemData
 import campuslife.wire.ItemFields
@@ -9,6 +11,8 @@ import campuslife.wire.MutableEntity
 import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
+import campuslife.wire.RelationData
+import campuslife.wire.RelationType
 import campuslife.wire.Seen
 import campuslife.wire.Restore
 import campuslife.wire.SetEntry
@@ -16,6 +20,7 @@ import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -86,9 +91,17 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
      * Creates the Items of [list] in one transaction, all or none, and returns their ids in its order: a repeat's Items are
      * created together and replanned once (#117 decision 7).
      */
-    fun createAll(list: List<ItemData>): List<String> {
+    fun createAll(list: List<ItemData>, about: String? = null): List<String> {
         require(list.isNotEmpty()) { "no Item to create" }
-        val ids = owner.write { list.map { createItem(it) } }
+        val ids = owner.write {
+            val to = about?.let { EntityRef(MutableEntity.ITEM, it) }?.takeIf(::shows)?.let { "item:${it.id}" }
+            list.map { data ->
+                createItem(data).also { id ->
+                    val tie = RelationData("item:$id", RelationType.ABOUT, to ?: return@also)
+                    apply(CreateRelation(UUID.randomUUID().toString(), "${tie.from}|${tie.type.value}|${tie.to}", tie))
+                }
+            }
+        }
         afterCommit(wrote)
         return ids
     }
@@ -132,6 +145,14 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
         }
         if (written != null) afterCommit(wrote)
         return made
+    }
+
+    /** What the row [ref] has at [keys] now, for an edit to go over; null when it is not here, or in the trash unless [orTrashed]. */
+    fun drawn(ref: EntityRef, keys: Set<String>, orTrashed: Boolean = false): Drawn? {
+        // Before the row: a write between the two is this phone's own, which the edit follows.
+        val newest = db.outbox().keptOf(ref.entity.wireName(), ref.id).lastOrNull()?.mutationId
+        val row = rowOf(ref)?.takeIf { orTrashed || !isDeleted(it) } ?: return null
+        return Drawn(keys.associateWith { valueAt(row, it) }, Mark(newest))
     }
 
     /** Puts back at [key] what the write [made] of the row went over. A write that met a conflict has nothing to take back. */
@@ -184,6 +205,11 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
     /** Items as shown, soft-deleted ones left out. */
     fun observeItems(): Flow<List<ItemView>> = db.cache().observeItems().map { rows -> rows.mapNotNull { heldOf(it).item } }
 
+    /** The courses shown, by title, as what has a course chooses it. */
+    fun observeCourses(): Flow<List<StudyCourse>> = observeItems().map { items ->
+        items.filter { it.kind == ItemKind.COURSE }.map { StudyCourse(it.id, it.title) }.sortedWith(compareBy({ it.title }, { it.id }))
+    }.distinctUntilChanged()
+
     /** One Item: as [observeItems] shows it, and null when it is not here or, as [trashed] tells, is deleted. */
     data class Held(val item: ItemView?, val trashed: Boolean)
 
@@ -192,6 +218,9 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
 
     /** What [observeItem] shows now. */
     fun item(id: String): ItemView? = heldOf(db.cache().item(id)).item
+
+    /** The Item [id], in the trash or not; null for one that is gone for good. */
+    fun itemOrTrashed(id: String): ItemView? = db.cache().item(id)?.let { viewOf(it, wireJson.parseToJsonElement(it.json).jsonObject) }
 
     /**
      * The Items a conflict line shows on (#117 decisions 5, 6), each with the keys of [CONFLICT_KEYS] whose latest
@@ -215,9 +244,13 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
 
     private fun heldOf(held: ItemRow?): Held {
         val row = held?.let { wireJson.parseToJsonElement(it.json).jsonObject } ?: return Held(null, trashed = false)
-        if (isDeleted(row)) return Held(null, trashed = true)
-        return Held(ItemView(held.id, ItemKind(row.getValue("kind").jsonPrimitive.content), row, Mark(held.newest)), trashed = false)
+        return if (isDeleted(row)) Held(null, trashed = true) else Held(viewOf(held, row), trashed = false)
     }
+
+    private fun viewOf(held: ItemRow, row: JsonObject) = ItemView(held.id, ItemKind(row.getValue("kind").jsonPrimitive.content), row, Mark(held.newest))
+
+    /** Whether the row [ref] names is here, in the trash or not. */
+    fun holds(ref: EntityRef): Boolean = rowOf(ref) != null
 
     /** Whether the row [ref] names is there and not in the trash; within a write. */
     internal fun shows(ref: EntityRef): Boolean = rowOf(ref)?.let { !isDeleted(it) } == true
@@ -248,7 +281,9 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
 }
 
 /** The keys the "할 일" tab and its Item screen show and edit, which a conflict line speaks for (#117). */
-internal val CONFLICT_KEYS: Set<String> = setOf("fields.progress", "fields.reminders", "due_at")
+internal val CONFLICT_KEYS: Set<String> = setOf(
+    "title", "body", "starts_at", "due_at", "ends_at", "all_day", "fields.course_id", "fields.progress", "fields.reminders",
+)
 
 /** The per-key rule of the conflict line, over [answers] in their Outbox order: the latest answer for a key decides it. */
 internal fun lostKeys(answers: List<EntityAnswer>): Map<String, Set<String>> {

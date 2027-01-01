@@ -1,0 +1,52 @@
+{
+  "about": "It is gone already: refused, and nothing changes.",
+  "now": "2026-03-02T01:00:00.000Z",
+  "stored_blobs": [],
+  "before": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000002",
+          "origin": {"type": "share"},
+          "user_note": "남는 메모"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 2, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "bc592164017f8d5c3029232b27a0aea16d73ded96bcce19c7171c1b2d100ef24"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "content_sha256": "57be0db998ec0e3a6d1a191b9165e96af9b2c8b36084188f40c29e4d77f44aa2"}
+    ]
+  },
+  "capture_id": "c0000000-0000-4000-8000-000000000001",
+  "result": "refused",
+  "removed_blobs": [],
+  "after": {
+    "change_seq": 3,
+    "entity_cache": [
+      {
+        "entity": "capture",
+        "id": "c0000000-0000-4000-8000-000000000002",
+        "rev": 3,
+        "data": {
+          "created_at": "2026-03-02T00:00:00.000Z",
+          "device_id": "d0000000-0000-4000-8000-000000000001",
+          "id": "c0000000-0000-4000-8000-000000000002",
+          "origin": {"type": "share"},
+          "user_note": "남는 메모"
+        }
+      }
+    ],
+    "tombstone": [{"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "rev": 2, "purged_at": "2026-03-02T00:00:00.000Z"}],
+    "created_content": [
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000001", "content_sha256": "bc592164017f8d5c3029232b27a0aea16d73ded96bcce19c7171c1b2d100ef24"},
+      {"entity": "capture", "id": "c0000000-0000-4000-8000-000000000002", "content_sha256": "57be0db998ec0e3a6d1a191b9165e96af9b2c8b36084188f40c29e4d77f44aa2"}
+    ]
+  }
+}

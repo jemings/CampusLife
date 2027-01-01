@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -296,6 +297,19 @@ class CampusModelTest {
 
         model.close()
         assertNull(model.forms.value.shown)
+    }
+
+    @Test
+    fun `back keeps what was typed and refused, and not what was said of it`() {
+        val editing = CampusModel.Editing.Course(null, COURSE.copy(title = " "))
+        model.edit(CampusModel.Editing.Course(null, COURSE))
+        model.type(editing)
+        model.save()
+        assertNotNull(notice())
+
+        model.close()
+
+        assertEquals(listOf(editing to null), model.forms.value.all.values.map { it.typed to it.notice })
     }
 
     /** The second press comes before the screen has shown the first, and the typing before it has locked the fields. */

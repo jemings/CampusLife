@@ -45,6 +45,8 @@ import campuslife.android.ui.PdfService
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.THINGS_LIST
 import campuslife.android.ui.onThing
+import campuslife.android.ui.saveRequestOf
+import campuslife.wire.Locator
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -329,6 +331,36 @@ class StockTabsTest {
             // At once: it goes by itself after ten seconds too.
             assertNull(app.graph.binding.state.value.undo)
         }
+    }
+
+    /** Each way a kind of file opens (D55): in the viewer's title, to another app, where it is saved, and as the process is gone. */
+    @Test
+    fun `a file renamed is called so wherever it goes`() {
+        original(TEXT, "회칙".toByteArray())
+        runBlocking(Dispatchers.IO) {
+            for (row in listOf(
+                HubRows.attachment(11, 10, PDF, "file", "과제.pdf", "application/pdf", more = ""","title":"새 이름""""),
+                HubRows.attachment(13, 10, SOUND, "file", "특강.m4a", "audio/mp4", more = ""","title":"새 이름""""),
+                HubRows.attachment(17, 10, TEXT, "file", "회칙.txt", "text/plain", more = ""","title":"새 이름""""),
+                HubRows.attachment(18, 10, PHOTO, "file", "칠판.jpg", "image/jpeg", more = ""","title":"새 이름""""),
+            )) app.graph.db.cache().put(row)
+        }
+        for (at in listOf(11, 13, 17, 18)) {
+            val model = app.graph.stock
+            val (leaves, saved) = showing(model) { open ->
+                launch { open.stock.collect {} }
+                val thing = runBlocking { withTimeout(TIMEOUT) { open.stock.first { it != null } } }!!.things.single { it.id == HubRows.id(at) }
+                open.evidence.onThing().open(thing as Thing.File)
+            }
+            val subject = model.evidence.material.value!!.subject
+            assertEquals("$at", List(4) { "새 이름" }, listOf(leaves.name, subject.name, model.open.value?.name, saved.getString("name")))
+            assertEquals("$at", "새 이름", saveRequestOf(subject, "").name.removeSuffix(".pdf"))
+            model.evidence.close()
+        }
+        app.graph.citations.cite(Locator.PdfPage(1, PDF, 1))
+        compose.waitUntil(TIMEOUT) { app.graph.citations.evidence.material.value != null }
+        assertEquals("새 이름", app.graph.citations.evidence.material.value?.subject?.name)
+        app.graph.citations.close()
     }
 
     /** Only its bytes and when they were stored tell what it is: no row does, in the next process either. */

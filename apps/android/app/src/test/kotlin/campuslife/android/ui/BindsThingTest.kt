@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +114,19 @@ class BindsThingTest {
 
         waitForText(text(R.string.bind_loosened))
         assertEquals(emptyList<String>(), ties())
+    }
+
+    /** A tie of the whole record would hold its files too. */
+    @Test
+    fun `words with files beside them are bound by the files, and words alone by themselves`() {
+        for (row in listOf(HubRows.capture(30, "파일과 온 메모"), HubRows.attachment(31, 30, "31".repeat(32), "file", "공지.txt"), HubRows.capture(40, "글만"))) db.cache().put(row)
+        waitForText("파일과 온 메모")
+        waitForText("글만")
+
+        val binds = compose.onAllNodes(hasText(text(R.string.bind))).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.ContentDescription].single() }
+        assertEquals(binds.toString(), 1, binds.count { " 글 " in it })
+        assertTrue(binds.toString(), text(R.string.bind_named, "공지.txt") in binds)
     }
 
     @Test

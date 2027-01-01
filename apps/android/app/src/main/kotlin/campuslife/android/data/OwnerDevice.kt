@@ -85,14 +85,19 @@ class OwnerDevice(
      * This is the only thing an original goes for. That no row names one is no reason: rows may be lost with nothing said, and
      * the original is then all there is. It goes when the user names it.
      */
-    fun purge(sha256s: Set<String>, first: Writing.() -> Unit = {}): Purge {
+    fun purge(sha256s: Set<String>, first: Writing.() -> Unit = {}): Purge = purging(first) { sha256s.sorted().map(owner::purge) }
+
+    /** Removes the Capture [id] with its words, its files and the Blobs no other holds ([Owner.purgeCapture]), as [purge] does those. */
+    fun purgeCapture(id: String, first: Writing.() -> Unit = {}): Purge = purging(first) { listOf(owner.purgeCapture(id)) }
+
+    private fun purging(first: Writing.() -> Unit, purges: () -> List<Purge>): Purge {
         check(!db.inTransaction()) { "a purge began within a transaction, whose failure would bring back its rows and not its file" }
         return files.hold {
             val removed = try {
                 db.inTransaction {
                     writing.first()
-                    sha256s.sorted().flatMap { sha256 ->
-                        when (val purge = owner.purge(sha256)) {
+                    purges().flatMap { purge ->
+                        when (purge) {
                             is Purge.Purged -> purge.removedBlobs.onEach(::writeDown)
                             is Purge.Refused -> throw Refusal(purge)
                         }
@@ -199,7 +204,7 @@ class OwnerDevice(
      * Whether a row names the Blob [sha256]: a file of a Capture, one not finished yet too, or what an Artifact or a layer of
      * handwriting names in any place. A Locator in an Item is no name: a purge leaves it there, marked, once the Blob is gone.
      */
-    private fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
+    fun isNamed(sha256: String): Boolean = db.captures().hasBlob(sha256) || db.cache().anyHolds(NAMING, sha256)
 
     internal companion object {
         /** How long an Item stays in the trash. */

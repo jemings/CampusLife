@@ -283,11 +283,22 @@ const val THINGS_LIST = "things-list"
 internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier, state: LazyListState = rememberLazyListState(), open: Session? = null) {
     val things = stock?.listed ?: return Text(stringResource(R.string.agenda_loading), modifier)
     if (things.isEmpty()) return Text(stringResource(R.string.materials_none), modifier)
+    StaysAtTop(state, things)
     LazyColumn(modifier.testTag(THINGS_LIST), state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(things, key = { it.id }) {
             ThingRow(it, on, open, of = stock.lecturesOf(it), tells = true, name = titlesOf(stock.of(it.capture)).getValue(it.id))
         }
     }
+}
+
+/**
+ * Keeps [list] at its top as [rows] change: it follows by its key the row it had first, and one that comes to stand before
+ * that row would be above the screen.
+ */
+@Composable
+private fun StaysAtTop(list: LazyListState, rows: List<Any>) = DisposableEffect(rows) {
+    if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+    onDispose {}
 }
 
 /**
@@ -312,12 +323,7 @@ fun CaptureList(
         Text(stringResource(R.string.capture_none), modifier)
         return
     }
-    // The list follows by its key the row it had first, and one that comes to stand before that row would be above the
-    // screen. A list at its top stays there.
-    DisposableEffect(entries) {
-        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
-        onDispose {}
-    }
+    StaysAtTop(list, entries)
     LazyColumn(modifier, list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         items(entries, key = { it.id }) { entry ->
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {

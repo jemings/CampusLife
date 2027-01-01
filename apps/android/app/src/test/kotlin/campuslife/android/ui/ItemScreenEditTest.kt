@@ -3,8 +3,10 @@ package campuslife.android.ui
 import android.content.Context
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -204,9 +206,9 @@ class ItemScreenEditTest {
     }
 
     @Test
-    fun `an all-day due date is typed as a date in its own zone, and the shape is the Hub's to change`() {
-        pull(item(EXAM, "중간고사", "exam", OF_COURSE, """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
-        show(EXAM)
+    fun `an all-day due date is typed as a date in its own zone, and its shape is changed on the form`() {
+        pull(item(ASSIGNMENT, "보고서", "assignment", OF_COURSE, """{"date":"2026-03-05","tz":"America/New_York"}""", allDay = true))
+        show(ASSIGNMENT)
         compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
 
         compose.onNodeWithTag(ITEM_DUE_TIME).assertDoesNotExist()
@@ -737,23 +739,30 @@ class ItemScreenEditTest {
         assertEquals(JsonPrimitive("2026-03-05T14:59:00.000Z"), sentPatches().single().set.getValue(DUE).to)
     }
 
-    /** #117 PR4 first task 2: what the editor types belongs to the Item screen open; it ends when that screen does. */
+    /** Back keeps what is typed (D55), and what was refused ends with the screen. */
     @Test
-    fun `closing the Item screen ends the due time and reminder typed on it`() {
+    fun `the due time and reminder typed on an Item are there as it opens again after back`() {
         model.open(TASK)
         type(view(TASK))
 
         model.close()
 
-        assertEquals(null, model.editor.due.value)
-        assertEquals(null, model.editor.reminder.value)
+        assertEquals(null, model.editor.refusal.value)
         model.open(TASK)
+        assertEquals("11:00" to "08:00", model.editor.run { due.value?.time to reminder.value?.time })
+        model.editor.cancelDue()
+        model.close()
+        assertEquals("cancelled", null, model.editor.due.value)
+        model.open(TASK)
+        model.editor.startDue(view(TASK))
+        model.close()
+        assertEquals("nothing typed", null, model.editor.due.value)
         model.editor.removeReminder(view(TASK), Instant.parse("2026-03-04T12:00:00Z"))
         assertEquals(1, sentPatches().size)
     }
 
     @Test
-    fun `opening another Item ends what was typed for the first, and opening the same one keeps it`() {
+    fun `what was typed for an Item waits while another is open, which shows none of it`() {
         pull(item(OTHER, "발표", "task", """{"progress":"planned"}""", "\"2026-03-06T01:00:00.000Z\""))
         model.open(TASK)
         type(view(TASK))
@@ -762,10 +771,146 @@ class ItemScreenEditTest {
         assertEquals(TASK, model.editor.due.value?.itemId)
         assertEquals(TASK, model.editor.reminder.value?.itemId)
 
-        model.open(OTHER)
-        assertEquals(null, model.editor.due.value)
-        assertEquals(null, model.editor.reminder.value)
+        show(OTHER)
         assertEquals(null, model.editor.refusal.value)
+        compose.onNodeWithTag(ITEM_DUE_DATE).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().assertIsEnabled()
+
+        compose.runOnIdle { model.open(TASK) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(ITEM_DUE_DATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().assertIsNotEnabled()
+        assertEquals("11:00" to "08:00", model.editor.run { due.value?.time to reminder.value?.time })
+    }
+
+    @Test
+    fun `that the reminders stay is a choice back keeps, with the due time as it was`() {
+        model.open(TASK)
+        model.editor.startDue(view(TASK))
+        model.editor.moveRemindersWithDue(false)
+
+        model.close()
+
+        assertEquals(false, model.editor.due.value?.moveReminders)
+    }
+
+    /** The write goes on, and a process that lives to end it has nothing left to type. */
+    @Test
+    fun `a due time being stored is not saved as typed, and one the store failed is`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val editor = ItemEditor(UserData(store.db), InOrder(scope))
+            editor.startDue(view(TASK))
+            editor.typeDue("2026-03-05", "12:00")
+            store.fillDisk()
+            editor.saveDue(view(TASK))
+            assertNull(editor.saved())
+
+            held.runAll()
+
+            assertEquals(listOf(TASK, "2026-03-05", "12:00"), editor.saved()?.getStringArray("due")?.toList())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** One limit for both, which the system keeps with all the rest of the app. */
+    @Test
+    fun `a due time and a reminder that fit alone and not together are saved as far as they fit`() {
+        fun typed(letters: Int): List<String> {
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue("2026-03-05", "1".repeat(letters))
+            model.editor.typeReminder(TASK, "2026-03-05", "1".repeat(letters))
+            return model.editor.saved()!!.keySet().sorted()
+        }
+
+        assertEquals(listOf("due", "move", "reminder"), typed(4_000))
+        assertEquals(listOf("due", "move"), typed(6_000))
+    }
+
+    @Test
+    fun `what was typed comes back over an Item that is here, and not over one deleted for good since`() {
+        type(view(TASK))
+        val saved = model.editor.saved()!!
+        fun restored(): Pair<String?, String?> {
+            model.editor.forget { false }
+            model.editor.restore(saved)
+            return model.editor.run { due.value?.itemId to reminder.value?.itemId }
+        }
+        assertEquals(TASK to TASK, restored())
+
+        store.db.cache().remove("item", TASK)
+
+        assertEquals(null to null, restored())
+    }
+
+    /** What is longer than the system keeps is left out, or the app would die as it is put away. */
+    @Test
+    fun `no field typed on an Item outgrows what the system keeps, which says it is too long, and the other is saved`() {
+        val long = "a".repeat(600_000)
+        for ((date, time) in listOf(long to "08:00", "2026-03-05" to long)) {
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue("2026-03-05", "12:00")
+            model.editor.typeReminder(TASK, date, time)
+            assertEquals(listOf("due", "move"), model.editor.saved()!!.keySet().sorted())
+            model.editor.cancelDue()
+            model.editor.addReminder(view(TASK))
+            assertEquals(ItemEdits.Refusal.TOO_LONG, model.editor.refusal.value?.why)
+
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue(date, time)
+            model.editor.typeReminder(TASK, "2026-03-05", "08:00")
+            assertEquals(listOf("reminder"), model.editor.saved()!!.keySet().toList())
+            model.editor.saveDue(view(TASK))
+            assertEquals(ItemEdits.Refusal.TOO_LONG, model.editor.refusal.value?.why)
+        }
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    @Test
+    fun `what was typed for an Item ends as it is deleted for good`() {
+        type(view(TASK))
+        model.editor.forget { it == TASK }
+        assertEquals(TASK to TASK, model.editor.run { due.value?.itemId to reminder.value?.itemId })
+
+        model.editor.forget { false }
+
+        assertEquals(null to null, model.editor.run { due.value to reminder.value })
+    }
+
+    @Test
+    fun `a change half typed is told of beside what opens it, and on no other Item`() {
+        pull(item(OTHER, "발표", "task", """{"progress":"planned"}""", "\"2026-03-06T01:00:00.000Z\""))
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        type(CREATE_TITLE, "고친 보고서")
+        compose.runOnIdle { model.close() }
+
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.campus_edit_kept)).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { model.open(OTHER) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("발표").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+
+        compose.runOnIdle { model.close() }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a new one half typed is told of under what makes one`() {
+        compose.setContent { AgendaScreen(ONE_PANE, model) }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+        type(CREATE_TITLE, "새 일")
+        compose.runOnIdle { model.close() }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.campus_edit_kept)).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag(AGENDA_CREATE).performClick()
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains("새 일")
+        compose.onNodeWithText(text(R.string.item_cancel)).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
     }
 
     /** Opens the due time and a reminder for typing on [drawn], and a refusal beside them. */
@@ -806,6 +951,110 @@ class ItemScreenEditTest {
 
     /** Has the owner hold [rows], written by another device. */
     private fun pull(vararg rows: String) = rows.forEach { store.db.hold(it) }
+
+    @Test
+    fun `an Item's title, body and date are changed on one form, and only what was typed otherwise is written, in one patch`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains("보고서")
+        compose.onNodeWithTag(CREATE_DATE).assertTextContains("2026-03-05")
+        compose.onNodeWithText(text(R.string.kind_exam)).assertDoesNotExist()
+        compose.onNodeWithTag(CREATE_REPEAT).assertDoesNotExist()
+
+        type(CREATE_TITLE, "고친 보고서")
+        type(CREATE_BODY, "세 쪽")
+        type(CREATE_TIME, "")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+
+        assertEquals(
+            mapOf(
+                "title" to SetEntry(Seen.Value(JsonPrimitive("보고서")), JsonPrimitive("고친 보고서")),
+                DUE to SetEntry(Seen.Value(JsonPrimitive("2026-03-05T01:00:00.000Z")), json("""{"date":"2026-03-05","tz":"Asia/Seoul"}""")),
+                "all_day" to SetEntry(Seen.Value(JsonNull), JsonPrimitive(true)),
+            ),
+            sentPatches().single().set - "body",
+        )
+        assertEquals(JsonPrimitive("세 쪽"), sentPatches().single().set["body"]?.to)
+        // Back on the Item, as it is now.
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("고친 보고서").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(CREATE_TITLE).assertDoesNotExist()
+        assertEquals(TASK, model.openItem.value)
+    }
+
+    @Test
+    fun `the form left as it opened writes nothing and closes, and back leaves it for the Item`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { model.creator.form.value == null }
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        model.creator.change(view(TASK))
+        model.close()
+        assertEquals(listOf(null, TASK), listOf(model.creator.form.value, model.openItem.value))
+        model.close()
+        assertEquals(null, model.openItem.value)
+    }
+
+    /** Another Item, or a new one, is opened beside a form half written. */
+    @Test
+    fun `what was typed over an Item is there when it is changed again, and not over another`() {
+        pull(item(OTHER, "다른 일", "task", """{"progress":"planned"}""", ""))
+        model.open(TASK)
+        model.creator.change(view(TASK))
+        model.creator.type { it.copy(title = "고친 보고서") }
+
+        model.open(OTHER)
+        model.creator.change(view(OTHER))
+        assertEquals("다른 일", model.creator.form.value?.draft?.title)
+        model.creator.start()
+        assertEquals("", model.creator.form.value?.draft?.title)
+
+        model.open(TASK)
+        model.creator.change(view(TASK))
+        assertEquals("고친 보고서", model.creator.form.value?.draft?.title)
+    }
+
+    @Test
+    fun `a change the store fails keeps the form as typed and says so, and the next save stores it`() {
+        show(TASK)
+        model.creator.change(view(TASK))
+        model.creator.type { it.copy(title = "고친 보고서") }
+        store.fillDisk()
+
+        model.creator.save()
+        compose.waitUntil(TIMEOUT) { model.creator.form.value?.failed == true }
+        assertEquals("고친 보고서", model.creator.form.value?.draft?.title)
+        assertEquals(emptyList<Patch>(), sentPatches())
+
+        store.freeDisk()
+        model.creator.save()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+    }
+
+    /** The due time typed on the Item's screen would be lost under the form, which has it too. */
+    @Test
+    fun `while the due time is typed the form is not opened`() {
+        show(TASK)
+        compose.onNodeWithText(text(R.string.item_due_move)).performScrollTo().performClick()
+
+        compose.onNodeWithText(text(R.string.item_edit)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `an event has its start and end on the form, and no due time to move on its screen`() {
+        pull("""{"id":"$EXAM","kind":"event","schema_version":1,"title":"세미나","starts_at":"2026-03-05T01:00:00.000Z","fields":{},"rev":1}""")
+        show(EXAM)
+        compose.onNodeWithText(text(R.string.item_due_move)).assertDoesNotExist()
+
+        compose.onNodeWithText(text(R.string.item_edit)).performScrollTo().performClick()
+        type(CREATE_END, "11:00")
+        compose.onNodeWithTag(CREATE_SAVE).performScrollTo().performClick()
+        compose.waitUntil(TIMEOUT) { sentPatches().size == 1 }
+
+        assertEquals(mapOf("ends_at" to SetEntry(Seen.Value(JsonNull), JsonPrimitive("2026-03-05T02:00:00.000Z"))), sentPatches().single().set)
+    }
 
     private companion object {
         const val COURSE = "00000000-0000-4000-8000-000000000099"

@@ -388,6 +388,7 @@ NON_EMPTY = {("minLength", 1)}
 LENGTHS = {
     "capture/attachment#/properties/original_filename": NON_EMPTY,
     "capture/attachment#/properties/original_filename_raw": NON_EMPTY,
+    "capture/attachment#/properties/title": NON_EMPTY,
     "capture/capture#/properties/category_hint": NON_EMPTY,
     "capture/capture#/properties/user_note": NON_EMPTY,
     "capture/origin#/properties/app": NON_EMPTY,

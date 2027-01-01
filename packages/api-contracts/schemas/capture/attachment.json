@@ -24,6 +24,12 @@
       "minLength": 1,
       "x-owner": "client"
     },
+    "title": {
+      "description": "What the user calls the file (D55), shown in place of original_filename, which stays as received. Absent until the user gives one; only a patch writes it.",
+      "type": "string",
+      "minLength": 1,
+      "x-owner": "user"
+    },
     "declared_mime": { "$ref": "#/$defs/mime", "x-owner": "client" },
     "detected_mime": { "$ref": "#/$defs/mime", "x-owner": "hub" },
     "captured_at": { "$ref": "../common/instant.json", "x-owner": "client" },
