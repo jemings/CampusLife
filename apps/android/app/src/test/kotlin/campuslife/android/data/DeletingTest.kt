@@ -155,7 +155,8 @@ class DeletingTest {
         val sound = things(capture).single { it is Thing.Sound }
 
         val plan = asked(sound)
-        assertEquals(1, plan.photosStay)
+        assertEquals(listOf(1, 0), listOf(plan.photosStay, plan.othersStay))
+        assertEquals("with its photo the sound would stay", listOf(0, 1), asked(things(capture).single { it is Thing.Photo }).let { listOf(it.photosStay, it.othersStay) })
         assertEquals(setOf("첫 구간", "둘째 구간").map(::original).toSet(), plan.originals)
 
         deleting.delete(sound, plan, emptySet())
@@ -482,6 +483,18 @@ class DeletingTest {
         phone.time.pass(Duration.ofDays(1))
         phone.owner.look()
         assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+    }
+
+    /** What the trash says before it deletes an Item. */
+    @Test
+    fun `an Item that goes from the trash leaves the original it was made of`() {
+        val capture = text("공지")
+        val made = task(capture, "지울 일").also(::throwAway)
+
+        assertEquals(setOf(made), Trash(phone.owner).deleteForGood(setOf(made)))
+        phone.owner.look()
+
+        assertEquals("공지", phone.files.file((thing(capture) as Thing.File).entry.attachment.blobSha256).readText())
     }
 
     @Test
