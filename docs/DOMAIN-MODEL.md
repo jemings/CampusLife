@@ -242,7 +242,7 @@ Capture와 Attachment에는 처리 상태 필드가 없습니다. `unsafe_input`
 
 ## 11. 검색
 
-- **휴대폰(D57):** 색인과 표가 없습니다. 검색을 열 때 행의 글을 메모리에서 접어(NFC, 전각, 대소문자, 공백) 부분 문자열로 훑습니다. Item의 제목과 본문, 파일 이름, Capture의 글과 주소를 찾고, 원본 안의 글자는 찾지 않습니다. 아래는 Windows Hub의 검색입니다.
+- **휴대폰(D57):** 색인과 표가 없습니다. 검색을 열 때 행의 글을 메모리에서 접어(NFC, 전각, 대소문자, 공백) 부분 문자열로 훑습니다. Item의 제목, 본문과 사용자가 적는 칸, 파일 이름, Capture의 글과 주소, 공유받은 글(role `text` 원본의 앞 64 KiB)을 찾고, 그 밖의 원본 안의 글자는 찾지 않습니다. 아래는 Windows Hub의 검색입니다.
 - MVP는 SQLite FTS5와 구조화 필터를 씁니다. 한국어 분석기는 한글·CJK 연속 구간을 겹치는 2-gram으로 나눈 뒤 `unicode61`로 색인하는 `hangul-bigram@1`이고, 1글자 질의는 원문을 LIKE로 찾습니다(DECISIONS D27).
 - 인덱싱 대상: ContentBlock(extraction 본문의 block), Artifact, Item·Note, 파일명.
 - 인덱스는 순수 캐시(`<root>/cache/search.sqlite3`)이므로 백업하지 않고 재구축합니다. Hub의 변경 피드를 cursor로 따라가고, purge 훅이 지운 자료의 문서를 지웁니다(DECISIONS D27 "색인 파일" 절).
