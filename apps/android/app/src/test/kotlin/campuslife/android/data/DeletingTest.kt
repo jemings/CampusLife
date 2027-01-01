@@ -1,5 +1,6 @@
 package campuslife.android.data
 
+import android.database.sqlite.SQLiteFullException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.data.Captures.Incoming
@@ -16,15 +17,18 @@ import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
+import campuslife.wire.wireJson
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -80,12 +84,30 @@ class DeletingTest {
     private fun task(capture: String, title: String): String = review.makeItem(capture, title, ItemKind.TASK)!!
 
     /** An Item made of [capture] as well, which is out of the Inbox by then. */
-    private fun alsoMade(capture: String, title: String, body: String, type: RelationType = RelationType.EVIDENCE): String = phone.owner.write {
+    private fun alsoMade(capture: String, title: String, body: String, type: RelationType = RelationType.EVIDENCE): String = madeOf("capture:$capture", title, body, type)
+
+    private fun madeOf(end: String, title: String, body: String? = null, type: RelationType = RelationType.EVIDENCE): String = phone.owner.write {
         val id = createItem(ItemData(ItemKind.NOTE, title, body = body, fields = JsonObject(emptyMap())))
-        val relation = RelationData("item:$id", type, "capture:$capture")
+        val relation = RelationData("item:$id", type, end)
         apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|${type.value}|${relation.to}", relation))
         id
     }
+
+    /** An Item that cites [locator], as a card does. */
+    private fun citing(title: String, locator: String): String =
+        phone.items.create(ItemData(ItemKind.NOTE, title, fields = wireJson.parseToJsonElement("""{"refs":[{"key":"p","locators":[$locator]}]}""").jsonObject))
+
+    private fun shared(vararg files: Pair<String, AttachmentRole>, url: String? = null, note: String? = null) = phone.captures.capture(
+        Origin(OriginType.SHARE),
+        files.mapIndexed { at, (content, role) -> Incoming({ content.byteInputStream() }, NewFile(role, CloudPolicy.LOCAL_ONLY, filename = "$at.jpg")) },
+        url = url,
+        userNote = note,
+    )
+
+    /** The title of each Item the user is told of as they ask to delete [thing], and whether it is chosen beforehand. */
+    private fun chosen(thing: Thing): Map<String, Boolean> = asked(thing).made.associate { it.title to it.mayHoldIt }
+
+    private fun Thing.holds(content: String) = this is Thing.File && entry.attachment.blobSha256 == original(content)
 
     private fun throwAway(id: String) = phone.items.delete(EntityRef(MutableEntity.ITEM, id))
 
@@ -145,13 +167,15 @@ class DeletingTest {
 
     /** Nothing can be made of it, and nothing on its card would tell what it was. */
     @Test
-    fun `a Capture with nothing left waits in the Inbox no more, and one with a note still does`() {
-        val (empty, noted) = listOf(text("공지"), text("다른 공지", note = "남는 메모"))
-        assertEquals(setOf(empty, noted), runBlocking { review.observe().first() }.captures.map { it.id }.toSet())
+    fun `a Capture with nothing left waits in the Inbox no more, and one with a note or an address still does`() {
+        val empty = text("공지")
+        val said = listOf(text("다른 공지", note = "남는 메모"), shared("또 다른 공지" to AttachmentRole.TEXT, url = "https://example.invalid/a"))
+        fun waiting() = runBlocking { review.observe().first() }.captures.map { it.id }.toSet()
+        assertEquals(setOf(empty) + said, waiting())
 
-        for (capture in listOf(empty, noted)) deleting.delete(thing(capture), asked(thing(capture)), emptySet())
+        for (capture in said + empty) deleting.delete(thing(capture), asked(thing(capture)), emptySet())
 
-        assertEquals(listOf(noted), runBlocking { review.observe().first() }.captures.map { it.id })
+        assertEquals(said.toSet(), waiting())
     }
 
     /** One file is kept for both (D2), so the one cannot go without the other. */
@@ -195,6 +219,64 @@ class DeletingTest {
         return folder.root.walk().filter { it.isFile && sought in it.readText(Charsets.ISO_8859_1) }.map { it.name }.toList()
     }
 
+    /** What goes unasked cannot be brought back: beside the words, only a citation is a reason to think that an Item has any of it. */
+    @Test
+    fun `chosen beforehand is what may say what goes, and what was only taken in with it is told of`() {
+        val capture = shared("사진 하나" to AttachmentRole.FILE, "사진 둘" to AttachmentRole.FILE, "모임 안내" to AttachmentRole.TEXT)
+        task(capture, "모임 가기")
+        citing("사진의 카드", """{"v":1,"kind":"document","blob":"${original("사진 하나")}"}""")
+        val (one, other, words) = listOf("사진 하나", "사진 둘", "모임 안내").map { content -> things(capture).single { it.holds(content) } }
+        madeOf("attachment:${other.id}", "사진 둘의 일")
+
+        assertEquals(mapOf("모임 가기" to false, "사진의 카드" to true), chosen(one))
+        assertEquals(mapOf("모임 가기" to false, "사진 둘의 일" to true), chosen(other))
+        assertEquals(mapOf("모임 가기" to true), chosen(words))
+    }
+
+    /** What it says may be of the part that goes. */
+    @Test
+    fun `what cites a recording is chosen beforehand with all of it and with a part of it`() {
+        val sounds = listOf("앞 소리", "뒤 소리")
+        val lecture = recording(sounds)
+        citing("녹음의 카드", """{"v":1,"kind":"media_time","capture":"$lecture","start_ms":0,"end_ms":1}""")
+        val part = shared(sounds.first() to AttachmentRole.FILE)
+
+        assertEquals(mapOf("녹음의 카드" to true), chosen(thing(lecture)))
+        assertEquals(mapOf("녹음의 카드" to true), chosen(thing(part)))
+    }
+
+    /** As a part of a recording that was saved and taken in again. */
+    @Test
+    fun `a recording that loses a part of its sound is told of by when it was made, and is not said to go`() {
+        val two = recording(listOf("앞 소리", "뒤 소리"))
+        val made = phone.time.now
+        val file = shared("앞 소리" to AttachmentRole.FILE)
+
+        asked(thing(file)).let { assertEquals(emptySet<String>() to listOf(made), it.recordings to it.cutRecordings) }
+        deleting.delete(thing(file), asked(thing(file)), emptySet())
+        assertEquals(listOf("뒤 소리"), phone.files.all().map { phone.files.file(it).readText() })
+
+        val again = shared("뒤 소리" to AttachmentRole.FILE)
+        asked(thing(again)).let { assertEquals(setOf(two) to emptyList<Any>(), it.recordings to it.cutRecordings) }
+    }
+
+    @Test
+    fun `the same bytes twice in one Capture go both, and are in no other record`() {
+        val capture = shared("사진" to AttachmentRole.FILE, "사진" to AttachmentRole.FILE, "다른 사진" to AttachmentRole.FILE)
+        val first = things(capture).first { it.holds("사진") }
+
+        asked(first).let { assertEquals(listOf(0, 1, 1), listOf(it.alsoIn, it.twins, it.othersStay)) }
+        deleting.delete(first, asked(first), emptySet())
+        assertEquals(1, things(capture).size)
+    }
+
+    @Test
+    fun `an address shared with it is told to stay, and so is a note, and neither when it is of another Capture`() {
+        assertTrue(asked(thing(shared("사진" to AttachmentRole.FILE, url = "https://example.invalid/b"))).wordsStay)
+        assertTrue(asked(thing(shared("다른 사진" to AttachmentRole.FILE, note = "메모"))).wordsStay)
+        assertFalse(asked(thing(shared("다른 사진" to AttachmentRole.FILE))).wordsStay)
+    }
+
     /** What is shortened says that the whole is in the original, which would be a lie. */
     @Test
     fun `an Item that stays, in the trash too, no longer says that the whole is in the original`() {
@@ -217,6 +299,17 @@ class DeletingTest {
             assertFalse("a body no form takes", isTooLong(body(id)!!))
         }
         assertTrue(body(untouched)!!.endsWith("전체는 담은 원본에 그대로 있습니다.)"))
+    }
+
+    @Test
+    fun `the whole of a shortened text is not said to be gone with a photo shared with it`() {
+        val capture = shared("사진" to AttachmentRole.FILE, "가".repeat(120_000) to AttachmentRole.TEXT)
+        val made = task(capture, "남길 일")
+        val photo = things(capture).single { it.holds("사진") }
+
+        deleting.delete(photo, asked(photo), emptySet())
+
+        assertTrue(body(made)!!.takeLast(60), body(made)!!.endsWith("전체는 담은 원본에 그대로 있습니다.)"))
     }
 
     @Test
@@ -293,6 +386,31 @@ class DeletingTest {
         assertEquals(emptySet<String>(), phone.files.all())
     }
 
+    /** As bytes of it may be all there is to take in anew where it was recorded. */
+    @Test
+    fun `what changed since the user was asked is told before anything goes, from wherever`() {
+        val capture = photo("사진")
+        val plan = asked(thing(capture))
+        task(capture, "그사이 만든 일")
+
+        val outcome = deleting.delete(thing(capture), plan, emptySet())
+
+        assertEquals(Deleting.Outcome.Changed(deleting.plan(thing(capture))), outcome)
+        assertEquals(emptyList<Any>(), cleared)
+    }
+
+    /** Its row in [OwnerDevice.unnamed] is gone by then, and a list that shows it still may be pressed. */
+    @Test
+    fun `an original whose file is left is not asked about again as one no row names`() {
+        photo("이름 없는 사진")
+        phone.db.lose()
+        val thing = runBlocking { UnnamedOriginals(phone.owner, phone.files).observe().first() }.things.single()
+        phone.files.failing = original("이름 없는 사진")
+        assertEquals(Deleting.Outcome.Deleted(filesLeft = true), deleting.delete(thing, asked(thing), emptySet()))
+
+        assertEquals(Deleting.Answer.Gone, deleting.plan(thing))
+    }
+
     @Test
     fun `what fails once the rows are gone is no failure of the deletion, and is done as the app looks next`() {
         val capture = photo("사진")
@@ -307,6 +425,25 @@ class DeletingTest {
         phone.time.pass(Duration.ofDays(1))
         phone.owner.look()
         assertEquals(emptyList<PurgedBlob>(), phone.db.owner().purgedBlobs())
+    }
+
+    /** As on a disk that stays full for days. */
+    @Test
+    fun `a log is emptied at the first look that can, however many could not`() {
+        val capture = text("비밀 하나를 적은 글")
+        val made = task(capture, "비밀 하나")
+        phone.logFails = true
+        deleting.delete(thing(capture), asked(thing(capture)), setOf(made))
+        repeat(3) {
+            phone.time.pass(Duration.ofDays(1))
+            assertThrows(SQLiteFullException::class.java, phone.owner::look)
+        }
+        assertTrue("the log was emptied, so this shows nothing", filesWith("비밀 하나").isNotEmpty())
+        phone.logFails = false
+
+        phone.owner.look()
+
+        assertEquals(emptyList<String>(), filesWith("비밀 하나"))
     }
 
     @Test

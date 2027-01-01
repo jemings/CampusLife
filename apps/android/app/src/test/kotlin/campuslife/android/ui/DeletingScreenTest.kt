@@ -21,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
+import campuslife.android.data.Captures
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
 import campuslife.android.data.Deleting
@@ -32,18 +33,30 @@ import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.data.everything
 import campuslife.android.data.hold
+import campuslife.android.data.listed
 import campuslife.android.data.lose
 import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
 import campuslife.wire.AttachmentRole
 import campuslife.wire.CloudPolicy
+import campuslife.wire.CreateRelation
+import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
+import campuslife.wire.RelationData
+import campuslife.wire.RelationType
+import campuslife.wire.wireJson
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +65,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.time.Duration
+import java.util.UUID
 
 /** The question before an original is deleted for good, over a list of what was taken in: what it says, and what each answer does. */
 @RunWith(AndroidJUnit4::class)
@@ -76,14 +91,16 @@ class DeletingScreenTest {
     @After
     fun close() = store.close()
 
-    private fun capture(origin: OriginType, vararg files: Pair<String, NewFile>, note: String? = null): String =
-        phone.captures.capture(Origin(origin), files.map { (content, file) -> Incoming({ content.byteInputStream() }, file) }, userNote = note)
+    private fun capture(origin: OriginType, vararg files: Pair<String, NewFile>, note: String? = null, url: String? = null): String =
+        phone.captures.capture(Origin(origin), files.map { (content, file) -> Incoming({ content.byteInputStream() }, file) }, url = url, userNote = note)
 
     private fun file(role: AttachmentRole, name: String? = null, seq: Long? = null) = NewFile(role, CloudPolicy.LOCAL_ONLY, filename = name, seq = seq)
 
     private fun task(capture: String, title: String): String = Review(phone.owner, phone.files).makeItem(capture, title, ItemKind.TASK)!!
 
-    private fun show(things: Flow<Stock> = Lectures(phone.db, phone.items).observeStock(), damagedKept: Boolean = false) {
+    private fun stock() = Lectures(phone.db, phone.items).observeStock()
+
+    private fun show(things: Flow<Stock> = stock(), damagedKept: Boolean = false) {
         val stock = things.stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
         compose.setContent {
             val shown by stock.collectAsState()
@@ -109,14 +126,23 @@ class DeletingScreenTest {
         compose.onAllNodes(button).onFirst().performScrollTo().performClick()
     }
 
+    /** Asks to delete the first sound in the list. */
+    private fun askSound() {
+        val button = hasContentDescription("녹음", substring = true) and hasText(text(R.string.for_good))
+        waitFor(button)
+        compose.onAllNodes(button).onFirst().performScrollTo().performClick()
+    }
+
     /** Whether the question says each of [ids], and none of the others there are. */
     private fun assertSays(vararg ids: String) {
         ids.forEach { waitFor(hasText(it)) }
         val all = listOf(
             text(R.string.deleting_goes), text(R.string.deleting_again), text(R.string.deleting_whole_recording), text(R.string.deleting_made),
-            text(R.string.deleting_record_stays), text(R.string.deleting_words_stay), text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
-        ) + (1..3).flatMap { listOf(text(R.string.deleting_also_in, it), text(R.string.deleting_photos_stay, it)) }
-        assertEquals(ids.toSet(), all.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() }.toSet())
+            text(R.string.deleting_made_beside), text(R.string.deleting_record_stays), text(R.string.deleting_no_sound_stays), text(R.string.deleting_words_stay),
+            text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
+        ) + (1..3).flatMap { count -> listOf(R.string.deleting_also_in, R.string.deleting_twins, R.string.deleting_photos_stay, R.string.deleting_others_stay).map { text(it, count) } }
+        assertEquals(ids.toSet(), all.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() }.toSet() + ids.filter { it !in all })
+        assertEquals(ids.count { CUT in it }, compose.onAllNodes(hasText(CUT, substring = true)).fetchSemanticsNodes().size)
     }
 
     /** Answers the question with the button [id] of it. */
@@ -132,10 +158,10 @@ class DeletingScreenTest {
         ask("공지.txt")
 
         assertSays(
-            text(R.string.deleting_goes), text(R.string.deleting_also_in, 1), text(R.string.deleting_made),
+            text(R.string.deleting_goes), text(R.string.deleting_also_in, 1), text(R.string.deleting_made_beside),
             text(R.string.deleting_words_stay), text(R.string.deleting_copies_stay), text(R.string.for_good_damaged),
         )
-        compose.onNodeWithText("함께 지울 일 (할 일)").assertIsOn()
+        compose.onNodeWithText("함께 지울 일 (할 일)").assertIsOff().performScrollTo().performClick().assertIsOn()
         assertTrue("nothing goes before the press", phone.items.items().any { it.id == goes })
         press(R.string.for_good)
         waitFor(hasText(text(R.string.materials_none)) or hasText("남는 메모"))
@@ -143,9 +169,92 @@ class DeletingScreenTest {
         assertEquals(emptySet<String>(), phone.files.all())
     }
 
+    /** What goes unasked cannot be brought back, and what stays can still be deleted. */
+    @Test
+    fun `chosen beforehand is what may say what goes, and what was only taken in with it is named and stays`() {
+        val capture = capture(OriginType.SHARE, "사진" to file(AttachmentRole.FILE, "사진.jpg"), "모임 안내" to file(AttachmentRole.TEXT, "안내.txt"))
+        val stays = task(capture, "모임 가기")
+        show()
+
+        ask("안내.txt")
+        assertSays(text(R.string.deleting_goes), text(R.string.deleting_made), text(R.string.deleting_others_stay, 1), text(R.string.deleting_copies_stay))
+        compose.onNodeWithText("모임 가기 (할 일)").assertIsOn()
+        press(R.string.materials_cancel)
+
+        ask("사진.jpg")
+        assertSays(text(R.string.deleting_goes), text(R.string.deleting_made_beside), text(R.string.deleting_others_stay, 1), text(R.string.deleting_copies_stay))
+        compose.onNodeWithText("모임 가기 (할 일)").assertIsOff()
+        press(R.string.for_good)
+        compose.waitUntil(TIMEOUT) { phone.files.all().size == 1 }
+        assertEquals(listOf(stays), phone.items.items().map { it.id })
+    }
+
+    /** Of a recording with photos, of one of several files, of words, of an address, and of nothing else. */
+    @Test
+    fun `the list of captures says of each record what the question said of it`() {
+        val photo = "칠판" to file(AttachmentRole.PHOTO)
+        fun sound(of: String) = of to file(AttachmentRole.AUDIO_SEGMENT, seq = 0)
+        fun one(of: String) = of to file(AttachmentRole.FILE, "$of.pdf")
+        val noSound = text(R.string.capture_no_sound)
+        val deleted = text(R.string.capture_deleted)
+        val here = text(R.string.capture_only_here)
+        val words = text(R.string.materials_open_named, text(R.string.things_text, "2026-03-02 10:00"))
+        val states = listOf(
+            Triple(capture(OriginType.RECORD, sound("가"), photo), listOf(text(R.string.deleting_photos_stay, 1), text(R.string.deleting_no_sound_stays)), listOf(noSound)),
+            Triple(capture(OriginType.RECORD, sound("나"), note = "살린 녹음"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
+            Triple(capture(OriginType.RECORD, sound("다")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
+            Triple(capture(OriginType.SHARE, one("라"), one("마"), one("바")), listOf(text(R.string.deleting_others_stay, 2)), listOf(here, "마.pdf")),
+            Triple(capture(OriginType.SHARE, one("사"), note = "적은 말"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
+            Triple(capture(OriginType.SHARE, one("아"), url = "https://example.invalid/a"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
+            Triple(capture(OriginType.SHARE, one("자")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
+        )
+        val stock = stock().stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
+        val row = MutableStateFlow<Captures.Listed?>(null)
+        compose.setContent {
+            val shown by stock.collectAsState()
+            val of by row.collectAsState()
+            DeletingDialog(model, damagedKept = false)
+            CaptureList(listOfNotNull(of), { shown?.leftOf(it) })
+        }
+
+        for ((capture, says, shows) in states) {
+            row.value = phone.captures.listed().single { it.id == capture }
+            compose.waitUntil(TIMEOUT) { stock.value?.of(capture).orEmpty().isNotEmpty() }
+            val thing = stock.value!!.of(capture).sortedBy { it.id == capture }.first { it !is Thing.Photo && (it !is Thing.File || it.entry.attachment.originalFilename!! in "라.pdf 사.pdf 아.pdf 자.pdf") }
+            model.ask(thing, "원본")
+            val whole = if (thing is Thing.Sound) arrayOf(text(R.string.deleting_whole_recording)) else emptyArray()
+            assertSays(text(R.string.deleting_goes), *whole, *says.toTypedArray(), text(R.string.deleting_copies_stay))
+
+            press(R.string.for_good)
+
+            for (word in shows) waitFor(hasText(word) or hasContentDescription(word))
+            for (label in listOf(noSound, deleted, here) - shows.toSet()) compose.onNodeWithText(label).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `a file that is a part of a recording too says which, and the recording keeps the rest`() {
+        val lecture = capture(OriginType.RECORD, "앞" to file(AttachmentRole.AUDIO_SEGMENT, seq = 0), "뒤" to file(AttachmentRole.AUDIO_SEGMENT, seq = 1))
+        phone.time.pass(Duration.ofMinutes(5))
+        capture(OriginType.IMPORT, "앞" to file(AttachmentRole.FILE, "앞.m4a"), "앞" to file(AttachmentRole.FILE, "또 앞.m4a"))
+        show()
+
+        ask("앞.m4a")
+
+        val name = "2026-03-02 10:00 녹음"
+        assertSays(
+            text(R.string.deleting_goes), text(R.string.deleting_cut_recording, name), text(R.string.deleting_twins, 1), text(R.string.deleting_also_in, 1),
+            text(R.string.deleting_record_stays), text(R.string.deleting_copies_stay),
+        )
+        press(R.string.for_good)
+        compose.waitUntil(TIMEOUT) { phone.files.all().size == 1 }
+        waitFor(hasContentDescription(text(R.string.for_good_named, name)))
+        assertEquals(1, runBlocking { stock().first() }.of(lecture).size)
+    }
+
     @Test
     fun `an Item no longer checked stays, one in the trash is said to be there, and closing the question deletes nothing`() {
-        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.TEXT, "공지.txt"))
         val stays = task(capture, "남길 일")
         phone.items.delete(EntityRef(MutableEntity.ITEM, stays))
         show()
@@ -171,13 +280,11 @@ class DeletingScreenTest {
         capture(OriginType.RECORD, "소리" to file(AttachmentRole.AUDIO_SEGMENT, seq = 0), "뒤" to file(AttachmentRole.AUDIO_SEGMENT, seq = 1), "칠판" to file(AttachmentRole.PHOTO))
         show()
 
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasText("녹음", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        val button = hasContentDescription("녹음", substring = true) and hasText(text(R.string.for_good))
-        compose.onAllNodes(button).onFirst().performScrollTo().performClick()
+        askSound()
 
         assertSays(
             text(R.string.deleting_goes), text(R.string.deleting_whole_recording), text(R.string.deleting_photos_stay, 1),
-            text(R.string.deleting_record_stays), text(R.string.deleting_copies_stay),
+            text(R.string.deleting_no_sound_stays), text(R.string.deleting_copies_stay),
         )
     }
 
@@ -215,7 +322,7 @@ class DeletingScreenTest {
     /** As one made on the Inbox of another window, between the question and the answer. */
     @Test
     fun `what changed since the question is asked about again, what was kept is kept still, and nothing went`() {
-        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        val capture = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.TEXT, "공지.txt"))
         val kept = task(capture, "남길 일")
         show()
         ask("공지.txt")
@@ -231,6 +338,49 @@ class DeletingScreenTest {
         press(R.string.for_good)
         compose.waitUntil(TIMEOUT) { phone.files.all().isEmpty() }
         assertEquals(listOf(kept), phone.items.items().map { it.id })
+    }
+
+    @Test
+    fun `asked again, what was chosen goes still, and what was made since is chosen as the first were`() {
+        val capture = capture(OriginType.SHARE, "사진" to file(AttachmentRole.FILE, "사진.jpg"))
+        task(capture, "고른 일")
+        show()
+        ask("사진.jpg")
+        waitFor(hasText("고른 일 (할 일)"))
+        compose.onNodeWithText("고른 일 (할 일)").performScrollTo().performClick().assertIsOn()
+        val blob = phone.files.all().single()
+        for ((title, fields) in listOf("그사이 만든 카드" to """{"refs":[{"key":"p","locators":[{"v":1,"kind":"document","blob":"$blob"}]}]}""", "그사이 만든 메모" to "{}")) {
+            val made = phone.items.create(ItemData(ItemKind.NOTE, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+            if (fields == "{}") phone.owner.write {
+                val relation = RelationData("item:$made", RelationType.EVIDENCE, "capture:$capture")
+                apply(CreateRelation(UUID.randomUUID().toString(), "${relation.from}|evidence|${relation.to}", relation))
+            }
+        }
+
+        press(R.string.for_good)
+
+        waitFor(hasText(text(R.string.deleting_again)))
+        compose.onNodeWithText("고른 일 (할 일)").assertIsOn()
+        compose.onNodeWithText("그사이 만든 카드 (메모)").assertIsOn()
+        compose.onNodeWithText("그사이 만든 메모 (메모)").assertIsOff()
+    }
+
+    /** The list on the screen may be older than the rows. */
+    @Test
+    fun `of an original that is not there to delete it is not said that it was deleted when it was taken in again`() {
+        capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+        phone.db.lose()
+        val before = runBlocking { UnnamedOriginals(phone.owner, phone.files).observe().first() }
+        val name = (before.things.single() as Thing.File).entry.attachment.originalFilename!!
+        show(flowOf(before))
+        val again = capture(OriginType.IMPORT, "공지" to file(AttachmentRole.FILE, "공지.txt"))
+
+        ask(name)
+
+        waitFor(hasText(text(R.string.deleting_gone, name)))
+        assertEquals(null, model.state.value.asked)
+        assertEquals(1, runBlocking { stock().first() }.of(again).size)
+        assertEquals(1, phone.files.all().size)
     }
 
     @Test
@@ -278,5 +428,8 @@ class DeletingScreenTest {
 
     private companion object {
         const val TIMEOUT = 10_000L
+
+        /** What is said of a recording that loses a part, whichever it is. */
+        const val CUT = "일부 구간이기도 합니다"
     }
 }

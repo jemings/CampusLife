@@ -6,14 +6,18 @@ import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.data.BlobFiles
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.Trace
+import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.createItem
 import campuslife.android.data.everything
+import campuslife.android.data.lose
 import campuslife.android.lectures.Thing
+import campuslife.android.ui.DeletingModel
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
@@ -27,12 +31,14 @@ import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,13 +115,67 @@ class EveryTraceTest {
         return listOf(sound, photo, text, file)
     }
 
+    private fun sealedSound(sound: String): Pair<String, File> {
+        val capture = graph.captures.capture(Origin(OriginType.RECORD), listOf(incoming(sound, AttachmentRole.AUDIO_SEGMENT)))
+        return capture to File(app.filesDir, "${AppGraph.RECORDINGS}/$capture/seg-00000.m4a").apply { parentFile!!.mkdirs(); writeText(sound) }
+    }
+
+    /** Asks to delete [thing] and says yes, and then waits [until] so. */
+    private fun delete(thing: Thing, until: suspend () -> Unit) = runBlocking {
+        withTimeout(10_000) {
+            graph.deleting.ask(thing, "원본")
+            graph.deleting.state.first { it.asked != null }
+            graph.deleting.confirm()
+            until()
+        }
+    }
+
+    private fun stock() = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }
+
+    private fun originals(): Set<String> = File(app.filesDir, AppGraph.BLOBS).list()!!.toSet()
+
+    /** What stays there would be taken in anew by the next start, and what was deleted for good would be back. */
+    @Test
+    fun `what cannot be deleted where it came from keeps the original and its rows whole, and the user is told`() = offMain {
+        val (sound, segment) = sealedSound("소리")
+        val photo = graph.captures.capture(Origin(OriginType.CAMERA), listOf(incoming("사진", AttachmentRole.PHOTO)))
+        val picture = File(app.filesDir, "${AppGraph.PHOTOS}/1772413200000-${UUID.randomUUID()}/photo.jpg").apply { parentFile!!.mkdirs(); writeText("사진") }
+        val rows = graph.db.everything()
+
+        for ((capture, left) in listOf(sound to segment, photo to picture)) {
+            check(left.parentFile!!.setWritable(false))
+            try {
+                delete(stock().of(capture).single()) { graph.deleting.state.first { it.told == DeletingModel.Told(DeletingModel.Why.FAILED, "원본") } }
+            } finally {
+                left.parentFile!!.setWritable(true)
+            }
+        }
+
+        assertEquals(rows, graph.db.everything())
+        assertEquals(setOf(segment, picture).map(BlobFiles::sha256Of).toSet(), originals())
+    }
+
+    /** The database was lost with the Capture of the recording, and its folder could not be revived yet. */
+    @Test
+    fun `an original no row names is not brought back by what is left of it where it was recorded`() = offMain {
+        val (_, segment) = sealedSound("남은 소리")
+        graph.db.lose()
+        val thing = runBlocking { UnnamedOriginals(graph.owner, BlobFiles(File(app.filesDir, AppGraph.BLOBS))).observe().first() }.things.single()
+
+        delete(thing) { while (originals().isNotEmpty()) delay(20) }
+
+        assertFalse(segment.exists())
+        graph.recordings.recover()
+        assertEquals(emptyList<Thing>(), stock().things)
+    }
+
     @Test
     fun `what is deleted for good is in no place any more, and in no file of the app`() = offMain {
         val captures = fill()
         assertEquals("the places that never held it, so that this shows nothing of them", emptyList<Trace>(), Trace.entries.filterNot(::holds))
 
         for (capture in captures) {
-            val thing: Thing = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single()
+            val thing: Thing = stock().of(capture).single()
             graph.deleting.ask(thing, "원본")
             val asked = runBlocking { withTimeout(10_000) { graph.deleting.state.mapNotNull { it.asked }.first() } }
             assertEquals("all that was made of it goes along", asked.plan.made.map { it.id }.toSet(), asked.together)

@@ -63,10 +63,10 @@ def db():
     connection.close()
 
 
-def test_the_owner_has_five_tables_beside_a_clients(db):
+def test_the_owner_has_six_tables_beside_a_clients(db):
     of_a_client = {"meta", "entity_cache", "mutation_outbox", "blob_transfer", "local_capture", "local_attachment"}
 
-    of_the_owner = ("owner", "tombstone", "created_content", "owner_look", "purged_blob")
+    of_the_owner = ("owner", "tombstone", "created_content", "owner_look", "purged_blob", "emptied_log")
     assert tables(db) - of_a_client == set(of_the_owner)
     assert {table: described(db, table) for table in of_the_owner} == {
         "owner": {"id": (INTEGER, KEY_1), "hub_id": (TEXT, SET), "epoch": (TEXT, SET), "device_id": (TEXT, SET), "change_seq": (INTEGER, SET)},
@@ -74,6 +74,7 @@ def test_the_owner_has_five_tables_beside_a_clients(db):
         "created_content": {"entity": (TEXT, KEY_1), "id": (TEXT, KEY_2), "content_sha256": (TEXT, SET)},
         "owner_look": {"steady_ms": (INTEGER, KEY_1), "elapsed_ms": (INTEGER, SET), "change_seq": (INTEGER, SET), "outbox_seq": (INTEGER, SET)},
         "purged_blob": {"sha256": (TEXT, KEY_1), "written_ms": (INTEGER, SET)},
+        "emptied_log": {"id": (INTEGER, KEY_1), "change_seq": (INTEGER, SET)},
     }
 
 

@@ -143,10 +143,10 @@ class CaptureScreenTest {
         val photo = Thing.Photo(LecturePhoto("in the recording", at, "22".repeat(32), "record"))
         val alone = Thing.Photo(LecturePhoto("alone", at, "23".repeat(32), "photo"))
         val note = Thing.Words(Capture(id = "note", deviceId = "d", createdAt = at, origin = Origin(OriginType.MANUAL), userNote = "내일 휴강"))
-        val stock = Stock(listOf(sound, photo, alone, note))
+        val stock = Stock(listOf(sound, photo, alone, note), captures = setOf("record", "photo", "note"))
         val opened = mutableListOf<Thing>()
         val types = mapOf("record" to OriginType.RECORD, "photo" to OriginType.CAMERA, "note" to OriginType.MANUAL)
-        compose.setContent { CaptureList(types.map { (id, type) -> Captures.Listed(id, Origin(type), at, open = false) }, stock::of, opened::add) }
+        compose.setContent { CaptureList(types.map { (id, type) -> Captures.Listed(id, Origin(type), at, open = false) }, stock::leftOf, opened::add) }
 
         for (button in listOf("2026-03-02 10:00 녹음 듣기", "2026-03-02 10:00 사진 열기", "2026-03-02 10:00 글 열기")) {
             compose.onNodeWithContentDescription(button).performClick()
@@ -154,6 +154,24 @@ class CaptureScreenTest {
 
         assertEquals(listOf(sound, alone), opened)
         compose.onNodeWithText("내일 휴강").assertIsDisplayed()
+    }
+
+    /** The list of the Captures comes from other rows than what they hold, and may be the newer of the two. */
+    @Test
+    fun `a capture that what was taken in is not read of yet is not said to be deleted, and a recording with photos alone has no sound`() {
+        val at = Instant.parse("2026-03-02T01:00:00Z")
+        val photo = Thing.Photo(LecturePhoto("in the recording", at, "22".repeat(32), "silent"))
+        val stock = Stock(listOf(photo), captures = setOf("silent", "emptied"))
+        val shown = mutableStateOf("new")
+        compose.setContent { CaptureList(listOf(Captures.Listed(shown.value, Origin(OriginType.RECORD), at, open = false)), stock::leftOf) }
+
+        for ((id, says) in mapOf("new" to R.string.capture_only_here, "silent" to R.string.capture_no_sound, "emptied" to R.string.capture_deleted)) {
+            shown.value = id
+            compose.waitForIdle()
+            for (label in listOf(R.string.capture_only_here, R.string.capture_no_sound, R.string.capture_deleted)) {
+                compose.onAllNodesWithText(context.getString(label)).assertCountEquals(if (label == says) 1 else 0)
+            }
+        }
     }
 
     /** As several files shared at once are; two photos of one minute are called the same but for their number. */

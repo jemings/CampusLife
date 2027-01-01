@@ -18,6 +18,7 @@ import campuslife.wire.CommitAttachment
 import campuslife.wire.CourseFields
 import campuslife.wire.OriginType
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 import org.junit.After
@@ -124,6 +125,19 @@ class PhotosTest {
         photos.forget(setOf(gone))
 
         assertEquals("the one not stored yet and the other one", setOf(shots.last().file, going.file), left().toSet())
+    }
+
+    @Test
+    fun `a photo that cannot be deleted from its folder is said not to be`() {
+        val left = shoot("칠판")
+        startAgain()
+        assertTrue(left.file.parentFile!!.setWritable(false))
+
+        try {
+            assertThrows(IOException::class.java) { photos.forget(setOf(BlobFiles.sha256Of(left.file))) }
+        } finally {
+            left.file.parentFile!!.setWritable(true)
+        }
     }
 
     @Test

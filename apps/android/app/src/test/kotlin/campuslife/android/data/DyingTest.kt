@@ -1,5 +1,6 @@
 package campuslife.android.data
 
+import android.database.sqlite.SQLiteFullException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.lectures.Thing
 import campuslife.owner.Purge
@@ -22,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -174,6 +176,17 @@ class DyingTest {
         assertEquals(2 to 2, plan.originals.size to plan.made.size)
         assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(sound, plan, plan.made.map { it.id }.toSet()))
     }.areWhole(went = "지울")
+
+    /** As on a full disk: neither the deletion nor the look after it could empty the log, and then the process died. */
+    @Test
+    fun `a log that could not be emptied is, by the look of whichever process can`() = dyingIn({
+        captures.capture(Origin(OriginType.SHARE), listOf(Captures.Incoming({ "비밀".byteInputStream() }, PHOTO.copy(filename = "지울 이름"))))
+    }) {
+        logFails = true
+        owner.purge(stored().single())
+        time.pass(Duration.ofDays(1))
+        assertThrows(SQLiteFullException::class.java, owner::look)
+    }.areWhole(went = "지울 이름")
 
     /** What cites all of the original [sha256], as a card made of it does. */
     private fun refsTo(sha256: String) = wireJson.parseToJsonElement("""[{"key":"p","locators":[{"v":1,"kind":"document","blob":"$sha256"}]}]""")

@@ -44,7 +44,7 @@ class TrashScreenTest {
 
     private val store = ModelStore(memoryDatabase())
     private val time = PhoneTime()
-    private val owner by lazy { ownerOf(store.db, clock = time) }
+    private val owner by lazy { ownerOf(store.db, clock = time) { time.elapsedMs } }
     private val items by lazy { UserData(owner) }
     private val model by lazy { TrashModel(items, Trash(owner), time, store.scope()) }
 
@@ -56,6 +56,13 @@ class TrashScreenTest {
         if (thrown) items.delete(EntityRef(MutableEntity.ITEM, id))
         return id
     }
+
+    /** The user has two values of the Item [id] to choose from. */
+    private fun conflictOf(id: String) = store.db.hold(
+        """{"id":"${HubRows.id(2)}","rev":1,"entity_ref":"item:$id","mutation_id":"${HubRows.id(3)}",
+            "set":{"title":{"from":"가","to":"나"}},"created_at":"2026-03-02T00:00:00.000Z"}""",
+        "conflict_record",
+    )
 
     private fun show(damagedKept: Boolean = false) = compose.setContent {
         Column {
@@ -121,11 +128,7 @@ class TrashScreenTest {
     fun `one that a conflict keeps says so, has no button, and is not among those the trash is emptied of`() {
         val held = task("두 값이 있는 일")
         task("지울 일")
-        store.db.hold(
-            """{"id":"${HubRows.id(2)}","rev":1,"entity_ref":"item:$held","mutation_id":"${HubRows.id(3)}",
-                "set":{"title":{"from":"가","to":"나"}},"created_at":"2026-03-02T00:00:00.000Z"}""",
-            "conflict_record",
-        )
+        conflictOf(held)
         show()
 
         waitForText("할 일 · " + text(R.string.trash_held))
@@ -194,6 +197,57 @@ class TrashScreenTest {
 
         waitForTrash("버린 일")
         assertEquals(listOf("쓰던 일"), shown())
+    }
+
+    /** With an original it was made of, by the trash itself, and by the end of its thirty days. */
+    @Test
+    fun `one that was deleted for good is offered no undo, whichever way it went`() {
+        owner.look()
+        val ways = listOf<(String) -> Unit>(
+            { id -> owner.purge(emptySet()) { letGo(setOf(id)) } },
+            { id -> model.deleteForGood(setOf(id)) },
+            { _ -> repeat(2) { time.pass(Duration.ofDays(31)); owner.look() } },
+        )
+        show()
+        for ((at, way) in ways.withIndex()) {
+            val id = task("버린 일 $at", thrown = false)
+            model.throwAway(id, "버린 일 $at")
+            waitForText(text(R.string.trash_thrown, "버린 일 $at"))
+
+            way(id)
+
+            compose.waitUntil("way $at", 5_000) { model.state.value.undo == null }
+            waitForText(text(R.string.trash_empty))
+            assertEquals(null, model.state.value.told)
+        }
+    }
+
+    /** As one pressed on a row that is about to go, or right as the undo is taken away. */
+    @Test
+    fun `a restore of what was deleted for good says that it was, and not that it is in the trash`() {
+        val id = task("지운 일")
+        owner.letGo(setOf(id))
+        show()
+
+        for ((at, press) in listOf({ model.restore(id) }, { model.throwAway(id, "지운 일") }, { model.restore(id) }).withIndex()) {
+            // What is wrong is not the space, full or not.
+            if (at == 2) store.fillDisk()
+            press()
+            waitForText(text(R.string.trash_gone))
+            compose.onNodeWithText(text(R.string.trash_not_restored)).assertDoesNotExist()
+            model.dismissTold()
+            compose.waitUntil(5_000) { model.state.value.told == null }
+        }
+    }
+
+    @Test
+    fun `where only what a conflict keeps is in the trash nothing is said to go by itself`() {
+        store.db.hold(HubRows.course(1, "두 값이 있는 과목", deleted = true).data)
+        conflictOf(HubRows.id(1))
+        show()
+
+        waitForText("과목 · " + text(R.string.trash_held))
+        compose.onNodeWithText(text(R.string.trash_about)).assertDoesNotExist()
     }
 
     @Test
