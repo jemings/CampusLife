@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,11 +106,12 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, modifier: Modifier = Mod
 /** Other words begin at the top of what they find; the same ones, read or shown again, do not. */
 @Composable
 private fun TopForOtherWords(list: LazyListState, query: String?) {
-    var shownFor by rememberSaveable { mutableStateOf("") }
+    // Their hash, as the words may be longer than a saved state keeps.
+    var shownFor by rememberSaveable { mutableIntStateOf("".hashCode()) }
     LaunchedEffect(query) {
-        if (query == null || query == shownFor) return@LaunchedEffect
+        if (query == null || query.hashCode() == shownFor) return@LaunchedEffect
         list.requestScrollToItem(0)
-        shownFor = query
+        shownFor = query.hashCode()
     }
 }
 

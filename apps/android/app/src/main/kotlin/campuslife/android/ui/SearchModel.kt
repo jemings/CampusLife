@@ -201,10 +201,11 @@ class SearchModel(
     internal fun holding(): List<String> =
         index?.texts().orEmpty() + (shown.value?.hits.orEmpty() + listOfNotNull(chosen.value)).flatMap { listOf(it.title) + it.others }
 
+    /** The words, unless they are more than the system keeps ([kept]), and what is open; null while there is no search. */
     fun saved(): Bundle? = synchronized(lock) {
         if (!on.value) return null
         Bundle().apply {
-            putString(WORDS, typed.value)
+            listOf(Bundle().apply { putString(WORDS, typed.value) }).kept(FIELD_CHARS).forEach(::putAll)
             putString(OPEN, openKey())
             putBundle(DETAILS, details.saved())
         }
