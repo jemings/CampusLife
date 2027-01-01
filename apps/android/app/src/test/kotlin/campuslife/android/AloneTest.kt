@@ -233,10 +233,10 @@ class AloneTest {
             press(hasContentDescription(app.getString(R.string.for_good_named, "비밀 보고서")))
             sayYes()
             waitFor(hasText(app.getString(R.string.trash_empty)))
+            // The list shows the rows before their log is emptied.
+            val words = String("비밀 보고서".toByteArray(), Charsets.ISO_8859_1)
+            compose.waitUntil(TIMEOUT) { app.dataDir.walk().none { it.isFile && words in it.readText(Charsets.ISO_8859_1) } }
         }
-
-        val words = String("비밀 보고서".toByteArray(), Charsets.ISO_8859_1)
-        assertEquals(emptyList<File>(), app.dataDir.walk().filter { it.isFile && words in it.readText(Charsets.ISO_8859_1) }.toList())
     }
 
     private fun throwAway(task: String) {
