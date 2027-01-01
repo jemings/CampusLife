@@ -1,0 +1,320 @@
+package campuslife.android.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.R
+import campuslife.android.github.Connection
+import campuslife.android.github.FakeGitHub
+import campuslife.android.github.GitHubConnection
+import campuslife.android.github.GitHubRig
+import campuslife.android.github.GitHubTrouble
+import campuslife.android.github.GitHubUrl
+import campuslife.android.github.Repositories
+import campuslife.android.github.Unhurried
+import campuslife.android.github.chosen
+import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+
+/** "데이터 백업" as the user reads and presses it. */
+@RunWith(AndroidJUnit4::class)
+class BackupScreenTest {
+    private val clock = TestClock { Instant.parse("2027-01-02T03:00:00Z") }
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    @get:Rule
+    val gitHub = FakeGitHub(clock)
+
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val rig by lazy { GitHubRig(gitHub, File(folder.root, "connection"), clock) }
+    private val model by lazy {
+        val connection = rig.process(Unhurried(gitHub) { 0 })
+        BackupModel(connection, Repositories(connection), CoroutineScope(Dispatchers.Unconfined))
+    }
+
+    @Test
+    fun `before the press the user reads what goes there, how it lies there, and that the phone stays the original`() {
+        show()
+
+        reads("비공개 저장소 하나")
+        reads("AI로 보내지 않음")
+        reads("암호화하지 않고")
+        reads("2단계 인증")
+        reads("원본은 계속 이 휴대폰에")
+        reads("아직 백업하지 않았습니다.")
+        assertEquals(emptyList<String>(), gitHub.asked)
+    }
+
+    @Test
+    fun `the press opens GitHub's page in a browser, in a task of its own`() {
+        show()
+        press(R.string.backup_connect)
+
+        val started = browser()!!
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("github.com", started.data?.host)
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        // Only a browser answers for every address, and not an app that took GitHub's.
+        assertEquals("http:", started.selector?.data.toString())
+        reads(R.string.backup_under_way)
+    }
+
+    @Test
+    fun `where there is no browser it says so, and the press can be made again`() {
+        shadowOf(context).checkActivities(true)
+        show()
+        press(R.string.backup_connect)
+
+        reads(R.string.backup_said_no_browser)
+        find(text(R.string.backup_under_way_again)).assertIsEnabled()
+    }
+
+    @Test
+    fun `an approval with the app installed nowhere goes on to the page that installs it`() {
+        show()
+        press(R.string.backup_connect)
+        val page = (model.connected.value as Connection.UnderWay).let { browser()!!.dataString!! }
+        compose.runOnIdle { model.returned(gitHub.approve(GitHubUrl.of(page)!!)) }
+
+        compose.waitForIdle()
+        assertEquals(GitHubConnection.INSTALL.text, browser()?.dataString)
+        reads(R.string.backup_install)
+        press(R.string.backup_install_make)
+        assertEquals("https://github.com/new?name=campuslife-backup&visibility=private&owner=@me", browser()?.dataString)
+    }
+
+    @Test
+    fun `of several one is searched and pressed, and one that cannot be used says why`() {
+        val open = gitHub.repo("zzz-open").apply { visibility = "public" }
+        val notes = gitHub.repo("my-notes")
+        gitHub.install(open, notes, *Array(60) { gitHub.repo("r%02d".format(it)) })
+        approved()
+
+        compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasTestTag(BACKUP_SEARCH))
+        compose.onNodeWithTag(BACKUP_SEARCH).performTextInput("ZZZ")
+        compose.onNode(hasText(open.fullName)).assertExists()
+        compose.onNode(hasText(open.fullName) and hasClickAction()).assertDoesNotExist()
+        compose.onNode(hasText(text(R.string.backup_unfit_public))).assertExists()
+        compose.onNodeWithTag(BACKUP_SEARCH).performTextReplacement("없는 이름")
+        compose.onNode(hasText("없는 이름’ 글자가", substring = true)).assertExists()
+        compose.onNodeWithTag(BACKUP_SEARCH).performTextReplacement("my-")
+        compose.onNode(hasText(notes.fullName) and hasClickAction()).assertHeightIsAtLeast(48.dp).performClick()
+
+        assertEquals(notes.id, model.connected.value?.chosen?.repository?.id)
+        reads(notes.fullName)
+        reads("GitHub 계정: ${gitHub.user.login}")
+    }
+
+    @Test
+    fun `a new repository is made under the name that is offered, or another`() {
+        gitHub.install()
+        approved()
+        reads(R.string.backup_none_seen)
+        find(hasText("campuslife-backup"))
+        compose.onNodeWithTag(BACKUP_NAME).performTextReplacement("school-copy")
+        press(R.string.backup_make_press)
+
+        assertEquals("${gitHub.user.login}/school-copy", model.connected.value?.chosen?.repository?.name)
+        reads(R.string.backup_chosen_made)
+    }
+
+    @Test
+    fun `a repository that holds other things is told of, and a new one stands beside it`() {
+        gitHub.install(gitHub.repo("diary", files = arrayOf("a.md")))
+        approved()
+
+        reads("이미 다른 자료가 있습니다")
+        find(text(R.string.backup_make_press)).assertIsEnabled()
+        press(R.string.backup_other_use)
+        reads(R.string.backup_chosen)
+    }
+
+    @Test
+    fun `an app that sees every repository leads to GitHub's page that narrows it`() {
+        gitHub.install(gitHub.repo(), all = true)
+        approved()
+
+        reads(R.string.backup_narrow)
+        press(R.string.backup_narrow_open)
+        assertEquals("https://github.com/settings/installations/${gitHub.installations.single().id}", browser()?.dataString)
+    }
+
+    @Test
+    fun `a chosen repository that is public now says that nothing goes there`() {
+        val repo = gitHub.repo()
+        gitHub.install(repo)
+        repo.visibility = "private"
+        approved()
+        repo.visibility = "public"
+        press(R.string.backup_look)
+
+        reads(R.string.backup_unfit_public)
+        reads(R.string.backup_unfit_now)
+        compose.onNode(hasText(text(R.string.backup_chosen_private))).assertDoesNotExist()
+
+        repo.visibility = "private"
+        press(R.string.backup_look)
+        reads(R.string.backup_chosen_private)
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        press(R.string.backup_look)
+        reads(R.string.backup_trouble_offline)
+        compose.onNode(hasText(text(R.string.backup_chosen_private))).assertDoesNotExist()
+    }
+
+    @Test
+    fun `changing says that the one before stays as it is`() {
+        val repos = List(2) { gitHub.repo() }
+        gitHub.install(*repos.toTypedArray())
+        approved()
+        compose.runOnIdle { model.choose(model.state.value.reach!!.repositories.first()) }
+        val first = model.connected.value!!.chosen!!.repository
+        press(R.string.backup_change)
+
+        reads("지우거나 바꾸지 않고 그대로 둡니다")
+        reads("처음부터 다시")
+        press(R.string.backup_change_not)
+        reads(first.name)
+    }
+
+    @Test
+    fun `disconnecting is asked once more, and without a network says until when GitHub takes the approval`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        press(R.string.backup_end)
+        compose.onNode(hasText(text(R.string.backup_end_not))).performClick()
+        assertTrue(model.connected.value is Connection.Connected)
+
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        press(R.string.backup_end)
+        compose.onNode(hasText(text(R.string.backup_end_press))).performClick()
+
+        assertEquals(Connection.None, model.connected.value)
+        // 2027-01-02 12:00 in Seoul, and 8 hours and 184 days later.
+        reads("2027-01-02 20:00까지")
+        reads("2027-07-05 12:00까지")
+        press(R.string.backup_valid_open)
+        assertEquals("https://github.com/settings/apps/authorizations", browser()?.dataString)
+    }
+
+    @Test
+    fun `a connection that ended is made again with one press`() {
+        val repo = gitHub.repo()
+        gitHub.install(repo)
+        approved()
+        gitHub.revokeAll()
+        press(R.string.backup_look)
+
+        reads(R.string.backup_trouble_ended)
+        reads(repo.fullName)
+        press(R.string.backup_renew_press)
+        assertEquals("github.com", browser()?.data?.host)
+    }
+
+    @Test
+    fun `every part is under a heading, what changes is read out, and no two touch areas meet`() {
+        gitHub.install(gitHub.repo(), gitHub.repo(files = arrayOf("a.md")))
+        approved()
+
+        for (title in listOf(R.string.backup_title, R.string.backup_choose, R.string.backup_make)) find(hasText(text(title)) and isHeading())
+        find(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasText(text(R.string.backup_back)))
+        compose.assertTouchAreasApart()
+    }
+
+    @Test
+    fun `Tab reaches everything that can be pressed, in the folded phone with the largest letters too`() {
+        RuntimeEnvironment.setQualifiers("w411dp-h960dp")
+        RuntimeEnvironment.setFontScale(2f)
+        val notes = gitHub.repo("notes")
+        val open = gitHub.repo("open").apply { visibility = "public" }
+        gitHub.install(notes, open)
+        approved()
+        compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasText(text(R.string.backup_back)))
+
+        val reached = mutableSetOf<String>()
+        repeat(30) {
+            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            compose.waitForIdle()
+            compose.onAllNodes(isFocused()).fetchSemanticsNodes().forEach { node ->
+                reached += node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString { it.text }
+            }
+        }
+
+        val pressed = listOf(R.string.backup_search, R.string.backup_make_name, R.string.backup_more, R.string.backup_make_press, R.string.backup_look, R.string.backup_end, R.string.backup_back).map(::text)
+        for (each in pressed + notes.fullName) assertTrue("$each of $reached", reached.any { each in it })
+        assertFalse("nothing to press there", reached.any { open.fullName in it })
+    }
+
+    private fun show() {
+        compose.setContent { BackupScreen(model, {}) }
+        compose.waitForIdle()
+    }
+
+    private fun approved() {
+        show()
+        press(R.string.backup_connect)
+        val page = GitHubUrl.of(browser()!!.dataString!!)!!
+        compose.runOnIdle { model.returned(gitHub.approve(page)) }
+        compose.waitForIdle()
+        assertNull("no page opens by itself", browser())
+    }
+
+    private fun browser(): Intent? = shadowOf(context).nextStartedActivity
+
+    private fun find(matcher: SemanticsMatcher) = compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(matcher).let { compose.onAllNodes(matcher)[0] }
+
+    private fun find(words: String) = find(hasText(words, substring = true))
+
+    private fun reads(words: String) {
+        find(words).assertIsDisplayed()
+    }
+
+    private fun reads(id: Int) = reads(text(id))
+
+    private fun press(id: Int) {
+        find(hasText(text(id)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun text(id: Int): String = context.getString(id)
+}
