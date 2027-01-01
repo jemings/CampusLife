@@ -4,15 +4,18 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.CachedRow
 import campuslife.android.ui.ITEM_SCREEN
+import campuslife.android.ui.SEARCH_FIELD
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -67,6 +70,29 @@ class MainActivityIntentTest {
             compose.place(MainActivity.Destination.AGENDA).assertIsSelected()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("보고서").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(ITEM_SCREEN).assertExists()
+            assertEquals(ITEM, app.graph.agenda.openItem.value)
+        }
+    }
+
+    /** The activity has its first intent again, by which ActivityScenario finds it. */
+    @Test
+    fun `a notification that comes while searching leaves the search for its own tab`() {
+        runBlocking(Dispatchers.IO) { app.graph.db.cache().put(CachedRow("item", ITEM, 1, ITEM_ROW)) }
+        val reminder = Intent(AlarmScheduler.ACTION_SHOW_ITEM).putExtra(AlarmScheduler.EXTRA_ITEM_ID, ITEM)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            for ((intent, tab) in listOf(reminder to MainActivity.Destination.AGENDA, Intent(MainActivity.ACTION_SHOW_RECORDING) to MainActivity.Destination.RECORD)) {
+                compose.onNode(hasContentDescription(app.getString(R.string.search))).performClick()
+                compose.onNodeWithTag(SEARCH_FIELD).assertExists()
+
+                it.onActivity { shown ->
+                    val first = shown.intent
+                    shown.onNewIntent(intent)
+                    shown.intent = first
+                }
+
+                compose.onNodeWithTag(SEARCH_FIELD).assertDoesNotExist()
+                compose.place(tab).assertIsSelected()
+            }
             assertEquals(ITEM, app.graph.agenda.openItem.value)
         }
     }

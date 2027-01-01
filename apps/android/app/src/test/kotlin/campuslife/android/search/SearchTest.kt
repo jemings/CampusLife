@@ -1,5 +1,6 @@
 package campuslife.android.search
 
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.AppGraph
@@ -22,17 +23,23 @@ import campuslife.wire.MutableEntity
 import campuslife.wire.Progress
 import java.io.File
 import java.text.Normalizer
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import kotlinx.coroutines.flow.filterNotNull
 import java.time.LocalDate
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -137,6 +144,63 @@ class SearchTest {
     }
 
     @Test
+    fun `what is put in the trash while the search shows it leaves the results`() = offMain {
+        val thrown = shelf.task("보고서 버림")
+        shelf.task("보고서 남김")
+        shelf.answer("보고서")
+
+        graph.items.delete(EntityRef(MutableEntity.ITEM, thrown))
+
+        assertEquals(listOf("보고서 남김"), shelf.until { it.hits.size == 1 }.hits.map { it.title })
+    }
+
+    @Test
+    fun `a course in the trash is named by no result, nor is one by a lecture in the trash`() = offMain {
+        val thrown = shelf.item(ItemKind.COURSE, "버린과목")
+        shelf.item(ItemKind.ASSIGNMENT, "그래프 과제", fields = """{"course_id":"$thrown"}""")
+        graph.items.delete(EntityRef(MutableEntity.ITEM, thrown))
+        val course = shelf.item(ItemKind.COURSE, "자료구조")
+        val lecture = shelf.item(ItemKind.LECTURE_SESSION, "3강", fields = """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = shelf.file("그래프.pdf")
+        bind(capture, lecture)
+        assertEquals(listOf(null, "자료구조"), shelf.answer("그래프").hits.sortedBy { it.what }.map { it.course })
+
+        graph.items.delete(EntityRef(MutableEntity.ITEM, lecture))
+
+        assertEquals(listOf(null, null), shelf.until { found -> found.hits.none { it.course == "자료구조" } }.hits.map { it.course })
+    }
+
+    /** One revived from what a recording or the camera left has such a note. */
+    @Test
+    fun `a note beside a photo or a recording is called so, and has the course of what it is bound to`() = offMain {
+        val course = shelf.item(ItemKind.COURSE, "자료구조")
+        val lecture = shelf.item(ItemKind.LECTURE_SESSION, "3강", fields = """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        fun found(role: AttachmentRole): Hit {
+            shelf.answer("메모 ${role.value}")
+            return shelf.until { it.hits.size == 1 }.hits.single()
+        }
+        for ((role, type) in listOf(AttachmentRole.PHOTO to OriginType.CAMERA, AttachmentRole.AUDIO_SEGMENT to OriginType.RECORD, AttachmentRole.FILE to OriginType.IMPORT)) {
+            val capture = graph.captures.capture(
+                Origin(type),
+                listOf(Incoming({ "$role".byteInputStream() }, NewFile(role, CloudPolicy.LOCAL_ONLY, seq = 0L.takeIf { role == AttachmentRole.AUDIO_SEGMENT }))),
+                userNote = "메모 ${role.value}",
+            )
+            assertEquals(Hit.What.NOTE to null, found(role).let { it.what to it.course })
+
+            bind(capture, lecture)
+
+            assertEquals(role.value, "자료구조", shelf.until { it.hits.singleOrNull()?.course != null }.hits.single().course)
+        }
+    }
+
+    /** Binds the original of [capture] to [lecture], as its row on "자료" does. */
+    private fun bind(capture: String, lecture: String) {
+        val original = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single { it !is Thing.Words }
+        graph.binding.bind(original, Lecture(lecture, "3강", LocalDate.parse("2026-03-02"), courseId = null))
+        runBlocking { withTimeout(10_000) { graph.binding.state.first { !it.writing && it.undo != null } } }
+    }
+
+    @Test
     fun `a result says what it is, its course and its day`() = offMain {
         val course = shelf.item(ItemKind.COURSE, "자료구조")
         val lecture = shelf.item(ItemKind.LECTURE_SESSION, "3강", fields = """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
@@ -178,6 +242,22 @@ class SearchTest {
 
         shelf.until { it.hits.isEmpty() }
         assertTrue(graph.search.holding().none { "비밀" in it })
+    }
+
+    @Test
+    fun `a deletion through the app lets go of what the search holds at once`() = offMain {
+        val capture = shelf.note("비밀 메모")
+        shelf.answer("비밀")
+        val seen = CopyOnWriteArrayList<Boolean>()
+        val watch = CoroutineScope(Dispatchers.Unconfined).launch { graph.search.found.collect { seen.add(it == null) } }
+        val thing = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single()
+
+        graph.deleting.ask(thing, "원본")
+        runBlocking { withTimeout(10_000) { graph.deleting.state.first { it.asked != null } } }
+        graph.deleting.confirm()
+
+        runBlocking { withTimeout(10_000) { while (true !in seen) delay(20) } }
+        watch.cancel()
     }
 
     @Test
@@ -334,6 +414,78 @@ class SearchTest {
 
         assertEquals(null, model.found.value)
         assertEquals(emptyList<String>(), model.holding())
+    }
+
+    /** As while an original is saved. */
+    @Test
+    fun `what may not be left stays open as another result is pressed`() {
+        val first = CachedRow("capture", "first", 1, """{"created_at":"2026-03-02T00:00:00Z","user_note":"하나"}""")
+        val second = CachedRow("capture", "second", 2, """{"created_at":"2026-03-02T00:00:00Z","user_note":"둘"}""")
+        val scope = CoroutineScope(Dispatchers.Default)
+        var mayLeave = true
+        val details = object : SearchModel.Details {
+            override fun open(key: String, hit: Hit?) = mayLeave
+
+            override fun back() = true
+
+            override fun close() = Unit
+
+            override fun saved(): Bundle? = null
+
+            override fun restore(saved: Bundle) = Unit
+        }
+        val model = SearchModel({ flowOf(listOf(first, second)) }, scope, details)
+        try {
+            model.start()
+            runBlocking { withTimeout(10_000) { model.found.filterNotNull().first() } }
+            model.open(Hit.keyOf(Hit.What.QUICK_NOTE, "first"))
+            mayLeave = false
+
+            model.open(Hit.keyOf(Hit.What.QUICK_NOTE, "second"))
+
+            assertEquals("first", model.open.value?.id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** What was found goes to the screen under a lock, which the deletion has here while it waits. */
+    @Test
+    fun `what was found before a deletion and told after it is not shown`() {
+        var worker: Thread? = null
+        val searching = Executors.newSingleThreadExecutor { work -> Thread(work).also { worker = it } }
+        var reads = 0
+        val row = CachedRow("capture", "id", 1, """{"created_at":"2026-03-02T00:00:00Z","user_note":"비밀"}""")
+        lateinit var model: SearchModel
+        val details = object : SearchModel.Details {
+            override fun open(key: String, hit: Hit?) = true
+
+            override fun back() = false
+
+            override fun close() = Unit
+
+            override fun saved(): Bundle? {
+                model.type("비밀")
+                while (worker!!.state != Thread.State.BLOCKED) Thread.sleep(5)
+                model.forget()
+                return null
+            }
+
+            override fun restore(saved: Bundle) = Unit
+        }
+        model = SearchModel({ if (reads++ == 0) flowOf(listOf(row)) else emptyFlow() }, CoroutineScope(searching.asCoroutineDispatcher()), details)
+        try {
+            model.start()
+            runBlocking { withTimeout(10_000) { model.found.filterNotNull().first() } }
+
+            model.saved()
+
+            repeat(3) { searching.submit {}.get() }
+            assertEquals(null, model.found.value)
+            assertEquals(emptyList<String>(), model.holding())
+        } finally {
+            searching.shutdownNow()
+        }
     }
 
     /** Room refuses the main thread. */

@@ -10,13 +10,13 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -27,17 +27,22 @@ import campuslife.android.MainActivity
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.awaitUpkeep
+import campuslife.android.data.CachedRow
 import campuslife.android.goTo
 import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.LECTURE_PAGE
-import campuslife.android.ui.SEARCH_FIELD
 import campuslife.android.ui.SEARCH_RESULTS
+import campuslife.android.ui.SearchModel
 import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.LIST_PANE
 import campuslife.wire.ItemKind
-import kotlin.concurrent.thread
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -56,43 +61,44 @@ class SearchScreenTest {
 
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private val shelf = Shelf(app)
+    private val rig = SearchRig(compose, app)
     private val graph get() = app.graph
 
     @Before
     fun open() = awaitUpkeep()
 
     @Test
-    fun `the search opens at the top of every destination and back closes it`() = launched {
+    fun `the search opens at the top of every destination and back closes it`() = rig.launched {
         for (destination in Destination.entries) {
             compose.goTo(destination)
-            searchButton().performClick()
-            compose.onNode(field).assertIsDisplayed()
-            back(it)
-            compose.onNode(field).assertDoesNotExist()
+            rig.searchButton().performClick()
+            compose.onNode(rig.field).assertIsDisplayed()
+            rig.back(it)
+            compose.onNode(rig.field).assertDoesNotExist()
         }
     }
 
     @Test
-    fun `typing shows what matches, and back returns from it to the results with the words still there`() = launched {
+    fun `typing shows what matches, and back returns from it to the results with the words still there`() = rig.launched {
         offMain { shelf.task("트리 과제") }
-        searchButton().performClick()
-        type("트리")
+        rig.searchButton().performClick()
+        rig.type("트리")
 
-        press("트리 과제")
-        waitFor(hasTestTag(ITEM_SCREEN))
-        compose.onNode(field).assertDoesNotExist()
+        rig.press("트리 과제")
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
+        compose.onNode(rig.field).assertDoesNotExist()
 
-        back(it)
-        waitFor(hasText("트리 과제") and hasAnyAncestor(hasTestTag(SEARCH_RESULTS)))
+        rig.back(it)
+        rig.waitFor(hasText("트리 과제") and hasAnyAncestor(hasTestTag(SEARCH_RESULTS)))
         assertEquals("트리", graph.search.words.value)
 
-        back(it)
-        searchButton().performClick()
+        rig.back(it)
+        rig.searchButton().performClick()
         assertEquals("", graph.search.words.value)
     }
 
     @Test
-    fun `a lecture, a file, a quick note and a card open where they live`() = launched {
+    fun `a lecture, a file, a quick note and a card open where they live`() = rig.launched {
         offMain {
             val course = shelf.item(ItemKind.COURSE, "자료구조")
             shelf.item(ItemKind.LECTURE_SESSION, "3강 트리", fields = """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
@@ -100,85 +106,85 @@ class SearchScreenTest {
             shelf.file("트리.txt", "파일 속의 글")
             shelf.note("트리를 물어보기")
         }
-        searchButton().performClick()
-        type("트리")
+        rig.searchButton().performClick()
+        rig.type("트리")
 
-        press("3강 트리")
-        waitFor(hasTestTag(LECTURE_PAGE))
-        back(it)
-        press("트리의 뿌리")
-        waitFor(hasTestTag(ITEM_SCREEN))
-        back(it)
-        press("트리.txt")
-        waitFor(hasText("파일 속의 글", substring = true))
-        back(it)
-        press("트리를 물어보기")
-        waitFor(hasText("트리를 물어보기") and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
-        back(it)
-        waitFor(hasTestTag(SEARCH_RESULTS))
+        rig.press("3강 트리")
+        rig.waitFor(hasTestTag(LECTURE_PAGE))
+        rig.back(it)
+        rig.press("트리의 뿌리")
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
+        rig.back(it)
+        rig.press("트리.txt")
+        rig.waitFor(hasText("파일 속의 글", substring = true))
+        rig.back(it)
+        rig.press("트리를 물어보기")
+        rig.waitFor(hasText("트리를 물어보기") and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
+        rig.back(it)
+        rig.waitFor(hasTestTag(SEARCH_RESULTS))
     }
 
     @Test
-    fun `shared words say so, and open as the whole of them`() = launched {
+    fun `shared words say so, and open as the whole of them`() = rig.launched {
         offMain { shelf.shared("트리 문제" + "\n".repeat(3) + "끝 줄") }
-        searchButton().performClick()
-        type("트리")
+        rig.searchButton().performClick()
+        rig.type("트리")
 
-        waitFor(result(app.getString(R.string.search_shared)))
-        press("트리 문제")
+        rig.waitFor(rig.result(app.getString(R.string.search_shared)))
+        rig.press("트리 문제")
 
-        waitFor(hasText("끝 줄", substring = true) and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
-        back(it)
-        waitFor(result("트리 문제"))
+        rig.waitFor(hasText("끝 줄", substring = true) and hasAnyAncestor(hasTestTag(DETAIL_PANE)))
+        rig.back(it)
+        rig.waitFor(rig.result("트리 문제"))
     }
 
     @Test
     @Config(qualifiers = "w750dp-h832dp")
-    fun `unfolded, the results stay beside what is open`() = launched {
+    fun `unfolded, the results stay beside what is open`() = rig.launched {
         offMain { shelf.task("트리 과제") }
-        searchButton().performClick()
-        type("트리")
+        rig.searchButton().performClick()
+        rig.type("트리")
 
-        press("트리 과제")
+        rig.press("트리 과제")
 
-        waitFor(hasTestTag(ITEM_SCREEN))
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
         compose.onNode(hasTestTag(LIST_PANE)).assertIsDisplayed()
         compose.onNode(hasText("트리 과제") and hasAnyAncestor(hasTestTag(SEARCH_RESULTS))).assertIsDisplayed()
     }
 
     @Test
-    fun `nothing found says so, with what was looked through and what is not searched`() = launched {
+    fun `nothing found says so, with what was looked through and what is not searched`() = rig.launched {
         offMain { shelf.task("과제") }
-        searchButton().performClick()
-        waitFor(hasText(app.getString(R.string.search_not_searched)))
-        type("없는말")
+        rig.searchButton().performClick()
+        rig.waitFor(hasText(app.getString(R.string.search_not_searched)))
+        rig.type("없는말")
 
-        waitFor(hasText(app.getString(R.string.search_none)))
-        waitFor(hasText(app.getString(R.string.search_looked, 1, 0, 0, 0)))
-        waitFor(hasText(app.getString(R.string.search_not_searched)))
+        rig.waitFor(hasText(app.getString(R.string.search_none)))
+        rig.waitFor(hasText(app.getString(R.string.search_looked, 1, 0, 0, 0)))
+        rig.waitFor(hasText(app.getString(R.string.search_not_searched)))
 
         compose.onNode(hasContentDescription(app.getString(R.string.search_clear))).performClick()
         assertEquals("", graph.search.words.value)
     }
 
     @Test
-    fun `Tab, Enter and Esc reach the results, open one and go back`() = launched {
+    fun `Tab, Enter and Esc reach the results, open one and go back`() = rig.launched {
         offMain { shelf.task("트리 과제") }
-        searchButton().performClick()
-        type("트리")
+        rig.searchButton().performClick()
+        rig.type("트리")
 
-        compose.onNode(field).performKeyInput { pressKey(Key.Enter) }
-        compose.onNode(result("트리 과제")).assertIsFocused()
-        compose.onNode(result("트리 과제")).performKeyInput { pressKey(Key.Enter) }
-        waitFor(hasTestTag(ITEM_SCREEN))
+        compose.onNode(rig.field).performKeyInput { pressKey(Key.Enter) }
+        compose.onNode(rig.result("트리 과제")).assertIsFocused()
+        compose.onNode(rig.result("트리 과제")).performKeyInput { pressKey(Key.Enter) }
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
 
         assertLeftToTheSystem(it)
-        back(it)
+        rig.back(it)
 
-        compose.onNode(field).performClick()
-        compose.onNode(field).performKeyInput { pressKey(Key.Tab) }
-        compose.onNode(field).assertIsNotFocused()
-        compose.onNode(field).performClick()
+        compose.onNode(rig.field).performClick()
+        compose.onNode(rig.field).performKeyInput { pressKey(Key.Tab) }
+        compose.onNode(rig.field).assertIsNotFocused()
+        compose.onNode(rig.field).performClick()
         assertLeftToTheSystem(it)
     }
 
@@ -193,17 +199,17 @@ class SearchScreenTest {
     }
 
     @Test
-    fun `a thing deleted for good while it is open leaves the screen`() = launched {
+    fun `a thing deleted for good while it is open leaves the screen`() = rig.launched {
         var note = ""
         offMain { note = shelf.note("비밀 메모") }
-        searchButton().performClick()
-        type("비밀")
-        press("비밀 메모")
-        waitFor(hasTestTag(DETAIL_PANE))
+        rig.searchButton().performClick()
+        rig.type("비밀")
+        rig.press("비밀 메모")
+        rig.waitFor(hasTestTag(DETAIL_PANE))
 
         offMain { graph.owner.purgeCapture(note) {} }
 
-        waitFor(hasText(app.getString(R.string.search_none)))
+        rig.waitFor(hasText(app.getString(R.string.search_none)))
     }
 
     @Test
@@ -212,10 +218,10 @@ class SearchScreenTest {
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         val saved = Bundle()
         try {
-            searchButton().performClick()
-            type("트리")
-            press("트리.txt")
-            waitFor(hasText("파일 속의 글", substring = true))
+            rig.searchButton().performClick()
+            rig.type("트리")
+            rig.press("트리.txt")
+            rig.waitFor(hasText("파일 속의 글", substring = true))
             first.pause().stop()
             first.saveInstanceState(saved)
         } finally {
@@ -225,44 +231,153 @@ class SearchScreenTest {
 
         val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
         try {
-            waitFor(hasText("파일 속의 글", substring = true))
+            rig.waitFor(hasText("파일 속의 글", substring = true))
             assertEquals("트리", graph.search.words.value)
         } finally {
             again.pause().stop().destroy()
         }
     }
 
-    private val field = hasTestTag(SEARCH_FIELD)
+    @Test
+    fun `a destination pressed below the search leaves it`() = rig.launched {
+        rig.searchButton().performClick()
 
-    private fun searchButton() = compose.onNode(hasContentDescription(app.getString(R.string.search)))
+        compose.goTo(Destination.AGENDA)
 
-    private fun result(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag(SEARCH_RESULTS)) and
-        androidx.compose.ui.test.hasClickAction()
-
-    private fun type(words: String) {
-        compose.onNode(field).performTextInput(words)
+        compose.onNode(rig.field).assertDoesNotExist()
     }
 
-    private fun press(text: String) {
-        waitFor(result(text))
-        compose.onNode(result(text)).performClick()
+    @Test
+    fun `nothing is said to be absent while shared texts are still read`() {
+        val rows = listOf(CachedRow("attachment", "two", 2, """{"capture_id":"c","role":"text","blob_sha256":"${"ab".repeat(32)}"}"""))
+        val read = CountDownLatch(1)
+        val model = SearchModel({ flowOf(rows) }, CoroutineScope(Dispatchers.Default)) {
+            read.await()
+            "트리 글"
+        }
+        ReflectionHelpers.setField(graph, "search\$delegate", lazyOf(model))
+        try {
+            rig.launched {
+                rig.search("트리")
+                rig.until { model.found.value?.query == "트리" }
+                compose.onNode(hasText(app.getString(R.string.search_reading_shared))).assertIsDisplayed()
+                compose.onNode(hasText(app.getString(R.string.search_none))).assertDoesNotExist()
+            }
+        } finally {
+            read.countDown()
+        }
     }
 
-    private fun back(scenario: ActivityScenario<MainActivity>) {
+    private val many = (0 until 60).map { "트리 %02d".format(it) }
+
+    /** Searches for what is [many], and scrolls the results to their middle; returns the place. */
+    private fun searchToTheMiddle(): Int {
+        offMain { many.forEach { shelf.task(it) } }
+        rig.search("트리")
+        rig.waitFor(rig.result(many.first()))
+        rig.scrollTo(many[30])
+        return rig.place().also { assertTrue("$it", it > 0) }
+    }
+
+    @Test
+    fun `back from what was opened finds the results where they were`() = rig.launched {
+        val before = searchToTheMiddle()
+        rig.press(many[30])
+        rig.waitFor(hasTestTag(ITEM_SCREEN))
+
+        rig.back(it)
+
+        rig.waitFor(hasTestTag(SEARCH_RESULTS))
+        assertEquals(before, rig.place())
+    }
+
+    @Test
+    fun `the results stay where they were as the window folds and unfolds, with a thing open too`() = rig.launched {
+        val before = searchToTheMiddle()
+
+        rig.becomes(it, SearchRig.UNFOLDED)
+        assertEquals(before, rig.place())
+        rig.press(many[30])
+        rig.becomes(it, SearchRig.FOLDED)
+        rig.back(it)
+        rig.waitFor(hasTestTag(SEARCH_RESULTS))
+
+        assertEquals(before, rig.place())
+    }
+
+    @Test
+    fun `the keyboard comes as the search opens, and not again as the window folds`() = rig.launched {
+        offMain { shelf.task("트리 과제") }
+        rig.search("트리")
+        compose.onNode(rig.field).assertIsFocused()
+        rig.waitFor(rig.result("트리 과제"))
+        compose.onNode(rig.field).performImeAction()
+
+        rig.becomes(it, SearchRig.UNFOLDED)
+
+        compose.onNode(rig.field).assertIsNotFocused()
+    }
+
+    @Test
+    fun `other words begin at the top of what they find`() = rig.launched {
+        searchToTheMiddle()
+
+        compose.onNode(rig.field).performTextReplacement("트")
+        rig.until { graph.search.found.value?.query == "트" }
         compose.waitForIdle()
-        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitForIdle()
+
+        assertEquals(0, rig.place())
     }
 
-    private fun waitFor(matcher: androidx.compose.ui.test.SemanticsMatcher) =
-        compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    /** They are read anew, the texts other apps shared after the rest. */
+    @Test
+    fun `the results stay where they are as something else is deleted for good`() = rig.launched {
+        var note = ""
+        offMain {
+            repeat(30) { n -> shelf.shared("트리 글 $n") }
+            note = shelf.note("다른 메모")
+        }
+        val before = searchToTheMiddle()
 
-    private fun launched(work: (ActivityScenario<MainActivity>) -> Unit) = ActivityScenario.launch(MainActivity::class.java).use(work)
+        offMain { graph.owner.purgeCapture(note) {} }
+        graph.search.forget()
+        rig.until { graph.search.found.value?.pending == false }
+        compose.waitForIdle()
 
-    /** Room refuses the main thread. */
-    private fun offMain(work: () -> Unit) {
-        var failure: Throwable? = null
-        thread { failure = runCatching(work).exceptionOrNull() }.join()
-        failure?.let { throw it }
+        assertEquals(before, rig.place())
+    }
+
+    /** What is found before the shared texts are read is too short a list for the place. */
+    @Test
+    fun `the results among shared texts stay where they are while those are read anew`() {
+        val shared = (10 until 50).map { CachedRow("attachment", "$it", it.toLong(), """{"capture_id":"c","role":"text","blob_sha256":"${"$it".repeat(32)}"}""") }
+        val note = CachedRow("capture", "note", 1, """{"created_at":"2026-03-02T00:00:00Z","user_note":"트리 메모"}""")
+        var read = CountDownLatch(0)
+        val model = SearchModel({ flowOf(shared + note) }, CoroutineScope(Dispatchers.Default)) {
+            read.await()
+            "트리 글 ${it.take(2)}"
+        }
+        ReflectionHelpers.setField(graph, "search\$delegate", lazyOf(model))
+        try {
+            rig.launched {
+                rig.search("트리")
+                rig.until { model.found.value?.hits?.size == 41 }
+                rig.scrollTo("트리 글 30")
+                val before = rig.place()
+                assertTrue("$before", before > 0)
+
+                read = CountDownLatch(1)
+                model.forget()
+                rig.until { model.found.value?.pending == true }
+                rig.waitFor(rig.result("트리 메모"))
+                read.countDown()
+                rig.until { model.found.value?.pending == false }
+                compose.waitForIdle()
+
+                assertEquals(before, rig.place())
+            }
+        } finally {
+            read.countDown()
+        }
     }
 }
