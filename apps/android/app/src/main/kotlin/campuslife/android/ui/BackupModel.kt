@@ -184,13 +184,14 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         if (noBrowser) noBrowser()
     }
 
-    /** A page the user pressed for could not be opened. */
+    /** A page the user pressed for could not be opened. That is said once GitHub is not being asked, and not over a press made since. */
     fun noBrowser() = work {
         change {
-            when (it) {
-                is Unconnected -> Unconnected(Said.NoBrowser)
-                is MustRenew -> it.copy(said = Said.NoBrowser)
-                is Choosing -> it.with(Said.NoBrowser)
+            when {
+                it.asks -> it
+                it is Unconnected -> Unconnected(Said.NoBrowser)
+                it is MustRenew -> it.copy(said = Said.NoBrowser)
+                it is Choosing -> it.with(Said.NoBrowser)
                 else -> it
             }
         }
@@ -320,7 +321,7 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
         }
     }
 
-    /** Runs [step] after those before it. What goes wrong is said, and ends it: only the user starts it again. */
+    /** Runs [step] after those before it. It ends with what is seen at rest; what goes wrong is said, and ends it: only the user starts it again. */
     private fun work(step: Turn.() -> Unit) {
         val begun = since
         scope.launch {
@@ -329,7 +330,6 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
                 if (turn.isLate) return@withLock
                 try {
                     turn.step()
-                    if (current.value.asks) turn.rest(null)
                 } catch (failure: GitHubTrouble) {
                     turn.rest(Said.Trouble(failure))
                 } catch (failure: IOException) {
