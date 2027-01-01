@@ -172,6 +172,7 @@ class MainActivityRestoreTest {
     /** The system makes the activity again from what it saved, and then hands it the notification's intent. */
     @Test
     fun `a notification after the process is gone opens what it names, and what was typed is there`() {
+        cached(HubRows.capture(5, "칠판 사진"))
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         app.graph.inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
         val typed = app.graph.inbox.begun.value
@@ -192,6 +193,7 @@ class MainActivityRestoreTest {
     /** What was typed on the Inbox is the model's too, and goes with the process unless the activity saves it. */
     @Test
     fun `what was being typed on the Inbox comes back after the process is gone, and not over what a live one holds`() {
+        for (row in listOf(HubRows.capture(5, "칠판 사진"), HubRows.capture(4, "공고"))) cached(row)
         val inbox = app.graph.inbox
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         inbox.type(OTHER) { InboxModel.Make("3주차 판서", "task") }
@@ -310,7 +312,25 @@ class MainActivityRestoreTest {
         startProcessAgain()
         val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
 
-        assertEquals(typed, app.graph.cards.writer.form.value?.draft)
+        assertEquals(typed, runBlocking { withTimeout(TIMEOUT) { app.graph.cards.writer.form.first { it != null } } }?.draft)
+        again.pause().stop().destroy()
+    }
+
+    /** It may be taken out again within its thirty days. */
+    @Test
+    fun `a card half made for a lecture in the trash comes back after the process is gone`() {
+        cached(HubRows.lecture(1, "트리", course = 5, deleted = true))
+        val writer = app.graph.cards.writer
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        writer.start(ItemCreate.CARD.copy(courseId = HubRows.id(5), lecture = ItemCreate.OfLecture(HubRows.id(1), "트리")))
+        writer.type { it.copy(title = "루트란?", body = "부모가 없는 노드") }
+        val typed = writer.form.value?.draft
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals(typed, runBlocking { withTimeout(TIMEOUT) { app.graph.cards.writer.form.first { it != null } } }?.draft)
         again.pause().stop().destroy()
     }
 
@@ -451,6 +471,9 @@ class MainActivityRestoreTest {
 
     @Test
     fun `what is open on the capture tab and in the settings comes back after the process is gone, and not over a live one`() {
+        // What is not here is deleted, and the look as the process begins has its name forgotten.
+        cached(HubRows.attachment(31, 30, LectureRows.PDF, "file", LectureRows.FILE, "application/pdf"))
+        File(app.filesDir, "${AppGraph.BLOBS}/${"d1".repeat(32)}").apply { parentFile!!.mkdirs() }.writeText("%PDF-1.7")
         val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
         val taken = OpenMaterial(HubRows.id(31), LectureRows.FILE, Place.Page(6))
         val unnamed = OpenMaterial("d1".repeat(32), "2027-01-01 04.27 d1d1d1d1.pdf", Place.Page(2), drawing = Drawing(setOf(2, 5), Drawing.End(5)))
