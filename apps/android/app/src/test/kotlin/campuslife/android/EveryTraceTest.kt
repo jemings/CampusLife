@@ -5,10 +5,12 @@ import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.data.BlobFiles
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
+import campuslife.android.data.EntityRef
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.Trace
@@ -24,6 +26,7 @@ import campuslife.wire.CloudPolicy
 import campuslife.wire.CreateRelation
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Progress
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -197,6 +201,24 @@ class EveryTraceTest {
         assertEquals(emptyList<Trace>(), Trace.entries.filter(::holds))
         assertEquals(emptyList<String>(), filesWithSecret())
         assertEquals("the Captures whose originals went stay, and the one with the note does not", captures.dropLast(1).toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
+    }
+
+    /** It is on no screen as it waits, and is saved as the app is put away. */
+    @Test
+    fun `a card half made for a lecture that is deleted for good says nothing of it any more`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "자료구조", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, SECRET, """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val writer = graph.cards.writer
+        writer.start(ItemCreate.CARD.copy(courseId = course, lecture = ItemCreate.OfLecture(lecture, SECRET)))
+        writer.type { it.copy(title = "루트란?") }
+        writer.setAside()
+        graph.items.delete(EntityRef(MutableEntity.ITEM, lecture))
+
+        graph.trash.deleteForGood(setOf(lecture))
+
+        runBlocking { withTimeout(10_000) { while (SECRET in "${writer.typed()}") delay(20) } }
+        assertEquals(listOf("루트란?"), writer.typed().map { it.draft.title })
     }
 
     private fun captureOf(id: String) = wireJson.decodeFromString(Capture.serializer(), graph.db.cache().get("capture", id)!!.data)
