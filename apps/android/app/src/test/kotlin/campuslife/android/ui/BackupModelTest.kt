@@ -166,6 +166,19 @@ class BackupModelTest {
     }
 
     @Test
+    fun `one that became public after it was listed is not chosen, and it is said why`() {
+        val repos = List(2) { gitHub.repo() }
+        gitHub.install(*repos.toTypedArray())
+        approve()
+        repos[0].visibility = "public"
+
+        model.choose(listed.reach.repositories.single { it.id == repos[0].id })
+
+        assertEquals(Said.Refused(repos[0].fullName, Unfit.PUBLIC), state.said)
+        assertNull(chosen)
+    }
+
+    @Test
     fun `the only one that holds other things is asked about, and a new one can be made instead`() {
         val repo = gitHub.repo(files = arrayOf("diary.md"))
         gitHub.install(repo)

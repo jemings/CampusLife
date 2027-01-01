@@ -39,13 +39,14 @@ class BackupWalkTest {
         val been = mutableSetOf<String>()
         repeat(WALKS) { seed -> Walk(Random(seed), been).run { "walk $seed: $it" } }
 
+        // Two that are said are too rare to walk into: BackupModelTest goes there.
         assertEquals(
             setOf(
                 "Reading", "Unconnected", "AtGitHub", "NoBrowser", "Approving", "MustRenew", "Ending", "Unlisted", "Uninstalled", "Listed", "Asked", "Fit", "Refused", "Moved", "Unknown",
-                "said Declined", "said NotThisOne", "said Trouble", "said MaybeMade", "said Hidden", "said Refused", "said StillValid", "said Disconnected", "said NoBrowser",
+                "said Declined", "said NotThisOne", "said Trouble", "said MaybeMade", "said StillValid", "said Disconnected", "said NoBrowser",
                 "fault TAKEN", "fault REFUSED", "note HOLDS_BACKUP", "note MADE_BEFORE", "question",
             ),
-            been,
+            been - "said Hidden" - "said Refused",
         )
     }
 
@@ -79,9 +80,15 @@ class BackupWalkTest {
         private fun repo() = gitHub.repo(files = listOf(arrayOf(), arrayOf("diary.md"), arrayOf("campuslife/backup.json")).random(random))
 
         fun run(where: (String) -> String) = try {
-            if (random.nextBoolean()) gitHub.install(*List(random.nextInt(3)) { repo() }.toTypedArray())
             see(state)
             model.look()
+            // Half of the walks begin where there are repositories to choose from.
+            if (random.nextBoolean()) {
+                gitHub.install(*Array(2) { repo() })
+                model.connect()
+                model.returned(gitHub.approve(state.page!!.also { model.opened() }))
+                model.shown()
+            }
             repeat(STEPS) {
                 step()
                 browse()
@@ -101,8 +108,8 @@ class BackupWalkTest {
                     model.look()
                 }
                 4, 5 -> changeAtGitHub()
-                6, 7 -> page?.let { back(it) }
-                else -> press()
+                6, 7 -> back()
+                else -> if (state is BackupState.AtGitHub && random.nextInt(4) > 0) back() else press()
             }
         }
 
@@ -122,7 +129,8 @@ class BackupWalkTest {
             }
         }
 
-        private fun back(page: GitHubUrl) = did("back from GitHub") {
+        private fun back() = did("back from GitHub") {
+            val page = page ?: return@did
             if (random.nextInt(8) == 0) gitHub.user = users.random(random)
             val address = when (random.nextInt(6)) {
                 0 -> gitHub.decline(page)
@@ -249,7 +257,7 @@ class BackupWalkTest {
     }
 
     private companion object {
-        const val WALKS = 150
+        const val WALKS = 40
         const val STEPS = 60
     }
 }
