@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -27,22 +28,29 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.backup.Backup
+import campuslife.android.backup.Halt
 import campuslife.android.github.Connection
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubRig
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.GitHubUrl
+import campuslife.android.github.Repositories
+import campuslife.android.github.Unfit
 import campuslife.android.github.Unhurried
 import campuslife.android.github.chosen
+import campuslife.owner.Question
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,8 +75,82 @@ class BackupScreenTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val rig by lazy { GitHubRig(gitHub, File(folder.root, "connection"), clock) }
+    private val connection by lazy { rig.process(Unhurried(gitHub) { 0 }) }
     private val model by lazy {
-        BackupModel(rig.process(Unhurried(gitHub) { 0 }), CoroutineScope(Dispatchers.Unconfined))
+        BackupModel(connection, CoroutineScope(Dispatchers.Unconfined), copying)
+    }
+
+    /** The backups, as far as the screen sees them. */
+    private val copying = object : Copying {
+        override val copies = MutableStateFlow<Copies?>(null)
+        val pressed = mutableListOf<String>()
+
+        override fun backUp() {
+            pressed += "now"
+        }
+
+        override fun goOnFrom(commit: String) {
+            pressed += "from $commit"
+        }
+    }
+
+    private fun halted(why: Halt) = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 4), 3, Copies.Doing.Halted(why))
+
+    @Test
+    fun `the backup is pressed for, and how it goes is read`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        copying.copies.value = Copies(null, 3, Copies.Doing.Nothing)
+        reads("백업을 기다리는 기록: 3개")
+        press(R.string.backup_now)
+        assertEquals(listOf("now"), copying.pressed)
+
+        copying.copies.value = Copies(null, 3, Copies.Doing.Under(500, 701))
+        reads("파일 701개 가운데 500개를 올렸습니다")
+        find(text(R.string.backup_now)).assertIsNotEnabled()
+        copying.copies.value = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 700), 0, Copies.Doing.Nothing)
+        reads("마지막 백업: 2026-03-05 00:30, 기록 700개")
+        reads(R.string.backup_originals_not)
+    }
+
+    @Test
+    fun `a question is answered for the backup it is about`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        copying.copies.value = halted(Halt.Asks(Question.ANOTHER_PHONE, "c0mm1t"))
+        reads("다른 휴대폰이 쓴 백업이 있어 멈췄습니다")
+        compose.onNode(hasText("복원") and hasClickAction()).assertDoesNotExist()
+        press(R.string.backup_go_on)
+        assertEquals(listOf("from c0mm1t"), copying.pressed)
+    }
+
+    /** GitHub is asked for the screen as the backup stops, which would say "비공개 저장소입니다" above why. */
+    @Test
+    fun `what the backup finds of the repository the open screen says too`() {
+        val repo = gitHub.repo()
+        gitHub.install(repo)
+        approved()
+        reads(R.string.backup_chosen_private)
+        repo.visibility = "public"
+        copying.copies.value = halted(Halt.Unfit(Unfit.PUBLIC))
+
+        reads(R.string.backup_unfit_public)
+        assertFalse(shows(R.string.backup_chosen_private))
+        compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasText(text(R.string.backup_end)))
+        compose.onNode(hasText(text(R.string.backup_now))).assertDoesNotExist()
+    }
+
+    /** As the work in the background asks GitHub, with no press on the screen. */
+    @Test
+    fun `an approval that ends in the background is over on the open screen too`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        gitHub.revokeAll()
+        compose.runOnIdle { assertThrows(GitHubTrouble.Ended::class.java) { Repositories(connection.held()).standing() } }
+
+        reads(R.string.backup_renew)
+        press(R.string.backup_renew_press)
+        assertEquals("github.com", browser()?.data?.host)
     }
 
     @Test
@@ -79,8 +161,8 @@ class BackupScreenTest {
         reads("AI로 보내지 않음")
         reads("암호화하지 않고")
         reads("2단계 인증")
-        reads("원본은 계속 이 휴대폰에")
-        reads("아직 백업하지 않았습니다.")
+        reads("녹음·사진·파일 원본은 아직 백업하지 않습니다. 이 휴대폰에만 있습니다.")
+        reads("지운 기록도 앞서 올린 백업에는 남습니다")
         assertEquals(emptyList<String>(), gitHub.asked)
     }
 

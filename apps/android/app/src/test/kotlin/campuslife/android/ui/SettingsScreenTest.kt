@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.backup.Backup
 import campuslife.android.data.StoreFolder.Damaged
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,16 @@ class SettingsScreenTest {
         compose.onNodeWithText(text(R.string.device_not_secure)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings_damaged)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings_unnamed)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `it says of which state the last backup is, and that the originals are in this phone alone`() {
+        show(copies = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 4), 1, Copies.Doing.Nothing, isLate = true))
+
+        compose.onNodeWithText("마지막 백업: 2026-03-05 00:30, 기록 4개").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.backup_rows_late)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("녹음·사진·파일 원본은 이 휴대폰에만", substring = true).performScrollTo().assertIsDisplayed()
+        for (apart in listOf(R.string.settings_backup_none, R.string.settings_only_here)) compose.onNodeWithText(text(apart)).assertDoesNotExist()
     }
 
     /** Nothing deletes them on its own: without a word they would only be space that is gone. */
@@ -67,9 +78,9 @@ class SettingsScreenTest {
         for (kept in listOf("두었지만", "따로 두었")) compose.onNodeWithText(kept, substring = true).assertDoesNotExist()
     }
 
-    private fun show(secure: Boolean = true, damaged: List<Damaged> = emptyList(), unnamed: Int = 0) {
+    private fun show(secure: Boolean = true, damaged: List<Damaged> = emptyList(), unnamed: Int = 0, copies: Copies? = null) {
         val model = SettingsModel({ secure }, { damaged }, {}, { unnamed }, CoroutineScope(Dispatchers.Unconfined)).also { it.load() }
-        compose.setContent { SettingsScreen(model) }
+        compose.setContent { SettingsScreen(model, copies = copies) }
     }
 
     private fun text(id: Int): String = context.getString(id)

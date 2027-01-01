@@ -105,6 +105,19 @@ class HomeContentTest {
         for (words in listOf(R.string.damaged_kept, R.string.damaged_gone)) compose.onNodeWithText(text(words)).assertDoesNotExist()
     }
 
+    /** Above the class, as what was lost is: nobody looks into the settings by themselves (#312). */
+    @Test
+    fun `that there was no backup for long is said until there is one, with the way to why`() {
+        show(HomeShown(board("2026-03-04T08:59", wednesday), backupLate = true))
+
+        sees(text(R.string.backup_rows_late))
+        press(text(R.string.backup_open))
+        assertEquals(listOf("backup"), pressed)
+
+        shown = shown.copy(backupLate = false)
+        compose.onNodeWithText(text(R.string.backup_rows_late)).assertDoesNotExist()
+    }
+
     @Test
     fun `cards to review today are a line that leads to them, and none is no line`() {
         show(HomeShown(board("2026-03-04T08:59", wednesday), cardsDue = 3))
@@ -171,5 +184,6 @@ class HomeContentTest {
         onOpenItem = { pressed += "open $it" },
         onGo = { pressed += "go $it" },
         onDamagedRead = { pressed += "damaged read" },
+        onBackup = { pressed += "backup" },
     )
 }
