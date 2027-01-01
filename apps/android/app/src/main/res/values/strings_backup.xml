@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "데이터 백업" (#312): the only words of the app that speak of a network, as the only screen that uses one. -->
+<resources>
+    <string name="backup_title">데이터 백업</string>
+    <string name="backup_open">데이터 백업 열기</string>
+    <string name="backup_back">설정으로</string>
+    <string name="backup_not_yet">아직 백업하지 않았습니다. 이 버전에서는 GitHub를 연결하고 저장소를 정하는 것까지만 할 수 있습니다.</string>
+    <string name="backup_reading">연결을 확인하고 있습니다.</string>
+    <string name="backup_busy">GitHub의 답을 기다리고 있습니다.</string>
+
+    <string name="backup_what">백업할 곳</string>
+    <string name="backup_what_goes">내 GitHub 계정의 비공개 저장소 하나입니다. 백업을 시작하면 기록과 녹음·사진·파일 원본이 그 저장소에 올라갑니다.</string>
+    <string name="backup_what_ai">‘AI로 보내지 않음’으로 둔 자료도 올라갑니다.</string>
+    <string name="backup_what_plain">저장소에는 암호화하지 않고 올립니다. 그 GitHub 계정이나 저장소에 들어갈 수 있는 사람은 모두 볼 수 있습니다.</string>
+    <string name="backup_what_two_step">GitHub 계정에 2단계 인증을 켜 두는 것을 권합니다.</string>
+    <string name="backup_what_original">원본은 계속 이 휴대폰에 있습니다. 저장소에 두는 것은 사본입니다.</string>
+
+    <string name="backup_how">연결하는 순서</string>
+    <string name="backup_how_approve">1. 아래 버튼을 누르면 브라우저에서 GitHub가 열립니다. 로그인하고 승인합니다.</string>
+    <string name="backup_how_install">2. 저장소를 고르는 화면이 나오면 ‘Only select repositories’를 누르고, 백업할 비공개 저장소 하나만 고른 뒤 설치합니다.</string>
+    <string name="backup_how_back">3. 끝나면 이 화면으로 돌아옵니다. 돌아오지 않으면 직접 앱을 여세요.</string>
+    <string name="backup_connect">GitHub 연결</string>
+
+    <string name="backup_under_way">GitHub에서 승인하기를 기다리고 있습니다.</string>
+    <string name="backup_under_way_again">GitHub 다시 열기</string>
+    <string name="backup_under_way_cancel">그만두기</string>
+
+    <string name="backup_renew">GitHub 연결이 끝났습니다. 백업하려면 다시 연결해야 합니다.</string>
+    <string name="backup_renew_same">다시 연결하면 이어서 쓸 저장소: %1$s</string>
+    <string name="backup_renew_press">다시 연결</string>
+
+    <string name="backup_choose">저장소 고르기</string>
+    <string name="backup_account">GitHub 계정: %1$s</string>
+    <string name="backup_install">GitHub에서 승인했습니다. 이제 이 앱이 쓸 저장소를 GitHub에서 골라야 합니다.</string>
+    <string name="backup_install_open">GitHub에서 저장소 고르기</string>
+    <string name="backup_install_none">고를 저장소가 없으면 GitHub에서 비공개 저장소를 먼저 만드세요. 이름은 채워져 있습니다.</string>
+    <string name="backup_install_make">GitHub에서 저장소 만들기</string>
+    <string name="backup_look">다시 확인</string>
+    <string name="backup_none_seen">이 앱이 볼 수 있는 저장소가 없습니다. 새로 만들거나, GitHub에서 저장소를 더 보이게 하세요.</string>
+    <string name="backup_seen">백업할 저장소를 고르세요. 이 앱은 고른 저장소의 campuslife 폴더만 씁니다.</string>
+    <string name="backup_search">저장소 찾기</string>
+    <string name="backup_search_none">이름에 ‘%1$s’ 글자가 든 저장소가 없습니다.</string>
+    <string name="backup_more_there">저장소가 많아 일부만 보입니다. GitHub에서 이 앱이 볼 저장소를 줄이면 모두 보입니다.</string>
+    <string name="backup_more">GitHub에서 저장소 더 보이게 하기</string>
+    <string name="backup_narrow">지금은 이 앱이 계정의 모든 저장소를 볼 수 있습니다. 백업에는 하나면 됩니다. GitHub에서 ‘Only select repositories’로 바꾸는 것을 권합니다. 바꾼 뒤에는 직접 이 화면으로 돌아오세요.</string>
+    <string name="backup_narrow_open">GitHub에서 저장소 줄이기</string>
+
+    <string name="backup_make">새 비공개 저장소 만들기</string>
+    <string name="backup_make_name">저장소 이름</string>
+    <string name="backup_make_name_rule">영문, 숫자, -, _, .만 쓸 수 있습니다.</string>
+    <string name="backup_make_press">만들기</string>
+    <string name="backup_make_elsewhere">새 저장소를 만들려면 GitHub에서 이 앱을 내 계정에 설치해야 합니다.</string>
+
+    <string name="backup_other">저장소 %1$s에는 이미 다른 자료가 있습니다. 새 저장소를 만드는 것을 권합니다. 그래도 이 저장소를 쓰면 campuslife 폴더만 쓰고 다른 파일은 그대로 둡니다.</string>
+    <string name="backup_other_use">그래도 이 저장소 쓰기</string>
+    <string name="backup_other_not">다른 저장소 고르기</string>
+
+    <string name="backup_chosen">백업할 저장소</string>
+    <string name="backup_chosen_private">비공개 저장소입니다.</string>
+    <string name="backup_chosen_made">이 앱이 만든 저장소입니다.</string>
+    <string name="backup_change">다른 저장소로 바꾸기</string>
+    <string name="backup_change_what">새 저장소를 고르면 백업을 처음부터 다시 올리게 됩니다. 지금 저장소(%1$s)는 지우거나 바꾸지 않고 그대로 둡니다.</string>
+    <string name="backup_change_not">바꾸지 않기</string>
+    <string name="backup_end">GitHub 연결 끊기</string>
+    <string name="backup_end_ask">GitHub 연결을 끊을까요?</string>
+    <string name="backup_end_what">이 휴대폰에 있는 GitHub 승인을 지우고 GitHub에도 무효로 해 달라고 합니다. 이 휴대폰의 기록과 GitHub의 저장소는 그대로입니다. GitHub에 설치된 앱은 GitHub의 설정에서 지울 수 있습니다.</string>
+    <string name="backup_end_press">연결 끊기</string>
+    <string name="backup_end_not">취소</string>
+
+    <string name="backup_said_declined">GitHub에서 승인하지 않아 연결하지 않았습니다.</string>
+    <string name="backup_said_late">승인을 기다린 시간이 너무 길었습니다. 다시 연결하세요.</string>
+    <string name="backup_said_not_this_one">돌아온 승인이 지금 기다리는 것이 아니어서 쓰지 않았습니다. ‘GitHub 다시 열기’를 눌러 새로 승인하세요.</string>
+    <string name="backup_said_not_stored">이 휴대폰에 저장하지 못했습니다. 저장 공간을 확인하고 다시 하세요.</string>
+    <string name="backup_said_no_browser">GitHub를 열 브라우저가 없습니다. 브라우저를 설치하거나 켠 뒤 다시 하세요.</string>
+    <string name="backup_said_holds_backup">이 저장소에는 이미 백업이 있습니다. 지금은 읽거나 바꾸지 않습니다.</string>
+    <string name="backup_said_disconnected">연결을 끊었습니다. 이 휴대폰에 있던 승인을 지웠습니다.</string>
+    <string name="backup_said_valid">이 휴대폰에서는 승인을 지웠지만 GitHub에는 알리지 못했습니다. %1$s GitHub의 설정에서 이 앱의 승인을 바로 취소할 수 있습니다.</string>
+    <string name="backup_valid_access">지운 승인은 GitHub에서 %1$s까지 유효합니다.</string>
+    <string name="backup_valid_refresh">지운 승인은 GitHub에서 %1$s까지 유효하고, 그것을 새로 받는 값은 %2$s까지 유효합니다.</string>
+    <string name="backup_valid_unknown">지운 승인은 GitHub에서 취소할 때까지 유효합니다.</string>
+    <string name="backup_valid_open">GitHub에서 승인 취소하기</string>
+    <string name="backup_said_name_taken">같은 이름의 저장소가 이미 있습니다. 다른 이름을 채워 두었습니다.</string>
+    <string name="backup_said_name_refused">이 이름으로는 만들 수 없습니다. 이름을 고쳐 보세요.</string>
+    <string name="backup_said_maybe_made">GitHub의 답을 받지 못해 저장소가 만들어졌는지 알 수 없습니다. 목록에 있으면 그것을 고르세요.</string>
+
+    <string name="backup_trouble_offline">GitHub에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 하세요.</string>
+    <string name="backup_trouble_slow">GitHub가 제때 답하지 않았습니다. 잠시 뒤 다시 하세요.</string>
+    <string name="backup_trouble_not_trusted">GitHub와 안전한 연결을 만들지 못했습니다. 휴대폰의 날짜와 시간이 맞는지 확인하세요. 회사나 학교의 Wi-Fi라면 다른 네트워크에서 해 보세요.</string>
+    <string name="backup_trouble_limited">GitHub가 요청을 잠시 받지 않습니다. 약 %1$d분 뒤에 다시 하세요.</string>
+    <string name="backup_trouble_down">GitHub에 문제가 있습니다(%1$d). 잠시 뒤 다시 하세요.</string>
+    <string name="backup_trouble_forbidden">GitHub가 이 일을 허락하지 않았습니다(%1$d). GitHub에서 이 앱의 권한과 설치를 확인하세요.</string>
+    <string name="backup_trouble_missing">GitHub에서 찾지 못했습니다(404). GitHub에서 이 앱이 볼 수 있는 저장소를 확인하세요.</string>
+    <string name="backup_trouble_invalid">GitHub가 요청을 받아들이지 않았습니다(422).</string>
+    <string name="backup_trouble_ended">GitHub의 승인이 끝났거나 취소되었습니다. 다시 연결하세요.</string>
+    <string name="backup_trouble_app">GitHub가 이 버전의 앱을 받지 않습니다. 앱을 업데이트한 뒤 다시 하세요.</string>
+    <string name="backup_trouble_email">GitHub 계정의 이메일 주소가 확인되지 않았습니다. GitHub가 보낸 메일에서 확인한 뒤 다시 연결하세요.</string>
+    <string name="backup_trouble_strange">GitHub의 답을 이해하지 못했습니다. 앱을 업데이트하거나 나중에 다시 하세요.</string>
+
+    <string name="backup_unfit_public">공개 저장소라서 쓸 수 없습니다. 누구나 볼 수 있습니다.</string>
+    <string name="backup_unfit_internal">회사나 학교의 모두가 볼 수 있는 저장소라서 쓸 수 없습니다.</string>
+    <string name="backup_unfit_archived">보관된(archived) 저장소라서 쓸 수 없습니다. 읽기만 됩니다.</string>
+    <string name="backup_unfit_disabled">GitHub가 사용을 막은 저장소라서 쓸 수 없습니다.</string>
+    <string name="backup_unfit_read_only">이 계정에 쓰기 권한이 없어 쓸 수 없습니다.</string>
+    <string name="backup_unfit_gone">저장소가 없어졌거나, 이 계정이나 이 앱이 더는 볼 수 없습니다.</string>
+    <string name="backup_unfit_transferred">저장소가 다른 계정으로 옮겨졌습니다. 그 계정에 올려도 된다면 다시 고르세요.</string>
+    <string name="backup_unfit_of">%1$s: %2$s</string>
+    <string name="backup_unfit_now">이 저장소에는 백업하지 않습니다. 아래에서 다른 저장소로 바꾸거나, GitHub에서 고친 뒤 ‘다시 확인’을 누르세요.</string>
+</resources>

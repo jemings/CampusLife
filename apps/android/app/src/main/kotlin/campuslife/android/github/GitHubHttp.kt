@@ -1,0 +1,148 @@
+package campuslife.android.github
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URL
+import javax.net.ssl.SSLException
+
+/**
+ * An address the app may send a request to or open in the browser. There is no other way to make one than these, so nothing
+ * goes to a host that is not in [HOSTS], and nothing in the clear (D56).
+ */
+class GitHubUrl private constructor(val text: String, val host: String) {
+    override fun toString(): String = text
+
+    /** Where the Location [there] of a redirect from here leads; null as in [of]. */
+    fun sentTo(there: String): GitHubUrl? = try {
+        of(URI(text).resolve(there).toString())
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    companion object {
+        /** GitHub's sign-in and pages. */
+        const val WEB = "github.com"
+
+        /** GitHub's REST API, and the one host that is given the user's token. */
+        const val API = "api.github.com"
+
+        /** Every host the app speaks to. */
+        val HOSTS: Set<String> = setOf(WEB, API)
+
+        fun web(path: String): GitHubUrl = checkNotNull(of("https://$WEB$path")) { "no address of GitHub's pages: $path" }
+
+        fun api(path: String): GitHubUrl = checkNotNull(of("https://$API$path")) { "no address of GitHub's API: $path" }
+
+        /** The address [text] names, as GitHub gave it; null when it is not one of GitHub's over TLS. */
+        fun of(text: String): GitHubUrl? {
+            val uri = try {
+                URI(text)
+            } catch (_: URISyntaxException) {
+                return null
+            }
+            val fits = uri.scheme == "https" && uri.host in HOSTS && uri.rawAuthority == uri.host && uri.rawFragment == null
+            return if (fits) GitHubUrl(uri.toASCIIString(), uri.host) else null
+        }
+    }
+}
+
+/** What a request carries: [length] bytes, read from [open] as they are sent. */
+class Payload(val type: String, val length: Long, val open: () -> InputStream) {
+    constructor(type: String, bytes: ByteArray) : this(type, bytes.size.toLong(), { bytes.inputStream() })
+}
+
+/** One request. The [token] is the user's, and goes to the API alone. */
+class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null) {
+    init {
+        require(token == null || url.host == GitHubUrl.API) { "a token for ${url.host}" }
+    }
+}
+
+/** What GitHub answered, whatever it says; [header] is asked for in lower case. */
+class Answer(val status: Int, private val headers: Map<String, String>, val body: ByteArray) {
+    fun header(name: String): String? = headers[name]
+}
+
+/** How the app speaks to GitHub: the connection, the backup and the restore alike, and the tests in its place. */
+fun interface GitHubHttp {
+    /** The answer, also one that refuses. Throws a [GitHubTrouble] when there is none. */
+    fun send(ask: Ask): Answer
+}
+
+/** The platform's client. A redirect is followed only where it stays on its host and the request changes nothing. */
+class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : GitHubHttp {
+    override fun send(ask: Ask): Answer {
+        var url = ask.url
+        repeat(MOST_REDIRECTS + 1) {
+            val answer = once(ask, url)
+            if (answer.status !in REDIRECTS) return answer
+            val next = answer.header("location")?.let { url.sentTo(it) }
+            if (ask.method != "GET" || next == null || next.host != url.host) throw GitHubTrouble.Strange("sent elsewhere by ${url.host}")
+            url = next
+        }
+        throw GitHubTrouble.Strange("sent round by ${url.host}")
+    }
+
+    private fun once(ask: Ask, url: GitHubUrl): Answer = try {
+        val connection = connect(URI(url.text).toURL())
+        try {
+            connection.apply {
+                requestMethod = ask.method
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = CONNECT_MS
+                readTimeout = READ_MS
+                setRequestProperty("User-Agent", "CampusLife")
+                setRequestProperty("Accept", if (url.host == GitHubUrl.API) "application/vnd.github+json" else "application/json")
+                if (url.host == GitHubUrl.API) setRequestProperty("X-GitHub-Api-Version", API_VERSION)
+                ask.token?.let { setRequestProperty("Authorization", "Bearer $it") }
+                ask.body?.let { body ->
+                    doOutput = true
+                    setRequestProperty("Content-Type", body.type)
+                    // A body of a told length is sent once: the platform would send one it holds again, unasked, and a refresh
+                    // token or a new repository counts each time.
+                    setFixedLengthStreamingMode(body.length)
+                    outputStream.use { out -> body.open().use { it.copyTo(out) } }
+                }
+            }
+            val status = connection.responseCode
+            val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it.lowercase() to values.last() } }.toMap()
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            Answer(status, headers, stream?.use(::whole) ?: ByteArray(0))
+        } finally {
+            connection.disconnect()
+        }
+    } catch (failure: IOException) {
+        // The cause stays out: its text may hold what was sent or answered.
+        throw when (failure) {
+            is SocketTimeoutException -> GitHubTrouble.Slow()
+            is SSLException -> GitHubTrouble.NotTrusted()
+            else -> GitHubTrouble.Offline()
+        }
+    }
+
+    private fun whole(stream: InputStream): ByteArray {
+        val taken = ByteArrayOutputStream()
+        val part = ByteArray(16 * 1024)
+        while (true) {
+            val count = stream.read(part)
+            if (count < 0) return taken.toByteArray()
+            if (taken.size() + count > MOST_ANSWERED) throw GitHubTrouble.Strange("an answer longer than $MOST_ANSWERED bytes")
+            taken.write(part, 0, count)
+        }
+    }
+
+    private companion object {
+        const val API_VERSION = "2026-03-10"
+        const val CONNECT_MS = 15_000
+        const val READ_MS = 30_000
+        const val MOST_REDIRECTS = 3
+        const val MOST_ANSWERED = 8 * 1024 * 1024
+        val REDIRECTS = setOf(301, 302, 303, 307, 308)
+    }
+}
