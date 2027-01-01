@@ -63,7 +63,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
     /** What a purge takes: the [originals] by their sha256, and the Captures whose sound it is. */
     data class Gone(val originals: Set<String>, val recordings: Set<String>)
 
-    /** An Item made of a Capture with the original in it, or citing the original. One that [mayHoldIt] may say what the original says. */
+    /** An Item made of a Capture with the original in it, or citing it or a recording it is a part of. One that [mayHoldIt] may say what the original says. */
     data class Made(val id: String, val kind: ItemKind, val title: String, val isTrashed: Boolean, val isHeld: Boolean, val mayHoldIt: Boolean)
 
     /**
@@ -131,7 +131,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
                 captures = captures.size,
                 alsoIn = (captures - here).size,
                 twins = all.count { it.captureId in here } - own.size,
-                made = madeOf(all, originals, captures),
+                made = madeOf(all, originals + whole, captures, cut),
                 photosStay = photos,
                 othersStay = others.size - photos + (if (sound.isEmpty()) 0 else 1),
                 wordsStay = here.mapNotNull(::capture).any { it.userNote != null || it.url != null },
@@ -190,13 +190,13 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
         db.cache().attachmentsOf(ids, captures, blobs).map { wireJson.decodeFromString(Attachment.serializer(), it.data) }
 
     /**
-     * The Items made of [captures], as [Review.makeItem] makes one, and those that cite one of their [files], which have the bytes
-     * of [originals]. Of a Capture only the text is copied into an Item, and what is cited may be.
+     * The Items made of [captures], as [Review.makeItem] makes one, and those that cite one of their [files], one of [going], the
+     * Blobs and the whole recordings, or a recording [cut]. Of a Capture only the text is copied into an Item, and what is cited
+     * may be; of a recording that is cut most of it stays.
      */
-    private fun madeOf(files: List<Attachment>, originals: Set<String>, captures: Set<String>): List<Made> {
-        val recordings = files.filter { it.role == AttachmentRole.AUDIO_SEGMENT }.map { it.captureId }
-        val holding = madeOfWords(files) + evidencedBy(files.map { "attachment:${it.id}" }) + citing(originals + recordings)
-        val beside = evidencedBy(captures.map { "capture:$it" })
+    private fun madeOf(files: List<Attachment>, going: Set<String>, captures: Set<String>, cut: List<String>): List<Made> {
+        val holding = madeOfWords(files) + evidencedBy(files.map { "attachment:${it.id}" }) + citing(going)
+        val beside = evidencedBy(captures.map { "capture:$it" }) + citing(cut)
         val held = heldItems(db.cache().rowsOf(EntityName.CONFLICT_RECORD.value))
         return (holding + beside).sorted().chunked(IDS_PER_QUERY).flatMap { db.cache().rowsIn(EntityName.ITEM.value, it) }.map { row ->
             val item = json(row)
