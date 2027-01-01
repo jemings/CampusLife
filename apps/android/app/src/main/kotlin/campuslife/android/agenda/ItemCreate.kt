@@ -121,6 +121,8 @@ object ItemCreate {
         val lecture: OfLecture? = null,
         /** What an Item being changed has; null for a new one, whose kind tells. */
         val dates: Dates? = null,
+        /** Whether the reminders an Item being changed has move with its due time. */
+        val moveReminders: Boolean = true,
     ) {
         val asks: Dates get() = dates ?: Dates.of(kind)
 

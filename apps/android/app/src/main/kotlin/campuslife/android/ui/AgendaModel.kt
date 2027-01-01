@@ -86,10 +86,13 @@ class AgendaModel(
      * The tab's form (#117 decision 7). That of a new Item open means no Item open, and an Item opened ends it (#15 decision
      * 15); that which changes the Item open is over it.
      */
-    val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem, store = ::change, onChangeLost = editor::tellFailed)
+    val creator = ItemCreator(data::createAll, scope, onStart = ::closeItem, store = ::change, onChangeLost = editor::tellFailed, hasCourse = ::hasCourse)
 
     /** The courses an assignment or an exam may be of. */
     val courses: StateFlow<List<StudyCourse>> = data.observeCourses().stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Whether the course [id] may be chosen now: one in the trash is not. */
+    fun hasCourse(id: String): Boolean = courses.value.any { it.id == id }
 
     /** The list as shown today in Seoul; null until the first read. */
     val list: StateFlow<AgendaList?> = combine(items, conflicted, today.days) { shown, lost, today ->
@@ -120,11 +123,11 @@ class AgendaModel(
         opened.value = null
     }
 
-    /** The tab is left: "되돌리기" and what was being typed, on the Item screen or the create form, end with it. */
+    /** The tab is left: "되돌리기" ends with it, and what is typed, on the Item screen or a form, does not (D55). */
     fun leave() {
         forgetUndo()
-        editor.clear()
-        creator.clear()
+        editor.leave()
+        creator.leave()
     }
 
     /** What is typed on the forms ([ItemCreator.restore]). */

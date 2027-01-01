@@ -19,8 +19,8 @@ import kotlinx.serialization.json.JsonElement
 
 /**
  * The "할 일" tab's form as the tab's edit state (#117 decision 7), which makes an Item or changes one (D55): what is typed
- * lives here, so a screen made again keeps it, and it ends with [cancel], a stored save, or the tab left ([clear]). An Item
- * opened over it sets it aside for the next [start] or [change] of the same Item (#15 decision 15). A save stores
+ * lives here, so a screen made again keeps it, and it ends with [cancel] or a stored save, and not with the tab left ([leave]).
+ * An Item opened over it sets it aside for the next [start] or [change] of the same Item (#15 decision 15). A save stores
  * every Item of [ItemCreate.check] in one local transaction ([create], [UserData.createAll]), or what [ItemChange.check]
  * finds typed otherwise ([store]), or, refused, nothing and says why.
  *
@@ -39,6 +39,8 @@ class ItemCreator(
     private val onChangeLost: (itemId: String) -> Unit = {},
     /** A new form before anything is typed on it. */
     private val blank: ItemCreate.Draft = ItemCreate.Draft(),
+    /** Whether the course of an id is there to be chosen: one in the trash is not. */
+    private val hasCourse: (id: String) -> Boolean = { true },
 ) {
     /** The reminder being typed into the form, on Seoul's clock. */
     data class Reminder(val date: String = "", val time: String = "")
@@ -55,13 +57,21 @@ class ItemCreator(
         val of: UserData.ItemView? = null,
         /** What it opened with. */
         internal val began: ItemCreate.Draft = draft,
+        /**
+         * What tells it from another set aside: the Item it changes, or the lecture its card was begun for, which may be gone
+         * since; null for any other new one.
+         */
+        val key: String? = of?.id ?: draft.lecture?.id,
     ) {
-        /** What tells it from another set aside: the Item it changes, or the lecture its card is for; null for any other new one. */
-        val key: String? get() = of?.id ?: draft.lecture?.id
-
-
         /** Whether anything was typed on it. */
         val isTyped: Boolean get() = reminder != Reminder() || draft != began
+
+        /** Whether it is a new one that [ItemCreator.start] alone leads to. */
+        internal val isFree: Boolean get() = of == null && draft.lecture == null
+
+        /** What is typed, without a course that was chosen and [has] says is gone; the one its Item came with stays. */
+        internal fun withCourse(has: (id: String) -> Boolean): ItemCreate.Draft =
+            if (draft.courseId == null || has(draft.courseId) || (of != null && draft.courseId == began.courseId)) draft else draft.copy(courseId = null)
     }
 
     /** A save the store failed after its form closed: the title of its first Item, and how many it made. */
@@ -97,7 +107,8 @@ class ItemCreator(
         val open = opened.value
         if (open != null && open.key == new.key) return
         setAside()
-        val kept = aside.getAndUpdate { it - new.key }[new.key]
+        val kept = aside.value.run { this[new.key] ?: values.firstOrNull { new.isFree && it.isFree } }
+        aside.update { it - if (kept == null) new.key else kept.key }
         opened.value = when {
             kept == null -> new
             kept.of == null || new.of == null -> kept
@@ -111,13 +122,13 @@ class ItemCreator(
     /** Takes up what [saved] gave, over the Items as [find] has them; over one that is gone since, nothing. */
     fun restore(saved: Bundle, find: (itemId: String) -> UserData.ItemView? = { null }) {
         for (form in typedOf(saved)) {
-            if (form.of == null) restore(form, form.draft, view = null) else scope.launch { find(form.of)?.let { restore(form, form.over(it), it) } }
+            if (form.of == null) restore(form, form.draft, form.began) else scope.launch { find(form.of)?.let { restore(form, form.over(it), ItemChange.draftOf(it), it) } }
         }
     }
 
     /** One that was open is set aside when another was opened since. */
-    private fun restore(saved: TypedForm, draft: ItemCreate.Draft, view: UserData.ItemView?) {
-        val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = if (view == null) blank else ItemChange.draftOf(view))
+    private fun restore(saved: TypedForm, draft: ItemCreate.Draft, began: ItemCreate.Draft, view: UserData.ItemView? = null) {
+        val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = began, key = saved.key)
         if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.update { mapOf(form.key to form) + it }
     }
 
@@ -188,11 +199,12 @@ class ItemCreator(
 
     /** What saving [form] does; null when what is typed on it may not be saved, which [refuse] is told. */
     private fun saveOf(form: Form, refuse: (ItemCreate.Refusal) -> Unit): Save? {
-        val view = form.of ?: return when (val checked = ItemCreate.check(form.draft)) {
+        val draft = form.withCourse(hasCourse)
+        val view = form.of ?: return when (val checked = ItemCreate.check(draft)) {
             is ItemCreate.Checked.Refused -> null.also { refuse(checked.why) }
-            is ItemCreate.Checked.Ok -> Save({ create(checked.items, form.draft.lecture?.id) }) { losing.value = Lost(checked.items.first().title, checked.items.size) }
+            is ItemCreate.Checked.Ok -> Save({ create(checked.items, draft.lecture?.id) }) { losing.value = Lost(checked.items.first().title, checked.items.size) }
         }
-        return when (val checked = ItemChange.check(view, form.draft)) {
+        return when (val checked = ItemChange.check(view, draft)) {
             is ItemChange.Checked.Refused -> null.also { refuse(checked.why) }
             is ItemChange.Checked.Ok -> Save({ if (checked.values.isNotEmpty()) store(view, checked.values) }) { onChangeLost(view.id) }
         }
@@ -203,11 +215,8 @@ class ItemCreator(
         opened.value = null
     }
 
-    /** Ends the form and what was typed into it, one set aside too. */
-    fun clear() {
-        opened.value = null
-        aside.value = emptyMap()
-    }
+    /** The tab is left: a form nothing is typed on closes, and any other is there as the tab is back. */
+    fun leave() = opened.update { open -> open?.takeIf { it.isTyped } }
 
     fun dismissLost() {
         losing.value = null

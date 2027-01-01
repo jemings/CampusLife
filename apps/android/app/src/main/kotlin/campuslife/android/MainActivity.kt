@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         if (graph.beginsProcess() && savedInstanceState != null) {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(AGENDA)?.let { graph.agenda.restore(it) }
+            savedInstanceState.getBundle(ITEM_TYPED)?.let(graph.agenda.editor::restore)
             savedInstanceState.getBundle(RENAMING)?.let(graph.renaming::restore)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
@@ -254,6 +255,7 @@ class MainActivity : ComponentActivity() {
         val graph = (application as CampusLifeApplication).graph
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         graph.agenda.creator.saved()?.let { outState.putBundle(AGENDA, it) }
+        graph.agenda.editor.saved()?.let { outState.putBundle(ITEM_TYPED, it) }
         graph.renaming.saved()?.let { outState.putBundle(RENAMING, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
@@ -287,6 +289,7 @@ class MainActivity : ComponentActivity() {
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
         private const val AGENDA = "agenda"
+        private const val ITEM_TYPED = "item_typed"
         private const val RENAMING = "renaming"
         private const val CARDS = "cards"
         private const val CARD_FORMS = "card_forms"

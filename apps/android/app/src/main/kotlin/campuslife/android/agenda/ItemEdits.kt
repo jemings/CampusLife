@@ -69,6 +69,8 @@ object ItemEdits {
         val notMoved: Boolean,
         /** Two reminders the move put at the same moment were kept as one. */
         val merged: Boolean,
+        /** It goes from a moment to a day or back, which is what has no length. */
+        val reshaped: Boolean = false,
     )
 
     /** What saving the due time typed does. */
@@ -181,7 +183,14 @@ object ItemEdits {
     fun dueMove(held: List<Instant>, from: DateValue?, to: DateValue, move: Boolean): DueMove {
         val moving = move && from != null && held.isNotEmpty()
         val moved = if (moving && from != null) Reminders.moved(held, from, to) else null
-        return DueMove(to, moved, Reminders.late(to, moved ?: held), notMoved = moving && moved == null, merged = moved != null && moved.size < held.size)
+        return DueMove(
+            to,
+            moved,
+            Reminders.late(to, moved ?: held),
+            notMoved = moving && moved == null,
+            merged = moved != null && moved.size < held.size,
+            reshaped = (from is DateValue.On) != (to is DateValue.On),
+        )
     }
 
     /** The reminders [fields] holds that this build reads, in their own order, an unreadable one left out. */

@@ -1,5 +1,6 @@
 package campuslife.android.ui
 
+import android.os.Bundle
 import campuslife.android.agenda.AgendaList
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.EntityRef
@@ -43,7 +44,10 @@ class ItemEditor(
          * Its save is being stored: until that write ends the draft takes no typing and no second save (#205).
          */
         val saving: Boolean = false,
-    )
+    ) {
+        /** Whether the user typed or chose anything on it. */
+        internal val isTyped: Boolean get() = !moveReminders || (date to time) != ItemEdits.dueText(drawn.due)
+    }
 
     /**
      * The due time and reminders [startDue] drew: the `due_at` and `fields.reminders` JSON as cached, the shape and value
@@ -118,13 +122,17 @@ class ItemEditor(
 
     /** Starts typing a new due time for [view], from the one it shows, its reminders moving with it. */
     fun startDue(view: UserData.ItemView) {
+        dueDraft.value = dueOf(view)
+        refused.value = null
+    }
+
+    private fun dueOf(view: UserData.ItemView): DueDraft {
         val item = AgendaList.itemOf(view)
         val dueJson = ItemEdits.valueOf(view.row, ItemEdits.DUE)
         val remindersJson = ItemEdits.valueOf(view.row, ItemEdits.REMINDERS)
         val drawn = Drawn(dueJson, ItemEdits.dateValue(dueJson) ?: item?.dueAt, item?.allDay == true, remindersJson, view.mark)
         val (date, time) = ItemEdits.dueText(drawn.due)
-        dueDraft.value = DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
-        refused.value = null
+        return DueDraft(view.id, date, time, moveReminders = true, drawn = drawn)
     }
 
     fun typeDue(date: String, time: String) = editingDue { it.copy(date = date, time = time) }
@@ -222,13 +230,43 @@ class ItemEditor(
     }
 
     /**
-     * Ends the typing of a due time and a reminder, and what was refused: the Item screen closed, another Item opened or
-     * the tab left. A screen made again, as turned or folded, keeps them, as the model outlives it.
+     * Ends the typing of a due time and a reminder, and what was refused: the Item screen closed or another Item opened. A
+     * screen made again, as turned or folded, keeps them, as the model outlives it.
      */
     fun clear() {
         dueDraft.value = null
         reminderDraft.value = null
         refused.value = null
+    }
+
+    /** The tab is left: what nothing was typed on closes, and what was typed is there as the tab is back. */
+    fun leave() {
+        dueDraft.update { draft -> draft?.takeIf { it.isTyped } }
+        refused.value = null
+    }
+
+    /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */
+    fun saved(): Bundle? {
+        val due = dueDraft.value?.takeIf { it.isTyped && !it.saving }
+        val reminder = reminderDraft.value
+        if (due == null && reminder == null) return null
+        return Bundle().apply {
+            due?.run {
+                putStringArray(DUE, arrayOf(itemId, date, time))
+                putBoolean(MOVE, moveReminders)
+            }
+            reminder?.run { putStringArray(REMINDER, arrayOf(itemId, date, time)) }
+        }
+    }
+
+    /** Takes up what [saved] gave, over the due time as the Item has it now; over an Item that is gone since, nothing. */
+    fun restore(saved: Bundle) = writes.add {
+        fun typed(key: String) = saved.getStringArray(key)?.takeIf { it.size == 3 && data.item(it[0]) != null }
+        typed(REMINDER)?.let { (id, date, time) -> reminderDraft.compareAndSet(null, ReminderDraft(id, date, time)) }
+        typed(DUE)?.let { (id, date, time) ->
+            val begun = data.item(id)?.let(::dueOf) ?: return@let
+            dueDraft.compareAndSet(null, begun.copy(date = date, time = time, moveReminders = saved.getBoolean(MOVE)))
+        }
     }
 
     fun dismissFailed(itemId: String) = failing.update { it - itemId }
@@ -258,5 +296,11 @@ class ItemEditor(
             if (outcome.failed) tellFailed(itemId)
             ended(outcome)
         }
+    }
+
+    private companion object {
+        const val DUE = "due"
+        const val MOVE = "move"
+        const val REMINDER = "reminder"
     }
 }

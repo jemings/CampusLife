@@ -5,6 +5,9 @@ import campuslife.android.agenda.ItemCreate.Draft
 import campuslife.android.agenda.ItemCreate.Refusal
 import campuslife.android.data.UserData
 import campuslife.wire.DateValue
+import campuslife.wire.LocalDay
+import campuslife.wire.Reminders
+import java.time.Instant
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -13,8 +16,8 @@ import kotlinx.serialization.json.jsonObject
 
 /**
  * An Item changed on the form that makes one (D55), as values: [draftOf] is the form as the Item stands, and [check] the keys
- * typed otherwise, each with its new value. A date left as it is drawn is not written, so one with seconds keeps them. Of a
- * kind the form does not make, the title and the body are changed.
+ * typed otherwise, each with its new value. What the form does not ask, as the seconds of a time or the zone of a day, is as it
+ * was. Of a kind the form does not make, the title and the body are changed.
  */
 object ItemChange {
     sealed interface Checked {
@@ -54,7 +57,8 @@ object ItemChange {
             title = if (typed.title == drawn.title) now.title else typed.title,
             body = if (typed.body == drawn.body) now.body else typed.body,
             courseId = if (typed.courseId == drawn.courseId) now.courseId else typed.courseId,
-            reminders = if (typed.reminders == drawn.reminders) now.reminders else typed.reminders,
+            reminders = (now.reminders - (drawn.reminders - typed.reminders.toSet()).toSet() + (typed.reminders - drawn.reminders.toSet())).distinct(),
+            moveReminders = typed.moveReminders,
             date = dates.date,
             time = dates.time,
             endDate = dates.endDate,
@@ -65,21 +69,47 @@ object ItemChange {
     /** Whether the form changes the reminders: those of an Item it asks the dates of, when this build reads them all. */
     fun takesReminders(view: UserData.ItemView): Boolean = Dates.of(view.kind) != Dates.NONE && ItemEdits.held(fieldsOf(view)) != null
 
+    /**
+     * What the due time typed does to the reminders [view] has, as on its own screen ([ItemEdits.dueMove]); null while none is
+     * typed for them to go to. One typed on the form stays where it was put.
+     */
+    fun dueMove(view: UserData.ItemView, typed: Draft): ItemEdits.DueMove? {
+        val drawn = draftOf(view)
+        if (typed.moments() == drawn.moments()) return null
+        val to = (ItemCreate.datesOf(typed) as? ItemCreate.Dated.At)?.dueAt ?: return null
+        val from = ItemEdits.dateValue(ItemEdits.valueOf(view.row, ItemEdits.DUE))
+        val (held, added) = typed.reminders.partition { it in drawn.reminders }
+        val move = ItemEdits.dueMove(held, from, to, typed.moveReminders)
+        val ringing = if (takesReminders(view)) (move.reminders ?: held) + added else ItemEdits.readable(fieldsOf(view))
+        return move.copy(late = Reminders.late(to, ringing.distinct()))
+    }
+
+    /** Whether [view] has a due time, and reminders left on the form that may move with it. */
+    fun movesReminders(view: UserData.ItemView, typed: Draft): Boolean =
+        draftOf(view).run { dates == Dates.DUE && date.isNotEmpty() && typed.reminders.any { it in reminders } }
+
+    /** The reminders as they are once [typed] is saved. */
+    private fun remindersOf(view: UserData.ItemView, typed: Draft): List<Instant> {
+        val moved = dueMove(view, typed)?.reminders ?: return typed.reminders
+        return (moved + (typed.reminders - draftOf(view).reminders.toSet())).distinct()
+    }
+
     fun check(view: UserData.ItemView, typed: Draft): Checked {
         val drawn = draftOf(view)
         ItemCreate.refusalOfWords(typed)?.let { return Checked.Refused(it) }
         val values = LinkedHashMap<String, JsonElement>()
-        if (typed.title.trim() != drawn.title) values["title"] = JsonPrimitive(typed.title.trim())
+        if (typed.title.trim() != drawn.title.trim()) values["title"] = JsonPrimitive(typed.title.trim())
         if (typed.body != drawn.body) values["body"] = if (typed.body.isBlank()) JsonNull else JsonPrimitive(typed.body)
         if (typed.courseId != drawn.courseId) values[COURSE] = JsonPrimitive(typed.courseId)
         if (typed.moments() != drawn.moments()) {
             when (val dates = ItemCreate.datesOf(typed)) {
                 is ItemCreate.Dated.Refused -> return Checked.Refused(dates.why)
-                is ItemCreate.Dated.At -> values += datesWritten(view, dates, keepsStart = typed.beginning() == drawn.beginning())
+                is ItemCreate.Dated.At -> values += datesWritten(view, dates) ?: return Checked.Refused(Refusal.ENDS_BEFORE_START)
             }
         }
-        if (typed.reminders != drawn.reminders && takesReminders(view)) {
-            when (val reminders = ItemEdits.checked(typed.reminders)) {
+        val reminded = remindersOf(view, typed)
+        if (reminded != drawn.reminders && takesReminders(view)) {
+            when (val reminders = ItemEdits.checked(reminded)) {
                 is ItemEdits.Checked.Refused -> return Checked.Refused(ItemCreate.refusalOf(reminders.why))
                 is ItemEdits.Checked.Ok -> values[ItemEdits.REMINDERS] = ItemEdits.json(reminders.reminders)
             }
@@ -87,24 +117,31 @@ object ItemChange {
         return Checked.Ok(values)
     }
 
-    /** The date columns of [dates] that [view] has otherwise. */
-    private fun datesWritten(view: UserData.ItemView, dates: ItemCreate.Dated.At, keepsStart: Boolean): Map<String, JsonElement> {
+    /**
+     * The date columns of [dates] that [view] has otherwise; null when its end, to the seconds the form does not show, is before
+     * its start. A day is of the zone the day before it was of.
+     */
+    private fun datesWritten(view: UserData.ItemView, dates: ItemCreate.Dated.At): Map<String, JsonElement>? {
         fun now(key: String) = ItemEdits.valueOf(view.row, key)
-        val written = mapOf(
-            STARTS to if (keepsStart) now(STARTS) else jsonOf(dates.startsAt),
-            ItemEdits.DUE to if (keepsStart) now(ItemEdits.DUE) else jsonOf(dates.dueAt),
-            ENDS to jsonOf(dates.endsAt),
+        val typed = mapOf(STARTS to dates.startsAt, ItemEdits.DUE to dates.dueAt, ENDS to dates.endsAt)
+        val before = typed.keys.associateWith { ItemEdits.dateValue(now(it)) }
+        val zone = before.values.firstNotNullOfOrNull { (it as? DateValue.On)?.day?.tz }
+        val after = typed.mapValues { (key, date) ->
+            when {
+                ItemEdits.dueText(date) == ItemEdits.dueText(before[key]) -> before[key]
+                date is DateValue.On -> DateValue.On(LocalDay(date.day.date, zone ?: date.day.tz))
+                else -> date
+            }
+        }
+        val (starts, ends) = listOf(STARTS, ENDS).map { (after[it] as? DateValue.At)?.instant }
+        if (starts != null && ends != null && ends < starts) return null
+        val written = after.mapValues { (key, date) -> if (date == before[key]) now(key) else date?.let(ItemEdits::json) ?: JsonNull } +
             // Absent and false are one: the dates are moments.
-            ALL_DAY to if (dates.allDay) JsonPrimitive(true) else now(ALL_DAY).takeIf { it != JsonPrimitive(true) } ?: JsonNull,
-        )
+            (ALL_DAY to if (dates.allDay) JsonPrimitive(true) else now(ALL_DAY).takeIf { it != JsonPrimitive(true) } ?: JsonNull)
         return written.filter { (key, value) -> now(key) != value }
     }
 
-    private fun jsonOf(date: DateValue?): JsonElement = date?.let(ItemEdits::json) ?: JsonNull
-
-    private fun Draft.beginning() = listOf(date, time).map(String::trim)
-
-    private fun Draft.moments() = beginning() + listOf(endDate, endTime).map(String::trim)
+    private fun Draft.moments() = listOf(date, time, endDate, endTime).map(String::trim)
 
     private fun fieldsOf(view: UserData.ItemView): JsonObject = view.row["fields"]?.jsonObject ?: JsonObject(emptyMap())
 

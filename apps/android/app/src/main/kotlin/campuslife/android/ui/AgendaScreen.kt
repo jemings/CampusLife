@@ -53,6 +53,7 @@ import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.Progress
 import campuslife.wire.Reminders
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -402,34 +403,28 @@ private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, 
         )
     }
     if (ItemChange.draftOf(view).dates == ItemCreate.Dates.DUE) Text(stringResource(R.string.item_due_shape), style = MaterialTheme.typography.bodySmall)
-    if (canMove) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = typing.moveReminders,
-                onCheckedChange = editor::moveRemindersWithDue,
-                modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS),
-                enabled = typable,
-            )
-            Text(stringResource(R.string.item_due_move_reminders))
-        }
-    }
-    (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move?.let { plan ->
-        plan.reminders?.let { moved ->
-            Text(stringResource(R.string.item_due_moved, moved.sorted().joinToString(", ") { shown(DateValue.At(it)) }))
-        }
-        if (plan.notMoved) Text(stringResource(R.string.item_due_not_moved))
-        if (plan.merged) Text(stringResource(R.string.item_due_merged))
-        if (plan.late.isNotEmpty()) {
-            Text(
-                stringResource(R.string.item_due_late, plan.late.sorted().joinToString(", ") { shown(DateValue.At(it)) }),
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
+    RemindersWithDue(canMove, typing.moveReminders, (editor.plan(view) as? ItemEdits.DueChange.Saves)?.move, typable, editor::moveRemindersWithDue)
     Row {
         TextButton(onClick = { editor.saveDue(view) }, enabled = typable) { Text(stringResource(R.string.item_save)) }
         TextButton(onClick = editor::cancelDue) { Text(stringResource(R.string.item_cancel)) }
     }
+}
+
+/** Whether the reminders go with a due time being typed, asked where there [canMove] any, and what [move] does to them. */
+@Composable
+internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.DueMove?, enabled: Boolean, onMoves: (Boolean) -> Unit) {
+    fun listed(reminders: List<Instant>) = reminders.sorted().joinToString(", ") { shown(DateValue.At(it)) }
+    if (canMove) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = moves, onCheckedChange = onMoves, modifier = Modifier.testTag(ITEM_DUE_MOVE_REMINDERS), enabled = enabled)
+            Text(stringResource(R.string.item_due_move_reminders))
+        }
+    }
+    if (move == null) return
+    move.reminders?.let { Text(stringResource(R.string.item_due_moved, listed(it))) }
+    if (move.notMoved) Text(stringResource(if (move.reshaped) R.string.item_due_reshaped else R.string.item_due_not_moved))
+    if (move.merged) Text(stringResource(R.string.item_due_merged))
+    if (move.late.isNotEmpty()) Text(stringResource(R.string.item_due_late, listed(move.late)), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

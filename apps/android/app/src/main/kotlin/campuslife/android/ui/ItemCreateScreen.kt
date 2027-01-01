@@ -69,7 +69,10 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
         draft.lecture?.let { Text(stringResource(R.string.cards_of_lecture, it.title), style = MaterialTheme.typography.bodySmall) }
         Field(draft.title, if (isCard) R.string.cards_front else R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
         if (draft.kind in ItemCreate.TAKES_COURSE) {
-            CourseChoice(courses, draft.courseId, typable, canBeNone = draft.kind !in ItemCreate.OF_COURSE) { id -> creator.type { it.copy(courseId = id) } }
+            val has = { id: String -> courses.any { it.id == id } }
+            val chosen = form.withCourse(has).courseId
+            CourseChoice(courses, chosen, typable, canBeNone = draft.kind !in ItemCreate.OF_COURSE) { id -> creator.type { it.copy(courseId = id) } }
+            if (chosen != null && !has(chosen)) Text(stringResource(R.string.create_course_gone), style = MaterialTheme.typography.bodySmall)
         }
         val repeats = form.of == null && draft.kind in ItemCreate.REPEATED
         if (repeats) {
@@ -87,6 +90,11 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
             Repeat(draft, creator, typable)
         } else {
             if (draft.asks != ItemCreate.Dates.NONE) Dates(draft, creator, typable)
+            form.of?.let { of ->
+                RemindersWithDue(ItemChange.movesReminders(of, draft), draft.moveReminders, ItemChange.dueMove(of, draft), typable) { on ->
+                    creator.type { it.copy(moveReminders = on) }
+                }
+            }
             if (form.of?.let(ItemChange::takesReminders) ?: !isCard) ReminderFields(draft, form.reminder, creator, typable)
         }
         DraftField(
