@@ -1,0 +1,157 @@
+{
+  "about": "The right parts are spread over two releases that each have others of their names: 2 to the 10th ways, of which the reader tries no more than limits.json says.",
+  "sha256": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1",
+      "assets": [
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.1of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:eca2ec06f7cc4ad839a8a819a8bb265046e74434613ec36f5008cca713c20f08",
+          "bytes": [{"text": "가?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.2of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:23b48c35a96f6cfc438551dc7cb0aad870227fc8e07eceebf5dae2c1ba173512",
+          "bytes": [{"text": "나?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.3of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:4a4fc42bd23f2841995dbc936205ef186641b4c8dc4c0c415d55ecab3aae7ddc",
+          "bytes": [{"text": "다?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.4of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:af4ee1a727cba8096e17b00fb8fee5e0fb47e2078a098900fcc833293c71c650",
+          "bytes": [{"text": "라?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.5of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:57e4e61336db2aa66069e889bd1973e8b11cb64d67f08ee747083d6a066e8bf7",
+          "bytes": [{"text": "마?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.6of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:f6a780a386d59bfa68ead455e5414ee6738b34dfbba3ef077c602d1d1a261b41",
+          "bytes": [{"text": "바"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.7of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:98ebd37ce3c1cd6abbe7da2f848d87a6002a00b609ecf9e582bbc5019f4ffbbf",
+          "bytes": [{"text": "사"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.8of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:d6ce479be9ddc9b7de97f62dc4c7c9c1319300d5635e0de0f35d474f380b2ea5",
+          "bytes": [{"text": "아"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.9of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:34f404d9d0a79aa558baab1bc8c72555b392dc1bd242f069dd81c2e6817c8f70",
+          "bytes": [{"text": "자"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.10of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:6ccd3f82b0317e51da2aa399185cf15ac6c927d46dc74df0fbd133e2a0b9ebba",
+          "bytes": [{"text": "차"}]
+        }
+      ]
+    },
+    {
+      "tag_name": "campuslife-originals-2",
+      "assets": [
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.1of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:64ee5293d31bc58b72d76ae9a86a902e90442428e29f24f4ecb257ba841cdd36",
+          "bytes": [{"text": "가"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.2of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:1098bbe54520ab2a367cb44888f829c7bb843cf525e6721b99f022c9953abd4d",
+          "bytes": [{"text": "나"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.3of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:822b7db6f6886f5724136aec4851d66efcc46d0125b5d4b406caabb9fc630a38",
+          "bytes": [{"text": "다"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.4of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:d2121a871ca59e3b9a3a17a2ec0f0aa04fe0fefe224720a02377f90a7c85ce49",
+          "bytes": [{"text": "라"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.5of10",
+          "state": "uploaded",
+          "size": 3,
+          "digest": "sha256:0a8a81fee098641dbae52eab744ea6001357b2536e894fb67ac5085c76057b4f",
+          "bytes": [{"text": "마"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.6of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:007cc2f4ed4207730db548920741fd9a1b41dd22a47fd8c1b2d35ae38eb7d961",
+          "bytes": [{"text": "바?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.7of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:aa1ef8d0268000180c6023fe60689f6673a6032c812d961e8c13580bc6c6eb6b",
+          "bytes": [{"text": "사?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.8of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:84664798ac559311ac5e702d3dbdc35a538d8f83c94af40a9be071da948d3b83",
+          "bytes": [{"text": "아?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.9of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:bf48497103d4846c91c47bf78e189ce4558d52684a457865ef69f498de35877b",
+          "bytes": [{"text": "자?"}]
+        },
+        {
+          "name": "e0b35efcf851bf61bb0092c3c4c822dfd87581dac4c760647e2fbd56fa300667.10of10",
+          "state": "uploaded",
+          "size": 4,
+          "digest": "sha256:3de8d629e80bb8784cc87ec239c0cb93320d5ba127ee5568d54d19a0e1630a3c",
+          "bytes": [{"text": "차?"}]
+        }
+      ]
+    }
+  ],
+  "answer": "wrong_bytes"
+}

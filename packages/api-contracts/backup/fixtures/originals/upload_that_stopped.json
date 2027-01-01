@@ -1,0 +1,19 @@
+{
+  "about": "GitHub keeps an empty asset of an upload that broke off.",
+  "sha256": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+  "releases": [
+    {
+      "tag_name": "campuslife-originals-1",
+      "assets": [
+        {
+          "name": "0e9430487876e8ad660e509ff5215d047d7bc5a0aa24a39048cef64e3a52d9ab",
+          "state": "starter",
+          "size": 0,
+          "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": [{"text": ""}]
+        }
+      ]
+    }
+  ],
+  "answer": "not_there"
+}
