@@ -146,6 +146,17 @@ class LecturesScreenTest {
         put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5), HubRows.note(41, 1, NOTE))
     }
 
+    /** As a screen reader tells of it. */
+    @Test
+    fun `the pane of a lecture renamed as it is open is titled by the new name`() {
+        put(HubRows.lecture(1, TITLE))
+        openLecture(TWO_PANES)
+
+        put(HubRows.lecture(1, "트리의 순회"))
+
+        waitUntil { compose.onAllNodes(titled("트리의 순회") and hasTestTag(DETAIL_PANE)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun `beside the list it is said what opens there, and no note is promised`() {
         put(HubRows.course(5, COURSE), HubRows.lecture(1, TITLE, course = 5))

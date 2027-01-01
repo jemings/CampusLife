@@ -3,6 +3,7 @@ package campuslife.android
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.agenda.ItemCreate
@@ -18,8 +19,12 @@ import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.createItem
 import campuslife.android.data.everything
 import campuslife.android.data.lose
+import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.Thing
+import campuslife.android.ui.CampusModel.Editing
+import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.DeletingModel
+import campuslife.android.ui.toBundle
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Capture
 import campuslife.wire.CloudPolicy
@@ -50,6 +55,7 @@ import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -79,8 +85,28 @@ class EveryTraceTest {
         Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
-        Trace.FORMS -> SECRET in "${graph.agenda.creator.typed()}"
+        Trace.FORMS -> words().any { SECRET in it }
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+    }
+
+    /** What each model keeps of what the user typed or was shown, and would save with the screen. */
+    private fun words(): List<String> = graph.run {
+        listOf(
+            agenda.creator.typed(), cards.writer.typed(), inbox.begun.value, renaming.asked.value, campus.forms.value, trash.state.value.undo, binding.state.value.undo?.to,
+            lectures.open.value, lectures.material.value, stock.open.value, stock.evidence.material.value, citations.state.value, citations.evidence.material.value,
+            deleting.state.value, quickNote.state.value,
+        ).map { "$it" } + saved()
+    }
+
+    /** The saved state of each, as the system writes it. */
+    private fun saved(): List<String> = graph.run {
+        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved())
+    }.map { bundle ->
+        val parcel = Parcel.obtain().apply { writeBundle(bundle) }
+        val bytes = parcel.marshall()
+        parcel.recycle()
+        // Text is written in two bytes a letter, and where it begins is not told.
+        String(bytes, Charsets.UTF_16LE) + String(bytes.copyOfRange(1, bytes.size), Charsets.UTF_16LE) + String(bytes, Charsets.UTF_8)
     }
 
     /** The files under [folder] of the app that hold the [SECRET]. */
@@ -116,12 +142,14 @@ class EveryTraceTest {
         graph.agenda.creator.change(graph.items.items().single())
         graph.agenda.creator.type { it.copy(body = "짧게") }
         graph.agenda.creator.setAside()
+        // Made into no Item yet, each from what its Capture says.
+        val noted = graph.captures.capture(Origin(OriginType.SHARE), listOf(incoming("$SECRET 메모의 사진", AttachmentRole.PHOTO)), url = "https://example.invalid/$SECRET", userNote = "$SECRET 메모")
+        for (capture in listOf(text, noted)) graph.inbox.type(capture) { it.copy(title = "$SECRET 정리", kind = "task") }
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         graph.alarms.replan()
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }
             .filter { it.action == AlarmScheduler.ACTION_FIRE }.forEach(graph.alarms::fired)
         runBlocking { graph.excerpts.of(ask()).last() }
-        val noted = graph.captures.capture(Origin(OriginType.SHARE), listOf(incoming("$SECRET 메모의 사진", AttachmentRole.PHOTO)), url = "https://example.invalid/$SECRET", userNote = "$SECRET 메모")
         return listOf(sound, photo, text, file, noted)
     }
 
@@ -219,6 +247,76 @@ class EveryTraceTest {
 
         runBlocking { withTimeout(10_000) { while (SECRET in "${writer.typed()}") delay(20) } }
         assertEquals(listOf("루트란?"), writer.typed().map { it.draft.title })
+    }
+
+    /** A half-typed name, a form of a course, what can be taken back and what is open all say it. */
+    @Test
+    fun `no model keeps the name of a lecture, a course or a file that is deleted for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        fun until(holds: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!holds()) delay(20) } }
+        val course = make(ItemKind.COURSE, "$SECRET 과목", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "$SECRET 강의", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = graph.captures.capture(Origin(OriginType.IMPORT), listOf(incoming("자료", AttachmentRole.FILE, "$SECRET.txt")))
+        val file = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single() as Thing.File
+
+        until { graph.campus.timetable.value.courses.isNotEmpty() }
+        val draft = CourseDraft.of(graph.campus.timetable.value.courses.single())
+        graph.campus.edit(Editing.Course(course, draft))
+        graph.campus.type(Editing.Course(course, draft.copy(room = "새 강의실")))
+        val named = Lecture(lecture, "$SECRET 강의", LocalDate.parse("2026-03-02"), course)
+        graph.lectures.open(named)
+        graph.binding.bind(file, named)
+        until { graph.binding.state.value.undo != null }
+        graph.stock.evidence.view(file.entry)
+        graph.renaming.lecture(lecture)
+        until { graph.stock.evidence.material.value != null && graph.renaming.asked.value != null }
+        for (id in listOf(course, lecture)) graph.trash.throwAway(id, "$SECRET 항목")
+        until { graph.trash.state.value.undo?.itemId == lecture }
+        assertEquals(6, listOf(graph.campus.forms.value, graph.lectures.open.value, graph.binding.state.value.undo?.to, graph.stock.open.value, graph.renaming.asked.value, graph.trash.state.value).count { SECRET in "$it" })
+
+        graph.renaming.file(file.id)
+        until { graph.renaming.asked.value?.of?.id == file.id }
+        graph.deleting.ask(file, "$SECRET.txt")
+        until { graph.deleting.state.value.asked != null }
+        graph.deleting.confirm()
+        until { graph.stock.open.value?.name == null && graph.renaming.asked.value == null }
+        graph.renaming.lecture(lecture)
+        graph.trash.deleteForGood(setOf(course, lecture))
+
+        until { words().none { SECRET in it } }
+    }
+
+    /** The app may live on for the thirty days an Item is in the trash. */
+    @Test
+    fun `what goes for good by itself takes what was typed over it along`() = offMain {
+        val item = graph.items.create(ItemData(ItemKind.TASK, "$SECRET 할 일", fields = TaskFields(Progress.PLANNED).toJson()))
+        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.type { it.copy(body = "짧게") }
+        graph.items.delete(EntityRef(MutableEntity.ITEM, item))
+        graph.owner.letGo(setOf(item))
+
+        graph.upkeep.run()
+
+        assertEquals(emptyList<Any>(), graph.agenda.creator.typed())
+    }
+
+    /** What can be taken back names them, and would for the ten seconds it stands. */
+    @Test
+    fun `no undo names a lecture that goes for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "자료구조", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "$SECRET 강의", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = graph.captures.capture(Origin(OriginType.IMPORT), listOf(incoming("자료", AttachmentRole.FILE, "자료.txt")))
+        val file = runBlocking { Lectures(graph.db, graph.items).observeStock().first() }.of(capture).single()
+        graph.binding.bind(file, Lecture(lecture, "$SECRET 강의", LocalDate.parse("2026-03-02"), course))
+        runBlocking { withTimeout(10_000) { graph.binding.state.first { it.undo != null } } }
+        graph.trash.throwAway(lecture, "$SECRET 강의")
+        runBlocking { withTimeout(10_000) { graph.trash.state.first { it.undo != null } } }
+        graph.owner.letGo(setOf(lecture))
+
+        graph.upkeep.run()
+
+        assertEquals(listOf(null, null), listOf(graph.binding.state.value.undo, graph.trash.state.value.undo))
     }
 
     private fun captureOf(id: String) = wireJson.decodeFromString(Capture.serializer(), graph.db.cache().get("capture", id)!!.data)

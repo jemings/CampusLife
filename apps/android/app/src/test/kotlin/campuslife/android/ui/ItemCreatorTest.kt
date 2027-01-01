@@ -1,10 +1,12 @@
 package campuslife.android.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.agenda.ItemChange
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.data.UserData
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
+import campuslife.wire.wireJson
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -167,7 +170,7 @@ class ItemCreatorTest {
         held.runAll()
 
         creator.start()
-        creator.clear()
+        creator.leave()
         creator.start()
 
         assertEquals(ItemCreator.Lost("보고서", 1), creator.lost.value)
@@ -214,6 +217,119 @@ class ItemCreatorTest {
         assertEquals(listOf<Any?>("루트란?", null), creator.form.value?.draft?.run { listOf(title, lecture) })
         creator.forget { false }
         assertEquals(listOf<String?>(null), creator.typed().map { it.of?.id })
+    }
+
+    /** The course's form and the lecture's were begun apart, and the lecture's words have no lecture any more. */
+    @Test
+    fun `two cards half made are both found again once the lecture of one is gone, open or set aside`() {
+        for (isOpen in listOf(true, false)) {
+            val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
+            creator.start()
+            creator.type { it.copy(title = "과목 카드") }
+            creator.start(ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture("lecture", "트리")))
+            creator.type { it.copy(title = "루트란?") }
+            if (!isOpen) creator.setAside()
+
+            creator.forget { false }
+            creator.setAside()
+
+            assertEquals(setOf("과목 카드", "루트란?"), creator.typed().map { it.draft.title }.toSet())
+            val after = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
+            after.restore(creator.saved()!!)
+            assertEquals(setOf("과목 카드", "루트란?"), after.typed().map { it.draft.title }.toSet())
+            val found = List(3) {
+                creator.start()
+                creator.form.value?.draft?.title.also { creator.cancel() }
+            }
+            assertEquals(listOf("과목 카드", "루트란?", ""), found)
+        }
+    }
+
+    /** Set aside, and the Item changed on its own screen before the process went. */
+    @Test
+    fun `what was not typed follows the Item, in this process and in the one after it`() {
+        fun view(kind: String, json: String) = UserData.ItemView("item", ItemKind(kind), wireJson.parseToJsonElement("""{"id":"item","kind":"$kind",$json}""").jsonObject)
+        val at = Instant.parse("2026-02-01T00:00:00Z")
+        val words = mapOf<String, (ItemCreate.Draft) -> ItemCreate.Draft>(
+            "title" to { it.copy(title = "적은 제목") },
+            "body" to { it.copy(body = "") },
+        )
+        val course = mapOf<String, (ItemCreate.Draft) -> ItemCreate.Draft>("fields.course_id" to { it.copy(courseId = "c") })
+        val reminders = mapOf<String, (ItemCreate.Draft) -> ItemCreate.Draft>("fields.reminders" to { it.copy(reminders = it.reminders + at) })
+        val rows = listOf(
+            Triple(
+                view("assignment", """"title":"보고서","body":"한 쪽","due_at":"2026-03-05T10:00:00.000Z","fields":{"course_id":"a","reminders":["2026-03-04T10:00:00.000Z"]}"""),
+                view("assignment", """"title":"새 보고서","body":"두 쪽","due_at":"2026-03-12T10:00:00.000Z","fields":{"course_id":"b","reminders":["2026-03-11T10:00:00.000Z"]}"""),
+                words + course + reminders + mapOf("due_at" to { it.copy(date = "2026-04-01", moveReminders = false) }),
+            ),
+            Triple(
+                view("event", """"title":"모임","body":"가","starts_at":"2026-03-05T10:00:00.000Z","ends_at":"2026-03-06T11:00:00.000Z","fields":{}"""),
+                view("event", """"title":"큰 모임","body":"나","starts_at":"2026-03-12T10:00:00.000Z","ends_at":"2026-03-13T12:00:00.000Z","fields":{}"""),
+                words + reminders,
+            ),
+            Triple(view("flashcard", """"title":"앞","body":"뒤","fields":{"course_id":"a"}"""), view("flashcard", """"title":"새 앞","body":"새 뒤","fields":{"course_id":"b"}"""), words + course),
+        )
+        for ((old, now, typings) in rows) for ((key, type) in typings) for (dies in listOf(false, true)) {
+            var creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+            creator.change(old)
+            creator.type(type)
+            creator.setAside()
+            if (dies) creator.saved()!!.let { saved -> creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined)).also { it.restore(saved) { now } } }
+
+            creator.change(now)
+
+            val draft = creator.form.value!!.draft
+            assertEquals("$key of ${now.kind.value}, dies: $dies, $draft", setOf(key), (ItemChange.check(now, draft) as ItemChange.Checked.Ok).values.keys)
+            if (key == "fields.reminders") assertEquals(ItemChange.draftOf(now).reminders + at, draft.reminders)
+        }
+    }
+
+    /** The states of the app share what the system keeps. */
+    @Test
+    fun `the forms together say no more than the system keeps, and those that fit are saved`() {
+        val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        for (id in listOf("first", "second")) {
+            creator.change(UserData.ItemView(id, ItemKind.NOTE, buildJsonObject { put("title", id) }))
+            creator.type { it.copy(body = "가".repeat(60_000)) }
+        }
+        assertEquals(1, creator.saved()?.size())
+
+        creator.type { it.copy(body = "가".repeat(30_000)) }
+        assertEquals(2, creator.saved()?.size())
+
+        // The title it began with is saved too.
+        val named = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        named.change(UserData.ItemView("item", ItemKind.NOTE, buildJsonObject { put("title", "가".repeat(60_000)) }))
+        named.type { it.copy(title = it.title + "나") }
+        assertEquals(null, named.saved())
+    }
+
+    @Test
+    fun `a course in the trash is not chosen any more, and the one an Item came with stays`() {
+        var courses = setOf("a", "b")
+        val changes = mutableListOf<Set<String>>()
+        val creator = ItemCreator(
+            { items, _ -> items.also { stored += it }.map { "id" } },
+            scope(Dispatchers.Unconfined),
+            store = { _, values -> changes += values.keys },
+            hasCourse = { it in courses },
+        )
+        creator.start()
+        creator.type { it.copy(kind = ItemKind.ASSIGNMENT, title = "보고서", courseId = "b") }
+        courses = setOf("a")
+        creator.save()
+        assertEquals(ItemCreate.Refusal.NO_COURSE, creator.form.value?.refusal)
+        creator.start(ItemCreate.CARD.copy(title = "루트란?", courseId = "b"))
+        creator.cancel()
+        creator.start(ItemCreate.CARD.copy(title = "루트란?", courseId = "b", lecture = ItemCreate.OfLecture("lecture", "트리")))
+        creator.save()
+        assertEquals(listOf("{}"), stored.map { "${it.single().fields}" })
+
+        courses = emptySet()
+        creator.change(UserData.ItemView("item", ItemKind.ASSIGNMENT, wireJson.parseToJsonElement("""{"title":"보고서","fields":{"course_id":"a"}}""").jsonObject))
+        creator.type { it.copy(title = "고친 보고서") }
+        creator.save()
+        assertEquals(listOf(setOf("title")), changes)
     }
 
     private fun typed(creator: ItemCreator) {

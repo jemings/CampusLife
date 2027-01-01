@@ -277,6 +277,20 @@ class DeletingTest {
         assertTrue(body(stays)!!.endsWith("전체가 든 원본은 영구 삭제했습니다.)"))
     }
 
+    /** The other Capture is none the Item was made of: no screen leads from it there. */
+    @Test
+    fun `nor when another Capture has the same text`() {
+        val capture = text("가".repeat(120_000), note = "긴 글")
+        text("가".repeat(120_000))
+        val stays = task(capture, "남길 일")
+        val whole = Thing.Words(captureOf(capture))
+
+        deleting.delete(whole, asked(whole), emptySet())
+
+        assertEquals(null, review.beyondBody(stays))
+        assertTrue(body(stays)!!.takeLast(60), body(stays)!!.endsWith("전체가 든 원본은 영구 삭제했습니다.)"))
+    }
+
     @Test
     fun `a Capture whose photo a recording going on holds too stays until it has ended`() {
         val capture = phone.captures.capture(Origin(OriginType.SHARE), listOf(Incoming({ "칠판".byteInputStream() }, PHOTO)), userNote = "칠판 메모")

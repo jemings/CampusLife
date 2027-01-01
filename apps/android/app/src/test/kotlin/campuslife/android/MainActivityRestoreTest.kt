@@ -14,6 +14,7 @@ import campuslife.android.lectures.NoteVersion
 import campuslife.android.lectures.OpenLecture
 import campuslife.android.lectures.OpenMaterial
 import campuslife.android.lectures.Place
+import campuslife.android.ui.AgendaModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.CitedEvidence
 import campuslife.android.ui.InboxModel
@@ -242,6 +243,41 @@ class MainActivityRestoreTest {
         assertEquals(HubRows.id(4), after.openItem.value)
         after.creator.start()
         assertEquals(new?.draft to new?.reminder, after.creator.form.value?.run { draft to reminder })
+        again.pause().stop().destroy()
+    }
+
+    /** Typed, and then a lecture looked up. */
+    @Test
+    fun `what is typed on an Item is there after another destination, a fold and the death of the process`() {
+        cached(HubRows.task(4, "보고서"))
+        val agenda = app.graph.agenda
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        first.get().openItem(HubRows.id(4))
+        val item = runBlocking { withTimeout(TIMEOUT) { agenda.items.first { it != null } } }!!.single()
+        agenda.editor.startDue(item)
+        agenda.editor.typeDue("2026-03-07", "19:00")
+        agenda.editor.moveRemindersWithDue(false)
+        agenda.editor.typeReminder(item.id, "2026-03-06", "08")
+        agenda.creator.change(item)
+        agenda.creator.type { it.copy(body = "길게 적은 본문") }
+        fun said(of: AgendaModel) = listOf(
+            of.openItem.value, of.creator.form.value?.draft?.body, of.editor.due.value?.run { listOf(date, time, moveReminders) }, of.editor.reminder.value,
+        )
+        val typed = said(agenda)
+        first.get().takePhoto()
+        Robolectric.flushForegroundThreadScheduler()
+        assertEquals(typed, said(agenda))
+        first.recreate()
+        assertEquals(typed, said(agenda))
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+        val after = app.graph.agenda
+        runBlocking { withTimeout(TIMEOUT) { after.creator.form.first { it != null }; after.editor.due.first { it != null } } }
+
+        assertEquals(MainActivity.Destination.CAPTURE, again.get().shown)
+        assertEquals(typed, said(after))
         again.pause().stop().destroy()
     }
 

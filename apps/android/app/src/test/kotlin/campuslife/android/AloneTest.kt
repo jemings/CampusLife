@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -276,6 +277,7 @@ class AloneTest {
             press(hasTestTag(RENAME_SAVE))
             waitFor(hasText("트리의 순회", substring = true))
             press(hasText(app.getString(R.string.cards_make)))
+            waitFor(hasText("자료구조") and isSelected() and hasAnyAncestor(hasTestTag(CREATE_SCREEN)))
             type(CREATE_TITLE, "전위 순회란?")
             type(CREATE_BODY, "루트를 먼저 들르는 순회")
             press(hasTestTag(CREATE_SAVE))

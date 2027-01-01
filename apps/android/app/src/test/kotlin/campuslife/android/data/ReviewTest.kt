@@ -76,6 +76,7 @@ class ReviewTest {
         val kinds = Review.MADE_KINDS.toList()
         assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY), kinds)
         val captures = kinds.map { held(capture()) }
+        course()
 
         val made = kinds.zip(captures).map { (kind, capture) -> kind to review.makeItem(capture, "항목", kind, courseId = COURSE) }
 
@@ -89,11 +90,14 @@ class ReviewTest {
     @Test
     fun `an assignment is made of a capture for its course, which the other kinds take none of`() {
         val (assignment, task) = held(capture()) to held(capture())
-        review.makeItem(assignment, "보고서", ItemKind.ASSIGNMENT, COURSE)
+        // One that is gone is asked of an assignment alone.
         review.makeItem(task, "할 일", ItemKind.TASK, COURSE)
+        assertEquals(null, review.makeItem(assignment, "보고서", ItemKind.ASSIGNMENT, COURSE))
+        course()
+        review.makeItem(assignment, "보고서", ItemKind.ASSIGNMENT, COURSE)
 
         assertEquals(
-            listOf("""{"course_id":"$COURSE"}""", """{"progress":"planned"}"""),
+            listOf("""{"progress":"planned"}""", """{"course_id":"$COURSE"}"""),
             db.applied().filterIsInstance<CreateItem>().map { "${it.data.fields}" },
         )
     }
@@ -310,6 +314,8 @@ class ReviewTest {
     private fun shown(): Review.Shown = runBlocking { review.observe().first() }
 
     /** Has the store hold the Suggestion or Capture [row]; returns its id. */
+    private fun course() = cache("item", COURSE, """{"id":"$COURSE","kind":"course","schema_version":1,"title":"자료구조","fields":{},"rev":1}""")
+
     private fun held(row: String): String {
         val json = wireJson.parseToJsonElement(row).jsonObject
         val id = json.getValue("id").jsonPrimitive.content

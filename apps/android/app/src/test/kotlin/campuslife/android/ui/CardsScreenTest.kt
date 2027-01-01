@@ -478,6 +478,24 @@ class CardsScreenTest {
         assertEquals(emptyList<Mutation>(), store.db.applied())
     }
 
+    /** The form would cover the card asked about. */
+    @Test
+    fun `a card half made waits as the review set aside goes on`() {
+        put(HubRows.flashcard(1, STACK))
+        show(TWO_PANES)
+        press(begin(1))
+        compose.runOnUiThread(back::onBackPressed)
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).performTextReplacement(QUEUE)
+
+        press(text(R.string.cards_resume))
+
+        sees(text(R.string.cards_reveal))
+        compose.onNodeWithTag(CREATE_TITLE).assertDoesNotExist()
+        press(text(R.string.cards_make))
+        compose.onNodeWithTag(CREATE_TITLE).assertTextContains(QUEUE)
+    }
+
     /** One neither due nor got wrong is changed and thrown away from nowhere else. */
     @Test
     fun `every card is in a folded list, and one pressed there opens`() {

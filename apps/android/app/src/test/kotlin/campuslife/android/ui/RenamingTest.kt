@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -25,6 +26,10 @@ import campuslife.android.data.UserData
 import campuslife.android.data.applied
 import campuslife.android.data.memoryDatabase
 import campuslife.android.lectures.Stock
+import campuslife.android.lectures.Thing
+import campuslife.android.ui.MaterialsModel.Purpose
+import campuslife.android.ui.MaterialsModel.Step
+import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.wire.Patch
 import campuslife.wire.Seen
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,6 +84,52 @@ class RenamingTest {
         assertEquals(listOf("week3.pdf", "3주차 트리.pdf"), file(11).run { listOf(originalFilename, title) })
         assertEquals("3주차 트리.pdf", MaterialShelf(db).named("11".repeat(32)).name)
         assertEquals(listOf(setOf("title")), db.applied().map { (it as Patch).set.keys })
+    }
+
+    /** The dot of a number is a part of the name, and what the bytes are is not told by it. */
+    @Test
+    fun `an ending is what a type is written as, and any other name is changed whole`() {
+        val endings = mapOf(
+            "3. 트리와 그래프" to "", "트리.보고서" to "", "week3" to "", ".hidden" to "", "a." to "", "a.b c" to "", "a.123456789" to "",
+            "week3.pdf" to ".pdf", "3. 트리.tar.gz" to ".gz", "노래.MP3" to ".MP3", "a.12345678" to ".12345678",
+        )
+        for ((at, entry) in endings.entries.withIndex()) {
+            val (name, ending) = entry
+            db.cache().put(HubRows.attachment(20 + at, 10, "%02x".format(0x20 + at).repeat(32), "file", name, "application/pdf"))
+            model.file(HubRows.id(20 + at))
+            assertEquals(name to ending, asked().run { typed + this.ending to this.ending })
+            model.close()
+        }
+
+        named(20, "4. 해시")
+        assertEquals("4. 해시" to "application/pdf", MaterialShelf(db).named("20".repeat(32)).run { name to mediaType })
+        assertEquals("application/pdf", file(20).detectedMime)
+    }
+
+    /** It keeps the name it was opened under until it is closed. */
+    @Test
+    fun `the file that is open is not renamed`() {
+        db.cache().put(HubRows.attachment(13, 10, "13".repeat(32), "file", "week4.pdf", "application/pdf"))
+        val stock = runBlocking { lectures.observeStock().first() }
+        val open = stock.things.filterIsInstance<Thing.File>().single { it.id == HubRows.id(11) }
+        compose.setContent {
+            CompositionLocalProvider(LocalRenaming provides model) {
+                ThingList(stock, OnThing({}, {}), open = MaterialsModel.Session(Subject.Shelved(open.entry), Purpose.View, Step.Fetching(null)))
+            }
+        }
+
+        compose.onNodeWithContentDescription(text(R.string.rename_named, "week3.pdf")).assertIsNotEnabled()
+        compose.onNodeWithContentDescription(text(R.string.rename_named, "week4.pdf")).assertIsEnabled()
+    }
+
+    @Test
+    fun `what was made of a file is called after the name it was given`() {
+        val rendition = "ab".repeat(32)
+        db.cache().put(HubRows.artifact(41, "rendition", "blob:${"11".repeat(32)}", rendition))
+
+        named(11, "트리")
+
+        assertEquals("트리.pdf", MaterialShelf(db).named(rendition).name)
     }
 
     @Test

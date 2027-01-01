@@ -50,7 +50,7 @@ class ItemChangeTest {
         assertEquals(mapOf("body" to "null"), changed(assignment) { copy(body = "") })
         assertEquals(mapOf("fields.course_id" to "\"$OTHER\""), changed(assignment) { copy(courseId = OTHER) })
         assertEquals(mapOf("fields.reminders" to "null"), changed(assignment) { copy(reminders = emptyList()) })
-        assertEquals(mapOf("due_at" to "\"2026-03-05T15:00:00.000Z\""), changed(assignment) { copy(date = "2026-03-06", time = "00:00") })
+        assertEquals(mapOf("due_at" to "\"2026-03-05T15:00:00.000Z\""), changed(assignment) { copy(date = "2026-03-06", time = "00:00", moveReminders = false) })
     }
 
     /** What an exam is known by first is its day; its hour comes later. */
@@ -80,6 +80,58 @@ class ItemChangeTest {
         assertEquals(mapOf("title" to "\"x\""), changed(both) { copy(title = "x") })
     }
 
+    /** The form shows neither the seconds nor the zone, so the user typed none. */
+    @Test
+    fun `a date not typed otherwise is as it was, and a day moved stays in its zone`() {
+        val stamped = item("event", columns = ""","starts_at":"2026-03-05T01:00:30.000Z","ends_at":"2026-03-05T02:00:30.000Z"""")
+        assertEquals(mapOf("starts_at" to "\"2026-03-05T01:30:00.000Z\""), changed(stamped) { copy(time = "10:30") })
+        assertEquals(mapOf("ends_at" to "\"2026-03-05T02:30:00.000Z\""), changed(stamped) { copy(endTime = "11:30") })
+        assertEquals("to the seconds", Refusal.ENDS_BEFORE_START, refused(stamped) { copy(endTime = "10:00") })
+
+        val abroad = item("event", columns = ""","all_day":true,"starts_at":{"date":"2026-03-05","tz":"America/New_York"},"ends_at":{"date":"2026-03-07","tz":"America/New_York"}""")
+        assertEquals(mapOf("starts_at" to """{"date":"2026-03-06","tz":"America/New_York"}"""), changed(abroad) { copy(date = "2026-03-06") })
+        assertEquals(mapOf("ends_at" to """{"date":"2026-03-08","tz":"America/New_York"}"""), changed(abroad) { copy(endDate = "2026-03-08") })
+        val due = item("task", columns = ""","all_day":true,"due_at":{"date":"2026-03-05","tz":"America/New_York"}""")
+        assertEquals(mapOf("due_at" to """{"date":"2026-03-06","tz":"America/New_York"}"""), changed(due) { copy(date = "2026-03-06") })
+    }
+
+    @Test
+    fun `a title shown with blanks around it is not written for them`() {
+        val spaced = UserData.ItemView(ID, ItemKind.NOTE, wireJson.parseToJsonElement("""{"id":"$ID","kind":"note","title":" 메모 ","fields":{}}""").jsonObject)
+
+        assertEquals(mapOf("body" to "\"큐\""), changed(spaced) { copy(body = "큐") })
+    }
+
+    /** The rule of "마감 바꾸기" ([ItemEdits.dueMove]). */
+    @Test
+    fun `a due time moved takes the reminders along, unless the user has them stay`() {
+        val at = Instant.parse("2026-03-01T00:00:00Z")
+        fun ItemCreate.Draft.later() = copy(date = "2026-03-12")
+
+        assertEquals(mapOf("due_at" to "\"2026-03-12T14:59:00.000Z\"", "fields.reminders" to """["2026-03-11T22:59:30.000Z"]"""), changed(assignment) { later() })
+        assertEquals(mapOf("due_at" to "\"2026-03-12T14:59:00.000Z\""), changed(assignment) { later().copy(moveReminders = false) })
+        assertEquals(
+            "one typed on the form is where it was put",
+            """["2026-03-11T22:59:30.000Z","2026-03-01T00:00:00.000Z"]""",
+            changed(assignment) { later().copy(reminders = reminders + at) }["fields.reminders"],
+        )
+        assertEquals("one taken away stays away", "null", changed(assignment) { later().copy(reminders = emptyList()) }["fields.reminders"])
+        assertEquals("with no due time there is nowhere to move", setOf("due_at"), changed(assignment) { copy(date = "", time = "") }.keys)
+    }
+
+    @Test
+    fun `the form tells where the reminders go, which ring too late, and why they stay`() {
+        fun move(type: ItemCreate.Draft.() -> ItemCreate.Draft) = ItemChange.dueMove(assignment, ItemChange.draftOf(assignment).type())
+        val (held, typed) = listOf("2026-03-04T23:00:00Z", "2026-03-04T00:00:00Z").map(Instant::parse)
+
+        assertEquals(null, move { this })
+        assertEquals(null, move { copy(date = "2026-03-") })
+        assertEquals(listOf(Instant.parse("2026-03-02T22:59:30Z")) to emptyList<Instant>(), move { copy(date = "2026-03-03") }?.run { reminders to late })
+        assertEquals(null to listOf(held), move { copy(date = "2026-03-03", moveReminders = false) }?.run { reminders to late })
+        assertEquals("one typed too", listOf(typed), move { copy(date = "2026-03-03", reminders = reminders + typed) }?.late)
+        assertEquals("from a moment to a day there is no length", listOf(true, true), move { copy(time = "") }?.run { listOf(notMoved, reshaped) })
+    }
+
     /** The form asks a start of an exam, and this one has none: its due time is moved on its screen alone. */
     @Test
     fun `an exam with a due time and no start keeps it, and has its words alone`() {
@@ -89,16 +141,18 @@ class ItemChangeTest {
         assertEquals(mapOf("title" to "\"x\""), changed(due) { copy(title = "x") })
     }
 
-    /** Two screens change one Item: what the form did not type is as the other left it. */
+    /** Two screens change one Item: what the form did not type is as the other left it, each reminder of its own. */
     @Test
     fun `what was typed is put over an Item changed since, and the rest is as it is now`() {
         val typed = ItemChange.draftOf(assignment).copy(title = "고친 보고서", reminders = emptyList())
         val moved = item("assignment", """{"course_id":"$OTHER","reminders":["2026-03-05T23:00:00.000Z"]}""", ""","body":"네 쪽","due_at":"2026-03-06T14:59:30.000Z"""")
 
         assertEquals(
-            ItemChange.draftOf(moved).copy(title = "고친 보고서", reminders = emptyList()),
+            ItemChange.draftOf(moved).copy(title = "고친 보고서"),
             ItemChange.retyped(typed, drawn = ItemChange.draftOf(assignment), now = ItemChange.draftOf(moved)),
         )
+        val same = ItemChange.draftOf(assignment).copy(title = "새 보고서")
+        assertEquals(same.copy(title = "고친 보고서", reminders = emptyList()), ItemChange.retyped(typed, drawn = ItemChange.draftOf(assignment), now = same))
         val now = ItemChange.draftOf(moved).copy(title = "다른 데서 고친 보고서")
         assertEquals(now, ItemChange.retyped(ItemChange.draftOf(assignment), drawn = ItemChange.draftOf(assignment), now))
     }
