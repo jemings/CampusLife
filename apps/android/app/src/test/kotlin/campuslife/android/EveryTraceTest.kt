@@ -21,6 +21,7 @@ import campuslife.android.data.everything
 import campuslife.android.data.lose
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.Thing
+import campuslife.android.search.Shelf
 import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.DeletingModel
@@ -85,6 +86,7 @@ class EveryTraceTest {
         Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
+        Trace.SEARCH -> graph.search.holding().any { SECRET in it }
         Trace.FORMS -> words().any { SECRET in it }
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
     }
@@ -100,7 +102,7 @@ class EveryTraceTest {
 
     /** The saved state of each, as the system writes it. */
     private fun saved(): List<String> = graph.run {
-        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved())
+        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved(), search.saved())
     }.map { bundle ->
         val parcel = Parcel.obtain().apply { writeBundle(bundle) }
         val bytes = parcel.marshall()
@@ -150,6 +152,8 @@ class EveryTraceTest {
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }
             .filter { it.action == AlarmScheduler.ACTION_FIRE }.forEach(graph.alarms::fired)
         runBlocking { graph.excerpts.of(ask()).last() }
+        // Typed in part: the words typed are the user's own and stay, what was found does not.
+        Shelf(app).answer(SECRET.take(2))
         return listOf(sound, photo, text, file, noted)
     }
 
