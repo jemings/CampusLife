@@ -241,11 +241,15 @@ class DeletingScreenTest {
             Triple(capture(OriginType.SHARE, one("라"), one("마"), one("바")), listOf(text(R.string.deleting_others_stay, 2)), listOf(here, "마.pdf")),
             Triple(capture(OriginType.SHARE, one("사"), note = "적은 말"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
             Triple(capture(OriginType.SHARE, one("아"), url = "https://example.invalid/a"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
-            // The words stay in the row, and the list shows the other file alone.
             Triple(
                 capture(OriginType.SHARE, one("타"), one("파"), note = "함께 적은 말"),
                 listOf(text(R.string.deleting_others_stay, 1), text(R.string.deleting_words_stay)),
-                listOf(here, text(R.string.materials_open_named, "파.pdf")),
+                listOf(here, text(R.string.materials_open_named, "파.pdf"), words),
+            ),
+            Triple(
+                capture(OriginType.RECORD, sound("하"), "판서" to file(AttachmentRole.PHOTO), note = "사진과 적은 말"),
+                listOf(text(R.string.deleting_photos_stay, 1), text(R.string.deleting_words_stay)),
+                listOf(here, words),
             ),
             Triple(capture(OriginType.SHARE, one("자")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
         )

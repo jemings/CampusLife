@@ -265,6 +265,27 @@ class DeletingTest {
         assertEquals(Deleting.Answer.Gone, deleting.plan(whole))
     }
 
+    /** It was written from what was shared elsewhere, whose whole is there still. */
+    @Test
+    fun `an Item of another Capture that cites a file of this one keeps what it says of its own whole`() {
+        val item = task(text("가".repeat(120_000)), "긴 글 읽기")
+        val capture = shared("칠판" to AttachmentRole.PHOTO, note = "칠판을 찍음")
+        val photo = things(capture).filterIsInstance<Thing.Photo>().single()
+        phone.owner.write {
+            val cites = RelationData("item:$item", RelationType.EVIDENCE, "attachment:${photo.id}")
+            apply(CreateRelation(UUID.randomUUID().toString(), "${cites.from}|evidence|${cites.to}", cites))
+        }
+        val before = body(item)
+        val whole = Thing.Words(captureOf(capture))
+
+        val plan = asked(whole)
+        assertEquals(mapOf("긴 글 읽기" to true), chosen(whole))
+        deleting.delete(whole, plan, emptySet())
+
+        assertEquals(before, body(item))
+        assertTrue(before!!.contains("전체"))
+    }
+
     /** Its words stay as the rest of a file does not, so the shortened copy no longer says where the whole is. */
     @Test
     fun `an Item that stays no longer says that the whole is in a text that went with its Capture`() {
