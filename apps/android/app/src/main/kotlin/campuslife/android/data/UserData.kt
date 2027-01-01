@@ -10,6 +10,7 @@ import campuslife.wire.MutationResult
 import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.Seen
+import campuslife.wire.Restore
 import campuslife.wire.SetEntry
 import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
@@ -152,6 +153,16 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
         owner.write {
             requireShown(ref)
             apply(Delete(UUID.randomUUID().toString(), ref.entity, ref.id))
+        }
+        afterCommit(wrote)
+    }
+
+    /** Takes the row out of the trash, back to where it was. */
+    fun restore(ref: EntityRef) {
+        owner.write {
+            val row = rowOf(ref) ?: throw NotHeld("${ref.entity.wireName()} ${ref.id} is not on this phone")
+            require(isDeleted(row)) { "${ref.entity.wireName()} ${ref.id} is not in the trash" }
+            apply(Restore(UUID.randomUUID().toString(), ref.entity, ref.id))
         }
         afterCommit(wrote)
     }

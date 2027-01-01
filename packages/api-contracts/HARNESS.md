@@ -518,7 +518,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 |---|---|---|
 | `apply` | `now`, `device_id`(보낸 기기), `stored_blobs`, `answered`, `before`, `batch` | `results`, `after` |
 | `purge` | `now`, `stored_blobs`, `before`, `purge {blob_sha256, item_ids}`(`item_ids`는 사용자가 함께 지우기로 고른 Item) | `result`(`purged`·`refused`), `removed_blobs`, `after` |
-| `expire` | `now`, `before` | `expired`(휴지통에서 나간 Item의 id, 먼저 지운 것부터), `after` |
+| `expire` | `now`, `before`, 사용자가 고른 것이면 `item_ids` | `expired`(휴지통에서 나간 Item의 id, 먼저 지운 것부터. 사용자가 고른 것이면 id 순서), `after` |
 | `media_type` | `bytes`, `original_filename`, `declared_mime` | `detected_mime`(열 수 없거나 받지 않는 파일이면 `null`) |
 | `canonical_json` | `json`(글로 된 JSON) | `canonical`, `sha256` |
 
@@ -530,7 +530,7 @@ ConflictRecord(`conflict_record/conflict_record`)는 patch가 제출했지만 Hu
 - `answered`는 batch에 다시 온 Mutation에 전에 준 결과입니다. `duplicate`의 `original`이 됩니다.
 - `batch`는 순서대로 처리하고 Mutation마다 transaction이 하나입니다.
 - `bytes`는 조각의 목록입니다: `text`는 UTF-8, `hex`는 16진수이고, `times`가 있으면 그만큼 되풀이합니다.
-- `expire`는 휴지통에 30일 넘게 있던 Item을 보냅니다. 시각만 보는 Hub의 규칙이며 `now`에 견줍니다. 풀지 않은 ConflictRecord가 있는 Item은 남습니다. 주인 기기는 여기에 규칙 하나를 더합니다: 기기의 시계가 앞으로 갔다 와도 일찍 보내지 않도록, 시계가 아닌 것으로 30일이 지난 것을 아는 rev까지만 보냅니다(D50). vector는 그 rev를 가장 큰 것으로 두고 풉니다.
+- `expire`는 휴지통에 30일 넘게 있던 Item을 보냅니다. 시각만 보는 Hub의 규칙이며 `now`에 견줍니다. 풀지 않은 ConflictRecord가 있는 Item은 남습니다. 주인 기기는 여기에 규칙 하나를 더합니다: 기기의 시계가 앞으로 갔다 와도 일찍 보내지 않도록, 시계가 아닌 것으로 30일이 지난 것을 아는 rev까지만 보냅니다(D50). vector는 그 rev를 가장 큰 것으로 두고 풉니다. `item_ids`가 있으면 사용자가 휴지통에서 고른 것을 그 자리에서 완전히 지우는 것이고, 시각을 묻지 않습니다(D53). 휴지통에 없는 것과 풀지 않은 ConflictRecord가 있는 것은 골라도 남습니다. Hub에는 그런 명령이 없으므로 만료 규칙에 날수를 0으로, 시각을 맨 끝으로 주어 묻습니다.
 - `media_type`의 이름 표는 Hub의 `extract/formats.py` `FORMATS`, 바이트의 규칙은 `extract/sniff.py`입니다. `FORMATS`의 확장자마다 vector가 있습니다(`named_*`와 형식마다의 것).
 - `canonical_json`의 `json`은 요청 본문처럼 읽습니다: 정수는 정확히, 소수는 double로.
 - Hub는 commit을 받은 뒤 `capture.ingest` job이 Capture를 새 rev로 한 번 더 보냅니다. 적용기의 규칙이 아니므로 vector에는 없습니다.

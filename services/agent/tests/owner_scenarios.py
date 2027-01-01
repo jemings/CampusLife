@@ -88,11 +88,12 @@ class At:
 
 @dataclass(frozen=True)
 class Expire:
-    """The look at the trash that the owner takes at now."""
+    """The look at the trash that the owner takes at now, or, with items, the user letting those go for good then."""
 
     about: str
     given: tuple[dict | At, ...]
     now: str = OVER_THIRTY_DAYS
+    items: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -878,6 +879,31 @@ EXPIRE: dict[str, Expire] = {
     "what_a_purge_marked": Expire(
         "A note in the trash lost its photo to a purge later. It goes with the time the others go, and its tombstone is of no purge.",
         (commit(1, CAPTURE, (photo(FIRST_FILE, PHOTO),)), BOARD_NOTE, delete(3, "item", NOTE), Purge(PHOTO)),
+    ),
+    "chosen_by_the_user": Expire(
+        "The user lets the card and the note go a moment after they came to the trash: each goes with all that hangs on it, by id. The task beside them in the trash was not chosen. "
+        "The lecture was, and is not in the trash; and of the last one chosen there is no row.",
+        (
+            item(1, CARD, "flashcard", "이 그림은?"), NOTE_ITEM | {"mutation_id": m(2)}, TASK_ITEM | {"mutation_id": m(3)}, COURSE_ITEM | {"mutation_id": m(4)},
+            item(5, SESSION, "lecture_session", "3주차", fields={"course_id": COURSE, "date": day("2026-03-02")}),
+            relation(6, f"item:{NOTE}", "about", f"item:{CARD}"), relation(7, f"item:{NOTE}", "about", f"item:{SESSION}"),
+            create(8, "recall", RECALL, {"item_id": CARD, "rating": "again", "at": GIVEN_AT}),
+            patch(9, "item", CARD, {"title": change("다른 제목", "그림")}), resolve(10, m(9), "item"),
+            delete(11, "item", CARD), delete(12, "item", NOTE), delete(13, "item", TASK),
+        ),
+        now=NOW, items=(CARD, NOTE, SESSION, UNKNOWN),
+    ),
+    "chosen_after_the_clock_was_ahead": Expire(
+        "The clock was a year ahead when the task was deleted. The user says that it goes, and no clock is asked.",
+        (TASK_ITEM, At("2027-03-02T00:00:00.000Z", delete(2, "item", TASK))), now=NOW, items=(TASK,),
+    ),
+    "chosen_with_an_open_record": Expire(
+        "The user has not settled the note's conflict, so the note stays though it was chosen. The task goes.",
+        (
+            NOTE_ITEM, TASK_ITEM | {"mutation_id": m(2)}, patch(3, "item", NOTE, {"title": change("다른 제목", "트리")}),
+            delete(4, "item", NOTE), delete(5, "item", TASK),
+        ),
+        now=NOW, items=(NOTE, TASK),
     ),
 }
 

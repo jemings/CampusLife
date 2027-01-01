@@ -43,13 +43,14 @@ class CampusModelTest {
     private lateinit var settings: AlarmSettings
     private lateinit var model: CampusModel
     private var replans = 0
+    private val thrown = mutableListOf<Pair<String, String>>()
 
     @Before
     fun open() {
         store = ModelStore(Room.inMemoryDatabaseBuilder(context, CampusLifeDatabase::class.java).allowMainThreadQueries().build())
         campus = Campus(UserData(db))
         settings = AlarmSettings(context.getSharedPreferences("campus-model-test", Context.MODE_PRIVATE))
-        model = CampusModel(campus, settings, { replans++ }, store.scope())
+        model = CampusModel(campus, settings, { replans++ }, store.scope(), thrown = { id, title -> thrown += id to title })
     }
 
     @After
@@ -111,13 +112,17 @@ class CampusModelTest {
     }
 
     @Test
-    fun `removing takes it off what is shown`() {
+    fun `removing takes it off what is shown, and says what went to the trash`() {
         model.saveCourse(null, COURSE)
 
-        model.edit(CampusModel.Editing.Course(shown().courses.single().id, CourseDraft.of(shown().courses.single())))
+        val course = shown().courses.single()
+
+        model.edit(CampusModel.Editing.Course(course.id, CourseDraft.of(course)))
+        model.type(CampusModel.Editing.Course(course.id, CourseDraft.of(course).copy(title = "저장하지 않은 이름")))
         model.remove()
 
-        assertEquals(CampusModel.Notice.REMOVED, notice())
+        assertNull(notice())
+        assertEquals(listOf(course.id to course.title), thrown)
         assertEquals(emptyList<Campus.Course>(), runBlocking { campus.observe().first() }.courses)
     }
 

@@ -551,7 +551,8 @@ class AgendaModelTest {
 
         model.check(rowWhen(TASK) { it.conflicted })
 
-        assertTrue(rowWhen(TASK) { !it.conflicted }.checked)
+        // One write, and two queries that read it one after the other: the list may show either first, and then both.
+        rowWhen(TASK) { it.checked && !it.conflicted }
         assertEquals(emptySet<String>(), runBlocking { withTimeout(TIMEOUT) { model.conflicted.first { TASK !in it } } })
         assertEquals(emptyMap<String, Set<String>>(), lost())
     }

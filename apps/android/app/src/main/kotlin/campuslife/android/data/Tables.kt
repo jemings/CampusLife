@@ -109,6 +109,13 @@ data class PurgedBlob(
     @ColumnInfo(name = "written_ms") val writtenMs: Long,
 )
 
+/** emptied_log: the change_seq of the owner as the -wal was last emptied ([OwnerDevice.look]), one row. */
+@Entity(tableName = "emptied_log")
+data class EmptiedLog(
+    @PrimaryKey val id: Int = 0,
+    @ColumnInfo(name = "change_seq") val changeSeq: Long,
+)
+
 /** owner_look: how far the owner had written once it had seen [steadyMs] of time pass ([OwnerDevice.look]). */
 @Entity(tableName = "owner_look")
 data class LookRow(

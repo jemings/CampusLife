@@ -152,7 +152,7 @@ fun CaptureScreen(
                 first = { place ->
                     val live = recording as? Recordings.State.Recording
                     Text(stringResource(R.string.capture_recent), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                    CaptureList(recent, { stock?.of(it).orEmpty() }, on.open, place, captured, session?.exporting != true) { id ->
+                    CaptureList(recent, { stock?.leftOf(it) }, on.open, place, captured, session?.exporting != true) { id ->
                         if (live != null && live.captureId == id) recordingLine(live, timetable) else stringResource(R.string.capture_open)
                     }
                 },
@@ -293,13 +293,15 @@ internal fun ThingList(stock: Stock?, on: OnThing, modifier: Modifier = Modifier
 /**
  * The Captures of [entries] with where each came from, when, and that it is on this phone alone. Each opens its [things] as the
  * list of materials does (#76 decision 2), and not while an original is being saved, when [opens] is false; of a recording
- * that is the sound, as the photos taken in it are many. Each of several is named beside its button. [openLine] says of one still open what goes on with it, as the status line does of a recording.
+ * not the photos taken in it, as they are many. One that has nothing any more had it deleted (D53), and null is not read yet.
+ * Each of several is named beside its button. [openLine] says of one still open what goes on with it, as the status line does of
+ * a recording.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureList(
     entries: List<Captures.Listed>,
-    things: (captureId: String) -> List<Thing> = { emptyList() },
+    things: (captureId: String) -> List<Thing>? = { null },
     onOpen: (Thing) -> Unit = {},
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
@@ -321,8 +323,10 @@ fun CaptureList(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(captureKindOf(entry.origin.type)))
                 Text(SHOWN_TIME.format(entry.createdAt))
-                Text(if (entry.open) openLine(entry.id) else stringResource(R.string.capture_only_here))
-                val held = things(entry.id).filter { entry.origin.type != OriginType.RECORD || it is Thing.Sound }
+                val all = things(entry.id)
+                val held = all.orEmpty().filter { entry.origin.type != OriginType.RECORD || it !is Thing.Photo }
+                val said = if (all == null || held.isNotEmpty()) R.string.capture_only_here else if (all.isEmpty()) R.string.capture_deleted else R.string.capture_no_sound
+                Text(if (entry.open) openLine(entry.id) else stringResource(said))
                 val titles = titlesOf(held)
                 for (thing in held) {
                     val name = titles.getValue(thing.id)

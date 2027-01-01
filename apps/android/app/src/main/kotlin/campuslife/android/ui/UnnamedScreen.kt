@@ -17,7 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.lectures.Playing
 
-/** The originals no row names, each to open, hand to another app or save, and none to delete (#311). */
+/** The originals no row names, each to open, hand to another app or save, and to delete one at a time, never all at once (D53). */
 @Composable
 internal fun UnnamedList(layout: AppLayout, model: StockModel, viewer: MaterialViewer, onBack: () -> Unit) {
     val stock by model.stock.collectAsStateWithLifecycle()

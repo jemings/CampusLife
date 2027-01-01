@@ -34,13 +34,13 @@ class SettingsScreenTest {
         compose.onNodeWithText(text(R.string.settings_unnamed)).assertDoesNotExist()
     }
 
-    /** Nothing deletes them, and no screen shows them: without a word they would only be space that is gone. */
+    /** Nothing deletes them on its own: without a word they would only be space that is gone. */
     @Test
     fun `how many originals no row names is told, and that they stay`() {
         show(unnamed = 3)
 
         compose.onNodeWithText("원본 3개", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("지우지 않고 이 휴대폰에 그대로 둡니다", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("직접 지우기 전에는 이 휴대폰에 그대로 둡니다", substring = true).assertIsDisplayed()
     }
 
     @Test

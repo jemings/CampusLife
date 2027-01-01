@@ -84,6 +84,7 @@ fun LecturesScreen(
     page: LazyListState = rememberLazyListState(),
     viewer: MaterialViewer = PlatformViewer,
     binding: BindingModel? = null,
+    onThrowAway: ((Lecture) -> Unit)? = null,
 ) {
     val open by model.open.collectAsStateWithLifecycle()
     val lectures by model.list.collectAsStateWithLifecycle()
@@ -123,7 +124,7 @@ fun LecturesScreen(
             if (lecture == null) {
                 Text(stringResource(R.string.lectures_choose), Modifier.padding(16.dp))
             } else {
-                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding)
+                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding, onThrowAway)
             }
         },
     )
@@ -188,14 +189,15 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
     }
     val on = actions.onThing(binding)
     val of = listOfNotNull(detail.lecture)
-    items(detail.files, key = { "file:${it.attachment.id}" }) { ThingRow(Thing.File(it), on, material, of = of) }
+    val row = @Composable { thing: Thing -> ThingRow(thing, on, material, of = of, name = detail.nameOf(thing)) }
+    items(detail.files, key = { "file:${it.attachment.id}" }) { row(Thing.File(it)) }
     if (detail.recordings.isNotEmpty()) {
         item(key = "recordings") { LectureHeading(stringResource(R.string.lectures_recordings)) }
-        items(detail.recordings, key = { "recording:${it.capture}" }) { ThingRow(Thing.Sound(it), on, material, of = of) }
+        items(detail.recordings, key = { "recording:${it.capture}" }) { row(Thing.Sound(it)) }
     }
     if (detail.photos.isNotEmpty()) {
         item(key = "photos") { LectureHeading(stringResource(R.string.lectures_photos)) }
-        items(detail.photos, key = { "photo:${it.id}" }) { ThingRow(Thing.Photo(it), on, material, of = of) }
+        items(detail.photos, key = { "photo:${it.id}" }) { row(Thing.Photo(it)) }
     }
     if (detail.words.isNotEmpty()) {
         item(key = "words") { LectureHeading(stringResource(R.string.lectures_words)) }
@@ -251,6 +253,7 @@ private fun Page(
     state: LazyListState,
     alone: Boolean,
     binding: BindingModel?,
+    onThrowAway: ((Lecture) -> Unit)?,
 ) {
     val version = noteOf(open, detail)
     val note = reading?.takeIf { it.version == version }
@@ -278,6 +281,15 @@ private fun Page(
                     if (alone) TextButton(onClick = actions::leave) { Text(stringResource(R.string.lectures_back)) }
                     Text(detail?.lecture?.title ?: open.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     detail?.lecture?.let { Text(listOfNotNull(dateOf(it), detail.course).joinToString(" · "), style = MaterialTheme.typography.bodySmall) }
+                    val lecture = detail?.lecture
+                    if (onThrowAway != null && lecture != null) {
+                        TextButton(
+                            {
+                                actions.leave()
+                                onThrowAway(lecture)
+                            },
+                        ) { Text(stringResource(R.string.trash_throw)) }
+                    }
                     if (alone && detail != null) {
                         // The rows after the note and the notes before it, from their first heading.
                         val at = 2 + (body?.blocks?.size ?: 0) + if (detail.earlier.isEmpty()) 0 else 1 + detail.earlier.size

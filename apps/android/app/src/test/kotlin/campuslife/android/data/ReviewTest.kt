@@ -55,7 +55,7 @@ class ReviewTest {
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
         val (create, relate) = db.applied()
         assertEquals(item, (create as CreateItem).id)
-        assertEquals(ItemData(kind = ItemKind.TASK, title = "학생회 공지", fields = TaskFields(Progress.PLANNED).toJson()), create.data)
+        assertEquals(ItemData(kind = ItemKind.TASK, title = "학생회 공지", body = "메모", fields = TaskFields(Progress.PLANNED).toJson()), create.data)
         assertEquals("item:$item|evidence|capture:$capture", (relate as CreateRelation).id)
         assertEquals(RelationData("item:$item", RelationType.EVIDENCE, "capture:$capture"), relate.data)
     }
@@ -331,7 +331,7 @@ class ReviewTest {
     }
 
     private fun capture(id: String = UUID.randomUUID().toString(), minute: Int = 0): String =
-        """{"id":"$id","device_id":"${DEVICE}","created_at":"${Instant.parse("2026-03-02T00:00:00Z").plusSeconds(60L * minute)}","origin":{"type":"manual"}}"""
+        """{"id":"$id","device_id":"${DEVICE}","created_at":"${Instant.parse("2026-03-02T00:00:00Z").plusSeconds(60L * minute)}","origin":{"type":"manual"},"user_note":"메모"}"""
             .replace("Z\"", ".000Z\"")
 
     private companion object {

@@ -35,22 +35,29 @@ class AlarmScheduler(
     private val clock: Clock,
 ) {
     private val alarms: AlarmManager = context.getSystemService(AlarmManager::class.java)
+    private val notifications: NotificationManager = context.getSystemService(NotificationManager::class.java)
     private val kept = context.getSharedPreferences(SET, Context.MODE_PRIVATE)
 
-    /** Replaces the alarms set by the last plan with those the Items shown ask for now. */
+    /**
+     * Replaces the alarms set by the last plan with those the Items shown ask for now. Of an Item no longer shown, no alarm and no
+     * notification says anything any more.
+     */
     @Synchronized
     fun replan() {
         val now = clock.instant()
-        val plan = AlarmPlanner.plan(items(), settings.classAlarms(), now)
+        val shown = items()
+        val ids = shown.mapTo(HashSet()) { it.id }
+        val plan = AlarmPlanner.plan(shown, settings.classAlarms(), now)
         val keys = plan.map { it.key }.toSet()
         for (entry in kept.getStringSet(KEYS, emptySet()).orEmpty()) {
             val at = entry.substringBefore(AT_KEY, "").toLongOrNull()
             val key = entry.substringAfter(AT_KEY)
-            if (key !in keys && (at == null || at > now.toEpochMilli())) {
+            if (key !in keys && (at == null || at > now.toEpochMilli() || AlarmPlanner.itemOf(key) !in ids)) {
                 alarms.cancel(operation(Intent(ACTION_FIRE), key))
                 alarms.cancel(operation(Intent(ACTION_FIRE), key, DOZE))
             }
         }
+        for (posted in notifications.activeNotifications) posted.tag?.let { if (AlarmPlanner.itemOf(it) !in ids) notifications.cancel(it, posted.id) }
         for (alarm in plan) set(alarm)
         kept.edit().putStringSet(KEYS, plan.map { "${it.at.toEpochMilli()}$AT_KEY${it.key}" }.toSet()).apply()
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, (now + REPLAN_EVERY).toEpochMilli(), operation(Intent(ACTION_REPLAN), WAKE))
@@ -59,7 +66,7 @@ class AlarmScheduler(
     /** An alarm of the plan went off: its notification, then the next plan. */
     fun fired(intent: Intent) {
         if (intent.action == ACTION_FIRE) {
-            notify(intent)
+            if (items().any { it.id == intent.getStringExtra(EXTRA_ITEM_ID) }) notify(intent)
             intent.data?.let { alarms.cancel(operation(Intent(ACTION_FIRE), it.schemeSpecificPart, if (it.fragment == null) DOZE else null)) }
         }
         replan()
@@ -104,12 +111,11 @@ class AlarmScheduler(
 
     private fun notify(intent: Intent) {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(NotificationManager::class.java)
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID) ?: return
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val isClass = intent.getStringExtra(EXTRA_KIND) == AlarmKind.CLASS.name
         val channel = if (isClass) CHANNEL_CLASS else CHANNEL_REMINDER
-        manager.createNotificationChannel(
+        notifications.createNotificationChannel(
             NotificationChannel(
                 channel,
                 context.getString(if (isClass) R.string.alarm_channel_class else R.string.alarm_channel_reminder),
@@ -139,7 +145,7 @@ class AlarmScheduler(
             .setOnlyAlertOnce(true)
             .setCategory(if (isClass) Notification.CATEGORY_EVENT else Notification.CATEGORY_REMINDER)
             .build()
-        manager.notify(key, 0, notification)
+        notifications.notify(key, 0, notification)
     }
 
     /** "09:00 · 공학관 301": the start in the display zone (D11), and the room. */

@@ -27,6 +27,7 @@ import campuslife.android.data.BlobFiles
 import campuslife.android.data.CampusLifeDatabase
 import campuslife.android.data.Captures
 import campuslife.android.data.CardMaker
+import campuslife.android.data.Deleting
 import campuslife.android.data.DocumentWriter
 import campuslife.android.data.EveryCommitSynced
 import campuslife.android.data.Excerpts
@@ -37,6 +38,8 @@ import campuslife.android.data.OwnerDevice
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
+import campuslife.android.data.Trace
+import campuslife.android.data.Trash
 import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
 import campuslife.android.github.ConnectionFile
@@ -60,6 +63,7 @@ import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
 import campuslife.android.ui.CardsModel
 import campuslife.android.ui.CitedEvidence
+import campuslife.android.ui.DeletingModel
 import campuslife.android.ui.HomeModel
 import campuslife.android.ui.InboxModel
 import campuslife.android.ui.LecturesModel
@@ -69,6 +73,7 @@ import campuslife.android.ui.RecordModel
 import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
+import campuslife.android.ui.TrashModel
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import java.io.File
@@ -81,7 +86,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -115,7 +119,7 @@ class CampusLifeApplication : Application(), Configuration.Provider {
 class AppGraph(
     private val context: Context,
     /** The time the app reads; tests set it. */
-    private val clock: Clock = Clock.systemUTC(),
+    val clock: Clock = Clock.systemUTC(),
     /** What plays a recording; tests put one in it that makes no sound. */
     private val openSound: OpenSound = PlatformSound::open,
     /** How long the phone has run since it started, in ms; tests set it. */
@@ -211,7 +215,7 @@ class AppGraph(
     val cardCitations: CitedEvidence by lazy { citedEvidence({ cards.state.value.answered }, cards.answers) }
 
     val campus: CampusModel by lazy {
-        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        CampusModel(Campus(items), alarmSettings, { alarms.replan() }, CoroutineScope(SupervisorJob() + Dispatchers.IO), thrown = trash::thrown)
     }
 
     /** The files screens open for a Blob: the original here. */
@@ -230,17 +234,36 @@ class AppGraph(
     /** The excerpts of web snapshots Inbox evidence cites (#76 PR3), their bodies through [materials]. */
     val excerpts: Excerpts by lazy { Excerpts(materials::open) }
 
-    /** The originals no row names, on "설정". Nothing closes one but that a row names it again. */
+    /** The originals no row names, on "설정". One closes as a row names it again, or as it is deleted. */
     val unnamed: StockModel by lazy {
         val originals = UnnamedOriginals(owner, files)
         val stock = originals.observe()
-        val opener = materialsModel(stock.map { it.files }, originals::named) { flowOf(true) }
+        val opener = materialsModel(stock.map { it.files }, originals::named, originals::observeHeld)
         StockModel(stock, Lectures(db, items), materials::open, originals::named, opener, player, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
         BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    /** One for all screens that throw an Item away, and "휴지통". */
+    val trash: TrashModel by lazy {
+        TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    }
+
+    /** One for all screens that show an original. "설정" counts those no row names. */
+    val deleting: DeletingModel by lazy {
+        DeletingModel(Deleting(owner, ::clear), CoroutineScope(SupervisorJob() + Dispatchers.IO), deleted = settingsModel::load)
+    }
+
+    /** Empties [trace] of what is [gone]; those of the store the owner has emptied. */
+    private fun clear(trace: Trace, gone: Deleting.Gone): Unit = when (trace) {
+        Trace.RECORDING_FOLDER -> recordings.forget(gone.recordings, gone.originals)
+        Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
+        Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
+        Trace.EXCERPTS -> excerpts.clear()
+        Trace.NOTIFICATIONS -> alarms.replan()
     }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */

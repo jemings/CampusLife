@@ -635,7 +635,7 @@ class CardsScreenTest {
         web.read()
 
         web.away {
-            web.clears++
+            web.excerpts.clear()
             // The file is not read yet.
             web.body = flow { awaitCancellation() }
         }
@@ -693,11 +693,13 @@ class CardsScreenTest {
     private inner class WebCard {
         var showing by mutableStateOf(true)
         @Volatile
-        var clears = 0L
-        @Volatile
         var asked = 0
         @Volatile
         var body: Flow<Opened>
+        val excerpts = Excerpts { _, _ ->
+            asked++
+            body
+        }
 
         val refs = """[{"key":"1","locators":[{"v":1,"kind":"web_snapshot","blob":"$PAGE","url":"https://example.invalid/notice"}]}]"""
 
@@ -706,13 +708,6 @@ class CardsScreenTest {
             body = flowOf(Opened.Ready(file))
             put(snapshot(60, PAGE, "https://example.invalid/notice"), HubRows.artifact(61, "extraction", "blob:$PAGE", "ee".repeat(32)))
             put(HubRows.flashcard(1, STACK, refs = refs))
-            val excerpts = Excerpts(
-                { _, _ ->
-                    asked++
-                    body
-                },
-                { clears },
-            )
             show(ONE_PANE, excerpts = excerpts, showing = { showing })
         }
 

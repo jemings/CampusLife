@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,18 +28,23 @@ import campuslife.android.ui.AppShell
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.CardsScreen
+import campuslife.android.ui.DeletingDialog
 import campuslife.android.ui.EvidenceSources
 import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
+import campuslife.android.ui.LocalDeletion
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.SettingsPages
+import campuslife.android.ui.TrashScreen
 import campuslife.android.ui.begunOf
 import campuslife.android.ui.besideHinge
 import campuslife.android.ui.cardsOf
+import campuslife.android.ui.deletingLine
 import campuslife.android.ui.rememberCardPlace
 import campuslife.android.ui.statusLines
 import campuslife.android.ui.toBundle
+import campuslife.android.ui.trashLine
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -73,13 +79,15 @@ class MainActivity : ComponentActivity() {
             val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
+            val damagedKept = settings.damaged.any { it.left }
             MaterialTheme {
+                DeletingDialog(graph.deleting, damagedKept)
                 AppShell(
                     AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
                     onGo = { tab = it },
                     awaiting = awaiting,
-                    status = statusLines(settings.deviceSecure, recording, timetable),
+                    status = statusLines(settings.deviceSecure, recording, timetable) + listOfNotNull(trashLine(graph.trash), deletingLine(graph.deleting)),
                 ) { layout ->
                     LaunchedEffect(tab) {
                         if (tab != Destination.CAPTURE) {
@@ -105,47 +113,57 @@ class MainActivity : ComponentActivity() {
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
                     val cardPlace = rememberCardPlace(graph.cards)
                     val alone = Modifier.besideHinge(layout.hinge)
-                    when (tab) {
-                        Destination.HOME -> {
-                            val cards by graph.cards.deck.collectAsStateWithLifecycle()
-                            HomeScreen(
+                    CompositionLocalProvider(LocalDeletion provides graph.deleting::ask) {
+                        when (tab) {
+                            Destination.HOME -> {
+                                val cards by graph.cards.deck.collectAsStateWithLifecycle()
+                                HomeScreen(
+                                    layout,
+                                    graph.home,
+                                    graph.record,
+                                    graph.quickNote,
+                                    awaiting = awaiting,
+                                    onPhoto = ::takePhoto,
+                                    onImport = {
+                                        graph.capture.import(it)
+                                        tab = Destination.CAPTURE
+                                    },
+                                    onOpenItem = ::openItem,
+                                    onGo = { tab = it },
+                                    cardsDue = cards?.dueInAll ?: 0,
+                                    damaged = settings.news,
+                                    onDamagedRead = graph.settingsModel::dismissDamaged,
+                                )
+                            }
+                            Destination.CAMPUS -> CampusScreen(layout, graph.campus)
+                            Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
+                            Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
+                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup)
+                            Destination.INBOX -> InboxScreen(
                                 layout,
-                                graph.home,
-                                graph.record,
-                                graph.quickNote,
-                                awaiting = awaiting,
-                                onPhoto = ::takePhoto,
-                                onImport = {
-                                    graph.capture.import(it)
-                                    tab = Destination.CAPTURE
-                                },
+                                graph.inbox,
+                                sources = EvidenceSources(graph.citations, graph.excerpts, stock = graph.stock.stock),
+                                list = inboxList,
+                            )
+                            Destination.AGENDA -> AgendaScreen(layout, graph.agenda, onThrowAway = { graph.trash.throwAway(it.id, it.title) })
+                            Destination.LECTURES -> LecturesScreen(
+                                layout,
+                                graph.lectures,
+                                list = lecturesList,
+                                page = lecturePage,
+                                binding = graph.binding,
+                                onThrowAway = { graph.trash.throwAway(it.id, it.title) },
+                            )
+                            Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept, alone)
+                            Destination.CARDS -> CardsScreen(
+                                layout,
+                                graph.cards,
+                                sources = EvidenceSources(graph.cardCitations, graph.excerpts),
+                                list = cardsList,
+                                place = cardPlace,
                                 onOpenItem = ::openItem,
-                                onGo = { tab = it },
-                                cardsDue = cards?.dueInAll ?: 0,
-                                damaged = settings.news,
-                                onDamagedRead = graph.settingsModel::dismissDamaged,
                             )
                         }
-                        Destination.CAMPUS -> CampusScreen(layout, graph.campus)
-                        Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
-                        Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
-                        Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup)
-                        Destination.INBOX -> InboxScreen(
-                            layout,
-                            graph.inbox,
-                            sources = EvidenceSources(graph.citations, graph.excerpts, stock = graph.stock.stock),
-                            list = inboxList,
-                        )
-                        Destination.AGENDA -> AgendaScreen(layout, graph.agenda)
-                        Destination.LECTURES -> LecturesScreen(layout, graph.lectures, list = lecturesList, page = lecturePage, binding = graph.binding)
-                        Destination.CARDS -> CardsScreen(
-                            layout,
-                            graph.cards,
-                            sources = EvidenceSources(graph.cardCitations, graph.excerpts),
-                            list = cardsList,
-                            place = cardPlace,
-                            onOpenItem = ::openItem,
-                        )
                     }
                 }
             }
@@ -236,6 +254,7 @@ class MainActivity : ComponentActivity() {
         LECTURES(R.string.tab_lectures, R.drawable.ic_lectures, inBar = false),
         CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
+        TRASH(R.string.tab_trash, R.drawable.ic_trash, inBar = false),
         SETTINGS(R.string.tab_settings, R.drawable.ic_settings, inBar = false),
     }
 

@@ -318,7 +318,7 @@ private fun Actions(saves: Boolean, deletes: Boolean, onSave: () -> Unit, onDele
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onSave, enabled = saves) { Text(stringResource(R.string.campus_save)) }
         OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.campus_cancel)) }
-        onDelete?.let { TextButton(onClick = it, enabled = deletes) { Text(stringResource(R.string.campus_delete)) } }
+        onDelete?.let { TextButton(onClick = it, enabled = deletes) { Text(stringResource(R.string.trash_throw)) } }
     }
 }
 
@@ -398,5 +398,4 @@ private val Notice.text: Int
         Notice.FAILED -> R.string.campus_notice_failed
         Notice.BROKEN -> R.string.campus_notice_broken
         Notice.SAVED -> R.string.campus_notice_saved
-        Notice.REMOVED -> R.string.campus_notice_removed
     }

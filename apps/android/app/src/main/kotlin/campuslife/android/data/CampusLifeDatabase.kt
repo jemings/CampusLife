@@ -17,6 +17,7 @@ import java.util.concurrent.Callable
         CreatedRow::class,
         LookRow::class,
         PurgedBlob::class,
+        EmptiedLog::class,
     ],
     version = 1,
 )
@@ -38,4 +39,11 @@ internal object EveryCommitSynced : RoomDatabase.Callback() {
     override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA synchronous = FULL")
 }
 
-internal fun <T> CampusLifeDatabase.inTransaction(body: () -> T): T = runInTransaction(Callable { body() })
+/** Runs [body] in a transaction that writes over what a row said as it goes: a platform may leave it in the pages the database keeps free (D53). */
+internal fun <T> CampusLifeDatabase.inTransaction(body: () -> T): T = runInTransaction(
+    Callable {
+        // It is of the one connection that writes, and only in a transaction the platform asks that one what gives a row back.
+        query("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+        body()
+    },
+)

@@ -53,10 +53,9 @@ interface ExcerptSource {
  * [open], which is MaterialFiles.open. A doc_path shows
  * the block whose ref is that doc_path, else the head, said to be one; a web_snapshot shows the head, its anchor not
  * being a place the extracted text keeps. At most [READ_BYTES] of the body are read and at most [CHARS] characters
- * shown. What an ask showed is kept, so it is read once, not each time its card is drawn, until [clears] counts on, which is
- * for a purge to do.
+ * shown. What an ask showed is kept, so it is read once, not each time its card is drawn, until a purge [clear]s it.
  */
-class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened>, private val clears: () -> Long = { 0L }) : ExcerptSource {
+class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened>) : ExcerptSource {
     /** The extraction Artifact [id] whose content Blob [body] is a snapshot's text. */
     data class Extraction(val id: String, val body: String)
 
@@ -66,22 +65,20 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
      */
     data class Ask(val snapshot: String, val extraction: Extraction, val at: Locator.DocPath?)
 
-    /** What an ask showed, read before the [clears]th clear. */
-    private class Read(val excerpt: Excerpt, val clears: Long)
-
     /** The asks read lately, the least lately used dropped first; guarded by itself. */
-    private val known = object : LinkedHashMap<Ask, Read>(KEPT, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Ask, Read>?): Boolean = size > KEPT
+    private val known = object : LinkedHashMap<Ask, Excerpt>(KEPT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Ask, Excerpt>?): Boolean = size > KEPT
     }
 
-    override fun kept(ask: Ask): Excerpt? = synchronized(known) {
-        val read = known[ask] ?: return null
-        if (read.clears == clears()) {
-            read.excerpt
-        } else {
-            known.remove(ask)
-            null
-        }
+    /** How many times [clear] ran: what was read before the last is not kept after it. Guarded by [known]. */
+    private var clears = 0L
+
+    override fun kept(ask: Ask): Excerpt? = synchronized(known) { known[ask] }
+
+    /** Forgets what every ask showed, the ones being read now too. */
+    fun clear() = synchronized(known) {
+        clears++
+        known.clear()
     }
 
     /**
@@ -93,7 +90,7 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
             emit(it)
             return@flow
         }
-        val clearsBefore = clears()
+        val clearsBefore = synchronized(known) { clears }
         var fetchedAgain = false
         while (true) {
             var gone = false
@@ -110,7 +107,7 @@ class Excerpts(private val open: (sha256: String, large: Boolean) -> Flow<Opened
                         }
                         when {
                             excerpt != null -> {
-                                synchronized(known) { known[ask] = Read(excerpt, clearsBefore) }
+                                synchronized(known) { if (clears == clearsBefore) known[ask] = excerpt }
                                 emit(excerpt)
                             }
                             fetchedAgain -> emit(Excerpt.Unavailable(Reason.CLEARED))

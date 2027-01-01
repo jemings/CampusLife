@@ -245,7 +245,7 @@ class CampusPanesTest {
         press(FIRST)
         chooseTerm(TERM)
         inLists(TERM).performScrollTo().performClick()
-        press(text(R.string.campus_delete))
+        press(text(R.string.trash_throw))
         compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
 
         press(FIRST)
@@ -273,9 +273,9 @@ class CampusPanesTest {
         compose.waitUntil(TIMEOUT) { model.timetable.value.terms.isEmpty() }
         compose.waitForIdle()
 
-        compose.onNodeWithText(text(R.string.campus_delete)).performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText(text(R.string.trash_throw)).performScrollTo().assertIsEnabled().performClick()
 
-        compose.waitUntil(TIMEOUT) { model.forms.value.done == CampusModel.Notice.REMOVED }
+        compose.waitUntil(TIMEOUT) { model.forms.value.shown == null }
         assertTrue(courses().none { it.title == FIRST })
     }
 

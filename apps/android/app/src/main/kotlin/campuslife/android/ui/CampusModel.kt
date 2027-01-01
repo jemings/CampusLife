@@ -130,6 +130,8 @@ class CampusModel(
     private val zone: String = DISPLAY_ZONE,
     /** Whether the rows are all here. */
     feed: StateFlow<FeedRead> = MutableStateFlow(FeedRead.WHOLE),
+    /** Told of a term or a course gone to the trash ([TrashModel.thrown]). */
+    private val thrown: (id: String, title: String) -> Unit = { _, _ -> },
 ) {
     /** What is typed on a term or a course, a new one when its [id] is null. */
     sealed interface Editing {
@@ -160,7 +162,7 @@ class CampusModel(
         AWAITED,
     }
 
-    enum class Notice { NO_TITLE, TOO_LONG, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED, REMOVED }
+    enum class Notice { NO_TITLE, TOO_LONG, BAD_YEAR, BAD_DATE, BAD_TIME, BAD_CREDITS, NO_WEEKDAY, REFUSED, FAILED, BROKEN, SAVED }
 
     /** An editor: what it [began] with, and what is typed since. */
     data class Form(
@@ -251,8 +253,16 @@ class CampusModel(
         }
     }
 
-    /** Removes the term or the course of the editor open, and closes it. */
-    fun remove() = store(Notice.REMOVED) { typed -> typed.id?.let(campus::remove) }
+    /** Throws away the term or the course of the editor open, and closes it. */
+    fun remove() {
+        val title = editors.value.shown?.began?.title ?: return
+        store(stored = null) { typed ->
+            typed.id?.let {
+                campus.remove(it)
+                thrown(it, title)
+            }
+        }
+    }
 
     /**
      * Saves a new term when [id] is null, its dates in [zone], otherwise the term [draft] began from, its dates in the
@@ -305,9 +315,9 @@ class CampusModel(
 
     /**
      * Runs [write] of the editor open, after those pressed before it, and ends on that editor whichever is open by then; one
-     * at a time for each.
+     * at a time for each. [stored] is what the lists say then, null when it was thrown away.
      */
-    private fun store(stored: Notice, write: (Editing) -> Unit) {
+    private fun store(stored: Notice?, write: (Editing) -> Unit) {
         var pressed: Form? = null
         editors.update { now ->
             val form = now.shown?.takeUnless { it.storing }
@@ -332,7 +342,7 @@ class CampusModel(
             }
             editors.update { now ->
                 if (why != null) return@update now.with(form.copy(notice = why))
-                val removed = if (stored == Notice.REMOVED) now.removed + setOfNotNull(form.began.id) else now.removed
+                val removed = if (stored == null) now.removed + setOfNotNull(form.began.id) else now.removed
                 now.without(form.began.key).copy(done = stored, removed = removed)
             }
         }
