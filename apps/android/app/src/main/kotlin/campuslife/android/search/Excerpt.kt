@@ -1,16 +1,21 @@
 package campuslife.android.search
 
+import android.icu.text.BreakIterator
+
 /** A stretch of a text around words found, on one line, and where in it they are. */
 data class Excerpt(val text: String, val found: List<IntRange>)
 
-/** Where the [words] of a search are in [text], which is in NFC, in the order they come and none over another. */
+/**
+ * Where the [words] of a search are in [text], which is in NFC, in the order they come and none over another. What shows as one
+ * character is in them whole.
+ */
 fun marksIn(text: String, words: List<String>): List<IntRange> {
     val origins = ArrayList<Int>(text.length)
     val folded = fold(text, origins)
     val ranges = words.flatMap { word ->
         generateSequence(folded.indexOf(word)) { folded.indexOf(word, it + word.length) }.takeWhile { it >= 0 }
             .map { origins[it]..origins[it + word.length - 1] }.toList()
-    }.sortedBy { it.first }
+    }.wholeIn(text).sortedBy { it.first }
     val apart = ArrayList<IntRange>(ranges.size)
     for (range in ranges) {
         val before = apart.lastOrNull()
@@ -43,14 +48,22 @@ fun excerptsOf(hit: Hit, words: List<String>): List<Excerpt> {
     return excerpts
 }
 
+/** These stretches of [text], each widened to begin and end between what shows as one character: a flag, a family, a letter with its marks. */
+private fun List<IntRange>.wholeIn(text: String): List<IntRange> {
+    if (isEmpty()) return this
+    val characters = BreakIterator.getCharacterInstance().apply { setText(text) }
+    return map { range ->
+        val end = range.last + 1
+        val from = if (characters.isBoundary(range.first)) range.first else characters.preceding(range.first)
+        from until if (characters.isBoundary(end)) end else characters.following(end)
+    }
+}
+
 private fun around(text: String, mark: IntRange, words: List<String>): Excerpt {
-    var from = (mark.first - BEFORE).coerceAtLeast(0)
-    var to = (mark.last + 1 + AFTER).coerceAtMost(text.length)
-    // Half of a pair of surrogates is no character.
-    if (from > 0 && text[from].isLowSurrogate()) from--
-    if (to < text.length && text[to].isLowSurrogate()) to++
-    val line = text.substring(from, to).map { if (it.isWhitespace()) ' ' else it }.joinToString("")
-    val shown = (if (from > 0) "…" else "") + line + (if (to < text.length) "…" else "")
+    val near = (mark.first - BEFORE).coerceAtLeast(0)..(mark.last + AFTER).coerceAtMost(text.lastIndex)
+    val stretch = listOf(near).wholeIn(text).single()
+    val line = text.substring(stretch).map { if (it.isWhitespace()) ' ' else it }.joinToString("")
+    val shown = (if (stretch.first > 0) "…" else "") + line + (if (stretch.last < text.lastIndex) "…" else "")
     return Excerpt(shown, marksIn(shown, words))
 }
 

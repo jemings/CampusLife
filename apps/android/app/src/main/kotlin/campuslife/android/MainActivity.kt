@@ -25,6 +25,7 @@ import campuslife.android.R
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.lectures.Lecture
+import campuslife.android.search.Hit
 import campuslife.android.ui.AgendaScreen
 import campuslife.android.ui.AppLayout
 import campuslife.android.ui.AppShell
@@ -41,7 +42,7 @@ import campuslife.android.ui.LocalDeletion
 import campuslife.android.ui.LocalRenaming
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.RenamingDialog
-import campuslife.android.ui.SearchPlaces
+import campuslife.android.ui.SearchDetail
 import campuslife.android.ui.SearchScreen
 import campuslife.android.ui.SettingsPages
 import campuslife.android.ui.TrashScreen
@@ -81,10 +82,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
             savedInstanceState.getBundle(SEARCH)?.let { graph.search.restore(it) }
         }
-        if (savedInstanceState == null) {
-            chooseCourse(intent)
-            showItem(intent)
-        }
+        if (savedInstanceState == null) follow(intent)
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
         thread(name = "alarm-plan") { graph.alarms.replan() }
         setContent {
@@ -101,29 +99,13 @@ class MainActivity : ComponentActivity() {
                     AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
                     onGo = ::go,
-                    onSearch = graph.search::start,
+                    onSearch = ::search,
                     searching = searching,
                     awaiting = awaiting,
                     status = statusLines(settings.deviceSecure, recording, timetable) + listOfNotNull(trashLine(graph.trash), deletingLine(graph.deleting)),
                 ) { layout ->
-                    LaunchedEffect(tab, searching) {
-                        // The search is over every tab: as it opens each is left, as when another is chosen.
-                        val at = tab.takeUnless { searching }
-                        if (at != Destination.CAPTURE) {
-                            graph.capture.closeCamera()
-                            graph.stock.evidence.hush()
-                        }
-                        // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
-                        if (at != Destination.AGENDA) graph.agenda.leave()
-                        if (at != Destination.SETTINGS) graph.unnamed.evidence.hush()
-                        if (at != Destination.INBOX) graph.citations.hush()
-                        if (at != Destination.CARDS) graph.cardCitations.hush()
-                        if (at != Destination.LECTURES) {
-                            graph.lectures.hush()
-                            graph.lectures.making.forgetUndo()
-                        }
-                        if (at != Destination.CAPTURE && at != Destination.LECTURES) graph.binding.forgetUndo()
-                    }
+                    // A screen made again under the search leaves no tab: each was left as the search opened.
+                    LaunchedEffect(tab) { if (!graph.search.searching.value) leaveAllBut(tab) }
                     // Evidence stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
                     val cardsList = rememberLazyListState()
@@ -134,18 +116,10 @@ class MainActivity : ComponentActivity() {
                     val alone = Modifier.besideHinge(layout.hinge)
                     CompositionLocalProvider(LocalDeletion provides graph.deleting::ask, LocalRenaming provides graph.renaming) {
                         if (searching) {
-                            val places = remember(graph) {
-                                SearchPlaces(
-                                    graph.agenda,
-                                    graph.lectures,
-                                    graph.stock,
-                                    graph.binding,
-                                    onThrowAway = graph.trash::throwAway,
-                                    onMakeCard = ::makeCard,
-                                    waitingCards = graph.cards.writer.waiting,
-                                )
+                            val cardsOf = remember { CardsOfLecture(::makeCard, { graph.search.open(Hit.keyOf(Hit.What.ITEM, it)) }, graph.cards.writer.waiting) }
+                            SearchScreen(layout, graph.search) {
+                                SearchDetail(layout, it, graph.search, graph.searchDetails, graph.agenda, graph.binding, cardsOf, graph.trash::throwAway)
                             }
-                            SearchScreen(layout, graph.search, places)
                         } else when (tab) {
                             Destination.HOME -> {
                                 val cards by graph.cards.deck.collectAsStateWithLifecycle()
@@ -207,11 +181,34 @@ class MainActivity : ComponentActivity() {
 
     /** To a destination, out of the search when it is over one. */
     private fun go(destination: Destination) {
-        leaveSearch()
+        (application as CampusLifeApplication).graph.search.leave()
         tab = destination
     }
 
-    private fun leaveSearch() = (application as CampusLifeApplication).graph.search.leave()
+    /** The search opens over every tab, and so each is left. */
+    private fun search() {
+        leaveAllBut(null)
+        (application as CampusLifeApplication).graph.search.start()
+    }
+
+    /** What ends as another tab than [at] is left for it: what plays there, the camera and what could be taken back. */
+    private fun leaveAllBut(at: Destination?) {
+        val graph = (application as CampusLifeApplication).graph
+        if (at != Destination.CAPTURE) {
+            graph.capture.closeCamera()
+            graph.stock.evidence.hush()
+        }
+        // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
+        if (at != Destination.AGENDA) graph.agenda.leave()
+        if (at != Destination.SETTINGS) graph.unnamed.evidence.hush()
+        if (at != Destination.INBOX) graph.citations.hush()
+        if (at != Destination.CARDS) graph.cardCitations.hush()
+        if (at != Destination.LECTURES) {
+            graph.lectures.hush()
+            graph.lectures.making.forgetUndo()
+        }
+        if (at != Destination.CAPTURE && at != Destination.LECTURES) graph.binding.forgetUndo()
+    }
 
     /** A screen lock the user set meanwhile shows as the app comes back. */
     override fun onResume() {
@@ -238,11 +235,15 @@ class MainActivity : ComponentActivity() {
     public override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action in RECORDING || intent.action == AlarmScheduler.ACTION_SHOW_ITEM) {
-            go(tabFor(intent))
-            chooseCourse(intent)
-            showItem(intent)
-        }
+        follow(intent)
+    }
+
+    /** What a notification opens, in the place of whatever shows; the search may be there with no activity before this one. Any other intent opens nothing. */
+    private fun follow(intent: Intent?) {
+        if (intent?.action !in RECORDING && intent?.action != AlarmScheduler.ACTION_SHOW_ITEM) return
+        go(tabFor(intent))
+        chooseCourse(intent)
+        showItem(intent)
     }
 
     /** A reminder's notification names its Item: the "할 일" tab shows it, or that this device does not have it (#117 decision 8). */
@@ -252,17 +253,14 @@ class MainActivity : ComponentActivity() {
 
     /** An Item pressed on home or on "카드 복습", on the "할 일" tab (#117, #15 decision 17). */
     internal fun openItem(itemId: String) {
-        leaveSearch()
+        go(Destination.AGENDA)
         (application as CampusLifeApplication).graph.agenda.open(itemId)
-        tab = Destination.AGENDA
     }
 
     /** A card for [lecture], of its course, on "카드 복습". */
     private fun makeCard(lecture: Lecture) {
-        val graph = (application as CampusLifeApplication).graph
-        leaveSearch()
-        graph.cards.writer.start(ItemCreate.CARD.copy(courseId = lecture.courseId, lecture = ItemCreate.OfLecture(lecture.id, lecture.title)))
-        tab = Destination.CARDS
+        go(Destination.CARDS)
+        (application as CampusLifeApplication).graph.cards.writer.start(ItemCreate.CARD.copy(courseId = lecture.courseId, lecture = ItemCreate.OfLecture(lecture.id, lecture.title)))
     }
 
     /** A pre-class notification names its course: the recording screen has it chosen, and the user taps start (D19). */
@@ -277,7 +275,6 @@ class MainActivity : ComponentActivity() {
      * tab closes it, so coming back never turns it on unasked.
      */
     internal fun takePhoto() {
-        leaveSearch()
         (application as CampusLifeApplication).graph.capture.openCamera()
         tab = Destination.CAPTURE
     }

@@ -34,10 +34,47 @@ import kotlinx.coroutines.launch
 class SearchModel(
     private val rows: () -> Flow<List<CachedRow>>,
     scope: CoroutineScope,
+    private val details: Details = NoDetails,
     private val wordsIn: (sha256: String) -> String? = { null },
 ) {
-    /** What there is to [query]: the things found, and how many were looked through. */
-    data class Found(val query: String, val hits: List<Hit>, val looked: Looked, val pending: Boolean = false)
+    /** What there is to [query]: the things found, and how many were looked through. All of one [turn] were read since the last deletion for good. */
+    data class Found(val query: String, val hits: List<Hit>, val looked: Looked, val pending: Boolean = false, val turn: Int = 0)
+
+    /**
+     * What shows the thing open as it lives on its own destination. This model alone opens and closes it, as something is
+     * pressed, left or gone, and never because a screen is made again. It is called with the lock of this model held, so it
+     * calls nothing here.
+     */
+    interface Details {
+        /**
+         * Opens the thing under [key] in the place of the one open; [hit] is what was found of it, null while it is not read.
+         * False when the one open may not be left now, and stays.
+         */
+        fun open(key: String, hit: Hit?): Boolean
+
+        /** One step back within the thing open; false when that would leave it. */
+        fun back(): Boolean
+
+        /** Ends what is open, sound and all. What was typed on it waits where it is opened again (D55). */
+        fun close()
+
+        fun saved(): Bundle?
+
+        /** What a process before this one had open ([saved]). */
+        fun restore(saved: Bundle)
+    }
+
+    private object NoDetails : Details {
+        override fun open(key: String, hit: Hit?) = true
+
+        override fun back() = false
+
+        override fun close() = Unit
+
+        override fun saved(): Bundle? = null
+
+        override fun restore(saved: Bundle) = Unit
+    }
 
     /** A turn of reading the rows; it begins anew with each. */
     private data class Reading(val on: Boolean = false, val turn: Int = 0)
@@ -82,7 +119,7 @@ class SearchModel(
                 combine(indexes, typed, ::Pair)
                     .mapLatest { (read, query) ->
                         val context = coroutineContext
-                        read to Found(query, read.find(wordsOf(query)) { context.ensureActive() }, read.looked, read.pending)
+                        read to Found(query, read.find(wordsOf(query)) { context.ensureActive() }, read.looked, read.pending, turn.turn)
                     }
                     .collect { (read, found) -> publish(turn, read, found) }
             }
@@ -95,10 +132,14 @@ class SearchModel(
         shown.value = found
         // As the rows have it now: it may be renamed, and one in the trash or deleted is there no more. A shared text is not
         // there either until it is read.
-        val key = chosen.value?.key ?: wanted
-        chosen.value = key?.let(read::hit) ?: chosen.value?.takeIf { read.pending }
+        val key = openKey() ?: return
+        chosen.value = read.hit(key) ?: chosen.value?.takeIf { read.pending }
         wanted = key.takeIf { chosen.value == null && read.pending }
+        if (openKey() == null) details.close()
     }
+
+    /** Holding [lock]: the key of the thing open, read or not. */
+    private fun openKey(): String? = chosen.value?.key ?: wanted
 
     fun start() = synchronized(lock) {
         on.value = true
@@ -109,16 +150,28 @@ class SearchModel(
         typed.value = words
     }
 
-    /** Opens the thing under [key], now or as the rows are read. */
-    fun open(key: String) = synchronized(lock) {
-        val here = index?.hit(key)
-        chosen.value = here
-        wanted = key.takeIf { here == null }
+    /** Opens the thing under [key], now or as the rows are read, and closes the one before; the one open, pressed again, stays as it is. */
+    fun open(key: String) {
+        synchronized(lock) {
+            val here = index?.hit(key)
+            if (key == openKey() || !details.open(key, here)) return
+            chosen.value = here
+            wanted = key.takeIf { here == null }
+        }
     }
 
+    /** The back key: a step back within the thing open, then out of it, and then out of the search. */
+    fun back() {
+        synchronized(lock) {
+            if (chosen.value == null) leave() else if (!details.back()) close()
+        }
+    }
+
+    /** Back to the results. */
     fun close() = synchronized(lock) {
         chosen.value = null
         wanted = null
+        details.close()
     }
 
     /** The search is left: its words, and all that was read, go with it. */
@@ -152,18 +205,21 @@ class SearchModel(
         if (!on.value) return null
         Bundle().apply {
             putString(WORDS, typed.value)
-            putString(OPEN, chosen.value?.key ?: wanted)
+            putString(OPEN, openKey())
+            putBundle(DETAILS, details.saved())
         }
     }
 
     fun restore(saved: Bundle) {
         type(saved.getString(WORDS).orEmpty())
-        saved.getString(OPEN)?.let(::open)
+        saved.getBundle(DETAILS)?.let(details::restore)
+        synchronized(lock) { wanted = saved.getString(OPEN) }
         start()
     }
 
     private companion object {
         const val WORDS = "words"
         const val OPEN = "open"
+        const val DETAILS = "details"
     }
 }

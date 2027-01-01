@@ -38,8 +38,10 @@ data class Hit(
 
     companion object {
         fun keyOf(what: What, id: String): String = "${what.name}:$id"
-    }
 
+        /** What [keyOf] made [key] of. */
+        fun ofKey(key: String): Pair<What, String> = What.valueOf(key.substringBefore(':')) to key.substringAfter(':')
+    }
 
     /** Unlike that of every other thing. */
     val key: String get() = keyOf(what, id)
@@ -102,7 +104,7 @@ class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
             val isTrashed: Boolean,
         ) : Read
 
-        /** [shared] is the sha256 of a text another app shared, null for a file. */
+        /** [shared] is the sha256 of a text another app shared, null for any other. What has no [name] either is not found itself. */
         class Attachment(val captureId: String, val name: Text?, val cameAs: Text?, val shared: String?) : Read
 
         class Capture(val note: Text?, val url: Text?, val day: LocalDate?) : Read
@@ -177,7 +179,7 @@ class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
             items[id]?.takeIf { it.kind == ItemKind.COURSE && !it.isTrashed }?.title?.shown
 
         /** The course of what [from] is about: one itself, or a lecture of it. */
-        fun courseAbout(vararg from: String): String? = from.asSequence()
+        fun courseAbout(from: List<String>): String? = from.asSequence()
             .flatMap { about[it].orEmpty().asSequence() }
             .sorted()
             .firstNotNullOfOrNull { to ->
@@ -193,7 +195,7 @@ class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
         var ofShared = 0
         for ((id, item) in items) {
             if (item.isTrashed) continue
-            val course = courseNamed(item.courseId) ?: courseAbout("item:$id").takeIf { item.kind != ItemKind.COURSE }
+            val course = courseNamed(item.courseId) ?: courseAbout(listOf("item:$id")).takeIf { item.kind != ItemKind.COURSE }
             entries += entry(Hit.What.ITEM, id, item.kind, item.title, course, item.day, item.progress, item.others)
             ofItems++
         }
@@ -202,21 +204,22 @@ class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
             // Without a name there is nothing to find until its words are read.
             val name = file.name ?: if (content != null) NONE else continue
             val others = listOfNotNull(file.cameAs?.takeIf { it.shown != name.shown }, content)
-            val course = courseAbout("attachment:$id", "capture:${file.captureId}")
+            val course = courseAbout(listOf("attachment:$id", "capture:${file.captureId}"))
             val what = if (file.shared == null) Hit.What.FILE else Hit.What.SHARED
             entries += entry(what, id, null, name, course, captures[file.captureId]?.day, null, others)
             if (file.shared == null) ofFiles++ else if (content != null) ofShared++
         }
-        val filled = attachments.values.mapTo(HashSet()) { it.captureId }
+        val parts = attachments.entries.groupBy({ it.value.captureId }) { "attachment:${it.key}" }
         for ((id, capture) in captures) {
             val texts = listOfNotNull(capture.note, capture.url)
             if (texts.isEmpty()) continue
+            val originals = parts[id].orEmpty()
             val what = when {
-                id in filled -> Hit.What.NOTE
+                originals.isNotEmpty() -> Hit.What.NOTE
                 capture.url != null -> Hit.What.ADDRESS
                 else -> Hit.What.QUICK_NOTE
             }
-            entries += entry(what, id, null, NONE, courseAbout("capture:$id"), capture.day, null, texts)
+            entries += entry(what, id, null, NONE, courseAbout(originals + "capture:$id"), capture.day, null, texts)
             ofWords++
         }
         entries.sortWith(SHOWN)
@@ -267,10 +270,11 @@ class IndexReader(private val wordsIn: (sha256: String) -> String? = { null }) {
 
     private fun attachmentOf(json: JsonObject): Read.Attachment? {
         val role = wireJson.decodeFromJsonElement(AttachmentRole.serializer(), json["role"] ?: return null)
-        if (role != AttachmentRole.FILE && role != AttachmentRole.TEXT) return null
+        val capture = json.string("capture_id") ?: return null
+        if (role != AttachmentRole.FILE && role != AttachmentRole.TEXT) return Read.Attachment(capture, name = null, cameAs = null, shared = null)
         val came = json.text("original_filename")
         val shared = if (role == AttachmentRole.TEXT) json.string("blob_sha256") ?: return null else null
-        return Read.Attachment(json.string("capture_id") ?: return null, json.text("title") ?: came, came, shared)
+        return Read.Attachment(capture, json.text("title") ?: came, came, shared)
     }
 
     /** The day of an instant, as it is in Korea, or of a local_date; null for neither. */

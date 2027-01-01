@@ -59,17 +59,19 @@ const val SEARCH_FIELD = "search-field"
 const val SEARCH_RESULTS = "search-results"
 
 /**
- * The search over every destination (#311 decision 11): the words typed, what has them all, and the thing pressed where it
- * lives ([places]), over the results or beside them. Back closes the thing first, and then the search.
+ * The search over every destination (#311 decision 11): the words typed, what has them all, and the thing pressed as [detail]
+ * shows it, over the results or beside them. Back closes the thing first, and then the search.
  */
 @Composable
-fun SearchScreen(layout: AppLayout, model: SearchModel, places: SearchPlaces, modifier: Modifier = Modifier) {
+fun SearchScreen(layout: AppLayout, model: SearchModel, modifier: Modifier = Modifier, detail: @Composable (Hit) -> Unit) {
     val words by model.words.collectAsStateWithLifecycle()
     val found by model.found.collectAsStateWithLifecycle()
     val open by model.open.collectAsStateWithLifecycle()
     // Registered before what is open, whose own way back comes first.
-    BackHandler(onBack = { if (open != null) model.close() else model.leave() })
+    BackHandler(onBack = model::back)
+    // Kept here, as one pane has the results go while a thing is open.
     val list = rememberLazyListState()
+    TopForOtherWords(list, found?.query)
     val field = remember { FocusRequester() }
     val first = remember { FocusRequester() }
     // Taken once: a fold must not bring the keyboard back over what is being read.
@@ -86,10 +88,7 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, places: SearchPlaces, mo
         list = {
             Column(Modifier.fillMaxSize()) {
                 Field(words, model::type, model::leave, field) { if (found?.hits.orEmpty().isNotEmpty()) first.requestFocus() }
-                Results(found, open?.key, list, first) { hit ->
-                    places.open(hit)
-                    model.open(hit.key)
-                }
+                Results(found, open?.key, placeIn(list, found), first) { model.open(it.key) }
             }
         },
         detail = {
@@ -97,10 +96,33 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, places: SearchPlaces, mo
             if (hit == null) {
                 Text(stringResource(R.string.search_none_open), Modifier.padding(16.dp))
             } else {
-                places.Detail(layout, hit, model)
+                detail(hit)
             }
         },
     )
+}
+
+/** Other words begin at the top of what they find; the same ones, read or shown again, do not. */
+@Composable
+private fun TopForOtherWords(list: LazyListState, query: String?) {
+    var shownFor by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(query) {
+        if (query == null || query == shownFor) return@LaunchedEffect
+        list.requestScrollToItem(0)
+        shownFor = query
+    }
+}
+
+/**
+ * Where the results [found] are scrolled, [kept] but while they are read anew and are not all there: a list too short for the
+ * place would lose it.
+ */
+@Composable
+private fun placeIn(kept: LazyListState, found: SearchModel.Found?): LazyListState {
+    var placedIn by remember { mutableStateOf<Int?>(null) }
+    val isWhole = found != null && (!found.pending || placedIn == found.turn || kept.firstVisibleItemIndex == 0)
+    if (isWhole) placedIn = found?.turn
+    return if (isWhole) kept else rememberLazyListState()
 }
 
 @Composable
@@ -132,13 +154,6 @@ private fun Field(words: String, onType: (String) -> Unit, onLeave: () -> Unit, 
 @Composable
 private fun Results(found: SearchModel.Found?, open: String?, state: LazyListState, first: FocusRequester, onOpen: (Hit) -> Unit) {
     val sought = remember(found?.query) { wordsOf(found?.query.orEmpty()) }
-    // Other words begin at the top of what they find.
-    var shownFor by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(found?.query) {
-        val query = found?.query ?: return@LaunchedEffect
-        if (query != shownFor) state.scrollToItem(0)
-        shownFor = query
-    }
     LazyColumn(Modifier.fillMaxSize().testTag(SEARCH_RESULTS), state, contentPadding = PaddingValues(16.dp)) {
         item(key = "told") { Told(found, sought) }
         itemsIndexed(found?.hits.orEmpty(), key = { _, hit -> hit.key }) { at, hit ->

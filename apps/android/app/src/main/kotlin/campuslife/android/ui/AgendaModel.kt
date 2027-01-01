@@ -131,6 +131,23 @@ class AgendaModel(
         creator.leave()
     }
 
+    /** What is open on the tab: the Item, and the [Form], over it or of a new one. */
+    data class Place(val itemId: String?, val form: Form?) {
+        /** A form by its [ItemCreator.Form.key]. */
+        data class Form(val key: String?)
+    }
+
+    /** What is open now, for the search to [putBack] once the Item it opens here is closed. */
+    fun place(): Place = Place(opened.value, creator.form.value?.let { Place.Form(it.key) })
+
+    /** Opens what was open at [place] in the place of what is now, whose form, typed on, is set aside. */
+    fun putBack(place: Place) {
+        editor.leave()
+        creator.setAside()
+        opened.value = place.itemId
+        place.form?.let { creator.reopen(it.key) }
+    }
+
     /** What is typed on the forms ([ItemCreator.restore]). */
     fun restore(saved: Bundle) = creator.restore(saved, data::itemOrTrashed)
 

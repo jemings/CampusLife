@@ -84,7 +84,7 @@ class CardsOfLecture(
  * "강의" (#179): the lectures, and of the one open its AI note, with its materials, recordings and photos beside it or, in
  * one pane, after it. A material opens over their list and leaves the note beside it; in one pane it covers the page. So
  * the note is always the detail pane's and a material the list pane's, and a fold moves neither. [list] and [page] are
- * where the lectures and the page of the one open are scrolled.
+ * where the lectures and the page of the one open are scrolled. [onLeave] is what leaves the lecture open.
  */
 @Composable
 fun LecturesScreen(
@@ -97,6 +97,7 @@ fun LecturesScreen(
     binding: BindingModel? = null,
     onThrowAway: ((Lecture) -> Unit)? = null,
     cardsOf: CardsOfLecture? = null,
+    onLeave: () -> Unit = model::leave,
 ) {
     val open by model.open.collectAsStateWithLifecycle()
     val lectures by model.list.collectAsStateWithLifecycle()
@@ -109,7 +110,8 @@ fun LecturesScreen(
     val writes by model.making.state.collectAsStateWithLifecycle()
     KeepLit(heard?.playing == Playing.Sounding)
     MaterialExport(model, material)
-    BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = model::back)
+    val actions = model.leftBy(onLeave)
+    BackHandler(enabled = open != null && material?.step != Step.Saving, onBack = { if (open?.material != null) model.close() else onLeave() })
     val lecture = open
     val detail = found?.takeIf { it.id == lecture?.session }
     val shown = lecture?.material
@@ -129,17 +131,22 @@ fun LecturesScreen(
             when {
                 lecture == null -> Listed(lectures, model, list)
                 shown != null -> MaterialPane(shown, material, detail, model, viewer)
-                else -> Beside(detail, material, model, beside, binding, cardsOf)
+                else -> Beside(detail, material, actions, beside, binding, cardsOf)
             }
         },
         detail = {
             if (lecture == null) {
                 Text(stringResource(R.string.lectures_choose), Modifier.padding(16.dp))
             } else {
-                Page(lecture, detail, note, material, refused, cards, writes, model.making, model, page, alone = !layout.twoPanes, binding, onThrowAway, cardsOf)
+                Page(lecture, detail, note, material, refused, cards, writes, model.making, actions, page, alone = !layout.twoPanes, binding, onThrowAway, cardsOf)
             }
         },
     )
+}
+
+/** These, but for what leaves the lecture, which is [onLeave]. */
+private fun LectureActions.leftBy(onLeave: () -> Unit): LectureActions = object : LectureActions by this {
+    override fun leave() = onLeave()
 }
 
 @Composable

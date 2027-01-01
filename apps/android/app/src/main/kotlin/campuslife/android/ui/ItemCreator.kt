@@ -158,6 +158,13 @@ class ItemCreator(
         aside.update { if (isUnsaved(form, storing)) it + (form.key to form) else it - form.key }
     }
 
+    /** Opens the form set aside under [key] ([Form.key]) again, as it was typed; nothing when there is none any more. */
+    fun reopen(key: String?) {
+        val kept = aside.value[key] ?: return
+        aside.update { it - key }
+        opened.value = kept
+    }
+
     fun type(change: (ItemCreate.Draft) -> ItemCreate.Draft) = typing { it.copy(draft = change(it.draft), refusal = null) }
 
     fun typeReminder(date: String, time: String) = typing { it.copy(reminder = Reminder(date, time)) }

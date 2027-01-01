@@ -70,6 +70,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.RenamingModel
+import campuslife.android.ui.SearchDetails
 import campuslife.android.ui.SearchModel
 import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
@@ -240,10 +241,12 @@ class AppGraph(
     val materials: MaterialFiles by lazy { MaterialFiles(files) }
 
     /** "자료" in the capture tab. */
-    val stock: StockModel by lazy {
+    val stock: StockModel by lazy(::stockModel)
+
+    private fun stockModel(): StockModel {
         val lectures = Lectures(db, items)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        StockModel(lectures.observeStock(), lectures, materials::open, MaterialShelf(db)::named, materialsModel(MaterialShelf(db).observe()), player, scope)
+        return StockModel(lectures.observeStock(), lectures, materials::open, MaterialShelf(db)::named, materialsModel(MaterialShelf(db).observe()), player, scope)
             .also { forgetsMaterial(it.evidence) }
     }
 
@@ -264,8 +267,11 @@ class AppGraph(
 
     /** The search, over every destination. */
     val search: SearchModel by lazy {
-        SearchModel({ db.cache().observeSearchRows() }, CoroutineScope(SupervisorJob() + Dispatchers.Default)) { sharedWords(files, it) }
+        SearchModel({ db.cache().observeSearchRows() }, CoroutineScope(SupervisorJob() + Dispatchers.Default), searchDetails) { sharedWords(files, it) }
     }
+
+    /** What is open in the search, with lectures and things of its own: those open on their destinations stay. */
+    val searchDetails: SearchDetails by lazy { SearchDetails(agenda, lecturesModel(), stockModel(), scope) }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
@@ -323,20 +329,20 @@ class AppGraph(
     }
 
     /** "강의" (#179); it opens a session's materials in a model of its own. */
-    val lectures: LecturesModel by lazy {
-        LecturesModel(
-            Lectures(db, items),
-            materials::open,
-            MaterialShelf(db)::named,
-            player,
-            ::materialsModel,
-            CardMaker(owner, items),
-            clock,
-            CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        ).also {
-            forgets += { it.forgetGone(::hasItem) }
-            forgetsMaterial(it.evidence)
-        }
+    val lectures: LecturesModel by lazy(::lecturesModel)
+
+    private fun lecturesModel() = LecturesModel(
+        Lectures(db, items),
+        materials::open,
+        MaterialShelf(db)::named,
+        player,
+        ::materialsModel,
+        CardMaker(owner, items),
+        clock,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    ).also {
+        forgets += { it.forgetGone(::hasItem) }
+        forgetsMaterial(it.evidence)
     }
 
     /** The app's one player, whatever destination plays (#236 decision 10); nothing plays while [recordings] records, a paused recording too. */
