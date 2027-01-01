@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                     status = statusLines(settings.deviceSecure, recording, timetable) + listOfNotNull(trashLine(graph.trash), deletingLine(graph.deleting)),
                 ) { layout ->
                     // A screen made again under the search leaves no tab: each was left as the search opened.
-                    LaunchedEffect(tab) { if (!graph.search.searching.value) leaveAllBut(tab) }
+                    LaunchedEffect(tab, searching) { if (!searching) leaveAllBut(tab) }
                     // Evidence stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
                     val cardsList = rememberLazyListState()
