@@ -205,7 +205,7 @@ private fun LazyListScope.has(detail: LectureDetail, material: Session?, actions
     }
     if (detail.words.isNotEmpty()) {
         item(key = "words") { LectureHeading(stringResource(R.string.lectures_words)) }
-        items(detail.words, key = { "words:${it.id}" }) { ThingRow(it, on, material, of = of) }
+        items(detail.words, key = { it.id }) { ThingRow(it, on, material, of = of) }
     }
     val lecture = detail.lecture
     if (cardsOf != null && lecture != null) {

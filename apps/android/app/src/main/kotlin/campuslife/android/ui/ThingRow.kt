@@ -125,7 +125,8 @@ internal fun ThingRow(
             }
             // The one open keeps the name it was opened under until it is closed.
             if (thing is Thing.File) Renames(name, free && open?.let { thing.isOpen(it.subject.key) } != true) { file(thing.entry.attachment.id) }
-            if (on.binding != null) BindsThing(thing, name, of, on.binding)
+            // A tie of their whole Capture would hold its files too: those are bound each by itself.
+            if (on.binding != null && !(thing is Thing.Words && thing.hasFiles)) BindsThing(thing, name, of, on.binding)
             DeletesThing(thing, name, free)
         }
     }

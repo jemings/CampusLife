@@ -91,7 +91,7 @@ class Lectures(
         val things = shelf.shelfOf(rows).map(Thing::File) +
             photosOf(attachments, captures).map(Thing::Photo) +
             recordingsOf(attachments, attachments, captures).map(Thing::Sound) +
-            captures.values.filter { it.id !in filled }.mapNotNull(::wordsOf)
+            captures.values.mapNotNull { wordsOf(it, hasFiles = it.id in filled) }
         val parts = attachments.groupBy { if (it.role == AttachmentRole.AUDIO_SEGMENT) it.captureId else it.id }
         val shownIn = things.associate { thing ->
             val refs = parts[thing.id].orEmpty().map { "$ATTACHMENT${it.id}" } + "$CAPTURE${thing.capture}"
@@ -100,8 +100,8 @@ class Lectures(
         return Stock(things.sortedWith(compareByDescending<Thing, Instant?>(nullsFirst<Instant>()) { it.at }.thenBy { it.id }), shownIn, captures.keys)
     }
 
-    /** What [capture], which has no file, says; null when it says nothing. */
-    private fun wordsOf(capture: Capture): Thing.Words? = Thing.Words(capture).takeIf { it.text.isNotEmpty() }
+    /** What [capture] says itself; null when it says nothing. */
+    private fun wordsOf(capture: Capture, hasFiles: Boolean): Thing.Words? = Thing.Words(capture, hasFiles).takeIf { it.text.isNotEmpty() }
 
     private fun citedOf(locators: Set<Locator>, rows: List<CachedRow>, read: FeedRead): CitedRows {
         val cited = rows.mapNotNull { read(it, Attachment.serializer()) }
@@ -179,7 +179,7 @@ class Lectures(
             photos = photosOf(inputs, captures),
             recordings = recordingsOf(inputs, attachments, captures),
             words = (captures.values - attachments.mapNotNullTo(HashSet()) { captures[it.captureId] }).filter { "$CAPTURE${it.id}" in about }
-                .mapNotNull(::wordsOf).sortedWith(compareBy({ it.at }, { it.id })),
+                .mapNotNull { wordsOf(it, hasFiles = false) }.sortedWith(compareBy({ it.at }, { it.id })),
             cards = about.filter { it.startsWith(ITEM) }.mapNotNull { items.item(it.removePrefix(ITEM)) }.filter { it.kind == ItemKind.FLASHCARD }
                 .map { LectureCard(it.id, it.title) }.sortedWith(compareBy({ it.front }, { it.id })),
         )

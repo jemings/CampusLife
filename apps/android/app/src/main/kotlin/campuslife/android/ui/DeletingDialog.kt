@@ -94,7 +94,7 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
 
 /** What is left of the record of its own Capture, as [CaptureList] shows it then; nothing of one that never was, or that its other originals show. */
 private fun recordLinesOf(plan: Deleting.Plan): List<Int> = listOfNotNull(
-    R.string.deleting_no_sound_stays.takeIf { plan.photosStay > 0 && plan.othersStay == 0 },
+    R.string.deleting_no_sound_stays.takeIf { plan.photosStay > 0 && plan.othersStay == 0 && !plan.wordsStay },
     R.string.deleting_words_stay.takeIf { plan.wordsStay },
     R.string.deleting_record_stays.takeIf { plan.captures > 0 && plan.photosStay == 0 && plan.othersStay == 0 && !plan.wordsStay },
 )

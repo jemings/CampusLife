@@ -126,7 +126,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
     fun plan(thing: Thing): Answer = db.inTransaction { if (thing is Thing.Words) planOfWhole(thing) else planOfOriginal(thing) }
 
     private fun planOfWhole(thing: Thing.Words): Answer {
-        val capture = thing.id
+        val capture = thing.capture
         if (db.cache().get(EntityName.CAPTURE.value, capture) == null) return Answer.Gone
         val own = partsOf(thing)
         val elsewhere = attachments(blobs = own.mapTo(HashSet()) { it.blobSha256 }).filter { it.captureId != capture }.mapTo(HashSet()) { it.blobSha256 }
@@ -214,7 +214,7 @@ class Deleting(private val owner: OwnerDevice, private val clear: (Trace, Gone) 
     private fun partsOf(thing: Thing): List<Attachment> = when (thing) {
         is Thing.File, is Thing.Photo -> attachments(ids = setOf(thing.id))
         is Thing.Sound -> soundOf(thing.capture)
-        is Thing.Words -> attachments(captures = setOf(thing.id))
+        is Thing.Words -> attachments(captures = setOf(thing.capture))
     }
 
     private fun soundOf(capture: String): List<Attachment> = attachments(captures = setOf(capture)).filter { it.role == AttachmentRole.AUDIO_SEGMENT }
