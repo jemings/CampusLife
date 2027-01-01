@@ -265,6 +265,18 @@ class DeletingTest {
         assertEquals(Deleting.Answer.Gone, deleting.plan(whole))
     }
 
+    @Test
+    fun `an Item that only cites a moment of a recording is named when the whole Capture goes`() {
+        val capture = phone.captures.capture(
+            Origin(OriginType.RECORD),
+            listOf(Incoming({ "소리".byteInputStream() }, NewFile(AttachmentRole.AUDIO_SEGMENT, CloudPolicy.LOCAL_ONLY, seq = 0))),
+            userNote = "강의실이 바뀜",
+        )
+        citing("3분의 카드", """{"v":1,"kind":"media_time","capture":"$capture","start_ms":0,"end_ms":1000}""")
+
+        assertEquals(mapOf("3분의 카드" to true), chosen(Thing.Words(captureOf(capture))))
+    }
+
     /** It was written from what was shared elsewhere, whose whole is there still. */
     @Test
     fun `an Item of another Capture that cites a file of this one keeps what it says of its own whole`() {
