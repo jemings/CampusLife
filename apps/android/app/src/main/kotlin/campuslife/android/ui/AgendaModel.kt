@@ -132,7 +132,7 @@ class AgendaModel(
     }
 
     /** What is typed on the forms ([ItemCreator.restore]). */
-    fun restore(saved: Bundle) = creator.restore(saved, data::item)
+    fun restore(saved: Bundle) = creator.restore(saved, data::itemOrTrashed)
 
     /** The tab shows again, as the screen resumes: the day is read again from the clock. */
     fun lookAgain() = today.lookAgain()

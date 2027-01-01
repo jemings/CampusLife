@@ -231,29 +231,10 @@ class EveryTraceTest {
         assertEquals("the Captures whose originals went stay, and the one with the note does not", captures.dropLast(1).toSet(), graph.db.cache().rowsOf("capture").map { it.id }.toSet())
     }
 
-    /** It is on no screen as it waits, and is saved as the app is put away. */
-    @Test
-    fun `a card half made for a lecture that is deleted for good says nothing of it any more`() = offMain {
-        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
-        val course = make(ItemKind.COURSE, "자료구조", "{}")
-        val lecture = make(ItemKind.LECTURE_SESSION, SECRET, """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
-        val writer = graph.cards.writer
-        writer.start(ItemCreate.CARD.copy(courseId = course, lecture = ItemCreate.OfLecture(lecture, SECRET)))
-        writer.type { it.copy(title = "루트란?") }
-        writer.setAside()
-        graph.items.delete(EntityRef(MutableEntity.ITEM, lecture))
-
-        graph.trash.deleteForGood(setOf(lecture))
-
-        runBlocking { withTimeout(10_000) { while (SECRET in "${writer.typed()}") delay(20) } }
-        assertEquals(listOf("루트란?"), writer.typed().map { it.draft.title })
-    }
-
     /** A half-typed name, a form of a course, what can be taken back and what is open all say it. */
     @Test
     fun `no model keeps the name of a lecture, a course or a file that is deleted for good`() = offMain {
         fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
-        fun until(holds: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!holds()) delay(20) } }
         val course = make(ItemKind.COURSE, "$SECRET 과목", "{}")
         val lecture = make(ItemKind.LECTURE_SESSION, "$SECRET 강의", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
         val capture = graph.captures.capture(Origin(OriginType.IMPORT), listOf(incoming("자료", AttachmentRole.FILE, "$SECRET.txt")))
@@ -284,6 +265,62 @@ class EveryTraceTest {
         graph.trash.deleteForGood(setOf(course, lecture))
 
         until { words().none { SECRET in it } }
+    }
+
+    /** One may change one's mind for as long as the trash keeps it. */
+    @Test
+    fun `what is typed over what is in the trash is there as that is restored, the process dead or not, and ends as it goes for good`() = offMain {
+        fun make(kind: ItemKind, title: String, fields: String) = graph.items.create(ItemData(kind, title, fields = wireJson.parseToJsonElement(fields).jsonObject))
+        val course = make(ItemKind.COURSE, "자료구조", "{}")
+        val lecture = make(ItemKind.LECTURE_SESSION, "1강", """{"course_id":"$course","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val (task, other) = listOf("보고서", "다른 일").map { make(ItemKind.TASK, it, """{"progress":"planned"}""") }
+        val ofLecture = ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture(lecture, "1강"))
+        fun typed() = graph.run {
+            listOf(
+                renaming.asked.value?.typed, agenda.creator.typed().singleOrNull()?.draft?.body, agenda.editor.reminder.value?.date,
+                agenda.editor.due.value?.date, cards.writer.typed().singleOrNull()?.draft?.title,
+            )
+        }
+        val all = listOf("트리의 순회", "한 쪽", "2026-03-04", "2026-03-05", "루트란?")
+        graph.renaming.lecture(lecture)
+        until { graph.renaming.asked.value != null }
+        graph.renaming.type(all[0])
+        graph.renaming.setAside()
+        graph.agenda.creator.run { change(graph.items.item(task)!!); type { it.copy(body = all[1]) }; setAside() }
+        graph.agenda.editor.run { typeReminder(task, all[2], ""); startDue(graph.items.item(task)!!); typeDue(all[3], "") }
+        graph.cards.writer.run { start(ofLecture); type { it.copy(title = all[4]) }; setAside() }
+        for (id in listOf(lecture, task, other)) graph.items.delete(EntityRef(MutableEntity.ITEM, id))
+
+        graph.trash.deleteForGood(setOf(other))
+        until { graph.db.cache().get("item", other) == null }
+        graph.upkeep.run()
+        // The names are in an order of their own, and nothing tells that one was looked at and stays.
+        repeat(20) {
+            Thread.sleep(20)
+            assertEquals(all, typed())
+        }
+
+        val saved = graph.run { listOf(renaming.saved(), agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved()) }.map { it!! }
+        graph.renaming.close()
+        graph.agenda.creator.forget { false }
+        graph.agenda.editor.forget { false }
+        graph.cards.writer.forget { false }
+        graph.cards.writer.cancel()
+        graph.renaming.restore(saved[0])
+        graph.agenda.restore(saved[1])
+        graph.agenda.editor.restore(saved[2])
+        graph.cards.writer.restore(saved[3], graph.items::itemOrTrashed)
+        until { typed() == all }
+
+        for (id in listOf(lecture, task)) graph.items.restore(EntityRef(MutableEntity.ITEM, id))
+        graph.cards.writer.start(ofLecture)
+        assertEquals(all[4], graph.cards.writer.form.value?.draft?.title)
+        graph.renaming.lecture(lecture)
+        until { graph.renaming.asked.value?.run { isOpen && this.typed == all[0] } == true }
+
+        for (id in listOf(lecture, task)) graph.items.delete(EntityRef(MutableEntity.ITEM, id))
+        graph.trash.deleteForGood(setOf(lecture, task))
+        until { typed().all { it == null } }
     }
 
     /** The app may live on for the thirty days an Item is in the trash. */
@@ -322,6 +359,8 @@ class EveryTraceTest {
     }
 
     private fun captureOf(id: String) = wireJson.decodeFromString(Capture.serializer(), graph.db.cache().get("capture", id)!!.data)
+
+    private fun until(holds: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!holds()) delay(20) } }
 
     /** Room refuses the main thread. */
     private fun offMain(work: () -> Unit) {

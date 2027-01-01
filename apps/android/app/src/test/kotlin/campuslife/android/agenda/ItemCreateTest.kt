@@ -87,7 +87,7 @@ class ItemCreateTest {
 
         assertEquals(listOf("연습실", "연습실"), (ItemCreate.check(weekly) as Checked.Ok).items.map { it.body })
         assertEquals(null, single(Draft(title = "x", body = " \n")).body)
-        assertEquals(refused(Refusal.BODY_TOO_LONG), ItemCreate.check(Draft(title = "x", body = "가".repeat(100_001))))
+        assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(Draft(title = "x", body = "가".repeat(100_001))))
     }
 
     @Test
@@ -95,7 +95,13 @@ class ItemCreateTest {
         val made = single(Draft(kind = ItemKind.TASK, title = "  보고서 "))
         assertEquals(ItemData(kind = ItemKind.TASK, title = "보고서", fields = json("""{"progress":"planned"}""")), made)
         assertEquals(refused(Refusal.NO_TITLE), ItemCreate.check(Draft(title = "   ")))
-        assertEquals(refused(Refusal.TITLE_TOO_LONG), ItemCreate.check(Draft(title = "가".repeat(100_001))))
+        assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(Draft(title = "가".repeat(100_001))))
+        val long = "a".repeat(600_000)
+        val event = Draft(ItemKind.EVENT, "x", date = "2026-03-05", time = "10:00", endDate = "2026-03-05", endTime = "11:00")
+        for (typed in listOf(event.copy(date = long), event.copy(time = long), event.copy(endDate = long), event.copy(endTime = long))) assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(typed))
+        val weekly = Draft(title = "x", repeat = true, weekdays = setOf(1), start = "10:00", end = "11:00", from = "2026-03-02", until = "2026-03-30")
+        for (typed in listOf(weekly.copy(start = long), weekly.copy(end = long), weekly.copy(from = long), weekly.copy(until = long))) assertEquals(refused(Refusal.TOO_LONG), ItemCreate.check(typed))
+        assertEquals("what is hidden does not count", true, ItemCreate.check(weekly.copy(date = long)) is Checked.Ok)
     }
 
     @Test

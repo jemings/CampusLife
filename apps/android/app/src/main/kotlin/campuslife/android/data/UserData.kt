@@ -147,11 +147,11 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
         return made
     }
 
-    /** What the row [ref] has at [keys] now, for an edit to go over; null when it is not shown. */
-    fun drawn(ref: EntityRef, keys: Set<String>): Drawn? {
+    /** What the row [ref] has at [keys] now, for an edit to go over; null when it is not here, or in the trash unless [orTrashed]. */
+    fun drawn(ref: EntityRef, keys: Set<String>, orTrashed: Boolean = false): Drawn? {
         // Before the row: a write between the two is this phone's own, which the edit follows.
         val newest = db.outbox().keptOf(ref.entity.wireName(), ref.id).lastOrNull()?.mutationId
-        val row = rowOf(ref)?.takeUnless(::isDeleted) ?: return null
+        val row = rowOf(ref)?.takeIf { orTrashed || !isDeleted(it) } ?: return null
         return Drawn(keys.associateWith { valueAt(row, it) }, Mark(newest))
     }
 
@@ -219,6 +219,9 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
     /** What [observeItem] shows now. */
     fun item(id: String): ItemView? = heldOf(db.cache().item(id)).item
 
+    /** The Item [id], in the trash or not; null for one that is gone for good. */
+    fun itemOrTrashed(id: String): ItemView? = db.cache().item(id)?.let { viewOf(it, wireJson.parseToJsonElement(it.json).jsonObject) }
+
     /**
      * The Items a conflict line shows on (#117 decisions 5, 6), each with the keys of [CONFLICT_KEYS] whose latest
      * answered Mutation from this phone did not write that key, as long as the Outbox keeps the answer ([OwnerDevice.look]). A
@@ -241,9 +244,13 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
 
     private fun heldOf(held: ItemRow?): Held {
         val row = held?.let { wireJson.parseToJsonElement(it.json).jsonObject } ?: return Held(null, trashed = false)
-        if (isDeleted(row)) return Held(null, trashed = true)
-        return Held(ItemView(held.id, ItemKind(row.getValue("kind").jsonPrimitive.content), row, Mark(held.newest)), trashed = false)
+        return if (isDeleted(row)) Held(null, trashed = true) else Held(viewOf(held, row), trashed = false)
     }
+
+    private fun viewOf(held: ItemRow, row: JsonObject) = ItemView(held.id, ItemKind(row.getValue("kind").jsonPrimitive.content), row, Mark(held.newest))
+
+    /** Whether the row [ref] names is here, in the trash or not. */
+    fun holds(ref: EntityRef): Boolean = rowOf(ref) != null
 
     /** Whether the row [ref] names is there and not in the trash; within a write. */
     internal fun shows(ref: EntityRef): Boolean = rowOf(ref)?.let { !isDeleted(it) } == true

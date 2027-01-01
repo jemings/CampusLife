@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(RENAMING)?.let(graph.renaming::restore)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
-            savedInstanceState.getBundle(CARD_FORMS)?.let { graph.cards.writer.restore(it) }
+            savedInstanceState.getBundle(CARD_FORMS)?.let { graph.cards.writer.restore(it, graph.items::itemOrTrashed) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
             savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
             savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }

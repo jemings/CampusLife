@@ -132,7 +132,7 @@ class InboxModel(private val review: Review, private val scope: CoroutineScope) 
 
     /** Ends what is typed on the Captures that have nothing of theirs here any more: it may be their words. */
     fun forgetGone() {
-        val gone = beginning.value.run { makes.keys + failed.keys + asked }.filterNot(review::hasWords)
+        val gone = beginning.value.makes.keys.filterNot(review::hasWords)
         beginning.update { gone.fold(it) { begun, id -> begun.without(id) } }
     }
 

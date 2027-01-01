@@ -57,17 +57,12 @@ class ItemCreator(
         val of: UserData.ItemView? = null,
         /** What it opened with. */
         internal val began: ItemCreate.Draft = draft,
-        /**
-         * What tells it from another set aside: the Item it changes, or the lecture its card was begun for, which may be gone
-         * since; null for any other new one.
-         */
-        val key: String? = of?.id ?: draft.lecture?.id,
     ) {
+        /** What tells it from another set aside: the Item it changes, or the lecture its card is for; null for any other new one. */
+        val key: String? get() = of?.id ?: draft.lecture?.id
+
         /** Whether anything was typed on it. */
         val isTyped: Boolean get() = reminder != Reminder() || draft != began
-
-        /** Whether it is a new one that [ItemCreator.start] alone leads to. */
-        internal val isFree: Boolean get() = of == null && draft.lecture == null
 
         /** What is typed, without a course that was chosen and [has] says is gone; the one its Item came with stays. */
         internal fun withCourse(has: (id: String) -> Boolean): ItemCreate.Draft =
@@ -110,8 +105,8 @@ class ItemCreator(
         val open = opened.value
         if (open != null && open.key == new.key) return
         setAside()
-        val kept = aside.value.run { this[new.key] ?: values.firstOrNull { new.isFree && it.isFree } }
-        aside.update { it - if (kept == null) new.key else kept.key }
+        val kept = aside.value[new.key]
+        aside.update { it - new.key }
         opened.value = when {
             kept == null -> new
             kept.of == null || new.of == null -> kept
@@ -122,28 +117,28 @@ class ItemCreator(
     /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */
     fun saved(): Bundle? = typed().toBundle(open = opened.value)
 
-    /** Takes up what [saved] gave, over the Items as [find] has them; over one that is gone since, nothing. */
+    /** Takes up what [saved] gave, over the Items and the lectures as [find] has them; over one that is gone since, nothing. */
     fun restore(saved: Bundle, find: (itemId: String) -> UserData.ItemView? = { null }) {
         for (form in typedOf(saved)) {
-            if (form.of == null) restore(form, form.draft, form.began) else scope.launch { find(form.of)?.let { restore(form, form.over(it), ItemChange.draftOf(it), it) } }
+            val over = form.of ?: form.draft.lecture?.id
+            if (over == null) restore(form, form.draft, form.began) else scope.launch { find(over)?.let { restore(form, it) } }
         }
     }
+
+    private fun restore(saved: TypedForm, found: UserData.ItemView) =
+        if (saved.of == null) restore(saved, saved.draft, saved.began) else restore(saved, saved.over(found), ItemChange.draftOf(found), found)
 
     /** One that was open is set aside when another was opened since. */
     private fun restore(saved: TypedForm, draft: ItemCreate.Draft, began: ItemCreate.Draft, view: UserData.ItemView? = null) {
-        val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = began, key = saved.key)
+        val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = began)
         if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.update { mapOf(form.key to form) + it }
     }
 
-    /** Ends what is typed over an Item, and lets go of a lecture, that is not [here] any more: its words are to be nowhere. */
+    /** Ends what is typed over an Item, or for a lecture, that is not [here] any more: it was deleted for good. */
     fun forget(here: (itemId: String) -> Boolean) {
-        fun Form.left(): Form? = when {
-            of != null && !here(of.id) -> null
-            draft.lecture != null && !here(draft.lecture.id) -> copy(draft = draft.copy(lecture = null), began = began.copy(lecture = null))
-            else -> this
-        }
-        opened.update { it?.left() }
-        aside.update { forms -> forms.values.mapNotNull { it.left() }.associateBy { it.key } }
+        fun isOver(key: String?) = key != null && !here(key)
+        opened.update { form -> form?.takeUnless { isOver(it.key) } }
+        aside.update { forms -> forms.filterKeys { !isOver(it) } }
     }
 
     /** What is typed and not stored: the form open first, and those set aside. */
@@ -173,7 +168,7 @@ class ItemCreator(
         val at = ItemEdits.typedInstant(form.reminder.date, form.reminder.time)
         when {
             draft.repeats -> form.copy(refusal = ItemCreate.Refusal.REMINDERS_ON_REPEAT)
-            at == null -> form.copy(refusal = ItemCreate.Refusal.NOT_A_TIME)
+            at == null -> form.copy(refusal = ItemCreate.refusalOf(ItemEdits.noTime(form.reminder.date, form.reminder.time)))
             at in draft.reminders -> form.copy(refusal = ItemCreate.Refusal.REMINDER_TWICE)
             else -> form.copy(draft = draft.copy(reminders = draft.reminders + at), reminder = Reminder(), refusal = null)
         }

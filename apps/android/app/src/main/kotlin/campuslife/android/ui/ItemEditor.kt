@@ -111,7 +111,7 @@ class ItemEditor(
     fun addReminder(view: UserData.ItemView) {
         if (typingDue(view.id)) return refuse(view.id, ItemEdits.Refusal.DUE_OPEN)
         val draft = reminderDraft.value?.takeIf { it.itemId == view.id } ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
-        val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.Refusal.NOT_A_TIME)
+        val at = ItemEdits.typedInstant(draft.date, draft.time) ?: return refuse(view.id, ItemEdits.noTime(draft.date, draft.time))
         writeReminders(view, stored = { reminderDraft.compareAndSet(draft, null) }) { held -> ItemEdits.added(held, at) }
     }
 
@@ -246,24 +246,22 @@ class ItemEditor(
 
     /** What is typed and not stored, for a process the system kills to leave behind ([restore]); null for nothing. */
     fun saved(): Bundle? {
-        val due = dueDraft.value?.takeIf { it.isTyped && !it.saving }
-        val reminder = reminderDraft.value
-        if (due == null && reminder == null) return null
-        return Bundle().apply {
-            due?.run {
+        val due = dueDraft.value?.takeIf { it.isTyped && !it.saving }?.run {
+            Bundle().apply {
                 putStringArray(DUE, arrayOf(itemId, date, time))
                 putBoolean(MOVE, moveReminders)
             }
-            reminder?.run { putStringArray(REMINDER, arrayOf(itemId, date, time)) }
         }
+        val reminder = reminderDraft.value?.run { Bundle().apply { putStringArray(REMINDER, arrayOf(itemId, date, time)) } }
+        return listOfNotNull(due, reminder).kept(FIELD_CHARS).takeUnless { it.isEmpty() }?.let { each -> Bundle().apply { each.forEach(::putAll) } }
     }
 
     /** Takes up what [saved] gave, over the due time as the Item has it now; over an Item that is gone since, nothing. */
     fun restore(saved: Bundle) = writes.add {
-        fun typed(key: String) = saved.getStringArray(key)?.takeIf { it.size == 3 && data.item(it[0]) != null }
+        fun typed(key: String) = saved.getStringArray(key)?.takeIf { it.size == 3 && data.itemOrTrashed(it[0]) != null }
         typed(REMINDER)?.let { (id, date, time) -> reminderDraft.compareAndSet(null, ReminderDraft(id, date, time)) }
         typed(DUE)?.let { (id, date, time) ->
-            val begun = data.item(id)?.let(::dueOf) ?: return@let
+            val begun = data.itemOrTrashed(id)?.let(::dueOf) ?: return@let
             dueDraft.compareAndSet(null, begun.copy(date = date, time = time, moveReminders = saved.getBoolean(MOVE)))
         }
     }

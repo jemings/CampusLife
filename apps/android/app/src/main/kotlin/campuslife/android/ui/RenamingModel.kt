@@ -68,11 +68,8 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
     /** Ends what is asked, as the back key does; what was typed waits (D55). */
     fun setAside() = now.update { asked -> asked?.takeIf { it.typed != it.began }?.copy(isOpen = false) }
 
-    /** Closes the name of what is not here any more: it is of what was deleted for good. */
-    fun forgetGone() = inOrder.add {
-        val asked = now.value ?: return@add
-        if (data.drawn(asked.of, setOf(TITLE)) == null) now.update { if (it?.of == asked.of) null else it }
-    }
+    /** Ends what is typed for what is not here any more: it was deleted for good. */
+    fun forgetGone() = inOrder.add { now.update { asked -> asked?.takeIf { data.holds(it.of) } } }
 
     fun save() {
         val asked = now.value?.takeIf { it.isSavable } ?: return
@@ -84,13 +81,14 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
     }
 
     /** What is half typed, for a process the system kills to leave behind ([restore]); null for nothing, or for more than the system keeps. */
-    fun saved(): Bundle? = now.value?.takeIf { it.typed.length <= SAVED_CHARS }?.let { asked ->
-        Bundle().apply {
+    fun saved(): Bundle? = now.value?.let { asked ->
+        val saved = Bundle().apply {
             putString(ENTITY, asked.of.entity.name)
             putString(ID, asked.of.id)
             putString(TYPED, asked.typed)
             putBoolean(OPEN, asked.isOpen)
         }
+        listOf(saved).kept(FIELD_CHARS).singleOrNull()
     }
 
     fun restore(saved: Bundle) {
@@ -99,7 +97,7 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
     }
 
     private fun ask(of: EntityRef, typed: String?, isOpen: Boolean = true) = inOrder.add {
-        val row = data.drawn(of, setOf(TITLE, RECEIVED)) ?: return@add
+        val row = data.drawn(of, setOf(TITLE, RECEIVED), orTrashed = typed != null) ?: return@add
         val received = textOf(row, RECEIVED)
         val ending = received?.let(::endingOf).orEmpty()
         val shown = textOf(row, TITLE) ?: received.orEmpty()
@@ -119,7 +117,6 @@ class RenamingModel(private val data: UserData, scope: CoroutineScope) {
         val ENDING = Regex("(?<=.)\\.[A-Za-z0-9]{1,8}$")
         const val TITLE = "title"
         const val RECEIVED = "original_filename"
-        const val SAVED_CHARS = 10_000
         const val ENTITY = "entity"
         const val ID = "id"
         const val TYPED = "typed"

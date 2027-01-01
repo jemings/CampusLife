@@ -201,7 +201,7 @@ class ItemCreatorTest {
 
     /** A form is over an Item that is deleted for good, and a card's over a lecture that is (D55). */
     @Test
-    fun `what is typed over an Item that is gone for good is forgotten, and a card for a lecture that is keeps its words alone`() {
+    fun `what is typed over an Item that is gone for good is forgotten, and so is a card for a lecture that is`() {
         val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
         val (gone, here) = listOf("gone", "here").map { UserData.ItemView(it, ItemKind.TASK, buildJsonObject { put("title", "할 일 $it") }) }
         for (view in listOf(gone, here)) {
@@ -210,39 +210,84 @@ class ItemCreatorTest {
         }
         creator.start(ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture("lecture", "트리")))
         creator.type { it.copy(title = "루트란?") }
+        creator.forget { it == "here" || it == "lecture" }
+        assertEquals(listOf("lecture", "here"), creator.typed().map { it.key })
 
         creator.forget { it == "here" }
 
-        assertEquals(listOf(null, "here"), creator.typed().map { it.of?.id })
-        assertEquals(listOf<Any?>("루트란?", null), creator.form.value?.draft?.run { listOf(title, lecture) })
+        assertEquals(listOf("here"), creator.typed().map { it.key })
+        creator.start(ItemCreate.CARD)
+        creator.type { it.copy(title = "과목 카드") }
         creator.forget { false }
-        assertEquals(listOf<String?>(null), creator.typed().map { it.of?.id })
+        assertEquals("a card of no lecture", listOf("과목 카드"), creator.typed().map { it.draft.title })
     }
 
-    /** The course's form and the lecture's were begun apart, and the lecture's words have no lecture any more. */
     @Test
-    fun `two cards half made are both found again once the lecture of one is gone, open or set aside`() {
-        for (isOpen in listOf(true, false)) {
-            val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
-            creator.start()
-            creator.type { it.copy(title = "과목 카드") }
-            creator.start(ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture("lecture", "트리")))
+    fun `a card half made for a lecture waits for that lecture alone, in this process and in the one after it`() {
+        val ofLecture = ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture("lecture", "트리"))
+        for (dies in listOf(false, true)) {
+            var creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
+            creator.start(ofLecture)
             creator.type { it.copy(title = "루트란?") }
-            if (!isOpen) creator.setAside()
-
-            creator.forget { false }
             creator.setAside()
+            if (dies) creator.saved()!!.let { saved -> creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD).also { it.restore(saved) { LECTURE } } }
 
-            assertEquals(setOf("과목 카드", "루트란?"), creator.typed().map { it.draft.title }.toSet())
-            val after = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
-            after.restore(creator.saved()!!)
-            assertEquals(setOf("과목 카드", "루트란?"), after.typed().map { it.draft.title }.toSet())
-            val found = List(3) {
-                creator.start()
-                creator.form.value?.draft?.title.also { creator.cancel() }
-            }
-            assertEquals(listOf("과목 카드", "루트란?", ""), found)
+            creator.start()
+            assertEquals("", creator.form.value?.draft?.title)
+            creator.start(ofLecture)
+            assertEquals("루트란?", creator.form.value?.draft?.title)
+
+            val gone = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined), blank = ItemCreate.CARD)
+            gone.restore(creator.saved()!!) { null }
+            assertEquals("the lecture went with the process", emptyList<Any>(), gone.typed())
         }
+    }
+
+    /** It was typed since the process began, and what the one before saved is older. */
+    @Test
+    fun `what comes back does not take the place of what is typed for the same since`() {
+        val before = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        for ((of, title) in listOf(before to "전에 적은 것", creator to "새로 적은 것")) {
+            of.start()
+            of.type { it.copy(title = title) }
+            of.setAside()
+        }
+
+        creator.restore(before.saved()!!)
+
+        assertEquals(listOf("새로 적은 것"), creator.typed().map { it.draft.title })
+    }
+
+    @Test
+    fun `every field of a new form is there after the process is gone`() {
+        val typed = ItemCreate.Draft(
+            kind = ItemKind.EVENT, title = "동아리", repeat = true, date = "2026-03-02", time = "10:00", endDate = "2026-03-03", endTime = "11:00",
+            reminders = listOf(Instant.parse("2026-03-01T00:00:00Z")), weekdays = setOf(1, 3), start = "18:00", end = "20:00", from = "2026-03-02", until = "2026-03-30",
+            body = "글", courseId = "course", dates = ItemCreate.Dates.SPAN, moveReminders = false,
+        )
+        val before = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        before.start()
+        before.type { typed }
+        before.typeReminder("2026-03-01", "08:")
+        val after = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+
+        after.restore(before.saved()!!)
+
+        assertEquals(typed to ItemCreator.Reminder("2026-03-01", "08:"), after.typed().single().run { draft to reminder })
+    }
+
+    @Test
+    fun `a reminder half typed over an Item is there as its form opens again`() {
+        val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        val task = UserData.ItemView("item", ItemKind.TASK, buildJsonObject { put("title", "보고서") })
+        creator.change(task)
+        creator.typeReminder("2026-03-04", "08")
+        creator.setAside()
+
+        creator.change(task)
+
+        assertEquals(ItemCreator.Reminder("2026-03-04", "08"), creator.form.value?.reminder)
     }
 
     /** Set aside, and the Item changed on its own screen before the process went. */
@@ -304,6 +349,37 @@ class ItemCreatorTest {
         assertEquals(null, named.saved())
     }
 
+    /** A field of a date takes what is pasted into it as any other does. */
+    @Test
+    fun `no field of a form outgrows what the system keeps, and the other forms are saved`() {
+        val long = "a".repeat(600_000)
+        val pasted = listOf<(ItemCreate.Draft) -> ItemCreate.Draft>(
+            { it.copy(title = long) }, { it.copy(body = long) }, { it.copy(date = long) }, { it.copy(time = long) }, { it.copy(endDate = long) }, { it.copy(endTime = long) },
+            { it.copy(start = long) }, { it.copy(end = long) }, { it.copy(from = long) }, { it.copy(until = long) },
+        ).map<(ItemCreate.Draft) -> ItemCreate.Draft, (ItemCreator) -> Unit> { field -> { it.type(field) } } +
+            listOf<(ItemCreator) -> Unit>({ it.typeReminder(long, "") }, { it.typeReminder("", long) })
+        for ((at, paste) in pasted.withIndex()) {
+            val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+            creator.change(UserData.ItemView("item", ItemKind.NOTE, buildJsonObject { put("title", "메모") }))
+            creator.type { it.copy(body = "짧게") }
+            creator.start()
+            paste(creator)
+
+            assertEquals("field $at", listOf("item"), typedOf(creator.saved()!!).map { it.of })
+        }
+    }
+
+    @Test
+    fun `a reminder longer than a text is said to be so`() {
+        val creator = ItemCreator({ _, _ -> emptyList() }, scope(Dispatchers.Unconfined))
+        creator.start()
+        creator.typeReminder("a".repeat(600_000), "08:00")
+
+        creator.addReminder()
+
+        assertEquals(ItemCreate.Refusal.TOO_LONG, creator.form.value?.refusal)
+    }
+
     @Test
     fun `a course in the trash is not chosen any more, and the one an Item came with stays`() {
         var courses = setOf("a", "b")
@@ -324,6 +400,12 @@ class ItemCreatorTest {
         creator.start(ItemCreate.CARD.copy(title = "루트란?", courseId = "b", lecture = ItemCreate.OfLecture("lecture", "트리")))
         creator.save()
         assertEquals(listOf("{}"), stored.map { "${it.single().fields}" })
+
+        creator.change(UserData.ItemView("exam", ItemKind.EXAM, wireJson.parseToJsonElement("""{"title":"시험","fields":{"course_id":"a"}}""").jsonObject))
+        creator.type { it.copy(courseId = "b") }
+        creator.save()
+        assertEquals("chosen over an Item", ItemCreate.Refusal.NO_COURSE to emptyList<Any>(), creator.form.value?.refusal to changes)
+        creator.cancel()
 
         courses = emptySet()
         creator.change(UserData.ItemView("item", ItemKind.ASSIGNMENT, wireJson.parseToJsonElement("""{"title":"보고서","fields":{"course_id":"a"}}""").jsonObject))
@@ -349,4 +431,8 @@ class ItemCreatorTest {
     private fun full(items: List<ItemData>, about: String?): List<String> = throw IllegalStateException("disk full ahead of ${items.size}", IOException())
 
     private fun scope(dispatcher: CoroutineDispatcher) = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
+
+    private companion object {
+        val LECTURE = UserData.ItemView("lecture", ItemKind.LECTURE_SESSION, buildJsonObject { put("title", "트리") })
+    }
 }

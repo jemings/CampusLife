@@ -1,5 +1,6 @@
 package campuslife.android.agenda
 
+import campuslife.android.data.isTooLong
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
 import campuslife.wire.DateValueSerializer
@@ -40,6 +41,9 @@ object ItemEdits {
     enum class Refusal {
         /** The date or time typed does not read as yyyy-MM-dd and HH:mm. */
         NOT_A_TIME,
+
+        /** What is typed for the date or the time is longer than any text the app takes ([isTooLong]). */
+        TOO_LONG,
 
         /** The reminder is one the Item has (each moment once). */
         ALREADY_THERE,
@@ -110,6 +114,9 @@ object ItemEdits {
         LocalDateTime.of(requireNotNull(Typed.date(date)), requireNotNull(Typed.time(time))).atZone(SEOUL).toInstant()
     }.getOrNull()
 
+    /** Why [date] and [time], which do not read, are none. */
+    fun noTime(date: String, time: String): Refusal = if (isTooLong(date) || isTooLong(time)) Refusal.TOO_LONG else Refusal.NOT_A_TIME
+
     /** The due time typed in the Item's own shape (decision 6): an all-day date in [tz], or a time on Seoul's clock. */
     fun typedDue(allDay: Boolean, tz: String, date: String, time: String): DateValue? =
         if (allDay) {
@@ -145,7 +152,7 @@ object ItemEdits {
         fun says(due: DateValue?) = dueText(due).let { (day, at) -> date.trim() == day && (allDay || time.trim() == at) }
         if (says(drawn)) return DueChange.Unchanged
         val tz = (drawn as? DateValue.On)?.day?.tz ?: DISPLAY_ZONE
-        val to = began?.takeIf(::says) ?: typedDue(allDay, tz, date, time) ?: return DueChange.Refused(Refusal.NOT_A_TIME)
+        val to = began?.takeIf(::says) ?: typedDue(allDay, tz, date, time) ?: return DueChange.Refused(noTime(date, time))
         val written = when (to) {
             is DateValue.At -> DateValue.At(to.instant.truncatedTo(ChronoUnit.MILLIS)).takeIf { it.instant.atOffset(ZoneOffset.UTC).year in YEARS }
             is DateValue.On -> to.takeIf { it.day.date.year in YEARS }

@@ -119,6 +119,31 @@ class ItemChangeTest {
         assertEquals("with no due time there is nowhere to move", setOf("due_at"), changed(assignment) { copy(date = "", time = "") }.keys)
     }
 
+    /** The end is typed as an hour alone while it is on the day it starts. */
+    @Test
+    fun `an event of one day whose day alone is moved ends on the day it is moved to`() {
+        val event = item("event", columns = ""","starts_at":"2026-03-05T01:00:00.000Z","ends_at":"2026-03-05T02:00:00.000Z"""")
+
+        assertEquals(mapOf("starts_at" to "\"2026-03-12T01:00:00.000Z\"", "ends_at" to "\"2026-03-12T02:00:00.000Z\""), changed(event) { copy(date = "2026-03-12") })
+    }
+
+    /** The choice to take them along is shown for it alone. */
+    @Test
+    fun `reminders with no time of the Item to go by do not move with one`() {
+        val undated = item("task", """{"progress":"planned","reminders":["2026-03-04T23:00:00.000Z"]}""")
+
+        assertEquals(listOf(false, true), listOf(undated, assignment).map { ItemChange.movesReminders(it, ItemChange.draftOf(it)) })
+    }
+
+    /** What is due has become what begins and ends, as on another screen: a due time typed is no start. */
+    @Test
+    fun `a time typed is not put over an Item asked for other times since, and the words are`() {
+        val lab = ItemChange.draftOf(item("task", """{"progress":"planned"}""", ""","starts_at":"2026-03-05T01:00:00.000Z","ends_at":"2026-03-05T02:00:00.000Z""""))
+        val drawn = ItemChange.draftOf(item("task", """{"progress":"planned"}""", ""","due_at":"2026-03-05T01:00:00.000Z""""))
+
+        assertEquals(lab.copy(title = "실습"), ItemChange.retyped(drawn.copy(title = "실습", date = "2026-03-20", time = "18:00"), drawn, now = lab))
+    }
+
     /** What begins late is late for the same reminders as what is due late (D55). */
     @Test
     fun `a start moved takes the reminders along as a due time does, and an end moved leaves them`() {
@@ -197,7 +222,7 @@ class ItemChangeTest {
     @Test
     fun `what the owner would refuse is refused on the form`() {
         assertEquals(Refusal.NO_TITLE, refused(assignment) { copy(title = " ") })
-        assertEquals(Refusal.BODY_TOO_LONG, refused(assignment) { copy(body = "가".repeat(100_001)) })
+        assertEquals(Refusal.TOO_LONG, refused(assignment) { copy(body = "가".repeat(100_001)) })
         assertEquals(Refusal.NO_COURSE, refused(assignment) { copy(courseId = null) })
         assertEquals(Refusal.NOT_A_TIME, refused(assignment) { copy(time = "24:00") })
         assertEquals(Refusal.NO_START, refused(exam) { copy(date = "", endDate = "") })

@@ -8,12 +8,11 @@ import campuslife.wire.ItemKind
 import java.time.Instant
 
 /**
- * What was typed on a form that makes or changes an Item, as [toBundle] saved it: [of] is the Item it changes, null for a new one,
- * and [key] the form's ([ItemCreator.Form.key]). It was [began] with what was drawn then, but for the body of an Item.
+ * What was typed on a form that makes or changes an Item, as [toBundle] saved it: [of] is the Item it changes, null for a new one.
+ * It was [began] with what was drawn then, but for the body of an Item.
  */
 internal class TypedForm(
     val of: String?,
-    val key: String?,
     val isOpen: Boolean,
     val draft: ItemCreate.Draft,
     val began: ItemCreate.Draft,
@@ -29,25 +28,18 @@ internal class TypedForm(
 
 /**
  * The forms typed on, of which [open] is the one open, for a process the system kills to leave behind ([ItemCreator.restore]);
- * null for none. One that would have them say more than the system keeps is left out, as the app would die as it is put away.
+ * null for none. One that would have them say more than the system keeps is left out ([kept]).
  */
 internal fun List<ItemCreator.Form>.toBundle(open: ItemCreator.Form?): Bundle? {
     val saved = Bundle()
-    var left = SAVED_CHARS
-    for (form in this) {
-        val bodyTyped = form.of == null || form.draft.body != ItemChange.draftOf(form.of).body
-        val says = form.began.title.length + form.draft.title.length + if (bodyTyped) form.draft.body.length else 0
-        if (says > left) continue
-        left -= says
-        saved.putBundle("${saved.size()}", form.toBundle(bodyTyped, isOpen = form.id == open?.id))
-    }
+    map { form -> form.toBundle(bodyTyped = form.of == null || form.draft.body != ItemChange.draftOf(form.of).body, isOpen = form.id == open?.id) }
+        .kept(SAVED_CHARS).forEachIndexed { at, form -> saved.putBundle("$at", form) }
     return saved.takeUnless { it.isEmpty }
 }
 
 /** The body of an Item is left out while it is as it was drawn. */
 private fun ItemCreator.Form.toBundle(bodyTyped: Boolean, isOpen: Boolean) = Bundle().apply {
     putString(OF, of?.id)
-    putString(KEY, key)
     putBoolean(OPEN, isOpen)
     putBoolean(BODY_TYPED, bodyTyped)
     putStringArray(REMINDER, arrayOf(reminder.date, reminder.time))
@@ -63,7 +55,7 @@ private fun ItemCreate.Draft.toBundle(body: String) = Bundle().also {
     it.putString(LECTURE_TITLE, lecture?.title)
     it.putBoolean(REPEAT, repeat)
     it.putBoolean(MOVE, moveReminders)
-    it.putStringArray(TEXTS, arrayOf(title, body, date, time, endDate, endTime, start, end, from, until))
+    it.putStringArray(TEXTS, copy(body = body).texts.toTypedArray())
     it.putIntArray(WEEKDAYS, weekdays.toIntArray())
     it.putLongArray(REMINDERS, reminders.map(Instant::toEpochMilli).toLongArray())
 }
@@ -75,7 +67,6 @@ private fun formOf(saved: Bundle): TypedForm? {
     val (date, time) = saved.getStringArray(REMINDER)?.takeIf { it.size == 2 } ?: return null
     return TypedForm(
         saved.getString(OF),
-        saved.getString(KEY),
         saved.getBoolean(OPEN),
         draftOf(saved.getBundle(DRAFT)) ?: return null,
         draftOf(saved.getBundle(BEGAN)) ?: return null,
@@ -108,11 +99,32 @@ private fun draftOf(saved: Bundle?): ItemCreate.Draft? {
     )
 }
 
-/** The most the forms say in a saved state; all the states of the app share about a megabyte. */
+/**
+ * Those of these that say no more than [chars] letters together, whatever field or list they are in. What the app saves in all
+ * may be about a megabyte, and with more it dies as it is put away; what is typed or pasted into a field has no such end.
+ */
+internal fun List<Bundle>.kept(chars: Int): List<Bundle> {
+    var left = chars
+    return filter { each -> (each.letters() <= left).also { if (it) left -= each.letters() } }
+}
+
+private fun Bundle.letters(): Int = keySet().sumOf { key ->
+    @Suppress("DEPRECATION")
+    when (val value = get(key)) {
+        is Bundle -> value.letters()
+        is String -> value.length
+        is Array<*> -> value.sumOf { (it as? String)?.length ?: 0 }
+        else -> 0
+    }
+}
+
+/** The most the forms say in a saved state. */
 private const val SAVED_CHARS = 100_000
+
+/** The most the one name, due time or reminder being typed says there. */
+internal const val FIELD_CHARS = 10_000
 private const val TEXTS_SAVED = 10
 private const val OF = "of"
-private const val KEY = "key"
 private const val DRAFT = "draft"
 private const val BEGAN = "began"
 private const val REMINDER = "reminder"

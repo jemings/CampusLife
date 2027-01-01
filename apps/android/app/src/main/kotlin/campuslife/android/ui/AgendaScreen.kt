@@ -102,7 +102,7 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
                 onDismissLost = model.creator::dismissLost,
                 state = scrolled,
                 onCreate = model.creator::start,
-                isFormWaiting = waiting.values.any { it.isFree },
+                isFormWaiting = null in waiting,
                 open = open,
                 // The one open says so itself.
                 editsFailed = items.orEmpty().filter { it.id in editsFailed && it.id != open },
@@ -471,6 +471,7 @@ private fun Refusal(itemId: String, editor: ItemEditor?) {
     val refused by editor.refusal.collectAsStateWithLifecycle()
     val why = refused?.takeIf { it.itemId == itemId }?.why ?: return
     val text = when (why) {
+        ItemEdits.Refusal.TOO_LONG -> R.string.words_too_long
         ItemEdits.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time
         ItemEdits.Refusal.ALREADY_THERE -> R.string.item_refused_already_there
         ItemEdits.Refusal.OUT_OF_YEARS -> R.string.item_refused_out_of_years

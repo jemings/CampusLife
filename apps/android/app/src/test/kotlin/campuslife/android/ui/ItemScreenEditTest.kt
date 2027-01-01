@@ -783,6 +783,61 @@ class ItemScreenEditTest {
     }
 
     @Test
+    fun `that the reminders stay is a choice back keeps, with the due time as it was`() {
+        model.open(TASK)
+        model.editor.startDue(view(TASK))
+        model.editor.moveRemindersWithDue(false)
+
+        model.close()
+
+        assertEquals(false, model.editor.due.value?.moveReminders)
+    }
+
+    /** The write goes on, and a process that lives to end it has nothing left to type. */
+    @Test
+    fun `a due time being stored is not saved as typed, and one the store failed is`() {
+        val held = Held()
+        val scope = CoroutineScope(SupervisorJob() + held)
+        try {
+            val editor = ItemEditor(UserData(store.db), InOrder(scope))
+            editor.startDue(view(TASK))
+            editor.typeDue("2026-03-05", "12:00")
+            store.fillDisk()
+            editor.saveDue(view(TASK))
+            assertNull(editor.saved())
+
+            held.runAll()
+
+            assertEquals(listOf(TASK, "2026-03-05", "12:00"), editor.saved()?.getStringArray("due")?.toList())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** What is longer than the system keeps is left out, or the app would die as it is put away. */
+    @Test
+    fun `no field typed on an Item outgrows what the system keeps, which says it is too long, and the other is saved`() {
+        val long = "a".repeat(600_000)
+        for ((date, time) in listOf(long to "08:00", "2026-03-05" to long)) {
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue("2026-03-05", "12:00")
+            model.editor.typeReminder(TASK, date, time)
+            assertEquals(listOf("due", "move"), model.editor.saved()!!.keySet().sorted())
+            model.editor.cancelDue()
+            model.editor.addReminder(view(TASK))
+            assertEquals(ItemEdits.Refusal.TOO_LONG, model.editor.refusal.value?.why)
+
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue(date, time)
+            model.editor.typeReminder(TASK, "2026-03-05", "08:00")
+            assertEquals(listOf("reminder"), model.editor.saved()!!.keySet().toList())
+            model.editor.saveDue(view(TASK))
+            assertEquals(ItemEdits.Refusal.TOO_LONG, model.editor.refusal.value?.why)
+        }
+        assertEquals(emptyList<Patch>(), sentPatches())
+    }
+
+    @Test
     fun `what was typed for an Item ends as it is deleted for good`() {
         type(view(TASK))
         model.editor.forget { it == TASK }

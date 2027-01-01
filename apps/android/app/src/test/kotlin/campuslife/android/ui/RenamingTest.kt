@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.R
@@ -210,18 +211,29 @@ class RenamingTest {
         assertNull(gone.saved())
     }
 
+    /** What is longer than the system keeps is left out, or the app would die as it is put away. */
+    @Test
+    fun `a name longer than the system keeps is not saved`() {
+        model.file(HubRows.id(11))
+        asked()
+
+        assertEquals(listOf(true, false), listOf(1_000, 600_000).map { model.type("a".repeat(it)); model.saved() != null })
+    }
+
     /** Back, or a press beside the dialog, may be made by mistake (D55). */
     @Test
     fun `back keeps a name half typed for the same file, which says so, and cancel ends it`() {
         db.cache().put(HubRows.attachment(13, 10, "13".repeat(32), "file", "week4.pdf", "application/pdf"))
         shown()
         rename("week3.pdf")
-        compose.runOnIdle { model.setAside() }
+        compose.onNodeWithTag(RENAME_FIELD).assertTextContains("week3")
+        pressBack()
+        compose.onNodeWithTag(RENAME_FIELD).assertDoesNotExist()
         assertNull("nothing typed", model.asked.value)
 
         rename("week3.pdf")
         compose.onNodeWithTag(RENAME_FIELD).performTextReplacement("3주차 트")
-        compose.runOnIdle { model.setAside() }
+        pressBack()
         compose.onNodeWithTag(RENAME_FIELD).assertDoesNotExist()
         compose.onAllNodesWithText(text(R.string.campus_edit_kept)).assertCountEquals(1)
 

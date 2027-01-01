@@ -197,7 +197,7 @@ private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Bo
 @StringRes
 private fun refusalText(why: ItemCreate.Refusal): Int = when (why) {
     ItemCreate.Refusal.NO_TITLE -> R.string.create_refused_no_title
-    ItemCreate.Refusal.TITLE_TOO_LONG, ItemCreate.Refusal.BODY_TOO_LONG -> R.string.words_too_long
+    ItemCreate.Refusal.TOO_LONG -> R.string.words_too_long
     ItemCreate.Refusal.NO_COURSE -> R.string.create_refused_no_course
     ItemCreate.Refusal.NOT_A_KIND -> R.string.create_refused_not_a_kind
     ItemCreate.Refusal.NOT_A_TIME -> R.string.item_refused_not_a_time

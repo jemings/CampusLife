@@ -162,7 +162,7 @@ fun CardsScreen(
                 onStart = { if (going == null) begin(it) else wanted = it },
                 lost = lost?.let { { LostSave(it, model.writer::dismissLost) } },
                 onMake = model.writer::start,
-                isFormWaiting = waiting.values.any { it.isFree },
+                isFormWaiting = null in waiting,
                 onResume = {
                     closeEvidence()
                     model.writer.setAside()

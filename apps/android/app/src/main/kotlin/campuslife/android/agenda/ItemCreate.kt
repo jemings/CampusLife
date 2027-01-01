@@ -45,8 +45,7 @@ object ItemCreate {
 
     enum class Refusal {
         NO_TITLE,
-        TITLE_TOO_LONG,
-        BODY_TOO_LONG,
+        TOO_LONG,
 
         /** An assignment or an exam with no course chosen. */
         NO_COURSE,
@@ -126,6 +125,9 @@ object ItemCreate {
     ) {
         val asks: Dates get() = dates ?: Dates.of(kind)
 
+        /** All that is typed or pasted into it. */
+        val texts: List<String> get() = listOf(title, body, date, time, endDate, endTime, start, end, from, until)
+
         /** Whether it makes an Item a day: of a kind that does, as the choice is hidden for another. */
         val repeats: Boolean get() = repeat && dates == null && kind in REPEATED
     }
@@ -143,11 +145,10 @@ object ItemCreate {
         return if (shown.repeat) repeat(shown) else single(shown)
     }
 
-    /** Why no Item has the title, the body or the course typed; null when one may. */
+    /** Why no Item has the title, the body or the course typed, or a field says more than any text; null when one may. */
     fun refusalOfWords(draft: Draft): Refusal? = when {
         draft.title.isBlank() -> Refusal.NO_TITLE
-        isTooLong(draft.title.trim()) -> Refusal.TITLE_TOO_LONG
-        isTooLong(draft.body) -> Refusal.BODY_TOO_LONG
+        shown(draft.copy(title = draft.title.trim())).texts.any(::isTooLong) -> Refusal.TOO_LONG
         draft.kind in OF_COURSE && draft.courseId == null -> Refusal.NO_COURSE
         else -> null
     }
@@ -187,7 +188,13 @@ object ItemCreate {
     }
 
     /** What a form says of the reminders [ItemEdits] refuses. */
-    fun refusalOf(why: ItemEdits.Refusal): Refusal = if (why == ItemEdits.Refusal.ALREADY_THERE) Refusal.REMINDER_TWICE else Refusal.OUT_OF_YEARS
+    fun refusalOf(why: ItemEdits.Refusal): Refusal = when (why) {
+        ItemEdits.Refusal.NOT_A_TIME -> Refusal.NOT_A_TIME
+        ItemEdits.Refusal.TOO_LONG -> Refusal.TOO_LONG
+        ItemEdits.Refusal.ALREADY_THERE -> Refusal.REMINDER_TWICE
+        ItemEdits.Refusal.OUT_OF_YEARS -> Refusal.OUT_OF_YEARS
+        ItemEdits.Refusal.DUE_OPEN -> error("a form has no due time open beside it")
+    }
 
     /** The dates of one Item, or why what is typed is none. */
     sealed interface Dated {
