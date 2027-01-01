@@ -365,9 +365,12 @@ interface OwnerDao {
     @Query("SELECT * FROM tombstone")
     fun tombstones(): List<TombstoneRow>
 
-    /** Whether a row went for good after the change [seq]. */
-    @Query("SELECT EXISTS (SELECT 1 FROM tombstone WHERE rev > :seq)")
-    fun endedSince(seq: Long): Boolean
+    /** Whether a row went for good since the -wal was last emptied, which may say then what the row said. */
+    @Query("SELECT EXISTS (SELECT 1 FROM tombstone WHERE rev > COALESCE((SELECT change_seq FROM emptied_log), 0))")
+    fun isLogToEmpty(): Boolean
+
+    @Upsert
+    fun put(emptied: EmptiedLog)
 
     @Query("DELETE FROM tombstone WHERE entity = :entity AND id = :id")
     fun removeTombstone(entity: String, id: String)

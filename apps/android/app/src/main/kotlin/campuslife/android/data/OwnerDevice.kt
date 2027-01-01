@@ -128,12 +128,14 @@ class OwnerDevice(
 
     /**
      * Has the -wal, which holds rows as they were, emptied into the database's file, where what goes is written over
-     * ([inTransaction]). A long read of another thread keeps it: then the next look tries again, or what is written next goes
-     * over it.
+     * ([inTransaction]), and writes down how far it was. Until it is, as while another thread reads for long, every look tries again.
      */
     private fun emptyLog() {
+        if (!db.owner().isLogToEmpty()) return
+        // What goes meanwhile may be in the log again once it was emptied.
+        val upTo = db.owner().changeSeq()
         val busy = db.query("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() && it.getInt(0) != 0 }
-        if (busy) Log.w(TAG, "what was deleted is in the -wal still; it was being read")
+        if (busy) Log.w(TAG, "what was deleted is in the -wal still; it was being read") else db.owner().put(EmptiedLog(changeSeq = upTo))
     }
 
     /** Deletes the files the purges wrote down. What fails stays written down for the next time. */
@@ -157,16 +159,17 @@ class OwnerDevice(
      * and time the phone is off is not counted, so what goes may go later. The answers go by the time run alone.
      */
     fun look() {
-        val seen = db.owner().looks().firstOrNull()?.changeSeq ?: 0
         val marks = mark()
         val now = marks.first().steadyMs
         fun last(before: Duration): LookRow? = marks.firstOrNull { it.steadyMs <= now - before.toMillis() }
         last(TRASH)?.let { owner.expireTrash(writtenUpTo = it.changeSeq) }
         last(ANSWERS)?.let { db.outbox().forget(it.outboxSeq) }
-        finishPurges()
-        dropParts()
-        // Whatever went since the last look, here or in a process that died before it had emptied it.
-        if (db.owner().endedSince(seen)) emptyLog()
+        try {
+            finishPurges()
+            dropParts()
+        } finally {
+            emptyLog()
+        }
     }
 
     /**

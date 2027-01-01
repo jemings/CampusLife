@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "c5ebb1c9cc2557c15aa3d4f8ae23f69d",
+    "identityHash": "732b1fc1b0ea871b6a7deedc6c6c0bd3",
     "entities": [
       {
         "tableName": "entity_cache",
@@ -406,11 +406,35 @@
             "sha256"
           ]
         }
+      },
+      {
+        "tableName": "emptied_log",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `change_seq` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "changeSeq",
+            "columnName": "change_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c5ebb1c9cc2557c15aa3d4f8ae23f69d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '732b1fc1b0ea871b6a7deedc6c6c0bd3')"
     ]
   }
 }

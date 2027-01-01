@@ -17,6 +17,7 @@ import java.util.concurrent.Callable
         CreatedRow::class,
         LookRow::class,
         PurgedBlob::class,
+        EmptiedLog::class,
     ],
     version = 1,
 )

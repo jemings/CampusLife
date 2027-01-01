@@ -90,3 +90,12 @@ CREATE TABLE purged_blob (
     written_ms INTEGER NOT NULL,
     PRIMARY KEY (sha256)
 );
+
+-- How far what went for good is in no -wal any more. The -wal holds rows as they were until it is emptied into the file, where
+-- what goes is written over. change_seq is that of the owner as the -wal was last emptied: one row with id 0, written once it was and
+-- for nothing else, and none before the first time. While a tombstone has a greater rev, the -wal may say what that row said,
+-- and every look empties it until it is done. It is of this device: a backup leaves this table out.
+CREATE TABLE emptied_log (
+    id INTEGER NOT NULL PRIMARY KEY,
+    change_seq INTEGER NOT NULL
+);
