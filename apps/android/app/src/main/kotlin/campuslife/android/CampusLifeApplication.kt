@@ -93,12 +93,16 @@ import kotlinx.coroutines.flow.stateIn
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
 
+    /** The [Upkeep] the start of the process has done, which a test waits for. */
+    internal lateinit var starting: Thread
+        private set
+
     /** Whatever starts the process has the [Upkeep] done, and WorkManager keeps to do it daily, so no screen has to open for it. */
     override fun onCreate() {
         super.onCreate()
         // The process a PDF is drawn in (PdfService) may read none of what is looked after here.
         if (Process.isIsolated()) return
-        thread(name = "upkeep") {
+        starting = thread(name = "upkeep") {
             graph.upkeep.run()
             try {
                 UpkeepWorker.keepDaily(WorkManager.getInstance(this))
