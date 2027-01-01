@@ -5,6 +5,7 @@ import campuslife.android.data.FeedRead
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles.Opened
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.shownName
 import campuslife.android.lectures.Citable
 import campuslife.android.lectures.Drawing
 import campuslife.android.lectures.LectureEvent
@@ -261,7 +262,7 @@ class EvidenceModel(
     /** Plays the audio file [file] from [ms]. */
     private fun hear(file: MaterialShelf.Entry, ms: Long) {
         val attachment = file.attachment
-        val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+        val subject = Subject.Cited(attachment.blobSha256, attachment.shownName, attachment.detectedMime)
         sound(subject, OpenMaterial(subject.key, subject.name, Place.Time(ms)))
     }
 
@@ -415,7 +416,7 @@ class EvidenceModel(
     private fun view(entry: MaterialShelf.Entry, place: Place) {
         val attachment = entry.attachment
         when (OpensAs.of(entry)) {
-            OpensAs.PAGES -> view(Subject.Shelved(entry), OpenMaterial(attachment.id, attachment.originalFilename, place))
+            OpensAs.PAGES -> view(Subject.Shelved(entry), OpenMaterial(attachment.id, attachment.shownName, place))
             OpensAs.SOUND -> hear(entry, 0)
             OpensAs.PICTURE -> itself(entry, Place.Whole)
             OpensAs.TEXT -> itself(entry, Place.Piece(0))
@@ -426,7 +427,7 @@ class EvidenceModel(
     /** Opens the original of [entry]. */
     private fun itself(entry: MaterialShelf.Entry, place: Place) {
         val attachment = entry.attachment
-        val subject = Subject.Cited(attachment.blobSha256, attachment.originalFilename, attachment.detectedMime)
+        val subject = Subject.Cited(attachment.blobSha256, attachment.shownName, attachment.detectedMime)
         view(subject, OpenMaterial(subject.key, subject.name, place, taken = if (entry.isSharedText) Taken(entry.createdAt) else null))
     }
 

@@ -10,6 +10,7 @@ import campuslife.android.data.MaterialShelf
 import campuslife.android.data.WrittenPage
 import campuslife.android.data.over
 import campuslife.android.data.purged
+import campuslife.android.data.shownName
 import campuslife.wire.Material
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -163,7 +164,7 @@ class MaterialsModel(
         /** A file on the shelf: views what its Material opens, saves its original. */
         data class Shelved(val entry: MaterialShelf.Entry) : Subject {
             override val key: String get() = entry.attachment.id
-            override val name: String? get() = entry.attachment.originalFilename
+            override val name: String? get() = entry.attachment.shownName
         }
 
         /**

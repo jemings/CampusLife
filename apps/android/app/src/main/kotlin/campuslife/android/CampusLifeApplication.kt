@@ -64,6 +64,7 @@ import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
+import campuslife.android.ui.RenamingModel
 import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
@@ -243,6 +244,9 @@ class AppGraph(
     val trash: TrashModel by lazy {
         TrashModel(items, Trash(owner) { alarms.replan() }, clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
+
+    /** One for all screens that name a lecture or a file. */
+    val renaming: RenamingModel by lazy { RenamingModel(items, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
 
     /** One for all screens that show an original. "설정" counts those no row names. */
     val deleting: DeletingModel by lazy {

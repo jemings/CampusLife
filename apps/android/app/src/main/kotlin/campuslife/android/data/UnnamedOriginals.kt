@@ -38,7 +38,7 @@ class UnnamedOriginals(private val owner: OwnerDevice, private val files: BlobFi
     private fun stock() = Stock(owner.unnamed().map(::fileOf).sortedWith(compareByDescending<Thing.File> { it.at }.thenBy { it.id }))
 
     /** What the original [sha256] is called and typed here; for one that a process before had open, too. */
-    fun named(sha256: String): MaterialShelf.Named = fileOf(sha256).entry.attachment.run { MaterialShelf.Named(originalFilename, detectedMime) }
+    fun named(sha256: String): MaterialShelf.Named = fileOf(sha256).entry.attachment.run { MaterialShelf.Named(shownName, detectedMime) }
 
     private fun typeOf(sha256: String): String? = files.typeOf(sha256)?.let { if (it == MPEG4 && isSoundAlone(files.file(sha256))) SOUND else it }
 

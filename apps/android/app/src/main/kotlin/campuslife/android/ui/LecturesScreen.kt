@@ -107,7 +107,7 @@ fun LecturesScreen(
         layout,
         detailOpen = lecture != null && shown == null,
         modifier,
-        detailTitle = lecture?.title,
+        detailTitle = detail?.lecture?.title ?: lecture?.title,
         listTitle = when {
             shown != null -> titleOf(shown)
             lecture != null -> stringResource(R.string.lectures_materials)
@@ -282,6 +282,7 @@ private fun Page(
                     Text(detail?.lecture?.title ?: open.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     detail?.lecture?.let { Text(listOfNotNull(dateOf(it), detail.course).joinToString(" · "), style = MaterialTheme.typography.bodySmall) }
                     val lecture = detail?.lecture
+                    if (lecture != null) Renames(lecture.title) { lecture(lecture.id) }
                     if (onThrowAway != null && lecture != null) {
                         TextButton(
                             {

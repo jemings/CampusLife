@@ -136,6 +136,14 @@ class UserData(private val owner: OwnerDevice, private val wrote: () -> Unit = {
         return made
     }
 
+    /** What the row [ref] has at [keys] now, for an edit to go over; null when it is not shown. */
+    fun drawn(ref: EntityRef, keys: Set<String>): Drawn? {
+        // Before the row: a write between the two is this phone's own, which the edit follows.
+        val newest = db.outbox().keptOf(ref.entity.wireName(), ref.id).lastOrNull()?.mutationId
+        val row = rowOf(ref)?.takeUnless(::isDeleted) ?: return null
+        return Drawn(keys.associateWith { valueAt(row, it) }, Mark(newest))
+    }
+
     /** Puts back at [key] what the write [made] of the row went over. A write that met a conflict has nothing to take back. */
     fun takeBack(ref: EntityRef, made: Wrote, key: String) {
         val written = owner.write {

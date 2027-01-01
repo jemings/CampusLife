@@ -244,6 +244,22 @@ class MainActivityRestoreTest {
         again.pause().stop().destroy()
     }
 
+    @Test
+    fun `a name half typed comes back after the process is gone, over whatever shows`() {
+        cached(HubRows.lecture(1, "강의 3", course = 5))
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup()
+        app.graph.renaming.lecture(HubRows.id(1))
+        runBlocking { withTimeout(TIMEOUT) { app.graph.renaming.asked.first { it != null } } }
+        app.graph.renaming.type("트리 순")
+        val saved = first.stopped()
+
+        startProcessAgain()
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java)).setup(saved)
+
+        assertEquals("트리 순", runBlocking { withTimeout(TIMEOUT) { app.graph.renaming.asked.first { it != null } } }?.typed)
+        again.pause().stop().destroy()
+    }
+
     /** Else the same Items would be made a second time. */
     @Test
     fun `a form being stored as the state was saved does not come back`() {

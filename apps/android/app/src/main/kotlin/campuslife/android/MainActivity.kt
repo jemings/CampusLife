@@ -34,7 +34,9 @@ import campuslife.android.ui.HomeScreen
 import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
 import campuslife.android.ui.LocalDeletion
+import campuslife.android.ui.LocalRenaming
 import campuslife.android.ui.RecordScreen
+import campuslife.android.ui.RenamingDialog
 import campuslife.android.ui.SettingsPages
 import campuslife.android.ui.TrashScreen
 import campuslife.android.ui.begunOf
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
         if (graph.beginsProcess() && savedInstanceState != null) {
             savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
             savedInstanceState.getBundle(AGENDA)?.let { graph.agenda.restore(it) }
+            savedInstanceState.getBundle(RENAMING)?.let(graph.renaming::restore)
             savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
             savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
@@ -83,6 +86,7 @@ class MainActivity : ComponentActivity() {
             val damagedKept = settings.damaged.any { it.left }
             MaterialTheme {
                 DeletingDialog(graph.deleting, damagedKept)
+                RenamingDialog(graph.renaming)
                 AppShell(
                     AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
@@ -114,7 +118,7 @@ class MainActivity : ComponentActivity() {
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
                     val cardPlace = rememberCardPlace(graph.cards)
                     val alone = Modifier.besideHinge(layout.hinge)
-                    CompositionLocalProvider(LocalDeletion provides graph.deleting::ask) {
+                    CompositionLocalProvider(LocalDeletion provides graph.deleting::ask, LocalRenaming provides graph.renaming) {
                         when (tab) {
                             Destination.HOME -> {
                                 val cards by graph.cards.deck.collectAsStateWithLifecycle()
@@ -237,6 +241,7 @@ class MainActivity : ComponentActivity() {
         val graph = (application as CampusLifeApplication).graph
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         graph.agenda.saved()?.let { outState.putBundle(AGENDA, it) }
+        graph.renaming.saved()?.let { outState.putBundle(RENAMING, it) }
         outState.putBundle(INBOX, graph.inbox.begun.value.toBundle())
         outState.putBundle(CARDS, graph.cards.state.value.toBundle())
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
@@ -268,6 +273,7 @@ class MainActivity : ComponentActivity() {
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
         private const val AGENDA = "agenda"
+        private const val RENAMING = "renaming"
         private const val CARDS = "cards"
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"
