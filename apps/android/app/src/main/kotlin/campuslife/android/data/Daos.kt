@@ -128,6 +128,10 @@ interface CacheDao {
     )
     fun observeMaterialRows(): Flow<List<CachedRow>>
 
+    /** The rows the search reads, again each time the rows change. */
+    @Query("SELECT * FROM entity_cache WHERE entity IN ('item', 'capture', 'attachment', 'relation')")
+    fun observeSearchRows(): Flow<List<CachedRow>>
+
     /** The recalls (#66), again each time the rows change. */
     @Query("SELECT id, data AS json FROM entity_cache WHERE entity = 'recall' ORDER BY id")
     fun observeRecalls(): Flow<List<RecallRow>>

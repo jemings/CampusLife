@@ -1,0 +1,152 @@
+package campuslife.android.ui
+
+import android.os.Bundle
+import campuslife.android.data.CachedRow
+import campuslife.android.search.Hit
+import campuslife.android.search.Index
+import campuslife.android.search.IndexReader
+import campuslife.android.search.Looked
+import campuslife.android.search.wordsOf
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * The search over all that is on this phone (#311 decision 11). The [rows] are read and folded when it starts, followed while
+ * it goes on, and let go as it is left: nothing of them is written anywhere. The words typed and the thing open are all that
+ * is kept for the process after this one ([saved]). The work runs in [scope], off the main thread in the app.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SearchModel(private val rows: () -> Flow<List<CachedRow>>, scope: CoroutineScope) {
+    /** What there is to [query]: the things found, and how many were looked through. */
+    data class Found(val query: String, val hits: List<Hit>, val looked: Looked)
+
+    /** A turn of reading the rows; it begins anew with each. */
+    private data class Reading(val on: Boolean = false, val turn: Int = 0)
+
+    private val reading = MutableStateFlow(Reading())
+    private val typed = MutableStateFlow("")
+    private val shown = MutableStateFlow<Found?>(null)
+    private val chosen = MutableStateFlow<Hit?>(null)
+    private val on = MutableStateFlow(false)
+
+    /** The key of the thing to open once the rows are read. */
+    private var wanted: String? = null
+
+    /** Guards what is published against the turn that ended meanwhile. */
+    private val lock = Any()
+
+    @Volatile
+    private var index: Index? = null
+
+    /** Whether the search is on the screen. */
+    val searching: StateFlow<Boolean> = on.asStateFlow()
+
+    val words: StateFlow<String> = typed.asStateFlow()
+
+    /** Null while the rows are read. */
+    val found: StateFlow<Found?> = shown.asStateFlow()
+
+    /** The thing open over the results, or beside them. */
+    val open: StateFlow<Hit?> = chosen.asStateFlow()
+
+    init {
+        scope.launch {
+            reading.collectLatest { turn ->
+                if (!turn.on) return@collectLatest
+                val reader = IndexReader()
+                combine(rows().conflate().map(reader::read), typed, ::Pair)
+                    .mapLatest { (read, query) ->
+                        val context = coroutineContext
+                        read to Found(query, read.find(wordsOf(query)) { context.ensureActive() }, read.looked)
+                    }
+                    .collect { (read, found) -> publish(turn, read, found) }
+            }
+        }
+    }
+
+    private fun publish(turn: Reading, read: Index, found: Found) = synchronized(lock) {
+        if (reading.value != turn) return
+        index = read
+        shown.value = found
+        // As the rows have it now: it may be renamed, and one in the trash or deleted is there no more.
+        chosen.value = (chosen.value?.key ?: wanted)?.let(read::hit)
+        wanted = null
+    }
+
+    fun start() = synchronized(lock) {
+        on.value = true
+        reading.update { it.copy(on = true) }
+    }
+
+    fun type(words: String) {
+        typed.value = words
+    }
+
+    /** Opens the thing under [key], now or as the rows are read. */
+    fun open(key: String) = synchronized(lock) {
+        val here = index?.hit(key)
+        chosen.value = here
+        wanted = key.takeIf { here == null }
+    }
+
+    fun close() = synchronized(lock) {
+        chosen.value = null
+        wanted = null
+    }
+
+    /** The search is left: its words, and all that was read, go with it. */
+    fun leave() = synchronized(lock) {
+        reading.update { Reading(turn = it.turn + 1) }
+        on.value = false
+        typed.value = ""
+        drop()
+        close()
+    }
+
+    /** Something was deleted for good: what is held of the rows goes at once, and they are read again. */
+    fun forget() = synchronized(lock) {
+        if (!on.value) return
+        reading.update { it.copy(turn = it.turn + 1) }
+        drop()
+    }
+
+    private fun drop() {
+        index = null
+        shown.value = null
+    }
+
+    /** Every text of the rows held now, for the test that nothing of what is deleted stays. */
+    internal fun holding(): List<String> = index?.texts().orEmpty() + shown.value?.hits.orEmpty().flatMap { listOf(it.title) + it.others }
+
+    fun saved(): Bundle? = synchronized(lock) {
+        if (!on.value) return null
+        Bundle().apply {
+            putString(WORDS, typed.value)
+            putString(OPEN, chosen.value?.key ?: wanted)
+        }
+    }
+
+    fun restore(saved: Bundle) {
+        type(saved.getString(WORDS).orEmpty())
+        saved.getString(OPEN)?.let(::open)
+        start()
+    }
+
+    private companion object {
+        const val WORDS = "words"
+        const val OPEN = "open"
+    }
+}

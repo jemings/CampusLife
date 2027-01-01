@@ -69,6 +69,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.RenamingModel
+import campuslife.android.ui.SearchModel
 import campuslife.android.ui.SettingsModel
 import campuslife.android.ui.StockModel
 import campuslife.android.ui.Today
@@ -260,6 +261,11 @@ class AppGraph(
             .also { forgetsMaterial(it.evidence) }
     }
 
+    /** The search, over every destination. */
+    val search: SearchModel by lazy {
+        SearchModel({ db.cache().observeSearchRows() }, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+    }
+
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
         BindingModel(Binding(owner, items), Lectures(db, items).observeList(), clock, CoroutineScope(SupervisorJob() + Dispatchers.IO))
@@ -310,6 +316,7 @@ class AppGraph(
         Trace.PHOTO_FOLDER -> photos.forget(gone.originals)
         Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
         Trace.EXCERPTS -> excerpts.clear()
+        Trace.SEARCH -> search.forget()
         Trace.FORMS -> forgetWords()
         Trace.NOTIFICATIONS -> alarms.replan()
     }

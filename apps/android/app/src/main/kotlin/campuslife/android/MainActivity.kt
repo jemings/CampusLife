@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -40,6 +41,8 @@ import campuslife.android.ui.LocalDeletion
 import campuslife.android.ui.LocalRenaming
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.RenamingDialog
+import campuslife.android.ui.SearchPlaces
+import campuslife.android.ui.SearchScreen
 import campuslife.android.ui.SettingsPages
 import campuslife.android.ui.TrashScreen
 import campuslife.android.ui.begunOf
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
             savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
             savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
+            savedInstanceState.getBundle(SEARCH)?.let { graph.search.restore(it) }
         }
         if (savedInstanceState == null) {
             chooseCourse(intent)
@@ -89,31 +93,36 @@ class MainActivity : ComponentActivity() {
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
             val damagedKept = settings.damaged.any { it.left }
+            val searching by graph.search.searching.collectAsStateWithLifecycle()
             MaterialTheme {
                 DeletingDialog(graph.deleting, damagedKept)
                 RenamingDialog(graph.renaming)
                 AppShell(
                     AppLayout.of(currentWindowAdaptiveInfo()),
                     shown = tab,
-                    onGo = { tab = it },
+                    onGo = ::go,
+                    onSearch = graph.search::start,
+                    searching = searching,
                     awaiting = awaiting,
                     status = statusLines(settings.deviceSecure, recording, timetable) + listOfNotNull(trashLine(graph.trash), deletingLine(graph.deleting)),
                 ) { layout ->
-                    LaunchedEffect(tab) {
-                        if (tab != Destination.CAPTURE) {
+                    LaunchedEffect(tab, searching) {
+                        // The search is over every tab: as it opens each is left, as when another is chosen.
+                        val at = tab.takeUnless { searching }
+                        if (at != Destination.CAPTURE) {
                             graph.capture.closeCamera()
                             graph.stock.evidence.hush()
                         }
                         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
-                        if (tab != Destination.AGENDA) graph.agenda.leave()
-                        if (tab != Destination.SETTINGS) graph.unnamed.evidence.hush()
-                        if (tab != Destination.INBOX) graph.citations.hush()
-                        if (tab != Destination.CARDS) graph.cardCitations.hush()
-                        if (tab != Destination.LECTURES) {
+                        if (at != Destination.AGENDA) graph.agenda.leave()
+                        if (at != Destination.SETTINGS) graph.unnamed.evidence.hush()
+                        if (at != Destination.INBOX) graph.citations.hush()
+                        if (at != Destination.CARDS) graph.cardCitations.hush()
+                        if (at != Destination.LECTURES) {
                             graph.lectures.hush()
                             graph.lectures.making.forgetUndo()
                         }
-                        if (tab != Destination.CAPTURE && tab != Destination.LECTURES) graph.binding.forgetUndo()
+                        if (at != Destination.CAPTURE && at != Destination.LECTURES) graph.binding.forgetUndo()
                     }
                     // Evidence stays open while another tab shows; Back from it returns to the list's place.
                     val inboxList = rememberLazyListState()
@@ -124,7 +133,20 @@ class MainActivity : ComponentActivity() {
                     val cardPlace = rememberCardPlace(graph.cards)
                     val alone = Modifier.besideHinge(layout.hinge)
                     CompositionLocalProvider(LocalDeletion provides graph.deleting::ask, LocalRenaming provides graph.renaming) {
-                        when (tab) {
+                        if (searching) {
+                            val places = remember(graph) {
+                                SearchPlaces(
+                                    graph.agenda,
+                                    graph.lectures,
+                                    graph.stock,
+                                    graph.binding,
+                                    onThrowAway = graph.trash::throwAway,
+                                    onMakeCard = ::makeCard,
+                                    waitingCards = graph.cards.writer.waiting,
+                                )
+                            }
+                            SearchScreen(layout, graph.search, places)
+                        } else when (tab) {
                             Destination.HOME -> {
                                 val cards by graph.cards.deck.collectAsStateWithLifecycle()
                                 HomeScreen(
@@ -183,6 +205,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** To a destination, out of the search when it is over one. */
+    private fun go(destination: Destination) {
+        leaveSearch()
+        tab = destination
+    }
+
+    private fun leaveSearch() = (application as CampusLifeApplication).graph.search.leave()
+
     /** A screen lock the user set meanwhile shows as the app comes back. */
     override fun onResume() {
         super.onResume()
@@ -209,7 +239,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action in RECORDING || intent.action == AlarmScheduler.ACTION_SHOW_ITEM) {
-            tab = tabFor(intent)
+            go(tabFor(intent))
             chooseCourse(intent)
             showItem(intent)
         }
@@ -222,6 +252,7 @@ class MainActivity : ComponentActivity() {
 
     /** An Item pressed on home or on "카드 복습", on the "할 일" tab (#117, #15 decision 17). */
     internal fun openItem(itemId: String) {
+        leaveSearch()
         (application as CampusLifeApplication).graph.agenda.open(itemId)
         tab = Destination.AGENDA
     }
@@ -229,6 +260,7 @@ class MainActivity : ComponentActivity() {
     /** A card for [lecture], of its course, on "카드 복습". */
     private fun makeCard(lecture: Lecture) {
         val graph = (application as CampusLifeApplication).graph
+        leaveSearch()
         graph.cards.writer.start(ItemCreate.CARD.copy(courseId = lecture.courseId, lecture = ItemCreate.OfLecture(lecture.id, lecture.title)))
         tab = Destination.CARDS
     }
@@ -245,6 +277,7 @@ class MainActivity : ComponentActivity() {
      * tab closes it, so coming back never turns it on unasked.
      */
     internal fun takePhoto() {
+        leaveSearch()
         (application as CampusLifeApplication).graph.capture.openCamera()
         tab = Destination.CAPTURE
     }
@@ -263,6 +296,7 @@ class MainActivity : ComponentActivity() {
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
         graph.stock.saved()?.let { outState.putBundle(STOCK, it) }
         graph.unnamed.saved()?.let { outState.putBundle(UNNAMED, it) }
+        graph.search.saved()?.let { outState.putBundle(SEARCH, it) }
     }
 
     /**
@@ -296,6 +330,7 @@ class MainActivity : ComponentActivity() {
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"
         private const val UNNAMED = "unnamed"
+        private const val SEARCH = "search"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

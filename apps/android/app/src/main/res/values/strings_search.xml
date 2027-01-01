@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search">검색</string>
+    <string name="search_back">뒤로</string>
+    <string name="search_clear">지우기</string>
+    <string name="search_reading">불러오는 중…</string>
+    <string name="search_what">항목의 제목과 내용, 카드의 앞뒤, 강의, 파일 이름, 빠른 기록, 주소, 메모를 찾습니다.</string>
+    <string name="search_not_searched">PDF, 사진, 녹음, 공유받은 글 안의 글자는 찾지 않습니다. 휴지통에 있는 것도 찾지 않습니다.</string>
+    <string name="search_none">검색 결과 없음</string>
+    <string name="search_looked">항목 %1$d개, 파일 %2$d개, 빠른 기록·주소·메모 %3$d개를 찾아봤습니다.</string>
+    <string name="search_count">결과 %1$d개 · 이름에서 찾은 것 먼저, 그다음 최근 날짜 순</string>
+    <string name="search_file">파일</string>
+    <string name="search_quick_note">빠른 기록</string>
+    <string name="search_address">주소</string>
+    <string name="search_note">함께 적은 메모</string>
+    <string name="search_none_open">왼쪽에서 하나를 고르세요.</string>
+</resources>
