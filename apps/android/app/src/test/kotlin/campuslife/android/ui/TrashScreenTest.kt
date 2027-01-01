@@ -240,6 +240,19 @@ class TrashScreenTest {
         }
     }
 
+    /** As before the list shows the first. */
+    @Test
+    fun `a second press of restore says nothing, as the Item is back`() {
+        val id = task("되돌릴 일")
+        show()
+
+        repeat(2) { model.restore(id) }
+
+        waitForText(text(R.string.trash_empty))
+        assertEquals(listOf("되돌릴 일"), shown())
+        assertEquals(null, model.state.value.told)
+    }
+
     @Test
     fun `where only what a conflict keeps is in the trash nothing is said to go by itself`() {
         store.db.hold(HubRows.course(1, "두 값이 있는 과목", deleted = true).data)

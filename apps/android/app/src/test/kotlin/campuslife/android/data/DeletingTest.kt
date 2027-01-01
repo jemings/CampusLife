@@ -36,8 +36,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.File
 import java.time.Duration
 import java.util.UUID
+import kotlin.concurrent.thread
 
 /** What is deleted for good is what the user was told of, all of it and nothing else (D53). */
 @RunWith(AndroidJUnit4::class)
@@ -235,16 +237,28 @@ class DeletingTest {
         assertEquals(mapOf("모임 가기" to true), chosen(words))
     }
 
-    /** What it says may be of the part that goes. */
+    /** One file is kept for both, so the words of each go with it. */
     @Test
-    fun `what cites a recording is chosen beforehand with all of it and with a part of it`() {
+    fun `what was made of the same text in another Capture is chosen too, and kept it does not say that the whole is there`() {
+        val captures = (1..2).map { shared("가".repeat(120_000) to AttachmentRole.TEXT) }
+        val made = captures.mapIndexed { at, capture -> task(capture, "일 $at") }
+
+        for (capture in captures) assertEquals(mapOf("일 0" to true, "일 1" to true), chosen(thing(capture)))
+        deleting.delete(thing(captures.first()), asked(thing(captures.first())), emptySet())
+
+        for (id in made) assertFalse(body(id)!!.takeLast(60), "원본에 그대로 있습니다" in body(id)!!)
+    }
+
+    /** Most of what it cites stays with a part of it. */
+    @Test
+    fun `what cites a recording is chosen beforehand with all of it, and only named with a part of it`() {
         val sounds = listOf("앞 소리", "뒤 소리")
         val lecture = recording(sounds)
         citing("녹음의 카드", """{"v":1,"kind":"media_time","capture":"$lecture","start_ms":0,"end_ms":1}""")
         val part = shared(sounds.first() to AttachmentRole.FILE)
 
         assertEquals(mapOf("녹음의 카드" to true), chosen(thing(lecture)))
-        assertEquals(mapOf("녹음의 카드" to true), chosen(thing(part)))
+        assertEquals(mapOf("녹음의 카드" to false), chosen(thing(part)))
     }
 
     /** As a part of a recording that was saved and taken in again. */
@@ -466,6 +480,33 @@ class DeletingTest {
         phone.owner.look()
 
         assertEquals(emptyList<String>(), filesWith("비밀 하나"))
+    }
+
+    /** Right after the log was emptied, and before it is written down how far it was. */
+    @Test
+    fun `what goes as the log is being emptied is emptied by the next look`() {
+        var emptied: () -> Unit = {}
+        Phone(folder.newFolder("another phone")) { emptied() }.use { other ->
+            val (first, second) = listOf("먼저 간 것", "그사이 간 것").map { title ->
+                other.items.create(ItemData(ItemKind.NOTE, title, fields = JsonObject(emptyMap()))).also { other.items.delete(EntityRef(MutableEntity.ITEM, it)) }
+            }
+            val log = File(other.store.database.path + "-wal")
+            var went = emptySet<String>()
+            emptied = {
+                if (log.length() == 0L) {
+                    emptied = {}
+                    thread { went = other.owner.write { letGo(setOf(second)) } }.join()
+                }
+            }
+
+            other.owner.letGo(setOf(first))
+
+            assertEquals("nothing went in between, so this shows nothing", setOf(second), went)
+            assertTrue("it is in no file, so this shows nothing", filesWith("그사이 간 것").isNotEmpty())
+            other.time.pass(Duration.ofDays(1))
+            other.owner.look()
+            assertEquals(emptyList<String>(), filesWith("그사이 간 것"))
+        }
     }
 
     @Test

@@ -189,7 +189,7 @@ class DeletingScreenTest {
         assertEquals(listOf(stays), phone.items.items().map { it.id })
     }
 
-    /** Of a recording with photos, of one of several files, of words, of an address, and of nothing else. */
+    /** Of a recording with photos, of one of several files, of words, of an address, of both words and a file, and of nothing else. */
     @Test
     fun `the list of captures says of each record what the question said of it`() {
         val photo = "칠판" to file(AttachmentRole.PHOTO)
@@ -211,6 +211,12 @@ class DeletingScreenTest {
             Triple(capture(OriginType.SHARE, one("라"), one("마"), one("바")), listOf(text(R.string.deleting_others_stay, 2)), listOf(here, "마.pdf")),
             Triple(capture(OriginType.SHARE, one("사"), note = "적은 말"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
             Triple(capture(OriginType.SHARE, one("아"), url = "https://example.invalid/a"), listOf(text(R.string.deleting_words_stay)), listOf(here, words)),
+            // The words stay in the row, and the list shows the other file alone.
+            Triple(
+                capture(OriginType.SHARE, one("타"), one("파"), note = "함께 적은 말"),
+                listOf(text(R.string.deleting_others_stay, 1), text(R.string.deleting_words_stay)),
+                listOf(here, text(R.string.materials_open_named, "파.pdf")),
+            ),
             Triple(capture(OriginType.SHARE, one("자")), listOf(text(R.string.deleting_record_stays)), listOf(deleted)),
         )
         val stock = stock().stateIn<Stock?>(store.scope(), SharingStarted.Eagerly, null)
@@ -225,7 +231,7 @@ class DeletingScreenTest {
         for ((capture, says, shows) in states) {
             row.value = phone.captures.listed().single { it.id == capture }
             compose.waitUntil(TIMEOUT) { stock.value?.of(capture).orEmpty().isNotEmpty() }
-            val thing = stock.value!!.of(capture).first { it is Thing.Sound || it is Thing.File && it.entry.attachment.originalFilename!! in "라.pdf 사.pdf 아.pdf 자.pdf" }
+            val thing = stock.value!!.of(capture).first { it is Thing.Sound || it is Thing.File && it.entry.attachment.originalFilename!! in "라.pdf 사.pdf 아.pdf 자.pdf 타.pdf" }
             model.ask(thing, "원본")
             val whole = if (thing is Thing.Sound) arrayOf(text(R.string.deleting_whole_recording)) else emptyArray()
             assertSays(text(R.string.deleting_goes), *whole, *says.toTypedArray(), text(R.string.deleting_copies_stay))
