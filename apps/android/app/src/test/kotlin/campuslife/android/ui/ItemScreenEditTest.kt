@@ -814,6 +814,36 @@ class ItemScreenEditTest {
         }
     }
 
+    /** One limit for both, which the system keeps with all the rest of the app. */
+    @Test
+    fun `a due time and a reminder that fit alone and not together are saved as far as they fit`() {
+        fun typed(letters: Int): List<String> {
+            model.editor.startDue(view(TASK))
+            model.editor.typeDue("2026-03-05", "1".repeat(letters))
+            model.editor.typeReminder(TASK, "2026-03-05", "1".repeat(letters))
+            return model.editor.saved()!!.keySet().sorted()
+        }
+
+        assertEquals(listOf("due", "move", "reminder"), typed(4_000))
+        assertEquals(listOf("due", "move"), typed(6_000))
+    }
+
+    @Test
+    fun `what was typed comes back over an Item that is here, and not over one deleted for good since`() {
+        type(view(TASK))
+        val saved = model.editor.saved()!!
+        fun restored(): Pair<String?, String?> {
+            model.editor.forget { false }
+            model.editor.restore(saved)
+            return model.editor.run { due.value?.itemId to reminder.value?.itemId }
+        }
+        assertEquals(TASK to TASK, restored())
+
+        store.db.cache().remove("item", TASK)
+
+        assertEquals(null to null, restored())
+    }
+
     /** What is longer than the system keeps is left out, or the app would die as it is put away. */
     @Test
     fun `no field typed on an Item outgrows what the system keeps, which says it is too long, and the other is saved`() {
@@ -859,6 +889,10 @@ class ItemScreenEditTest {
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText(text(R.string.campus_edit_kept)).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { model.open(OTHER) }
         compose.waitUntil(TIMEOUT) { compose.onAllNodesWithText("발표").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+
+        compose.runOnIdle { model.close() }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithTag(AGENDA_CREATE).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
     }
 

@@ -484,6 +484,21 @@ class CardsScreenTest {
         compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
     }
 
+    @Test
+    fun `a card half changed is not told of under what makes a new one`() {
+        put(HubRows.flashcard(1, STACK))
+        show(ONE_PANE)
+        compose.runOnIdle {
+            model.writer.change(UserData(store.db).items().single())
+            model.writer.type { it.copy(title = QUEUE) }
+            model.writer.setAside()
+        }
+        assertEquals(setOf<String?>(HubRows.id(1)), model.writer.waiting.value.keys)
+
+        sees(text(R.string.cards_make))
+        compose.onNodeWithText(text(R.string.campus_edit_kept)).assertDoesNotExist()
+    }
+
     /** The form would cover the card asked about. */
     @Test
     fun `a card half made waits as the review set aside goes on`() {
