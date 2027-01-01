@@ -2,6 +2,7 @@ package campuslife.android.search
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Parcel
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.hasAnyAncestor
@@ -20,6 +21,7 @@ import campuslife.android.CampusLifeApplication
 import campuslife.android.MainActivity
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
+import campuslife.android.agenda.ItemCreate
 import campuslife.android.awaitUpkeep
 import campuslife.android.data.Captures.Incoming
 import campuslife.android.data.Captures.NewFile
@@ -37,6 +39,8 @@ import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.LECTURES_LIST
 import campuslife.android.ui.LECTURE_PAGE
+import campuslife.android.ui.RENAME_FIELD
+import campuslife.android.ui.RENAME_SAVE
 import campuslife.android.ui.SEARCH_RESULTS
 import campuslife.android.ui.THINGS_LIST
 import campuslife.wire.AttachmentRole
@@ -50,6 +54,7 @@ import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -58,6 +63,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -435,13 +441,14 @@ class SearchOpenedTest {
         }
     }
 
-    /** What [work] left on the screen, in the process after the one it was in. */
-    private fun afterProcess(work: () -> Unit, then: (ActivityController<MainActivity>) -> Unit) {
+    /** What [work] left on the screen, in the process after the one it was in; [between] is done after the screen was saved. */
+    private fun afterProcess(work: () -> Unit, between: () -> Unit = {}, then: (ActivityController<MainActivity>) -> Unit) {
         val saved = Bundle()
         shown { screen ->
             work()
             screen.pause().stop().saveInstanceState(saved).destroy()
         }
+        between()
         begin()
         shown(saved, work = then)
     }
@@ -471,6 +478,146 @@ class SearchOpenedTest {
             back(it)
             rig.waitFor(hasText("보고서") and hasAnyAncestor(hasTestTag(ITEM_SCREEN)))
             assertEquals(ours, graph.agenda.openItem.value)
+        }
+    }
+
+    private fun item(id: String) = EntityRef(MutableEntity.ITEM, id)
+
+    private val waits get() = text(R.string.campus_edit_kept)
+
+    /** One may change one's mind for as long as the trash keeps it (D55). */
+    @Test
+    fun `what was typed over an Item in the search is there as the Item is back from the trash, the process dead between`() {
+        var task = ""
+        offMain { task = shelf.task("트리 과제") }
+        afterProcess({
+            rig.search("트리")
+            rig.press("트리 과제")
+            typeOnForm(" 급함")
+            compose.runOnIdle { graph.search.back() }
+            rig.waitFor(text(R.string.trash_throw))
+            compose.onNode(text(R.string.trash_throw)).performScrollTo()
+            rig.press(text(R.string.trash_throw))
+            rig.waitFor(text(R.string.search_none))
+        }) {
+            rig.waitFor(text(R.string.search_none))
+            offMain { graph.items.restore(item(task)) }
+
+            rig.press("트리 과제")
+            rig.waitFor(waits)
+            rig.press(text(R.string.item_edit))
+
+            rig.waitFor(hasText("트리 과제 급함") and hasTestTag(CREATE_TITLE))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = SearchRig.UNFOLDED)
+    fun `a name half typed for a lecture of the search stays over turning, back and the trash`() = rig.launched {
+        var lecture = ""
+        offMain { lecture = lecture("3강 트리") }
+        val rename = hasContentDescription(app.getString(R.string.rename_named, "3강 트리"))
+        rig.search("3강")
+        rig.press("3강 트리")
+        rig.waitFor(rename)
+        rig.press(rename)
+        rig.waitFor(hasTestTag(RENAME_FIELD))
+        compose.onNode(hasTestTag(RENAME_FIELD)).performTextInput("의 순회")
+
+        rig.becomes(it, SearchRig.TURNED)
+        rig.waitFor(hasTestTag(RENAME_FIELD) and hasText("3강 트리의 순회"))
+        compose.runOnIdle { graph.renaming.setAside() }
+        compose.onNode(text(R.string.trash_throw)).performScrollTo()
+        rig.press(text(R.string.trash_throw))
+        rig.waitFor(text(R.string.search_none))
+        offMain { graph.items.restore(item(lecture)) }
+
+        rig.press("3강 트리")
+        rig.waitFor(rename)
+        rig.press(rename)
+        rig.waitFor(hasTestTag(RENAME_FIELD) and hasText("3강 트리의 순회"))
+        rig.press(hasTestTag(RENAME_SAVE))
+        rig.waitFor(rig.result("3강 트리의 순회"))
+    }
+
+    @Test
+    fun `a card half typed for a lecture of the search waits at the lecture, in the trash between or not`() = rig.launched {
+        var lecture = ""
+        offMain { lecture = lecture("3강 트리") }
+        rig.search("3강")
+        rig.press("3강 트리")
+        rig.press(text(R.string.cards_make))
+        rig.waitFor(hasTestTag(CREATE_TITLE))
+        compose.onNode(hasTestTag(CREATE_TITLE)).performTextInput("루트란?")
+        compose.runOnIdle { graph.cards.writer.setAside() }
+        offMain {
+            graph.items.delete(item(lecture))
+            graph.items.restore(item(lecture))
+        }
+
+        rig.search("3강")
+        rig.press("3강 트리")
+        rig.waitFor(waits)
+        rig.press(text(R.string.cards_make))
+
+        rig.waitFor(hasText("루트란?") and hasTestTag(CREATE_TITLE))
+    }
+
+    /** As the thirty days of the trash end while the app is not there. */
+    @Test
+    @Config(qualifiers = SearchRig.UNFOLDED)
+    fun `what went for good before the process began again is open nowhere, nor is what was typed for it`() {
+        var lecture = ""
+        offMain { lecture = lecture("3강 트리") }
+        afterProcess({
+            compose.runOnIdle { graph.cards.writer.run { start(ItemCreate.CARD.copy(lecture = ItemCreate.OfLecture(lecture, "3강 트리"))); type { it.copy(title = "루트란?") }; setAside() } }
+            rig.search("3강")
+            rig.press("3강 트리")
+            rig.waitFor(hasTestTag(LECTURE_PAGE))
+            compose.runOnIdle { graph.renaming.lecture(lecture) }
+            rig.until { graph.renaming.asked.value != null }
+            compose.runOnIdle { graph.renaming.type("3강 트리의 순회") }
+            compose.runOnIdle { graph.renaming.setAside() }
+        }, between = {
+            offMain {
+                graph.items.delete(item(lecture))
+                graph.trash.deleteForGood(setOf(lecture))
+                runBlocking { withTimeout(10_000) { while (graph.db.cache().get("item", lecture) != null) delay(20) } }
+            }
+        }) {
+            rig.waitFor(text(R.string.search_none))
+            awaitUpkeep()
+            rig.until { graph.renaming.asked.value == null && graph.cards.writer.typed().isEmpty() }
+            assertNull(graph.searchDetails.lectures.open.value)
+            assertEquals(emptyList<String>(), graph.search.holding().filter { "3강" in it })
+        }
+    }
+
+    /** All the states of the app share about a megabyte, and with more the app dies as it is put away. */
+    @Test
+    fun `words longer than the system keeps are not saved, and what is open is`() {
+        offMain { shelf.task("트리 과제") }
+        val saved = Bundle()
+        shown { screen ->
+            rig.search("트리")
+            rig.press("트리 과제")
+            rig.waitFor(hasTestTag(ITEM_SCREEN))
+            graph.search.type("가".repeat(300_000))
+            rig.until { graph.search.found.value?.query?.length == 300_000 }
+            compose.waitForIdle()
+            screen.pause().stop().saveInstanceState(saved).destroy()
+        }
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeBundle(saved)
+            assertTrue("${parcel.dataSize()}", parcel.dataSize() < 200_000)
+        } finally {
+            parcel.recycle()
+        }
+        begin()
+        shown(saved) {
+            rig.waitFor(hasText("트리 과제") and hasAnyAncestor(hasTestTag(ITEM_SCREEN)))
+            assertEquals("", graph.search.words.value)
         }
     }
 
