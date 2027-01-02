@@ -114,7 +114,12 @@ private fun Said(draft: KeyDraft, table: KeyTable, hasFailed: Boolean) {
     Column(Modifier.testTag(SHORTCUT_SAID).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(if (draft.keys.isEmpty()) stringResource(R.string.key_none_left) else stringResource(R.string.key_now, draft.keys.joinToString { it.name }))
         draft.told?.let { key ->
-            Text(draft.refusal?.let { stringResource(R.string.key_refused, key.name, stringResource(it.why)) } ?: stringResource(R.string.key_already, key.name))
+            val refusal = draft.refusal
+            when {
+                refusal != null -> Text(stringResource(R.string.key_refused, key.name, stringResource(refusal.why)))
+                // One only chosen so far is not the act's yet.
+                key in table.keysOf(draft.act) -> Text(stringResource(R.string.key_already, key.name))
+            }
         }
         for ((other, left) in table.leftBy(draft.act, draft.keys)) {
             val name = stringResource(other.label)
