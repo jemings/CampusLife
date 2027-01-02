@@ -297,13 +297,13 @@ class NotesModel(
         val draft = note.draft
         when (val now = notes.standing(note.id)) {
             is Standing.Here -> when {
-                now.text == note.began -> note.ask(null)
-                !draft.isTyped -> renew(note, now.text)
-                now.text == draft.wanted -> {
+                now.text == note.began || (draft.isTyped && now.text == draft.wanted) -> {
                     note.stands(now.text)
                     note.ask(null)
+                    // Its draft may be there still.
                     keep(note)
                 }
+                !draft.isTyped -> renew(note, now.text)
                 else -> note.ask(OpenNote.Told.CHANGED, now.text)
             }
             is Standing.Trashed -> if (draft.isTyped) note.ask(OpenNote.Told.TRASHED) else opened.compareAndSet(note, null)

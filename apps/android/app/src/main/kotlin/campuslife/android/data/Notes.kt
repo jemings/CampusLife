@@ -90,7 +90,7 @@ data class NoteDraft(val id: String, val typed: NoteText, val began: NoteText?, 
  * here, so what outlives what is decided once: a draft is written before its note is stored and deleted after, and a note deleted for good
  * takes its draft along.
  */
-class Notes(private val owner: OwnerDevice, private val folder: File) {
+class Notes(private val owner: OwnerDevice, private val folder: File, private val newId: () -> String = { UUID.randomUUID().toString() }) {
     private val db = owner.db
 
     /** A note as its list shows it. */
@@ -243,7 +243,7 @@ class Notes(private val owner: OwnerDevice, private val folder: File) {
      */
     @Synchronized
     fun asNew(draft: NoteDraft): NoteDraft? {
-        val id = draft.asNew ?: UUID.randomUUID().toString().also { keep(draft.copy(asNew = it)) }
+        val id = draft.asNew ?: newId().also { keep(draft.copy(asNew = it)) }
         // It came so far before, and may have been typed on since.
         val isThere = draft.asNew != null && (file(id).exists() || standing(id) != Standing.Absent)
         val new = if (isThere) read(file(id)) else NoteDraft(id, draft.typed, began = null, rowOf(draft.id)?.get(FIELDS) as? JsonObject ?: NoteDraft.NO_FIELDS)

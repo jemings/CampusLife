@@ -19,6 +19,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -338,7 +339,7 @@ class NotesModelTest {
 
     @Test
     fun `throwing away stores what is typed first, and a new note with no words only closes`() {
-        val thrown = mutableListOf<Pair<String, String>>()
+        val thrown = CopyOnWriteArrayList<Pair<String, String>>()
         model.start()
         model.throwAway { id, title -> thrown += id to title }
         until { model.open.value == null }
@@ -349,7 +350,8 @@ class NotesModelTest {
         note.body.write("힙의 조건")
         model.throwAway { it, title -> thrown += it to title }
 
-        until { model.open.value == null }
+        until { thrown.isNotEmpty() }
+        assertNull(model.open.value)
         assertEquals(listOf(id to "힙의 조건"), thrown)
         assertEquals(listOf(NoteText("힙의 조건", "힙의 조건")), listed())
 
@@ -483,6 +485,27 @@ class NotesModelTest {
 
         assertEquals(listOf("다른 글", "처음 내 글"), listed().map { it.body }.sorted())
         assertEquals(emptyMap<String, OpenNote>(), model.waiting.value)
+    }
+
+    @Test
+    fun `a new note whose own draft has no room is said not to be there, over the question`() {
+        val new = "00000009-0000-4000-8000-000000000009"
+        val (full, model) = File(folder, "$new.json.partial/가득") to NotesModel(Notes(owner, folder) { new }, store.scope(Dispatchers.IO))
+        val id = made("힙", "처음")
+        model.open(id)
+        until { model.open.value != null }
+        model.open.value!!.body.write(" 내 글")
+        elsewhere(id, "다른 글")
+        until { model.open.value!!.told.value == Told.CHANGED }
+        full.mkdirs()
+
+        model.storeAsNew()
+
+        until { model.open.value!!.told.value == Told.NOT_STORED }
+        assertEquals(Told.CHANGED, model.open.value!!.asked.value)
+        full.parentFile!!.deleteRecursively()
+        model.storeAsNew()
+        until { listed().map { it.body }.toSet() == setOf("다른 글", "처음 내 글") }
     }
 
     @Test

@@ -278,6 +278,20 @@ class NotesTest {
     }
 
     @Test
+    fun `a note of its own that has no room for its draft is none yet, and the next start goes on to the same one`() {
+        val (note, new) = made("힙", "처음") to "00000009-0000-4000-8000-000000000009"
+        val draft = over(note, body = "처음 내가 적은 글")
+        val full = File(folder, "$new.json.partial/가득").apply { mkdirs() }
+
+        assertThrows(IOException::class.java) { Notes(owner, folder) { new }.asNew(draft) }
+        assertEquals("the words are where they were", listOf("$note.json"), folder.list()!!.filter { it.endsWith(".json") })
+        full.parentFile!!.deleteRecursively()
+
+        assertEquals(listOf(new to draft.typed), again().drafts().map { it.id to it.typed })
+        assertEquals(listOf("$new.json"), folder.list()!!.toList())
+    }
+
+    @Test
     fun `no note is made of what was typed on one that is gone for good`() {
         val note = made("힙", "처음")
         val draft = over(note, body = "더 적은 글")
