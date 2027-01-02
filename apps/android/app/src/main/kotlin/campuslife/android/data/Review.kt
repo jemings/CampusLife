@@ -99,7 +99,7 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
         val fields = when (kind) {
             ItemKind.TASK -> TaskFields(Progress.PLANNED).toJson()
             ItemKind.ASSIGNMENT -> AssignmentFields(requireNotNull(courseId) { "an assignment has a course" }).toJson()
-            ItemKind.OPPORTUNITY -> JsonObject(emptyMap())
+            ItemKind.OPPORTUNITY, ItemKind.NOTE -> JsonObject(emptyMap())
             else -> throw IllegalArgumentException("a Capture is not made a ${kind.value}")
         }
         require(title.isNotBlank()) { "an Item has a title" }
@@ -208,9 +208,10 @@ class Review(private val owner: OwnerDevice, private val files: BlobFiles) {
 
         /**
          * The kinds an unclassified Capture is made into (decision 5), in the order a screen offers them: those the "할 일" list
-         * shows with no date. An event and an exam need a date, which the Inbox does not ask for, and no list shows the rest.
+         * shows with no date, and a note, which "노트" shows. An event and an exam need a date, which the Inbox does not ask for, and no
+         * list shows an announcement with none or an organization.
          */
-        val MADE_KINDS: Set<ItemKind> = setOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY)
+        val MADE_KINDS: Set<ItemKind> = setOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY, ItemKind.NOTE)
     }
 }
 

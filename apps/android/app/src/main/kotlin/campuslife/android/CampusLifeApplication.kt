@@ -42,6 +42,7 @@ import campuslife.android.data.Excerpts
 import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles
 import campuslife.android.data.MaterialShelf
+import campuslife.android.data.Notes
 import campuslife.android.data.OwnerDevice
 import campuslife.android.data.OwnerMoments
 import campuslife.android.data.Recalls
@@ -84,6 +85,7 @@ import campuslife.android.ui.ItemCreator
 import campuslife.android.ui.LecturesModel
 import campuslife.android.ui.MaterialsModel
 import campuslife.android.ui.MaterialsModel.Subject
+import campuslife.android.ui.NotesModel
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.RenamingModel
@@ -189,6 +191,7 @@ class AppGraph(
             listOf(
                 "taking in the recordings left" to { recordings.recover() },
                 "taking in the photos left" to { photos.recover() },
+                "storing what is typed on the notes" to { notes.recover() },
                 "the look at what goes for good" to {
                     owner.look()
                     forgetWords()
@@ -300,7 +303,12 @@ class AppGraph(
     }
 
     /** What is open in the search, with lectures and things of its own: those open on their destinations stay. */
-    val searchDetails: SearchDetails by lazy { SearchDetails(agenda, lecturesModel(), stockModel(), scope) }
+    val searchDetails: SearchDetails by lazy { SearchDetails(agenda, lecturesModel(), stockModel(), scope, notes) }
+
+    private val noteStore by lazy { Notes(owner, File(context.filesDir, NOTE_DRAFTS)) }
+
+    /** "노트", and the note open on whichever screen (#310 decision 9). */
+    val notes: NotesModel by lazy { NotesModel(noteStore, CoroutineScope(SupervisorJob() + Dispatchers.IO), review::beyondBody).also { forgets += it::forgetGone } }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {
@@ -353,6 +361,7 @@ class AppGraph(
         Trace.ROWS, Trace.OUTBOX, Trace.FILE, Trace.DATABASE_FILE -> Unit
         Trace.EXCERPTS -> excerpts.clear()
         Trace.SEARCH -> search.forget()
+        Trace.NOTE_DRAFTS -> noteStore.forgetGone()
         Trace.FORMS -> forgetWords()
         Trace.NOTIFICATIONS -> alarms.replan()
     }
@@ -503,6 +512,9 @@ class AppGraph(
         const val BLOBS = "blobs"
         const val PHOTOS = "photos"
         const val RECORDINGS = "recordings"
+
+        /** What is typed on the notes and not stored ([Notes]), a file for each. */
+        const val NOTE_DRAFTS = "note-drafts"
         const val SHORTCUTS = "shortcuts"
         const val ALARM_SETTINGS = "alarm-settings"
     }

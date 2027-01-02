@@ -175,6 +175,20 @@ class ChangeKeysScreenTest {
         rig.on(store).assertIsNotEnabled()
     }
 
+    /** A key is the act's once it is stored, and the question is whether to. */
+    @Test
+    fun `a key pressed again before it is stored is not said to be the act's already`() {
+        open(Act.SAVE)
+        press(KeyEvent.KEYCODE_F, CTRL)
+        val asked = said()
+        press(KeyEvent.KEYCODE_F, CTRL)
+        assertEquals(asked, said())
+
+        press(KeyEvent.KEYCODE_J, CTRL)
+        press(KeyEvent.KEYCODE_J, CTRL)
+        assertEquals(listOf(words(R.string.key_now, "Ctrl+J")), said())
+    }
+
     @Test
     fun `a key of another act moves once that is stored, and what that act has left is told before`() {
         open(Act.SAVE)

@@ -17,16 +17,22 @@ import kotlinx.coroutines.launch
 /**
  * What is open in the search. Its [lectures] and its [stock] are its own, so that what is open on "강의" and "자료" stays as it is
  * and what plays here ends with it. An Item opens on [agenda], whose forms are where all that is typed over an Item waits, and
- * what the tab had open is put back after it.
+ * what the tab had open is put back after it, and so it is with a note on [notes].
  */
 class SearchDetails(
     private val agenda: AgendaModel,
     val lectures: LecturesModel,
     val stock: StockModel,
     private val scope: CoroutineScope,
+    private val notes: NotesModel,
 ) : SearchModel.Details {
     /** What "할 일" had open before an Item was opened here; null while none is. */
     private var tab: AgendaModel.Place? = null
+
+    /** The note open here, and the one "노트" had open [before] it, null for none. */
+    private data class NoteHere(val id: String, val before: String?)
+
+    private var note: NoteHere? = null
 
     /** Guards [viewing]: a file closed before it was read is not opened after. */
     private val lock = Any()
@@ -46,6 +52,10 @@ class SearchDetails(
         val (what, id) = Hit.ofKey(key)
         when {
             hit?.kind == ItemKind.LECTURE_SESSION -> lectures.open(Lecture(id, hit.title, hit.day, courseId = null))
+            hit?.kind == ItemKind.NOTE -> {
+                note = NoteHere(id, before = notes.openId)
+                notes.open(id)
+            }
             what == Hit.What.ITEM -> {
                 tab = agenda.place()
                 agenda.open(id)
@@ -89,10 +99,13 @@ class SearchDetails(
         }
         tab?.let(agenda::putBack)
         tab = null
+        note?.let { if (it.before == null) notes.close() else notes.open(it.before) }
+        note = null
     }
 
     override fun gone() {
         if (tab?.itemId == agenda.openItem.value) tab = tab?.let { AgendaModel.Place() }
+        note = note?.let { if (it.before == it.id) it.copy(before = null) else it }
         close()
     }
 
@@ -109,18 +122,25 @@ class SearchDetails(
             putBoolean(TAB_HAS_FORM, it.hasForm)
             putBoolean(TAB, true)
         }
+        note?.let {
+            putString(NOTE, it.id)
+            putString(NOTE_BEFORE, it.before)
+        }
     }
 
     override fun restore(saved: Bundle) {
         saved.getBundle(LECTURES)?.let(lectures::restore)
         saved.getBundle(STOCK)?.let(stock::restore)
         if (saved.getBoolean(TAB)) tab = AgendaModel.Place(saved.getString(TAB_ITEM), saved.getBoolean(TAB_HAS_FORM))
+        note = saved.getString(NOTE)?.let { NoteHere(it, saved.getString(NOTE_BEFORE)) }
     }
 
     private companion object {
         const val LECTURES = "lectures"
         const val STOCK = "stock"
         const val TAB = "tab"
+        const val NOTE = "note"
+        const val NOTE_BEFORE = "note_before"
         const val TAB_ITEM = "tab_item"
         const val TAB_HAS_FORM = "tab_has_form"
     }

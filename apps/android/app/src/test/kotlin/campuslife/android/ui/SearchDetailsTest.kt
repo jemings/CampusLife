@@ -4,13 +4,17 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
+import campuslife.android.data.Notes
 import campuslife.android.data.UserData
+import campuslife.android.data.emptyFolder
 import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.search.Hit
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
+import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -21,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,10 +44,12 @@ class SearchDetailsTest {
 
     private val store = ModelStore(memoryDatabase())
     private val rig by lazy { LecturesRig(store.db, folder.root) }
+    private val noteStore by lazy { Notes(ownerOf(store.db), emptyFolder()) }
+    private val notes by lazy { NotesModel(noteStore, store.scope(Dispatchers.IO)) }
     private val details by lazy {
         val scope = store.scope(Dispatchers.Default)
         val player = rig.onePlayer(scope)
-        SearchDetails(AgendaModel(UserData(store.db), TestClock { rig.now }, scope), rig.model(scope, player), rig.stock(scope, player), scope)
+        SearchDetails(AgendaModel(UserData(store.db), TestClock { rig.now }, scope), rig.model(scope, player), rig.stock(scope, player), scope, notes)
     }
     private val evidence get() = details.stock.evidence
 
@@ -64,6 +71,70 @@ class SearchDetailsTest {
     private fun open(at: Int): Boolean = details.open(Hit.keyOf(Hit.What.FILE, id(at)), null)
 
     private fun showing(sha256: String) = step { (it as? Step.Showing)?.file?.name == sha256 }
+
+    /** A note has one place where it is typed on, wherever it is open. */
+    @Test
+    fun `a note opens to be typed on, and what the tab had open is back after it, but for what was thrown away`() {
+        val (tab, found) = noted("하나") to noted("둘")
+        fun isOpen(id: String?) = eventually(notes.open) { it?.id == id }
+        notes.open(tab)
+        isOpen(tab)
+        found(found)
+        isOpen(found)!!.body.edit { append(" 더") }
+        val saved = details.saved()
+
+        details.close()
+
+        isOpen(tab)
+        eventually(noteStore.observe()) { all -> all.any { it.text.body == "둘 더" } }
+        details.restore(saved)
+        notes.open(found)
+        details.close()
+        isOpen(tab)
+
+        found(tab)
+        notes.throwAway { _, _ -> details.gone() }
+        isOpen(null)
+        found(found)
+        details.close()
+        isOpen(null)
+    }
+
+    private fun noted(body: String) = UserData(store.db).create(ItemData(ItemKind.NOTE, "노트 $body", body = body, fields = JsonObject(emptyMap())))
+
+    private fun found(note: String) =
+        details.open(Hit.keyOf(Hit.What.ITEM, note), Hit(Hit.What.ITEM, note, ItemKind.NOTE, "노트", course = null, day = null, progress = null, others = emptyList()))
+
+    @Test
+    fun `however many notes were looked at, the one open before the first is back`() {
+        val (tab, one, two) = listOf(noted("하나"), noted("둘"), noted("셋"))
+        file(20, FIRST, "하나.txt")
+        notes.open(tab)
+        for (looks in listOf(listOf({ found(one) }, { found(two) }), listOf({ found(one) }, { open(21) }, { found(two) }))) {
+            for (isSlow in listOf(true, false)) {
+                for (look in looks) {
+                    look()
+                    if (isSlow) Thread.sleep(200)
+                }
+                details.close()
+                eventually(notes.open) { it?.id == tab }
+                Thread.sleep(200)
+                assertEquals(tab, notes.open.value?.id)
+            }
+        }
+    }
+
+    @Test
+    fun `a new note with no words is nothing to come back to`() {
+        val one = noted("하나")
+        notes.start()
+        found(one)
+        eventually(notes.open) { it?.id == one }
+
+        details.close()
+
+        eventually(notes.open) { it == null }
+    }
 
     @Test
     fun `a file left before it was read is not opened as it is`() {

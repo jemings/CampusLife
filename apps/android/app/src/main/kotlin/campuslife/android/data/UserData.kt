@@ -28,10 +28,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Creates an Item from [data], its text NFC, and returns its id. */
-internal fun OwnerDevice.Writing.createItem(data: ItemData): String {
+/** Creates an Item from [data], its text NFC, and returns its id, which is [id] when its maker gave it one before. */
+internal fun OwnerDevice.Writing.createItem(data: ItemData, id: String = UUID.randomUUID().toString()): String {
     require(data.title.isNotEmpty()) { "an Item has a title" }
-    val id = UUID.randomUUID().toString()
     val canonical = data.copy(
         title = nfc(data.title),
         body = data.body?.let { nfc(it) },

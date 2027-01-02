@@ -15,9 +15,13 @@ import campuslife.android.campus.Campus
 import campuslife.android.data.CachedRow
 import campuslife.android.data.Captures
 import campuslife.android.data.DeletingProvider
+import campuslife.android.data.EntityRef
 import campuslife.android.data.Excerpt
 import campuslife.android.data.Excerpts
 import campuslife.android.data.MaterialFiles
+import campuslife.android.data.NoteDraft
+import campuslife.android.data.NoteText
+import campuslife.android.data.Notes
 import campuslife.android.data.inTransaction
 import campuslife.android.record.AndroidRecordingClock
 import campuslife.android.record.Recordings
@@ -35,6 +39,7 @@ import campuslife.wire.DateValue
 import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.Locator
+import campuslife.wire.MutableEntity
 import campuslife.wire.Origin
 import campuslife.wire.OriginType
 import campuslife.wire.Progress
@@ -51,6 +56,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.filterNotNull
@@ -218,6 +224,35 @@ class AppGraphTest {
         graph.settingsModel.load()
         waitFor { graph.settingsModel.state.value.damaged.size == 1 }
         assertTrue("the user is told again of what they read", graph.settingsModel.state.value.news.isEmpty())
+    }
+
+    /** The process was killed: nothing but the draft was written of the note. */
+    @Test
+    fun `what was typed on a note as the process was killed is a note once the app starts`() {
+        val id = UUID.randomUUID().toString()
+        offMain { Notes(graph.owner, File(app.filesDir, AppGraph.NOTE_DRAFTS)).keep(NoteDraft(id, NoteText("", "힙의 조건"), began = null)) }
+
+        graph = AppGraph(app)
+        offMain { graph.upkeep.run() }
+
+        waitFor { offMain { graph.items.items() }.map { it.id to it.title } == listOf(id to "힙의 조건") }
+        waitFor { File(app.filesDir, AppGraph.NOTE_DRAFTS).list().orEmpty().isEmpty() }
+    }
+
+    @Test
+    fun `what waits on a note goes as the trash is emptied of it`() {
+        val id = offMain { graph.items.create(ItemData(ItemKind.NOTE, "힙", body = "처음", fields = JsonObject(emptyMap()))) }
+        graph.notes.open(id)
+        waitFor { graph.notes.open.value != null }
+        graph.notes.open.value!!.body.edit { append(" 더 적은 글") }
+        offMain { graph.items.delete(EntityRef(MutableEntity.ITEM, id)) }
+        graph.notes.close()
+        waitFor { id in graph.notes.waiting.value }
+
+        graph.trash.deleteForGood(setOf(id))
+
+        waitFor { graph.notes.waiting.value.isEmpty() }
+        assertEquals(emptyList<String>(), File(app.filesDir, AppGraph.NOTE_DRAFTS).list().orEmpty().toList())
     }
 
     /** #215: the recording's Capture went with the database, and its folder may hold the only copy of its sound. */

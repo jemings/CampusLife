@@ -51,6 +51,9 @@ enum class Trace {
     /** What the search read of the rows and what it found in them, held in memory while it is open. */
     SEARCH,
 
+    /** What is typed on a note and not stored, in a file of its own ([Notes]). */
+    NOTE_DRAFTS,
+
     /** What is half typed over an Item, in memory until the form ends and in what the system keeps of a screen put away. */
     FORMS,
 

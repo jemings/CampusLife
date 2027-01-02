@@ -174,7 +174,7 @@ internal fun CampusLifeDatabase.commits(): List<CaptureCommit> = applied().filte
 /** Every Capture there is, the last made first. */
 internal fun Captures.listed(): List<Captures.Listed> = runBlocking { observeRecent(Int.MAX_VALUE).first() }
 
-private fun emptyFolder(): File = Files.createTempDirectory("originals").toFile().apply { deleteOnExit() }
+internal fun emptyFolder(): File = Files.createTempDirectory("originals").toFile().apply { deleteOnExit() }
 
 /** What [sql] gives, a list of columns for each row. */
 internal fun CampusLifeDatabase.ask(sql: String): List<List<String?>> = query(sql, null).use(Cursor::rows)
