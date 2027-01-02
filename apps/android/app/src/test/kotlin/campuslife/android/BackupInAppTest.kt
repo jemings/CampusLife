@@ -107,7 +107,8 @@ class BackupInAppTest {
         until("the backup") { copies()!!.last != null }
         assertTrue(repo.files.values.any { "첫 메모" in it })
         assertEquals(0, copies()!!.waits)
-        assertEquals(setOf("github-connection", "backup-notes"), app.noBackupFilesDir.list()!!.filter { "github" in it || "backup" in it }.toSet())
+        // The screens know a moment before it is stored.
+        until("both are kept where no backup goes") { app.noBackupFilesDir.list()!!.filter { "github" in it || "backup" in it }.toSet() == setOf("github-connection", "backup-notes") }
 
         makeNote("둘째 메모")
         until("the change is seen") { copies()!!.waits == 1 && waiting().isNotEmpty() }
@@ -116,6 +117,22 @@ class BackupInAppTest {
         runNow()
         until("the next backup") { copies()!!.waits == 0 }
         assertTrue(repo.files.values.any { "둘째 메모" in it })
+    }
+
+    /** Nothing changed on the phone, and something may have in the repository. */
+    @Test
+    fun `the daily upkeep has a backup looked for`() {
+        connect()
+        runNow()
+        until("the backup") { copies()!!.last != null && waiting().isEmpty() }
+        thread { app.graph.upkeep.run() }.join()
+        assertEquals("not twice a day", 0, waiting().size)
+
+        now += Duration.ofDays(1)
+        passed += Duration.ofDays(1).toMillis()
+        thread { app.graph.upkeep.run() }.join()
+
+        assertEquals(1, waiting().size)
     }
 
     @Test
