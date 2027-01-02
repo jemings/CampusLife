@@ -24,6 +24,6 @@ class OwnerMoments(private val owner: OwnerDevice) {
     /** The count of the owner's changes, now and after each; null before there is an owner. */
     fun observeChangeSeq(): Flow<Long?> = db.owner().observeChangeSeq().distinctUntilChanged()
 
-    /** How many rows are other than when the count was [changeSeq]. */
-    fun observeChangedSince(changeSeq: Long): Flow<Int> = db.owner().observeChangedSince(changeSeq).distinctUntilChanged()
+    /** How many rows are other than when the count was [changeSeq] in the [epoch]; every one, where this is not that count going on. */
+    fun observeChangedSince(epoch: String?, changeSeq: Long): Flow<Int> = db.owner().observeChangedSince(epoch, changeSeq).distinctUntilChanged()
 }

@@ -132,6 +132,9 @@ class Head(val top: Map<String, GitEntry>, private val manifest: ManifestFile?, 
 
     internal val hasRows: Boolean get() = top[BackupShape.ROWS]?.isFolder == true
 
+    /** There is nothing of a backup in this commit, whoever's. */
+    val isNew: Boolean get() = backup == Backup.None && !hasRows
+
     /** What is known of a backup in this commit. */
     sealed interface Backup {
         data object None : Backup

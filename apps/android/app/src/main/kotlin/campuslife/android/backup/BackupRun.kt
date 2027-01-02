@@ -20,8 +20,8 @@ import campuslife.owner.nextBackup
 import campuslife.owner.withManifest
 import java.time.Instant
 
-/** A backup that is whole: [commit] holds the [rows] rows there were at [at], when the owner's change_seq was [changeSeq]. */
-data class Backup(val commit: String, val at: String, val changeSeq: Long, val rows: Int)
+/** A backup that is whole: [commit] holds the [rows] rows there were at [at], when the owner's change_seq was [changeSeq] in the [epoch]. */
+data class Backup(val commit: String, val at: String, val changeSeq: Long, val rows: Int, val epoch: String)
 
 /** How far a backup came that no branch leads to yet: a [tree] on the way from the commit [parent] to the next. */
 data class Partial(val parent: String, val tree: String)
@@ -42,6 +42,8 @@ class BackupRun(
     private val keep: (Partial?) -> Unit,
     /** Says how many files of how many are sent. */
     private val tell: (Int, Int) -> Unit,
+    /** Says whether the repository holds no backup, as far as that is known. */
+    private val seen: (holdsNone: Boolean) -> Unit,
 ) {
     sealed interface End {
         data class Made(val backup: Backup) : End
@@ -72,36 +74,37 @@ class BackupRun(
         return End.Halted(Halt.Passing.BUSY)
     }
 
-    private fun round(deletionsFirst: Boolean): Round {
-        val place = when (val standing = Repositories(approval).standing()) {
-            is Repositories.Standing.Refused -> return halted(Halt.Unfit(standing.why))
-            is Repositories.Standing.Fit -> Place(standing)
+    private fun round(deletionsFirst: Boolean): Round = when (val standing = Repositories(approval).standing()) {
+        is Repositories.Standing.Refused -> halted(Halt.Unfit(standing.why))
+        is Repositories.Standing.Fit -> try {
+            Place(standing).round(deletionsFirst)
+        } catch (changed: GitDatabase.Changed) {
+            changed.why?.let { halted(Halt.Unfit(it)) } ?: Round.Moved
         }
-        return place.round(deletionsFirst)
     }
 
     private fun halted(why: Halt) = Round.Ended(End.Halted(why))
 
     /** The repository and the branch that are written to. */
-    private inner class Place(private val standing: Repositories.Standing.Fit) {
+    private inner class Place(standing: Repositories.Standing.Fit) {
         private val repository = standing.chosen.repository
-        private val git = GitDatabase(approval, repository.id)
-
-        /** Null while this is still the place and may be written to, and otherwise what comes of it. **Ask before every write** (D56). */
-        private fun isLeft(): Round? = when (val now = Repositories(approval).standing()) {
-            is Repositories.Standing.Refused -> halted(Halt.Unfit(now.why))
-            is Repositories.Standing.Fit -> Round.Moved.takeIf { now.chosen.repository.id != repository.id || now.branch != standing.branch }
-        }
+        private val git = GitDatabase(approval, standing)
+        private var holdsNone = false
 
         fun round(deletionsFirst: Boolean): Round {
-            val commit = git.head(standing.branch) ?: return begun()
+            val commit = git.head() ?: return begun()
             val base = git.treeOf(commit)
             val root = git.folder(base).entries
-            if (root[BackupShape.FOLDER]?.isFolder == false) return halted(Halt.Stopped.IN_THE_WAY)
+            if (root[BackupShape.FOLDER]?.isFolder == false) {
+                seen(true)
+                return halted(Halt.Stopped.IN_THE_WAY)
+            }
             val top = own(root)
             val manifest = top.entries[BackupShape.MANIFEST_NAME]?.takeIf { !it.isFolder }
                 ?.let { file -> Head.ManifestFile(top.sizes[BackupShape.MANIFEST_NAME] ?: 0) { git.file(file.sha) } }
             val head = Head(top.entries, manifest) { _, sha -> git.folder(sha).entries }
+            holdsNone = head.isNew
+            seen(holdsNone)
             val read = moment()
             val at = instantText(now())
             val files = try {
@@ -109,7 +112,7 @@ class BackupRun(
             } catch (unsound: Unsound) {
                 return halted(Halt.Stopped.UNSOUND)
             }
-            val made = { sha: String -> Round.Ended(End.Made(Backup(sha, at, read.changeSeq, files.count))) }
+            val made = { sha: String -> Round.Ended(End.Made(Backup(sha, at, read.changeSeq, files.count, read.epoch))) }
             val next = nextBackup(head, files, chosen = commit == over)
             return when (next) {
                 Next.Nothing -> made(commit)
@@ -134,9 +137,9 @@ class BackupRun(
 
         /** Gives an empty repository its first commit, and with it a branch. */
         private fun begun(): Round {
-            isLeft()?.let { return it }
+            seen(true)
             try {
-                git.begin(README, README_TEXT, "CampusLife 백업의 자리")
+                git.mayWrite().begin(README, README_TEXT, "CampusLife 백업의 자리")
             } catch (_: GitHubTrouble.Invalid) {
                 // There is a commit since.
             }
@@ -173,9 +176,9 @@ class BackupRun(
                 val bundles = Bundles(part)
                 while (true) {
                     val bundle = bundles.next() ?: break
-                    isLeft()?.let { return it }
+                    val write = git.mayWrite()
                     tree = try {
-                        treeWith(tree, bundle)
+                        write.newTree(tree, bundle.map { (path, text) -> path to (text?.let(Put::Text) ?: Put.Nothing) })
                     } catch (_: GitHubTrouble.Invalid) {
                         keep(null)
                         return Round.MadeOtherwise
@@ -194,24 +197,25 @@ class BackupRun(
                 keep(null)
                 return Round.MadeOtherwise
             }
-            isLeft()?.let { return it }
-            val next = git.newCommit(tree, parent, "CampusLife 백업: 기록 ${files.count}개")
-            isLeft()?.let { return it }
+            val next = git.mayWrite().newCommit(tree, parent, "CampusLife 백업: 기록 ${files.count}개")
+            val write = git.mayWrite()
+            // Its answer may be lost.
+            seen(false)
             try {
-                git.move(standing.branch, next)
+                write.move(next)
             } catch (_: GitHubTrouble.Invalid) {
-                return if (git.head(standing.branch) == parent) halted(Halt.Stopped.BRANCH_REFUSES) else Round.Moved
+                if (git.head() != parent) return Round.Moved
+                seen(holdsNone)
+                return halted(Halt.Stopped.BRANCH_REFUSES)
             }
             return made(next)
         }
 
-        private fun treeWith(base: String, changes: List<Pair<String, ByteArray?>>): String =
-            git.newTree(base, changes.map { (path, text) -> path to (text?.let(Put::Text) ?: Put.Nothing) })
-
         /** A text that does not go through within a tree goes by itself. */
         private fun alone(base: String, change: Pair<String, ByteArray?>, trouble: GitHubTrouble): String {
             val (path, text) = change
-            return git.newTree(base, listOf(path to Put.Blob(git.newBlob(text ?: throw trouble))))
+            val blob = git.mayWrite().newBlob(text ?: throw trouble)
+            return git.mayWrite().newTree(base, listOf(path to Put.Blob(blob)))
         }
 
         /** Whether [tree] has the very [files], and everything else as it was in [root] and the app's folder [top]. Only then is it a backup. */

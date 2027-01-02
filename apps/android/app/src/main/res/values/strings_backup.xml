@@ -30,15 +30,21 @@
     <string name="backup_rows_none">아직 백업하지 않았습니다.</string>
     <string name="backup_rows_last">마지막 백업: %1$s, 기록 %2$d개</string>
     <string name="backup_rows_all">그 뒤로 바뀐 기록이 없습니다.</string>
-    <string name="backup_rows_wait">백업을 기다리는 기록: %1$d개. 마지막으로 바뀌고 10분쯤 지나면 저절로 백업합니다.</string>
+    <string name="backup_rows_wait">백업을 기다리는 기록: %1$d개. 마지막으로 바뀌고 10분쯤 지나면 저절로 백업합니다. 인터넷에 연결되어 있어야 합니다.</string>
+    <string name="backup_rows_unknown">마지막 백업이 언제였는지 아직 모릅니다. 다음에 백업할 때 저장소에서 확인합니다.</string>
+    <string name="backup_rows_soon">10분쯤 지나면 저절로 백업합니다. 인터넷에 연결되어 있어야 합니다.</string>
     <string name="backup_rows_left">아직 백업하지 않은 기록: %1$d개</string>
     <string name="backup_rows_awaited">인터넷에 연결되는 대로 백업합니다.</string>
     <string name="backup_rows_looking">백업하고 있습니다. 바뀐 것을 찾고 있습니다.</string>
     <string name="backup_rows_sending">백업하고 있습니다. 파일 %2$d개 가운데 %1$d개를 올렸습니다.</string>
     <string name="backup_rows_late">7일 넘게 백업하지 못했습니다.</string>
+    <string name="backup_rows_not_begun">그동안 백업을 시작하지 못했습니다. GitHub나 인터넷에 연결되어 있지 않았거나, 휴대폰이 배터리를 아끼려고 앱의 일을 미뤘을 수 있습니다.</string>
+    <string name="backup_rows_press">기다리지 않고 ‘지금 백업’을 눌러도 됩니다.</string>
+    <string name="backup_rows_apart">새 저장소 ‘%1$s’를 기다리는 동안에는 백업하지 않습니다.</string>
     <string name="backup_originals_not">녹음·사진·파일 원본은 아직 백업하지 않습니다. 이 휴대폰에만 있습니다.</string>
     <string name="backup_now">지금 백업</string>
     <string name="backup_go_on">이 휴대폰의 내용으로 이어 가기</string>
+    <string name="settings_backup_apart">지금은 백업하지 않습니다. 전에 백업하던 저장소와의 연결을 끊었습니다.</string>
     <string name="settings_originals_only_here">녹음·사진·파일 원본은 이 휴대폰에만 있습니다. 앱을 삭제하거나 앱 데이터를 지우면 함께 없어집니다.</string>
 
     <!-- Why the last try made no backup. -->
@@ -54,6 +60,7 @@
     <string name="backup_halt_failed">앱에 문제가 생겨 백업하지 못했습니다. 저장 공간을 확인하고 다시 해 보세요.</string>
     <string name="backup_halt_last_stays">앞의 백업은 그대로 있습니다.</string>
     <string name="backup_halt_unfit">지난번에 보았을 때 이 저장소에 쓸 수 없어 백업하지 않았습니다.</string>
+    <string name="backup_halt_interrupted">백업이 도중에 멈췄습니다. 저절로 다시 하고, 멈춘 곳부터 이어 갑니다.</string>
     <string name="backup_halt_unreached">GitHub에 연결하지 못해 백업하지 못했습니다. 저절로 다시 해 봅니다.</string>
     <string name="backup_halt_cut_off">연결이 도중에 끊겨 백업을 마치지 못했습니다. 저절로 다시 하고, 멈춘 곳부터 이어 갑니다.</string>
     <string name="backup_halt_not_trusted">GitHub와 안전한 연결을 만들지 못해 백업하지 못했습니다. 휴대폰의 날짜와 시간이 맞는지 확인하세요. 회사나 학교의 Wi-Fi라면 다른 네트워크에서 해 보세요. 저절로 다시 해 봅니다.</string>

@@ -11,6 +11,7 @@ import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.GitHubUrl
 import campuslife.android.github.Reach
 import campuslife.android.github.Unfit
+import campuslife.android.github.Wish
 import campuslife.android.ui.BackupState.Choosing
 import campuslife.android.ui.BackupState.Using
 import campuslife.owner.Question
@@ -96,7 +97,7 @@ fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false,
             add(Part.End(R.string.backup_end_what_ended))
         }
         BackupState.Ending -> line(R.string.backup_ending)
-        is Choosing -> choosing(state, sought)
+        is Choosing -> choosing(state, copies, sought)
         is Using -> {
             copies?.let { copying(state, it) }
             using(state)
@@ -107,44 +108,67 @@ fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false,
 /** How the backup stands, and what the user can do for it, where [state] is what is known of the repository. */
 private fun MutableList<Part>.copying(state: Using, copies: Copies) {
     val free = !state.asks
-    val isUsed = state !is Using.Refused && state !is Using.Moved
-    // To one that may not be written to nothing comes by itself, and no answer of the user's lets it: what is under way ends alone.
-    val doing = copies.doing.takeIf { isUsed || it is Copies.Doing.Under } ?: Copies.Doing.Nothing
-    copied(copies, goes = isUsed && doing == Copies.Doing.Nothing)
+    val isUsed = state.isUsed
+    val doing = copies.doing
+    val isStill = doing == Copies.Doing.Nothing
+    copied(copies, goes = isUsed && isStill && !copies.isLate, holdsSome = state.note == Note.HOLDS_BACKUP)
+    whyNot(state, copies)
+    if (!isUsed) return
+    if (isStill && copies.isLate) line(R.string.backup_rows_press)
     val question = (doing as? Copies.Doing.Halted)?.why as? Halt.Asks
+    if (question != null) add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
+    button(R.string.backup_now, Press.Of.BACK_UP, free && (isStill || doing is Copies.Doing.Halted), loud = question == null)
+}
+
+/** Whether it may be written to, as far as GitHub said. */
+private val Using.isUsed: Boolean get() = this !is Using.Refused && this !is Using.Moved
+
+/** What is under way for the repository [using], or what keeps its backup from being newer. */
+private fun MutableList<Part>.whyNot(using: Using, copies: Copies) {
+    val doing = copies.doing
+    // To one that may not be written to nothing comes by itself, and no answer of the user's lets it: what is under way ends alone.
+    if (!using.isUsed && doing !is Copies.Doing.Under) return
     when (doing) {
-        Copies.Doing.Nothing -> Unit
+        Copies.Doing.Nothing -> if (copies.isLate) line(R.string.backup_rows_not_begun)
         Copies.Doing.Awaited -> line(R.string.backup_rows_awaited)
         is Copies.Doing.Under -> if (doing.all == 0) line(R.string.backup_rows_looking) else line(R.string.backup_rows_sending, doing.sent, doing.all)
-        is Copies.Doing.Halted -> haltedIn(state, doing.why)?.let {
-            add(Part.Line(Sentence(it), isWrong = question == null, asks = question != null))
+        is Copies.Doing.Halted -> {
+            val asks = doing.why is Halt.Asks
+            // How it is now is said with the repository.
+            add(Part.Line(Sentence(if (doing.why is Halt.Unfit) R.string.backup_halt_unfit else wordsOf(doing.why)), isWrong = !asks, asks = asks))
             if (doing.why in LAST_STAYS && copies.last != null) line(R.string.backup_halt_last_stays)
         }
     }
-    if (question != null) add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
-    if (isUsed) button(R.string.backup_now, Press.Of.BACK_UP, free && (doing == Copies.Doing.Nothing || doing is Copies.Doing.Halted), loud = question == null)
 }
 
 /** What may have the user ask whether the last backup is still whole. */
 private val LAST_STAYS = setOf<Halt>(Halt.Stopped.MADE_OTHERWISE, Halt.Stopped.UNSOUND, Halt.Stopped.FAILED)
 
-/** The sentence of [why], where [state] does not say by itself how the repository stands. */
-@StringRes
-private fun haltedIn(state: Using, why: Halt): Int? = if (why !is Halt.Unfit) wordsOf(why) else R.string.backup_halt_unfit.takeIf { state is Using.Unknown }
-
-/** The last backup, what is other since, and what is in none. Whether the next one comes by itself is what [goes] says. */
-private fun MutableList<Part>.copied(copies: Copies, goes: Boolean) {
+/**
+ * The last backup, what is other since, and what is in none. Whether the next one comes by itself is what [goes] says, and [holdsSome]
+ * that the screen says of the repository that a backup was in it.
+ */
+private fun MutableList<Part>.copied(copies: Copies, goes: Boolean, holdsSome: Boolean = false) {
     add(Part.Title(R.string.backup_rows))
     if (copies.isLate) add(Part.Line(Sentence(R.string.backup_rows_late), isWrong = true))
     val last = copies.last
-    if (last == null) line(R.string.backup_rows_none) else line(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.at)), last.rows)
+    val isKnown = last != null || copies.holdsNone && !holdsSome
     when {
-        copies.waits == 0 -> if (last != null) line(R.string.backup_rows_all)
-        goes -> line(R.string.backup_rows_wait, copies.waits)
-        else -> line(R.string.backup_rows_left, copies.waits)
+        last != null -> line(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.at)), last.rows)
+        isKnown -> line(R.string.backup_rows_none)
+        else -> line(R.string.backup_rows_unknown)
+    }
+    when {
+        // How many rows are in no backup is not known either.
+        !isKnown -> if (goes) line(R.string.backup_rows_soon)
+        copies.waits > 0 -> line(if (goes) R.string.backup_rows_wait else R.string.backup_rows_left, copies.waits)
+        last != null && copies.hasNoQuestion -> line(R.string.backup_rows_all)
     }
     line(R.string.backup_originals_not)
 }
+
+/** The last try found the backup to go on from, and none is looking for it again. */
+private val Copies.hasNoQuestion: Boolean get() = doing == Copies.Doing.Nothing || doing is Copies.Doing.Halted && doing.why !is Halt.Asks
 
 private fun MutableList<Part>.spoken(state: BackupState) {
     val said = state.said
@@ -205,13 +229,14 @@ private fun refusalOf(using: Using?): Unfit? = when (using) {
 }
 
 /** The repositories the app sees, and the ways to one more. */
-private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
+private fun MutableList<Part>.choosing(state: Choosing, copies: Copies?, sought: String) {
     val free = !state.asks
     val instead = state.instead?.chosen?.repository
     add(Part.Title(if (instead == null) R.string.backup_choose else R.string.backup_change))
     if (instead != null) {
         line(R.string.backup_change_what, instead.name)
         refusalOf(state.instead)?.let { add(Part.Line(Sentence(R.string.backup_unfit_of, instead.name, Sentence(wordsOf(it))), isWrong = true)) }
+        if (copies != null) state.instead?.let { meanwhile(it, state.wish, copies) }
         button(R.string.backup_change_not, Press.Of.CHANGE_NOT, free)
     }
     when (state) {
@@ -235,6 +260,12 @@ private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
     }
     button(R.string.backup_look, Press.Of.LOOK, free)
     if (instead == null) add(Part.End(R.string.backup_end_what))
+}
+
+/** Why [using], in place of which another is chosen, has had no backup for long. To wait for the one of [wish] stops its backups (D56). */
+private fun MutableList<Part>.meanwhile(using: Using, wish: Wish?, copies: Copies) {
+    if (copies.isLate) add(Part.Line(Sentence(R.string.backup_rows_late), isWrong = true))
+    if (wish != null) line(R.string.backup_rows_apart, wish.name) else if (copies.isLate) whyNot(using, copies)
 }
 
 private fun MutableList<Part>.holdsOther(found: Found, free: Boolean) {
@@ -344,6 +375,7 @@ fun wordsOf(halt: Halt): Int = when (halt) {
     Halt.Stopped.UNSOUND -> R.string.backup_halt_unsound
     Halt.Stopped.FORBIDDEN -> R.string.backup_halt_forbidden
     Halt.Stopped.FAILED -> R.string.backup_halt_failed
+    Halt.Passing.INTERRUPTED -> R.string.backup_halt_interrupted
     Halt.Passing.UNREACHED -> R.string.backup_halt_unreached
     Halt.Passing.CUT_OFF -> R.string.backup_halt_cut_off
     Halt.Passing.NOT_TRUSTED -> R.string.backup_halt_not_trusted

@@ -17,9 +17,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,6 +33,20 @@ val Connection?.backsUpTo: Chosen? get() = (this as? Connection.Connected)?.take
 data class BackupNow(val notes: BackupNotes, val waits: Int, val under: Under?) {
     /** One is being made, and [sent] of [all] its files are at GitHub. */
     data class Under(val sent: Int, val all: Int)
+}
+
+/** What is known of the last backup, also where the phone has no repository. */
+sealed interface LastBackup {
+    data class Made(val backup: Backup, val isLate: Boolean) : LastBackup
+
+    /** There is none; [hadOne] is that there is one of before in another repository. */
+    data class None(val hadOne: Boolean) : LastBackup
+
+    /** It went to a repository that the user has ended the connection to. */
+    data object Apart : LastBackup
+
+    /** No try has looked into the repository yet. */
+    data object Unknown : LastBackup
 }
 
 /** Tells the user that there was no backup for long. */
@@ -73,8 +89,24 @@ class Backups(
         val chosen = now?.chosen ?: return@flatMapLatest flowOf(null)
         notes(chosen)
         kept.flatMapLatest { notes ->
-            if (notes == null) flowOf(null) else combine(moments.observeChangedSince(notes.last?.changeSeq ?: 0), under) { waits, under -> BackupNow(notes, waits, under) }
+            if (notes == null) flowOf(null) else combine(moments.observeChangedSince(notes.last?.epoch, notes.last?.changeSeq ?: 0), under) { waits, under -> BackupNow(notes, waits, under) }
         }
+    }
+
+    /** What is known of the last backup, again as that changes; null until the connection is read. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeLast(): Flow<LastBackup?> = connection.state.flatMapLatest { now ->
+        if (now == null) return@flatMapLatest flowOf(null)
+        val chosen = now.chosen ?: return@flatMapLatest flowOf(if (synchronized(lock) { file.hadOne() }) LastBackup.Apart else LastBackup.None(hadOne = false))
+        notes(chosen)
+        kept.map { notes ->
+            when {
+                notes == null -> null
+                notes.last != null -> LastBackup.Made(notes.last, notes.late)
+                notes.holdsNone -> LastBackup.None(notes.hadOne)
+                else -> LastBackup.Unknown
+            }
+        }.distinctUntilChanged()
     }
 
     /** What is known of the backups to [chosen]. */
@@ -85,12 +117,15 @@ class Backups(
 
     private fun anew(repository: Long): BackupNotes {
         notice.over()
-        return BackupNotes(repository, countedFrom = clock.millis())
+        return BackupNotes(repository, countedFrom = clock.millis(), hadOne = file.hadOne())
     }
+
+    /** The notes on [repository], if it is still that one which is backed up to. */
+    private fun of(repository: Long): BackupNotes? = kept.value?.takeIf { it.repository == repository }
 
     /** Has [change] made of the notes on [repository], if it is still that one which is backed up to. */
     private fun change(repository: Long, change: (BackupNotes) -> BackupNotes) {
-        synchronized(lock) { kept.value?.takeIf { it.repository == repository }?.let(change)?.let(::keep) }
+        synchronized(lock) { of(repository)?.let(change)?.let(::keep) }
     }
 
     private fun keep(notes: BackupNotes) {
@@ -106,7 +141,11 @@ class Backups(
     fun forget() = synchronized(lock) {
         if (kept.value != null) notice.over()
         kept.value = null
-        file.forget()
+        try {
+            file.forget()
+        } catch (failure: IOException) {
+            Log.w(TAG, "how the backup stood is still there", failure)
+        }
     }
 
     /** There is a repository to back up to again: what is there now is tried, whatever came of the last try. */
@@ -119,7 +158,8 @@ class Backups(
     fun goOnFrom(commit: String) {
         val chosen = connection.now().backsUpTo ?: return
         notes(chosen)
-        change(chosen.repository.id) { if ((it.halt as? Halt.Asks)?.commit == commit) it.copy(over = commit, halt = null) else it }
+        // Of what was tried nothing holds any more: this is backed up also if the process dies before the press that follows.
+        change(chosen.repository.id) { if ((it.halt as? Halt.Asks)?.commit == commit) it.copy(over = commit, halt = null, triedSeq = null) else it }
     }
 
     /** From when on the present changes wait, which this writes down as the first of them comes. */
@@ -146,16 +186,18 @@ class Backups(
             under.value = BackupNow.Under(0, 0)
             try {
                 val seq = moments.observeChangeSeq().first() ?: 0
-                change(id) { it.copy(triedSeq = seq, triedAt = begun, waitsSince = null, quiet = null) }
+                change(id) { it.copy(triedSeq = seq, triedAt = begun, waitsSince = null, quiet = null, halt = Halt.Passing.INTERRUPTED) }
                 val approval = Paced(held, elapsed, sleep) {
                     ensureActive()
-                    if (held.now().wish != null) throw GitHubTrouble.Ended()
+                    // It belongs to this repository: the change of the connection has another backup asked for.
+                    if (held.now().backsUpTo?.repository?.id != id) throw GitHubTrouble.Ended()
                 }
                 val run = BackupRun(
-                    approval, moments::read, clock::instant, deviceName(), over = notes(chosen).over,
-                    partial = { notes(chosen).partial },
+                    approval, moments::read, clock::instant, deviceName(), over = of(id)?.over,
+                    partial = { of(id)?.partial },
                     keep = { partial -> change(id) { it.copy(partial = partial) } },
                     tell = { sent, all -> under.value = BackupNow.Under(sent, all) },
+                    seen = { holdsNone -> if (of(id)?.holdsNone != holdsNone) change(id) { it.copy(holdsNone = holdsNone) } },
                 )
                 when (val end = run.run()) {
                     is BackupRun.End.Made -> made(id, end.backup)
@@ -176,7 +218,7 @@ class Backups(
     }
 
     private fun made(repository: Long, backup: Backup): Ran {
-        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), last = backup, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
+        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), last = backup, hadOne = it.hadOne, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
         notice.over()
         return Ran.ENDED
     }
@@ -190,7 +232,10 @@ class Backups(
         Log.w(TAG, "a backup was not made", trouble)
         val why = when (trouble) {
             // The connection says so itself.
-            is GitHubTrouble.Ended, is GitHubTrouble.NotKept -> return Ran.ENDED
+            is GitHubTrouble.Ended, is GitHubTrouble.NotKept -> {
+                change(repository) { it.copy(halt = null) }
+                return Ran.ENDED
+            }
             is GitHubTrouble.Unreached -> Halt.Passing.UNREACHED
             is GitHubTrouble.Offline, is GitHubTrouble.Slow -> Halt.Passing.CUT_OFF
             is GitHubTrouble.NotTrusted -> Halt.Passing.NOT_TRUSTED

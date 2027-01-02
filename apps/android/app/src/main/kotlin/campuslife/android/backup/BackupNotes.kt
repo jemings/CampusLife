@@ -21,13 +21,17 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * How the backups to one [repository] stand. Nothing here decides what is written there: the next backup compares the files. Lost, it
- * is as at the beginning, and the next backup fills it in. Times are the phone's clock in ms.
+ * is as at the beginning, where nothing is known of a backup, and the next one fills it in. Times are the phone's clock in ms.
  */
 data class BackupNotes(
     val repository: Long,
     /** From when on the days without a backup count: the last one that was whole, or when the phone began with the repository. */
     val countedFrom: Long,
     val last: Backup? = null,
+    /** A try looked into the repository and found no backup, and made none since. */
+    val holdsNone: Boolean = false,
+    /** There was a backup to a repository before this one, or before the connection to it was ended. */
+    val hadOne: Boolean = false,
     val halt: Halt? = null,
     /** The owner's change_seq and the time of the last try, whatever came of it. */
     val triedSeq: Long? = null,
@@ -50,7 +54,7 @@ data class BackupNotes(
 class BackupNotesFile(private val file: File) {
     /** What was kept of [repository]; null when that is nothing, or cannot be read. */
     fun read(repository: Long): BackupNotes? = try {
-        if (file.exists()) notesOf(Json.parseToJsonElement(file.readText()).members()).takeIf { it.repository == repository } else null
+        kept()?.takeIf { it.numberOrNull("repository") == repository }?.let(::notesOf)
     } catch (failure: IOException) {
         unreadable(failure)
     } catch (failure: IllegalArgumentException) {
@@ -59,20 +63,36 @@ class BackupNotesFile(private val file: File) {
         unreadable(failure)
     }
 
+    /** Whether a backup was made to any repository, as far as this was kept; what cannot be read may say so. */
+    fun hadOne(): Boolean = try {
+        kept()?.let { "last" in it || it.flagOrNull("had_one") == true } ?: false
+    } catch (_: IOException) {
+        true
+    } catch (_: IllegalArgumentException) {
+        true
+    } catch (_: GitHubTrouble) {
+        true
+    }
+
+    private fun kept(): JsonObject? = if (file.exists()) Json.parseToJsonElement(file.readText()).members() else null
+
     private fun unreadable(failure: Exception): BackupNotes? {
         Log.w(TAG, "how the backup stands cannot be read: ${failure.javaClass.simpleName}")
         return null
     }
 
     /** Throws [IOException] when it is not on the disk. */
-    fun write(notes: BackupNotes) = try {
-        writeWhole(file, jsonOf(notes).toString())
+    fun write(notes: BackupNotes) = write(jsonOf(notes))
+
+    private fun write(kept: JsonObject) = try {
+        writeWhole(file, kept.toString())
     } catch (failure: IllegalStateException) {
         throw IOException("the notes were not replaced", failure)
     }
 
+    /** Keeps nothing but that there was a backup, if there was one. Throws [IOException] when that is not on the disk. */
     fun forget() {
-        file.delete()
+        if (hadOne()) write(buildJsonObject { put("had_one", true) }) else file.delete()
     }
 
     private fun jsonOf(notes: BackupNotes) = buildJsonObject {
@@ -84,8 +104,11 @@ class BackupNotesFile(private val file: File) {
                 put("at", it.at)
                 put("change_seq", it.changeSeq)
                 put("rows", it.rows)
+                put("epoch", it.epoch)
             }
         }
+        put("holds_none", notes.holdsNone)
+        put("had_one", notes.hadOne)
         when (val halt = notes.halt) {
             null -> Unit
             is Halt.Asks -> {
@@ -119,7 +142,9 @@ class BackupNotesFile(private val file: File) {
         return BackupNotes(
             repository = kept.number("repository"),
             countedFrom = kept.number("counted_from"),
-            last = kept["last"]?.members()?.let { Backup(it.text("commit"), it.text("at"), it.number("change_seq"), it.number("rows").toInt()) },
+            last = kept["last"]?.members()?.let { Backup(it.text("commit"), it.text("at"), it.number("change_seq"), it.number("rows").toInt(), it.text("epoch")) },
+            holdsNone = kept.flagOrNull("holds_none") ?: false,
+            hadOne = kept.flagOrNull("had_one") ?: false,
             halt = kept.textOrNull("asks")?.let { Halt.Asks(Question.valueOf(it), kept.text("commit")) }
                 ?: kept.textOrNull("unfit")?.let { Halt.Unfit(Unfit.valueOf(it)) }
                 ?: kept.textOrNull("stopped")?.let(Halt.Stopped::valueOf)

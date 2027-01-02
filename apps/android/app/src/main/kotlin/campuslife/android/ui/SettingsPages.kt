@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import campuslife.android.backup.LastBackup
 
 internal enum class SettingsPage { SETTINGS, UNNAMED, BACKUP }
 
@@ -39,6 +40,11 @@ internal fun SettingsPages(
     when {
         page == SettingsPage.UNNAMED -> UnnamedList(layout, unnamed, viewer, toSettings)
         page == SettingsPage.BACKUP && backup != null -> BackupScreen(backup, toSettings, alone)
-        else -> SettingsScreen(model, alone, backup?.copies?.collectAsStateWithLifecycle()?.value, backup?.let { { page = SettingsPage.BACKUP } }) { page = SettingsPage.UNNAMED }
+        else -> SettingsScreen(
+            model,
+            alone,
+            last = if (backup == null) LastBackup.None(hadOne = false) else backup.last.collectAsStateWithLifecycle().value,
+            onBackup = backup?.let { { page = SettingsPage.BACKUP } },
+        ) { page = SettingsPage.UNNAMED }
     }
 }

@@ -4,16 +4,20 @@ import campuslife.android.backup.Backup
 import campuslife.android.backup.BackupWaking
 import campuslife.android.backup.Backups
 import campuslife.android.backup.Halt
+import campuslife.android.backup.LastBackup
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
-/** How the backup of the rows to the chosen repository stands (#312): the [last] one, and how many rows are other since, [waits]. */
-data class Copies(val last: Backup?, val waits: Int, val doing: Doing, val isLate: Boolean = false) {
+/**
+ * How the backup of the rows to the chosen repository stands (#312): the [last] one, and how many rows are other since, [waits].
+ * Without a last one, [holdsNone] is that a try found none in the repository; until then it is not known.
+ */
+data class Copies(val last: Backup?, val waits: Int, val doing: Doing, val isLate: Boolean = false, val holdsNone: Boolean = false) {
     sealed interface Doing {
         /** Nothing is under way, and nothing was in the way. */
         data object Nothing : Doing
 
-        /** The user pressed, and it begins once there is a network. */
+        /** The user pressed, and it was not tried since: it begins once there is a network. */
         data object Awaited : Doing
 
         /** [sent] of [all] files are at GitHub; of 0 while it is looked what has to go. */
@@ -32,6 +36,9 @@ interface Copying {
     /** Null while there is no chosen repository. */
     val copies: Flow<Copies?>
 
+    /** What is known of the last backup, also without a repository; null while that is read. */
+    val last: Flow<LastBackup?>
+
     /** Makes a backup at once. Waits for the disk. */
     fun backUp()
 
@@ -47,8 +54,9 @@ class BackupCopying(private val backups: Backups, private val waking: BackupWaki
             awaited -> Copies.Doing.Awaited
             else -> now.notes.halt?.let(Copies.Doing::Halted) ?: Copies.Doing.Nothing
         }
-        Copies(now.notes.last, now.waits, doing, now.notes.late)
+        Copies(now.notes.last, now.waits, doing, now.notes.late, now.notes.holdsNone)
     }
+    override val last: Flow<LastBackup?> = backups.observeLast()
 
     override fun backUp() = waking.press()
 

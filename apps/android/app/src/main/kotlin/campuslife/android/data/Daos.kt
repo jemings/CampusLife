@@ -367,9 +367,15 @@ interface OwnerDao {
     @Query("SELECT change_seq FROM owner")
     fun observeChangeSeq(): Flow<Long?>
 
-    /** How many rows were written or deleted after the change [rev], again each time one is. */
-    @Query("SELECT (SELECT count(*) FROM entity_cache WHERE rev > :rev) + (SELECT count(*) FROM tombstone WHERE rev > :rev)")
-    fun observeChangedSince(rev: Long): Flow<Int>
+    /**
+     * How many rows were written or deleted after the change [rev] of the [epoch], again each time one is: all of them, where the
+     * owner's count is another or has not come so far.
+     */
+    @Query(
+        "SELECT (SELECT count(*) FROM entity_cache WHERE rev > since) + (SELECT count(*) FROM tombstone WHERE rev > since) " +
+            "FROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM owner WHERE epoch = :epoch AND change_seq >= :rev) THEN :rev ELSE -1 END AS since)",
+    )
+    fun observeChangedSince(epoch: String?, rev: Long): Flow<Int>
 
     @Upsert
     fun put(tombstone: TombstoneRow)

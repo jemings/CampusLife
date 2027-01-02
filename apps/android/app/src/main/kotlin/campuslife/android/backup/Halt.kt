@@ -35,5 +35,15 @@ sealed interface Halt {
     }
 
     /** It is tried again by itself. */
-    enum class Passing : Halt { UNREACHED, CUT_OFF, NOT_TRUSTED, LIMITED, DOWN, STRANGE, BUSY }
+    enum class Passing : Halt {
+        /** It was stopped in the middle, or its process was: what every try has come to until it says something else. */
+        INTERRUPTED,
+        UNREACHED,
+        CUT_OFF,
+        NOT_TRUSTED,
+        LIMITED,
+        DOWN,
+        STRANGE,
+        BUSY,
+    }
 }

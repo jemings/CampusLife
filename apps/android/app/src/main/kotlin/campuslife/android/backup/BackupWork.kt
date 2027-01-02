@@ -56,7 +56,10 @@ class BackupWaking(
     private var wasApart = false
 
     /** Whether the user pressed, and the backup has not begun: there is no network, or another app's work goes first. */
-    val isAwaited: Flow<Boolean> get() = works().map { all -> all.any { it.state == WorkInfo.State.ENQUEUED && PRESSED in it.tags } }
+    val isAwaited: Flow<Boolean> get() = works().map { all -> all.any { it.isAwaited } }
+
+    /** Once it was tried it is a retry like any other. */
+    private val WorkInfo.isAwaited: Boolean get() = state == WorkInfo.State.ENQUEUED && PRESSED in tags && runAttemptCount == 0
 
     /** Follows the changes for as long as the process lives. */
     suspend fun follow() {
@@ -79,8 +82,9 @@ class BackupWaking(
         wasApart = false
         val notes = backups.notes(chosen)
         // What a run that goes on does not take along is asked for as it ends, which comes here too.
-        if (seq == null || seq == notes.triedSeq || open.any { it.state == WorkInfo.State.RUNNING || PRESSED in it.tags }) return
-        val isAsked = open.isNotEmpty() && notes.waitsSince != null && (asked ?: seq) == seq
+        if (seq == null || seq == notes.triedSeq || open.any { it.state == WorkInfo.State.RUNNING || it.isAwaited }) return
+        // Of a retry another process cannot tell whether it was asked for before the change or for it.
+        val isAsked = open.isNotEmpty() && notes.waitsSince != null && (asked == seq || asked == null && open.all { it.runAttemptCount == 0 })
         asked = seq
         if (isAsked) return
         val left = Duration.ofMillis(backups.waitsSince(chosen) - clock.millis()) + LONGEST

@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.util.Log
+import campuslife.android.backup.LastBackup
 import campuslife.android.github.Connection
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
@@ -45,6 +46,9 @@ import kotlinx.coroutines.sync.withLock
 class BackupModel(private val connection: GitHubConnection, private val scope: CoroutineScope, private val copying: Copying? = null) {
     /** How the backup to the chosen repository stands; null where there is none, and until it is read. */
     val copies: StateFlow<Copies?> = (copying?.copies ?: flowOf(null)).stateIn(scope, SharingStarted.WhileSubscribed(STAYS_MS), null)
+
+    /** What is known of the last backup; null until that is read. */
+    val last: StateFlow<LastBackup?> = (copying?.last ?: flowOf(LastBackup.None(hadOne = false))).stateIn(scope, SharingStarted.WhileSubscribed(STAYS_MS), null)
 
     /** Null until it is read. */
     val connected: StateFlow<Connection?> = connection.state
