@@ -19,6 +19,7 @@ import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import campuslife.wire.MutableEntity
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -29,7 +30,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -42,7 +42,7 @@ class NotesModelTest {
     private val items = UserData(owner)
     private val folder = emptyFolder()
     private val notes = Notes(owner, folder)
-    private var model = NotesModel(notes, store.scope())
+    private var model = NotesModel(notes, store.scope(Dispatchers.IO))
 
     @After
     fun close() = store.close()
@@ -77,7 +77,7 @@ class NotesModelTest {
 
     /** The process is killed with no word to it, and the next one begins. */
     private fun killed() {
-        model = NotesModel(Notes(owner, folder), store.scope())
+        model = NotesModel(Notes(owner, folder), store.scope(Dispatchers.IO))
     }
 
     /** Has no draft be written. */
@@ -97,9 +97,8 @@ class NotesModelTest {
         killed()
         model.recover()
 
-        assertEquals(listOf(NoteText("3주차", "힙의 조건")), listed())
+        until { listed() == listOf(NoteText("3주차", "힙의 조건")) && notes.drafts().isEmpty() }
         assertEquals(NoteText("3주차", "힙의 조건"), opened(id).typed)
-        assertEquals(emptyList<NoteDraft>(), notes.drafts())
     }
 
     /** The most a killed process loses. */
@@ -126,11 +125,10 @@ class NotesModelTest {
         until { store.db.applied().size == 2 }
         note.body.write(" 조건")
         model.close()
-        until { listed() == listOf(NoteText("힙의 조건", "힙의 조건")) }
+        until { listed() == listOf(NoteText("힙의 조건", "힙의 조건")) && notes.drafts().isEmpty() }
 
         assertNull(model.open.value)
         assertEquals(3, store.db.applied().size)
-        assertEquals(emptyList<NoteDraft>(), notes.drafts())
         assertEquals(emptyMap<String, OpenNote>(), model.waiting.value)
     }
 
@@ -180,9 +178,13 @@ class NotesModelTest {
     @Test
     fun `a note said to be stored is said so until more is typed`() {
         model.start()
+        // The first store of a process is slow, and this is about one that ends before the draft is due.
         note.body.write("힙")
-        Thread.sleep(50)
-        note.body.write("의 조건")
+        model.store()
+        until { note.told.value == Told.STORED }
+        note.body.write("의 ")
+        until { note.told.value == null }
+        note.body.write("조건")
         model.store()
         until { note.told.value == Told.STORED }
 
@@ -218,6 +220,7 @@ class NotesModelTest {
         val closing = note
         closing.body.write("힙의 조")
         model.close()
+        until { listed().singleOrNull()?.body == "힙의 조" }
         closing.body.write("건")
 
         until { listed().singleOrNull()?.body == "힙의 조건" }
@@ -297,8 +300,7 @@ class NotesModelTest {
         note.body.write(" 더")
         model.close()
 
-        until { listed().map { it.body }.toSet() == setOf("다른 글", "처음 내 글 더") }
-        assertEquals(emptyList<NoteDraft>(), notes.drafts())
+        until { listed().map { it.body }.toSet() == setOf("다른 글", "처음 내 글 더") && notes.drafts().isEmpty() }
         assertEquals(emptyMap<String, OpenNote>(), model.waiting.value)
     }
 
@@ -409,9 +411,11 @@ class NotesModelTest {
         until { model.open.value != null }
 
         assertEquals("처음 둘째 셋째" to TextRange(2, 4), note.typed.body to note.body.selection)
+        notes.keep(NoteDraft("00000009-0000-4000-8000-000000000009", NoteText("", "남은 글"), began = null))
         model.recover()
-        assertTrue("one open is the user's to end", notes.draft(id) != null)
+        until { notes.drafts().size == 1 }
+        assertEquals("one open is the user's to end", id, notes.drafts().single().id)
         model.close()
-        until { listed().single().body == "처음 둘째 셋째" }
+        until { "처음 둘째 셋째" in listed().map { it.body } }
     }
 }
