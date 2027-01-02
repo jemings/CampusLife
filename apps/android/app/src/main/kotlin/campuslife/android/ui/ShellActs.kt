@@ -1,13 +1,12 @@
 package campuslife.android.ui
 
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalInputModeManager
 import campuslife.android.MainActivity.Destination
 import campuslife.android.keys.Act
@@ -55,12 +54,20 @@ internal fun ShellActs(focus: ShellFocus, onGo: (Destination) -> Unit, onSearch:
 }
 
 /**
- * What a key does in a dialog: it is a window of its own, which no key of another comes to, and what is under it keeps its acts.
- * [dialog] is given what hears them.
+ * A dialog with acts of its own: it is a window of its own, which no key of another comes to, and what is under it keeps its acts.
+ * An Esc is no act in it, and closes it at once, from its field too (D59).
  */
 @Composable
-internal fun OfDialog(dialog: @Composable (Modifier) -> Unit) {
+internal fun AppDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+) {
     val window = LocalDoers.current
     val own = remember(window) { window.ofDialog() }
-    CompositionLocalProvider(LocalDoers provides own) { dialog(Modifier.onKeyEvent { own.take(it.nativeKeyEvent) }) }
+    CompositionLocalProvider(LocalDoers provides own) {
+        AlertDialog(onDismissRequest, confirmButton, own.hearing, dismissButton, title = title, text = text)
+    }
 }

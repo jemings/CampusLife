@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,33 +48,30 @@ internal fun Renames(name: String, of: EntityRef, enabled: Boolean = true) {
 internal fun RenamingDialog(model: RenamingModel) {
     val now by model.asked.collectAsStateWithLifecycle()
     val asked = now?.takeIf { it.isOpen } ?: return
-    OfDialog { keys ->
-        AlertDialog(
-            onDismissRequest = model::setAside,
-            modifier = keys,
-            title = { Text(stringResource(R.string.rename)) },
-            text = {
-                Does(Act.SAVE, enabled = asked.isSavable, does = model::save)
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        DraftField(
-                            value = asked.typed,
-                            onValueChange = model::type,
-                            label = { Text(stringResource(R.string.rename_field)) },
-                            modifier = Modifier.weight(1f).firstFocus().testTag(RENAME_FIELD),
-                            supportingText = if (isTooLong(asked.typed)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
-                            singleLine = true,
-                        )
-                        if (asked.ending.isNotEmpty()) Text(asked.ending)
-                    }
-                    asked.received?.let { Text(stringResource(R.string.rename_received, it), style = MaterialTheme.typography.bodySmall) }
-                    if (asked.failed) {
-                        Text(stringResource(R.string.item_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                    }
+    AppDialog(
+        onDismissRequest = model::setAside,
+        title = { Text(stringResource(R.string.rename)) },
+        text = {
+            Does(Act.SAVE, enabled = asked.isSavable, does = model::save)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DraftField(
+                        value = asked.typed,
+                        onValueChange = model::type,
+                        label = { Text(stringResource(R.string.rename_field)) },
+                        modifier = Modifier.weight(1f).firstFocus().testTag(RENAME_FIELD),
+                        supportingText = if (isTooLong(asked.typed)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
+                        singleLine = true,
+                    )
+                    if (asked.ending.isNotEmpty()) Text(asked.ending)
                 }
-            },
-            confirmButton = { TextButton(model::save, Modifier.testTag(RENAME_SAVE), enabled = asked.isSavable) { Text(stringResource(R.string.item_save)) } },
-            dismissButton = { TextButton(model::close) { Text(stringResource(R.string.item_cancel)) } },
-        )
-    }
+                asked.received?.let { Text(stringResource(R.string.rename_received, it), style = MaterialTheme.typography.bodySmall) }
+                if (asked.failed) {
+                    Text(stringResource(R.string.item_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(model::save, Modifier.testTag(RENAME_SAVE), enabled = asked.isSavable) { Text(stringResource(R.string.item_save)) } },
+        dismissButton = { TextButton(model::close) { Text(stringResource(R.string.item_cancel)) } },
+    )
 }

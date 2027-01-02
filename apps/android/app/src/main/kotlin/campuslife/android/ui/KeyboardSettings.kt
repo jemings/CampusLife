@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.keys.Act
 import campuslife.android.keys.KeyChord
@@ -36,9 +37,9 @@ internal fun KeyboardSettings() {
     Text(stringResource(R.string.keyboard_shortcuts_about))
     TextButton({ isOpen = !isOpen }) { Text(stringResource(if (isOpen) R.string.keyboard_shortcuts_hide else R.string.keyboard_shortcuts_show)) }
     if (isOpen) {
-        val shortcuts = LocalDoers.current.shortcuts
+        val table by LocalDoers.current.shortcuts.table.collectAsStateWithLifecycle()
         for (act in Act.entries) {
-            val keys = shortcuts.keysOf(act).takeIf { it.isNotEmpty() } ?: continue
+            val keys = table.keysOf(act).takeIf { it.isNotEmpty() } ?: continue
             Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(act.label), Modifier.weight(1f))
                 Text(keys.joinToString { it.name }, Modifier.weight(1f))

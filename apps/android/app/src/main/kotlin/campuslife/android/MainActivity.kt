@@ -192,17 +192,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Every key comes here first; what Compose has no use of comes to [onKeyDown] (#310 decision 1). It is the framework's own public
-     * method, which AndroidX marks as its own where it overrides it.
+     * Every key comes here, before Compose and the rest of the window (D59). It is the framework's own public method, which AndroidX
+     * marks as its own where it overrides it.
      */
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = doers.takeAhead(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = doers.hears(event) { super.dispatchKeyEvent(it) }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = doers.take(event) || super.onKeyDown(keyCode, event)
-
+    /** The system asks each time it shows its list, and has the keys as they are then. */
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
-        data += KeyboardShortcutGroup(getString(R.string.app_name), doers.shortcuts.listed(resources))
+        data += KeyboardShortcutGroup(getString(R.string.app_name), doers.shortcuts.table.value.listed(resources))
     }
 
     /** To a destination, out of the search when it is over one. */

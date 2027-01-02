@@ -3,7 +3,12 @@ package campuslife.android.keys
 import android.view.KeyEvent
 import androidx.annotation.StringRes
 import campuslife.android.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 /** A key with what is held beside it. A digit or a sign of the number pad is that of the top row. */
 data class KeyChord(val code: Int, val ctrl: Boolean = false, val shift: Boolean = false) {
@@ -86,22 +91,27 @@ enum class Act(
 
 private fun ctrl(vararg codes: Int): List<KeyChord> = codes.map { KeyChord(it, ctrl = true) }
 
-/**
- * Which keys each act has now: its defaults but for the [changes] of the user, whose key is no other act's default any more. All
- * that handles, lists or names a key asks this.
- */
-class Shortcuts(private val changes: StateFlow<Map<Act, List<KeyChord>>>) {
-    fun keysOf(act: Act): List<KeyChord> = table().getValue(act)
+/** Which keys each act has. This never changes: a change of the user's makes another of [Shortcuts.table]. */
+class KeyTable internal constructor(changes: Map<Act, List<KeyChord>>) {
+    private val keys: Map<Act, List<KeyChord>> = changes.filterKeys { !it.isFixed }.let { changed ->
+        val taken = changed.values.flatten().toSet()
+        Act.entries.associateWith { act -> if (act.isFixed) act.defaults else changed[act] ?: (act.defaults - taken) }
+    }
+
+    fun keysOf(act: Act): List<KeyChord> = keys.getValue(act)
 
     /** What [chord] does; while [typing] in a text field, what writes there or moves its cursor does nothing else. */
     fun actOf(chord: KeyChord, typing: Boolean): Act? {
-        val act = table().entries.firstOrNull { (_, keys) -> chord in keys }?.key ?: return null
+        val act = keys.entries.firstOrNull { (_, its) -> chord in its }?.key ?: return null
         return act.takeIf { !typing || (act.whileTyping && !chord.isForText) }
     }
+}
 
-    private fun table(): Map<Act, List<KeyChord>> {
-        val changed = changes.value.filterKeys { !it.isFixed }
-        val taken = changed.values.flatten().toSet()
-        return Act.entries.associateWith { act -> if (act.isFixed) act.defaults else changed[act] ?: (act.defaults - taken) }
-    }
+/**
+ * The keys of the app: the defaults of each act but for the [changes] of the user, whose key is no other act's default any more.
+ * All that handles, lists or names a key has it from [table].
+ */
+class Shortcuts(changes: StateFlow<Map<Act, List<KeyChord>>>) {
+    /** As it is now, for a key that is pressed; what shows keys collects it, and so shows each change. It changes with [changes], and not after. */
+    val table: StateFlow<KeyTable> = changes.map(::KeyTable).stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, KeyTable(changes.value))
 }

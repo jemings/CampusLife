@@ -4,7 +4,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +50,6 @@ fun DraftField(
     SideEffect { last = value }
     val doers = LocalDoers.current
     val field = remember { Any() }
-    DisposableEffect(doers) { onDispose { doers.leaves(field) } }
     OutlinedTextField(
         value = typed.copy(annotatedString = remember(value) { drawn(value) }),
         onValueChange = { next ->

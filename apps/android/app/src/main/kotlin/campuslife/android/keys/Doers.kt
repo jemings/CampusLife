@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -29,16 +32,21 @@ class Doers(val shortcuts: Shortcuts) {
     /** Those of a dialog over this window, with the same keys. */
     fun ofDialog() = Doers(shortcuts)
 
-    /** Takes a key that Compose left. */
-    fun take(event: KeyEvent): Boolean = take(event) { !it.movesFocus }
+    /** Whether [event] was taken: by an act, or by what the [window] itself makes of a key. Every key of the window comes here. */
+    fun hears(event: KeyEvent, window: (KeyEvent) -> Boolean): Boolean = takeAhead(event) || window(event) || takeLeft(event)
 
-    /** Takes a key that Compose would move the focus or scroll with, whoever else does something with it. */
-    fun takeAhead(event: KeyEvent): Boolean = take(event) { it.movesFocus }
+    /** The same of a window that is Compose's own, on what holds all that is in it. */
+    val hearing: Modifier = Modifier.onPreviewKeyEvent { takeAhead(it.nativeKeyEvent) }.onKeyEvent { takeLeft(it.nativeKeyEvent) }
+
+    /** What Compose would move the focus or scroll with. */
+    private fun takeAhead(event: KeyEvent): Boolean = take(event) { it.movesFocus }
+
+    private fun takeLeft(event: KeyEvent): Boolean = take(event) { !it.movesFocus }
 
     private fun take(event: KeyEvent, mine: (KeyChord) -> Boolean): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val chord = chordOf(event)?.takeIf(mine) ?: return false
-        val act = shortcuts.actOf(chord, typing) ?: return false
+        val act = shortcuts.table.value.actOf(chord, typing) ?: return false
         val does = doing.getValue(act).lastOrNull() ?: return false
         if (event.repeatCount == 0 || act.repeats) does()
         return true

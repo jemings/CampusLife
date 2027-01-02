@@ -5,7 +5,7 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutInfo
 
 /** Every act and each of its keys, for the system's own list of them. */
-fun Shortcuts.listed(resources: Resources): List<KeyboardShortcutInfo> = Act.entries.flatMap { act ->
+fun KeyTable.listed(resources: Resources): List<KeyboardShortcutInfo> = Act.entries.flatMap { act ->
     keysOf(act).map { KeyboardShortcutInfo(resources.getString(act.label), it.code, it.held) }
 }
 

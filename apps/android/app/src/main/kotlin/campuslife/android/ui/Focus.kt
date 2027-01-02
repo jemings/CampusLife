@@ -38,6 +38,7 @@ import campuslife.android.keys.LocalDoers
 /** Whether a hardware keyboard is there to type on. All that asks for the focus unasked does so only then: it would bring the soft keyboard. */
 @Composable
 internal fun hasKeyboard(): Boolean = LocalConfiguration.current.let {
+    // One that is there and covered is none: the soft keyboard comes as without it.
     it.keyboard == Configuration.KEYBOARD_QWERTY && it.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
 }
 
