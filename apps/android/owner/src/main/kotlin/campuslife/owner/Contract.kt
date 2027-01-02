@@ -154,6 +154,7 @@ internal object Contract {
             "dependentRequired" -> for ((name, needed) in argument as JsonObject) {
                 if (name in value) (needed as JsonArray).map { it.text }.filter { it !in value }.forEach { findings.keyword(keyword, it) }
             }
+            "dependentSchemas" -> for ((name, dependent) in argument as JsonObject) if (name in value) judge(Schema(dependent, schema.file), value, findings)
             else -> checkKnown(keyword)
         }
     }
@@ -172,7 +173,7 @@ internal object Contract {
             }
             "minItems" -> if (value.size < argument.count) findings.keyword(keyword)
             "maxItems" -> if (value.size > argument.count) findings.keyword(keyword)
-            "uniqueItems" -> if (value.indices.any { later -> (0 until later).any { sameValue(value[it], value[later]) } }) findings.keyword(keyword)
+            "uniqueItems" -> if (value.mapTo(HashSet(), ::canonical).size != value.size) findings.keyword(keyword)
             else -> checkKnown(keyword)
         }
     }
@@ -231,7 +232,7 @@ internal object Contract {
     )
 
     private val OF_ONE_TYPE = setOf(
-        "properties", "required", "additionalProperties", "propertyNames", "minProperties", "dependentRequired",
+        "properties", "required", "additionalProperties", "propertyNames", "minProperties", "dependentRequired", "dependentSchemas",
         "prefixItems", "items", "minItems", "maxItems", "uniqueItems", "pattern", "minLength", "maxLength", "minimum", "maximum",
     )
 }

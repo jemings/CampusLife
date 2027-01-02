@@ -19,8 +19,10 @@ private val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
  * The JSON of [text], null when it is none: also a number past a double, and a surrogate without its other half. A name that is
  * twice in an object is not noticed, as the parser keeps the last; the Hub refuses such a request before its applier.
  */
-internal fun readJson(text: String): JsonElement? = try {
-    Json.parseToJsonElement(text).takeIf(::isJson)
+internal fun readJson(text: String): JsonElement? = readJson(text, Int.MAX_VALUE)
+
+private fun readJson(text: String, mostDigits: Int): JsonElement? = try {
+    Json.parseToJsonElement(text).takeIf { isJson(it, mostDigits) }
 } catch (_: SerializationException) {
     null
 }
@@ -28,10 +30,10 @@ internal fun readJson(text: String): JsonElement? = try {
 internal fun readJsonObject(text: String): JsonObject? = readJson(text) as? JsonObject
 
 /**
- * As [readJson], for JSON that anybody may have written: a name that is twice in an object, a control character within a text
- * and more than [DEEPEST] values within each other are refused too.
+ * As [readJson], for JSON that anybody may have written: a name that is twice in an object, a control character within a text,
+ * more than [DEEPEST] values within each other and a whole number of more than [LONGEST] digits are refused too.
  */
-internal fun readStrictly(text: String): JsonElement? = if (isSaidOnce(text)) readJson(text) else null
+internal fun readStrictly(text: String): JsonElement? = if (isSaidOnce(text)) readJson(text, LONGEST) else null
 
 /** Judges only what the parser does not notice: what is no JSON at all may pass. */
 private fun isSaidOnce(text: String): Boolean {
@@ -66,18 +68,21 @@ private fun endOfText(text: String, start: Int): Int? {
 
 private const val DEEPEST = 200
 
+/** As many as the reference reads. */
+private const val LONGEST = 4_300
+
 /** A row this module wrote, or was seeded with. */
 internal fun rowJson(data: String): JsonObject = checkNotNull(readJsonObject(data)) { "a row's data is a JSON object" }
 
 /** The parser takes any bare word for a literal; JSON has three beside its numbers. */
-private fun isJson(value: JsonElement): Boolean = when (value) {
-    is JsonObject -> value.all { (name, member) -> isUnicode(name) && isJson(member) }
-    is JsonArray -> value.all(::isJson)
+private fun isJson(value: JsonElement, mostDigits: Int): Boolean = when (value) {
+    is JsonObject -> value.all { (name, member) -> isUnicode(name) && isJson(member, mostDigits) }
+    is JsonArray -> value.all { isJson(it, mostDigits) }
     is JsonNull -> true
     is JsonPrimitive -> when {
         value.isString -> isUnicode(value.content)
         value.isBoolean -> true
-        value.isWholeNumber -> true
+        value.isWholeNumber -> value.content.length - (if (value.content.startsWith('-')) 1 else 0) <= mostDigits
         else -> NUMBER.matches(value.content) && value.content.toDouble().let { !it.isInfinite() && !it.isNaN() }
     }
 }

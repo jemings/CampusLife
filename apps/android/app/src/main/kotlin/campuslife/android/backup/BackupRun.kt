@@ -13,6 +13,7 @@ import campuslife.owner.Head
 import campuslife.owner.Moment
 import campuslife.owner.Next
 import campuslife.owner.Said
+import campuslife.owner.StoredFile
 import campuslife.owner.Unsound
 import campuslife.owner.changes
 import campuslife.owner.instantText
@@ -101,7 +102,7 @@ class BackupRun(
             }
             val top = own(root)
             val manifest = top.entries[BackupShape.MANIFEST_NAME]?.takeIf { !it.isFolder }
-                ?.let { file -> Head.ManifestFile(top.sizes[BackupShape.MANIFEST_NAME] ?: 0) { git.file(file.sha) } }
+                ?.let { file -> StoredFile(top.sizes[BackupShape.MANIFEST_NAME] ?: 0) { git.file(file.sha) } }
             val head = Head(top.entries, manifest) { _, sha -> git.folder(sha).entries }
             holdsNone = head.isNew
             seen(holdsNone)
