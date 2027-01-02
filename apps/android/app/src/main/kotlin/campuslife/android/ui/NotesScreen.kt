@@ -138,6 +138,7 @@ internal fun NoteEditor(model: NotesModel, onClose: () -> Unit, onThrowAway: () 
     val open by model.open.collectAsStateWithLifecycle()
     val note = open ?: return Text(stringResource(R.string.notes_none_open), Modifier.padding(16.dp))
     val told by note.told.collectAsStateWithLifecycle()
+    val asked by note.asked.collectAsStateWithLifecycle()
     Does(Act.SAVE, does = model::store)
     // By its fields: what is typed on may become another note, and the writing goes on.
     key(note.body) {
@@ -146,8 +147,8 @@ internal fun NoteEditor(model: NotesModel, onClose: () -> Unit, onThrowAway: () 
             // Under a soft keyboard in a low window there is no room for all of it, and so all of it scrolls.
             val isLow = maxHeight < (if (told == null || told == Told.STORED) ROOM else ROOM_WITH_WORDS) * scale
             Column(if (isLow) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
-                NoteButtons(model::store, onClose, onThrowAway.takeUnless { told == Told.TRASHED })
-                told?.let { NoteWords(it, model) { onRestore(note.id) } }
+                NoteButtons(model::store, onClose, onThrowAway.takeUnless { asked == Told.TRASHED }) { BeyondBody(note.id, model.beyondBody) }
+                for (each in listOfNotNull(told, asked).distinct()) NoteWords(each, model) { onRestore(note.id) }
                 TextField(
                     note.title,
                     Modifier.fillMaxWidth().keepsWriting(note, note.title).tellsTyping().testTag(NOTE_TITLE),
@@ -207,11 +208,12 @@ private fun Modifier.keepsWriting(note: OpenNote, field: TextFieldState): Modifi
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NoteButtons(onStore: () -> Unit, onClose: () -> Unit, onThrowAway: (() -> Unit)?) {
+private fun NoteButtons(onStore: () -> Unit, onClose: () -> Unit, onThrowAway: (() -> Unit)?, more: @Composable () -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.note_close)) }
         TextButton(onStore) { Text(stringResource(R.string.item_save)) }
         if (onThrowAway != null) TextButton(onThrowAway) { Text(stringResource(R.string.trash_throw)) }
+        more()
     }
 }
 

@@ -53,7 +53,7 @@ class SearchDetails(
         when {
             hit?.kind == ItemKind.LECTURE_SESSION -> lectures.open(Lecture(id, hit.title, hit.day, courseId = null))
             hit?.kind == ItemKind.NOTE -> {
-                note = NoteHere(id, before = notes.open.value?.id)
+                note = NoteHere(id, before = notes.openId)
                 notes.open(id)
             }
             what == Hit.What.ITEM -> {

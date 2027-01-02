@@ -45,7 +45,7 @@ class SearchDetailsTest {
     private val store = ModelStore(memoryDatabase())
     private val rig by lazy { LecturesRig(store.db, folder.root) }
     private val noteStore by lazy { Notes(ownerOf(store.db), emptyFolder()) }
-    private val notes by lazy { NotesModel(noteStore, store.scope()) }
+    private val notes by lazy { NotesModel(noteStore, store.scope(Dispatchers.IO)) }
     private val details by lazy {
         val scope = store.scope(Dispatchers.Default)
         val player = rig.onePlayer(scope)
@@ -75,13 +75,11 @@ class SearchDetailsTest {
     /** A note has one place where it is typed on, wherever it is open. */
     @Test
     fun `a note opens to be typed on, and what the tab had open is back after it, but for what was thrown away`() {
-        fun made(body: String) = UserData(store.db).create(ItemData(ItemKind.NOTE, "노트 $body", body = body, fields = JsonObject(emptyMap())))
-        val (tab, found) = made("하나") to made("둘")
-        fun find(id: String) = details.open(Hit.keyOf(Hit.What.ITEM, id), Hit(Hit.What.ITEM, id, ItemKind.NOTE, "노트", course = null, day = null, progress = null, others = emptyList()))
+        val (tab, found) = noted("하나") to noted("둘")
         fun isOpen(id: String?) = eventually(notes.open) { it?.id == id }
         notes.open(tab)
         isOpen(tab)
-        find(found)
+        found(found)
         isOpen(found)!!.body.edit { append(" 더") }
         val saved = details.saved()
 
@@ -94,12 +92,48 @@ class SearchDetailsTest {
         details.close()
         isOpen(tab)
 
-        find(tab)
+        found(tab)
         notes.throwAway { _, _ -> details.gone() }
         isOpen(null)
-        find(found)
+        found(found)
         details.close()
         isOpen(null)
+    }
+
+    private fun noted(body: String) = UserData(store.db).create(ItemData(ItemKind.NOTE, "노트 $body", body = body, fields = JsonObject(emptyMap())))
+
+    private fun found(note: String) =
+        details.open(Hit.keyOf(Hit.What.ITEM, note), Hit(Hit.What.ITEM, note, ItemKind.NOTE, "노트", course = null, day = null, progress = null, others = emptyList()))
+
+    @Test
+    fun `however many notes were looked at, the one open before the first is back`() {
+        val (tab, one, two) = listOf(noted("하나"), noted("둘"), noted("셋"))
+        file(20, FIRST, "하나.txt")
+        notes.open(tab)
+        for (looks in listOf(listOf({ found(one) }, { found(two) }), listOf({ found(one) }, { open(21) }, { found(two) }))) {
+            for (isSlow in listOf(true, false)) {
+                for (look in looks) {
+                    look()
+                    if (isSlow) Thread.sleep(200)
+                }
+                details.close()
+                eventually(notes.open) { it?.id == tab }
+                Thread.sleep(200)
+                assertEquals(tab, notes.open.value?.id)
+            }
+        }
+    }
+
+    @Test
+    fun `a new note with no words is nothing to come back to`() {
+        val one = noted("하나")
+        notes.start()
+        found(one)
+        eventually(notes.open) { it?.id == one }
+
+        details.close()
+
+        eventually(notes.open) { it == null }
     }
 
     @Test

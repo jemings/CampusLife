@@ -70,9 +70,9 @@ class NotesModelTest {
     }
 
     /** What another part of the app makes of the note [id]. */
-    private fun elsewhere(id: String, body: String) {
+    private fun elsewhere(id: String, body: String, title: String = "") {
         val now = (notes.standing(id) as Notes.Standing.Here).text
-        notes.store(NoteDraft(id, NoteText("", body), now))
+        notes.store(NoteDraft(id, NoteText(title, body), now))
     }
 
     /** The process is killed with no word to it, and the next one begins. */
@@ -417,5 +417,188 @@ class NotesModelTest {
         assertEquals("one open is the user's to end", id, notes.drafts().single().id)
         model.close()
         until { "처음 둘째 셋째" in listed().map { it.body } }
+    }
+
+    private fun TextFieldState.put(text: String) {
+        edit { replace(0, length, text) }
+        Snapshot.sendApplyNotifications()
+    }
+
+    /** All that was asked of the model so far is done, and what it puts off as well. */
+    private fun settled() {
+        Thread.sleep(900)
+    }
+
+    /** The note [id] with his own words on it, as another changes it. */
+    private fun changed(own: String = " 내 글"): String {
+        val id = made("힙", "처음")
+        opened(id).body.write(own)
+        until { notes.draft(id) != null }
+        elsewhere(id, "다른 글")
+        until { note.told.value == Told.CHANGED }
+        return id
+    }
+
+    @Test
+    fun `the user's own words taken back show what the note was changed to, and nothing writes the old ones`() {
+        for (away in listOf(model::close, model::leave, model::store)) {
+            changed()
+            note.body.put("처음")
+            until { note.typed.body == "다른 글" }
+            assertNull("there is nothing to ask", note.told.value)
+            repeat(2) { away() }
+            settled()
+
+            assertEquals("다른 글", listed().first().body)
+        }
+    }
+
+    /** The store reads the note before the screen is told that it was changed. */
+    @Test
+    fun `a note only read is not written over with its old words by a store that waits`() {
+        for (away in listOf(model::close, model::leave)) {
+            val id = made("힙", "처음")
+            opened(id)
+            synchronized(notes) {
+                model.leave()
+                Thread.sleep(50)
+                elsewhere(id, "다른 글")
+            }
+            away()
+            settled()
+            away()
+            settled()
+
+            assertEquals("다른 글", listed().first().body)
+        }
+    }
+
+    @Test
+    fun `a note stored as new is made once however often that is pressed, and closing at once leaves it stored`() {
+        changed()
+        model.storeAsNew()
+        model.storeAsNew()
+        model.close()
+        settled()
+
+        assertEquals(listOf("다른 글", "처음 내 글"), listed().map { it.body }.sorted())
+        assertEquals(emptyMap<String, OpenNote>(), model.waiting.value)
+    }
+
+    @Test
+    fun `a text too long is no new note either, and the question waits under what is said of it`() {
+        for (length in listOf(150_000, 700_000)) {
+            val id = changed()
+            note.body.write("가".repeat(length))
+            model.storeAsNew()
+            until { note.told.value == Told.TOO_LONG }
+            assertEquals(id to Told.CHANGED, note.id to note.asked.value)
+
+            note.body.put("처음 짧게")
+            until { note.told.value == Told.CHANGED }
+            model.storeAsNew()
+            until { listed().any { it.body == "처음 짧게" } }
+            model.close()
+            until { model.open.value == null }
+            items.items().forEach { trash(it.id) }
+        }
+    }
+
+    @Test
+    fun `the question goes as the two texts are the same`() {
+        val id = changed()
+        elsewhere(id, "처음 내 글", "힙")
+        until { note.told.value == null }
+        assertEquals("처음 내 글", note.typed.body)
+        elsewhere(id, "또 다른 글")
+        until { note.typed.body == "또 다른 글" }
+    }
+
+    @Test
+    fun `a disk that was full and is not any more leaves the question`() {
+        val id = changed()
+        block(id)
+        note.body.write("1")
+        until { note.told.value == Told.NOT_KEPT }
+        File(folder, "$id.json.partial").deleteRecursively()
+        note.body.write("2")
+
+        until { note.told.value == Told.CHANGED }
+    }
+
+    /** The store may fail at a question too. */
+    @Test
+    fun `what is typed waits where the store answers no question as the note closes`() {
+        val id = made("힙", "처음")
+        opened(id).body.write(" 내 글")
+        val database = store.db.openHelper.writableDatabase
+        database.execSQL("ALTER TABLE tombstone RENAME TO lost")
+        model.close()
+        until { id in model.waiting.value }
+        settled()
+        assertEquals("처음 내 글", model.waiting.value.getValue(id).typed.body)
+        assertEquals(Told.NOT_KEPT, model.waiting.value.getValue(id).told.value)
+        database.execSQL("ALTER TABLE lost RENAME TO tombstone")
+        model.recover()
+
+        until { listed().single().body == "처음 내 글" && model.waiting.value.isEmpty() }
+    }
+
+    @Test
+    fun `half a letter that was pasted is stored as one unknown, and all else as it is`() {
+        model.start()
+        note.body.write("가\uD83D나 \uD83D\uDE00 \uDE00")
+        model.store()
+        until { note.told.value == Told.STORED }
+        model.close()
+        settled()
+
+        assertEquals("가\uFFFD나 \uD83D\uDE00 \uFFFD", listed().single().body)
+        assertEquals("once", 1, store.db.applied().size)
+    }
+
+    /** D11: a row has line feeds and NFC, and the field what was pasted. The two are the same words, so no later store writes them again. */
+    @Test
+    fun `a text pasted in another form is stored in the one of the contract, once`() {
+        for ((pasted, kept) in listOf("\u1112\u1161\u11ab\u1100\u1173\u11af" to "한글", "가\r\n나\r다" to "가\n나\n다", "가\u0000나" to "가\u0000나")) {
+            val before = store.db.applied().size
+            model.start()
+            val id = note.id
+            note.body.write(pasted)
+            model.store()
+            until { note.told.value == Told.STORED }
+            repeat(2) { model.leave() }
+            model.close()
+            settled()
+            assertEquals(kept, (notes.standing(id) as Notes.Standing.Here).text.body)
+            opened(id)
+            model.store()
+            model.close()
+            settled()
+
+            assertEquals("one store for ${pasted.map { it.code }}", before + 1, store.db.applied().size)
+        }
+    }
+
+    @Test
+    fun `what is asked for and is not there leaves none open`() {
+        opened(made("힙", "처음"))
+        model.open("00000009-0000-4000-8000-000000000009")
+        assertEquals("00000009-0000-4000-8000-000000000009", model.openId)
+
+        until { model.open.value == null }
+        assertNull(model.openId)
+    }
+
+    @Test
+    fun `a letter typed as another's words come is asked about, and not lost`() {
+        val id = made("힙", "처음")
+        val before = opened(id)
+        elsewhere(id, "다른 글")
+        until { note !== before }
+        before.body.write("!")
+
+        until { note === before && note.told.value == Told.CHANGED }
+        assertEquals("처음!", note.typed.body)
     }
 }

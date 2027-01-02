@@ -308,7 +308,7 @@ class AppGraph(
     private val noteStore by lazy { Notes(owner, File(context.filesDir, NOTE_DRAFTS)) }
 
     /** "노트", and the note open on whichever screen (#310 decision 9). */
-    val notes: NotesModel by lazy { NotesModel(noteStore, CoroutineScope(SupervisorJob() + Dispatchers.IO)).also { forgets += it::forgetGone } }
+    val notes: NotesModel by lazy { NotesModel(noteStore, CoroutineScope(SupervisorJob() + Dispatchers.IO), review::beyondBody).also { forgets += it::forgetGone } }
 
     /** One for all screens that bind, so that what was bound on one can be taken back on the next. */
     val binding: BindingModel by lazy {

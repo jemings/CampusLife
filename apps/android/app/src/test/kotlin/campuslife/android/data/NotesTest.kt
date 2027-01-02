@@ -115,13 +115,36 @@ class NotesTest {
         assertEquals(2, db.applied().size)
     }
 
+    /** Only what was there as the user was asked is written over. */
+    @Test
+    fun `a note changed again after the question is asked about again`() {
+        val note = made("힙", "처음")
+        val draft = over(note, body = "내 글")
+        notes.store(over(note, body = "다른 글"))
+        val asked = (notes.store(draft) as Outcome.Changed).now
+        notes.store(over(note, body = "또 다른 글"))
+
+        assertEquals(Outcome.Changed(NoteText("힙", "또 다른 글")), notes.store(draft, over = asked))
+        assertEquals(Outcome.Stored(NoteText("힙", "내 글")), notes.store(draft, over = NoteText("힙", "또 다른 글")))
+    }
+
+    @Test
+    fun `with nothing typed it is said what the note says, and nothing is written`() {
+        val note = made("힙", "처음")
+        val draft = over(note)
+        notes.store(over(note, body = "다른 글"))
+
+        assertEquals(Outcome.Newer(NoteText("힙", "다른 글")), notes.store(draft))
+        assertEquals(2, db.applied().size)
+    }
+
     @Test
     fun `nothing is written when nothing changed`() {
         // What another client made, with spaces this one would not write.
         val note = made(" 힙 ", "힙의 조건 \n")
         assertFalse(over(note).isTyped)
-        assertEquals(Outcome.Stored(NoteText(" 힙 ", "힙의 조건 \n")), notes.store(over(note)))
-        assertEquals("typed and taken back", Outcome.Stored(NoteText(" 힙 ", "힙의 조건 \n")), notes.store(over(note, body = "힙의 조건 \r\n")))
+        assertEquals(Outcome.Nothing, notes.store(over(note)))
+        assertEquals("typed and taken back", Outcome.Nothing, notes.store(over(note, body = "힙의 조건 \r\n")))
 
         assertEquals(1, db.applied().size)
         assertEquals(emptyList<NoteDraft>(), notes.drafts())
@@ -216,11 +239,55 @@ class NotesTest {
         notes.store(over(note, body = "다른 곳의 글"))
         notes.keep(draft)
 
-        val other = notes.storeAsNew(draft)
+        val new = notes.asNew(draft)!!
+        assertEquals("the one is in a draft before there is a row", listOf(new), again().drafts())
+        notes.store(new)
+        val other = new.id
 
         assertEquals(setOf(note to "다른 곳의 글", other to "처음[^t1] 내가 적은 글"), listed().map { it.id to it.text.body }.toSet())
         assertEquals(wireJson.parseToJsonElement(fields), row(other)["fields"])
         assertEquals(emptyList<NoteDraft>(), notes.drafts())
+    }
+
+    /** The draft says which note it is to be before anything else is written, and ends last. */
+    @Test
+    fun `a death anywhere on the way to a note of its own leaves one`() {
+        val (folders, other) = List(4) { emptyFolder() } to "00000009-0000-4000-8000-000000000009"
+        for ((at, folder) in folders.withIndex()) {
+            val note = made("힙", "처음[^t1]", FIELDS)
+            val draft = over(note, body = "처음[^t1] 내가 적은 글 $at")
+            notes.store(over(note, body = "다른 곳의 글"))
+            val id = other.replaceRange(0, 1, "$at")
+            val dying = Notes(owner, folder)
+            dying.keep(draft.copy(asNew = id))
+            val new = NoteDraft(id, draft.typed, began = null, fields = wireJson.parseToJsonElement(FIELDS).jsonObject)
+            if (at > 0) dying.keep(new)
+            if (at > 1) dying.store(new)
+            if (at > 2) dying.store(NoteDraft(id, NoteText("", "고친 글 $at"), began = new.wanted))
+
+            val next = Notes(owner, folder)
+            if (at == 1) assertEquals("opened before all are read", null, next.draft(note))
+            next.drafts().forEach(next::store)
+            next.drafts().forEach(next::store)
+
+            assertEquals(emptyList<String>(), folder.list()!!.toList())
+            assertEquals(if (at > 2) "고친 글 $at" else "처음[^t1] 내가 적은 글 $at", (notes.standing(id) as Standing.Here).text.body)
+            assertEquals(wireJson.parseToJsonElement(FIELDS), row(id)["fields"])
+        }
+        assertEquals("two for each", 8, listed().size)
+    }
+
+    @Test
+    fun `no note is made of what was typed on one that is gone for good`() {
+        val note = made("힙", "처음")
+        val draft = over(note, body = "더 적은 글")
+        notes.keep(draft.copy(asNew = id))
+        trash(note)
+        owner.letGo(setOf(note))
+
+        assertEquals(null, notes.asNew(draft))
+        assertEquals(emptyList<NoteDraft>(), notes.drafts())
+        assertEquals(emptyList<String>(), folder.list()!!.toList())
     }
 
     @Test
@@ -281,16 +348,30 @@ class NotesTest {
     }
 
     @Test
-    fun `a draft that cannot be read stays, and keeps no other from being read`() {
-        notes.keep(new(body = "힙"))
-        val torn = File(folder, "${UUID.randomUUID()}.json").apply { writeText("{\"title\":") }
-        File(folder, "${UUID.randomUUID()}.json").writeText("[]")
-
+    fun `a draft that cannot be read is put aside, and keeps no other from being read or written`() {
+        notes.keep(new(body = "힙의 조건"))
+        val note = made("힙", "처음")
+        File(folder, "$note.json").writeText("{\"title\":\"힙\"")
         assertEquals(listOf(id), notes.drafts().map { it.id })
-        assertTrue(torn.exists())
+        File(folder, "$note.json").writeText("[]")
+        assertEquals(null, notes.draft(note))
+
+        // Opened, typed on and closed.
+        notes.keep(over(note))
+        notes.keep(over(note, body = "더 적은 글"))
+        notes.store(over(note, body = "더 적은 글"))
+
+        assertEquals(setOf("$id.json", "$note.aside-1", "$note.aside-2"), folder.list()!!.toSet())
+        assertEquals("{\"title\":\"힙\"", File(folder, "$note.aside-1").readText())
         assertEquals(emptyList<NoteDraft>(), Notes(owner, File(folder, "none")).drafts())
-        notes.dropAll()
-        assertEquals(emptyList<String>(), folder.list()!!.toList())
+
+        // A later build, or a disk that answers again, reads it.
+        File(folder, "$note.aside-1").writeText("{\"title\":\"힙\",\"body\":\"지난 글\"}")
+        assertEquals(setOf("힙의 조건", "지난 글"), notes.drafts().map { it.typed.body }.toSet())
+        trash(note)
+        owner.letGo(setOf(note))
+        notes.forgetGone()
+        assertEquals("and it goes with its note", listOf("$id.json"), folder.list()!!.toList())
     }
 
     @Test
@@ -302,5 +383,9 @@ class NotesTest {
 
         assertEquals(listOf(ids[0], ids[2]), listed().map { it.id })
         assertEquals(4, db.applied().count { it is CreateItem })
+    }
+
+    private companion object {
+        const val FIELDS = """{"refs":[{"key":"t1","locators":[{"v":1,"kind":"media_time","capture":"00000001-0000-4000-8000-000000000001","start_ms":1,"end_ms":1}]}]}"""
     }
 }
