@@ -124,8 +124,8 @@ class NetworkRuleTest {
     }
 
     @Test
-    fun `it speaks to two hosts of GitHub's, and nothing goes in the clear`() {
-        assertEquals(setOf("github.com", "api.github.com"), GitHubUrl.HOSTS)
+    fun `it speaks to three hosts of GitHub's, and nothing goes in the clear`() {
+        assertEquals(setOf("github.com", "api.github.com", "codeload.github.com"), GitHubUrl.HOSTS)
         assertEquals(0, app.applicationInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC)
         val asked = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
         assertTrue(Manifest.permission.INTERNET in asked)

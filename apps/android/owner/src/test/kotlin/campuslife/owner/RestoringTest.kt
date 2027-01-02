@@ -24,6 +24,17 @@ class RestoringTest {
     @Test
     fun `every backup that is refused is refused for the same reason at the same file`() = assertEquals("", differences("refused"))
 
+    /** The user is told of these before the restore: an app that is older than the one that wrote them refuses every change of them. */
+    @Test
+    fun `an Item of a newer app cannot be changed, and every other row can`() {
+        fun unchangeable(case: JsonObject): List<String> = buildList {
+            readBackup(filesOf(case.getValue("files") as JsonObject).mapValues { (_, file) -> StoredFile(file.size.toLong()) { file } }) { if (!canBeChanged(it)) add(it.entity) }
+        }
+        for ((name, case) in backupFixtures("read") + backupFixtures("written")) {
+            assertEquals(name, if (name == "from_a_newer_app") listOf("item") else emptyList<String>(), unchangeable(case))
+        }
+    }
+
     /** A restored owner goes on as if nothing had happened: the Hub answered the batch from the same rows. */
     @Test
     fun `a restored owner answers as the Hub does`() {

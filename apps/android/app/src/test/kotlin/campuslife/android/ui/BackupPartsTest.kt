@@ -218,6 +218,7 @@ class BackupPartsTest {
                 is Part.Line -> idsOf(part.words)
                 is Part.Spoken -> part.lines.flatMap { idsOf(it.words) } + listOfNotNull(WAITED.takeIf { part.waited })
                 is Part.Button, is Part.End, is Part.Search, is Part.Row, is Part.NameField -> emptyList()
+                is Part.Choice, is Part.Progress -> error("of another screen: $part")
             }
         }
     }
@@ -382,21 +383,22 @@ class BackupPartsTest {
         val MADE = reads(R.string.backup_chosen_made)
         val TO_LIST = intArrayOf(R.string.backup_make_press, R.string.backup_more, R.string.backup_look, R.string.backup_end)
         val TO_CHANGE = intArrayOf(R.string.backup_change_not, R.string.backup_make_press, R.string.backup_more, R.string.backup_look)
-        val TO_USE = intArrayOf(R.string.backup_look, R.string.backup_change, R.string.backup_end)
-        val TO_MOVED = intArrayOf(R.string.backup_moved_keep, *TO_USE)
+        private val TO_KEEP = intArrayOf(R.string.backup_look, R.string.backup_change, R.string.backup_end)
+        val TO_USE = intArrayOf(R.string.restore_open, *TO_KEEP)
+        val TO_MOVED = intArrayOf(R.string.restore_open, R.string.backup_moved_keep, *TO_KEEP)
 
         /** The first line of each case is the one the user is most likely to see. */
         val TABLE: List<Pair<BackupState, Expected>> = listOf(
             BackupState.Reading to reads(R.string.backup_reading).and(),
 
-            BackupState.Unconnected() to GOES.and(R.string.backup_connect),
-            BackupState.Unconnected(Said.Disconnected) to (reads(R.string.backup_said_disconnected) + GOES).and(R.string.backup_connect),
+            BackupState.Unconnected() to GOES.and(R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Disconnected) to (reads(R.string.backup_said_disconnected) + GOES).and(R.string.backup_connect, R.string.restore_open),
             BackupState.Unconnected(Said.StillValid(Left.Valid(null, null))) to (reads(R.string.backup_said_valid, R.string.backup_valid_unknown) + GOES)
-                .and(R.string.backup_valid_open, R.string.backup_connect),
+                .and(R.string.backup_valid_open, R.string.backup_connect, R.string.restore_open),
             BackupState.Unconnected(Said.StillValid(Left.Valid(1, 2))) to (reads(R.string.backup_said_valid, R.string.backup_valid_refresh) + GOES)
-                .and(R.string.backup_valid_open, R.string.backup_connect),
-            BackupState.Unconnected(Said.Declined) to (reads(R.string.backup_said_declined) + GOES).and(R.string.backup_connect),
-            BackupState.Unconnected(Said.Late) to (reads(R.string.backup_said_late) + GOES).and(R.string.backup_connect),
+                .and(R.string.backup_valid_open, R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Declined) to (reads(R.string.backup_said_declined) + GOES).and(R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Late) to (reads(R.string.backup_said_late) + GOES).and(R.string.backup_connect, R.string.restore_open),
 
             BackupState.AtGitHub() to reads(R.string.backup_under_way).and(),
             BackupState.AtGitHub(said = Said.NotThisOne) to (reads(R.string.backup_said_not_this_one, R.string.backup_under_way) + ON)

@@ -58,7 +58,7 @@ class DyingTest {
             to.walk().filter { it.name.endsWith("-shm") }.forEach { it.delete() }
             copies += to
         }
-        Phone(alive, time, ::copy).use { phone ->
+        Phone(alive, time, onStatement = ::copy).use { phone ->
             phone.owner.identity()
             phone.before()
             phone.files.beforeDrop = { copy() }

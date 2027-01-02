@@ -79,7 +79,12 @@ internal class PhoneTime(@Volatile var now: Instant = Instant.parse("2026-03-02T
  * The store of a phone in [folder], opened as the app opens it; another over the same folder is what the next process finds.
  * [onStatement] hears of each statement right before the database runs it.
  */
-internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), private val onStatement: () -> Unit = {}) : AutoCloseable {
+internal class Phone(
+    val folder: File,
+    val time: PhoneTime = PhoneTime(),
+    move: (from: File, to: File) -> Unit = { from, to -> check(from.renameTo(to)) { "$from was not renamed" } },
+    private val onStatement: () -> Unit = {},
+) : AutoCloseable {
     /** The originals, of which one test may see a delete begin, and have it fail. */
     class Originals(dir: File) : BlobFiles(dir) {
         var beforeDrop: (String) -> Unit = {}
@@ -116,7 +121,7 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
     }
 
     val blobs = File(folder, AppGraph.BLOBS)
-    val store = StoreFolder(File(folder, AppGraph.STORE), File(folder, AppGraph.DAMAGED_STORES), time)
+    val store = StoreFolder(File(folder, AppGraph.STORE), File(folder, AppGraph.DAMAGED_STORES), File(folder, AppGraph.REPLACED_STORES), time, move)
     val files = Originals(blobs)
     val db: CampusLifeDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Context>(), CampusLifeDatabase::class.java, store.database.path)
         .openHelperFactory { Filling(store.openHelperFactory().create(it)) }
@@ -124,7 +129,7 @@ internal class Phone(val folder: File, val time: PhoneTime = PhoneTime(), privat
         .setQueryCallback({ _, _ -> onStatement() }, Runnable::run)
         .allowMainThreadQueries()
         .build()
-    val owner = OwnerDevice(db, files, time) { time.elapsedMs }
+    val owner = OwnerDevice(db, files, time, { time.elapsedMs }, store::originalsReplaced)
     val captures = Captures(owner, files, time)
     val items = UserData(owner)
 

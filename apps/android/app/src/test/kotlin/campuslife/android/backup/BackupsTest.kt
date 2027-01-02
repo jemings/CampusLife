@@ -469,7 +469,7 @@ class BackupsTest {
         val halts = Question.entries.map { Halt.Asks(it, "a") } + Unfit.entries.map(Halt::Unfit) + Halt.Stopped.entries + Halt.Passing.entries + null
         val full = BackupNotes(
             7, 1, Backup("a", "2026-03-02T00:00:00.000Z", 3, 4, "e"), holdsNone = true, before = Before.ONE, halt = null, triedSeq = 5, triedAt = 6, waitsSince = 7, partial = Partial("b", "c"),
-            over = "d", quiet = BackupNotes.Quiet(8, 9), late = true, told = true,
+            over = "d", quiet = BackupNotes.Quiet(8, 9), late = true, told = true, store = "f",
         )
         for (notes in halts.flatMap { listOf(bare.copy(halt = it), full.copy(halt = it)) } + Before.entries.map { bare.copy(before = it) }) {
             file.write(notes)
