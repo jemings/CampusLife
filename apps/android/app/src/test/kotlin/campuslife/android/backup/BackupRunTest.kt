@@ -314,7 +314,7 @@ class BackupRunTest {
         assertNull("it was not looked into", rig.holdsNone)
         gitHub.instead = { ask -> if (ask.method == "PUT") throw GitHubTrouble.Offline() else null }
         assertThrows(GitHubTrouble.Offline::class.java) { rig.run() }
-        assertEquals("an empty repository", true, rig.holdsNone)
+        assertNull("that it was empty is known only once the first commit is there", rig.holdsNone)
         gitHub.instead = { ask -> if (ask.method == "PATCH") FakeGitHub.answer(422, FakeGitHub.message("synthetic")) else null }
         assertEquals(Halt.Stopped.BRANCH_REFUSES, rig.halted())
         assertEquals("GitHub did not take it", true, rig.holdsNone)
@@ -331,6 +331,27 @@ class BackupRunTest {
         rig.repo.files.clear()
         rig.repo.files["campuslife"] = "mine"
         assertEquals(Halt.Stopped.IN_THE_WAY, rig.halted())
+        assertEquals(true, rig.holdsNone)
+    }
+
+    /** GitHub answers 409 of a repository that is being changed too, and 404 of one it cannot show just now. */
+    @Test
+    fun `a branch that cannot be read is not taken for a repository without a backup`() {
+        rig.phone.write("item", "a")
+        rig.made()
+        for (status in listOf(409, 404)) {
+            rig.holdsNone = null
+            gitHub.instead = { ask -> if (ask.method == "GET" && "/git/ref/" in ask.url.text) FakeGitHub.answer(status, FakeGitHub.message("synthetic")) else null }
+            assertEquals(Halt.Passing.BUSY, rig.halted())
+            assertNull("$status", rig.holdsNone)
+        }
+    }
+
+    @Test
+    fun `a repository is known to hold no backup once its first commit is the app's`() {
+        rig.phone.write("item", "a")
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
+        assertThrows(GitHubTrouble.Offline::class.java) { rig.run() }
         assertEquals(true, rig.holdsNone)
     }
 

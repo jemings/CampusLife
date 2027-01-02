@@ -47,8 +47,8 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, last: La
                 Text(stringResource(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.backup.at)), last.backup.rows))
             }
             is LastBackup.None -> Text(stringResource(R.string.settings_backup_none))
-            LastBackup.Apart -> Text(stringResource(R.string.settings_backup_apart))
-            LastBackup.Unknown -> Text(stringResource(R.string.backup_rows_unknown))
+            is LastBackup.Apart -> Text(stringResource(if (last.isCertain) R.string.settings_backup_apart else R.string.settings_backup_apart_unknown))
+            is LastBackup.Unknown -> Text(stringResource(if (last.isLookedFor) R.string.backup_rows_unknown else R.string.backup_rows_unknown_still))
             null -> Unit
         }
         Text(stringResource(if (last == LastBackup.None(hadOne = false)) R.string.settings_only_here else R.string.settings_originals_only_here))

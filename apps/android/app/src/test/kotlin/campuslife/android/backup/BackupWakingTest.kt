@@ -219,7 +219,7 @@ class BackupWakingTest {
     @Test
     fun `a look that found no backup is said on the page`() {
         rig.write("a")
-        gitHub.instead = { ask -> if (ask.method == "PUT") throw GitHubTrouble.Offline() else null }
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
         run()
         assertTrue("${says()}", "아직 백업하지 않았습니다." in says())
     }
@@ -287,9 +287,17 @@ class BackupWakingTest {
         begin()
         askedAfter { rig.write("a") }
         val pressed = askedAfter { waking.press() }
-        gitHub.onTheWayBack = { ask -> if ("/git/" in ask.url.text) throw Error("the process died") }
-        runCatching { runBlocking { rig.backups.run() } }
+        var left = ""
+        gitHub.onTheWayBack = { ask ->
+            if ("/git/" in ask.url.text) {
+                left = rig.notesFile.readText()
+                throw GitHubTrouble.Offline()
+            }
+        }
+        runBlocking { rig.backups.run() }
         gitHub.onTheWayBack = {}
+        // The process died there: what it would have written after that is not on the disk.
+        rig.notesFile.writeText(left)
         process()
         // WorkManager counts a try as it begins, and has the work wait again.
         specs().incrementWorkSpecRunAttemptCount(pressed.id.toString())
@@ -382,7 +390,7 @@ class BackupWakingTest {
         rig.net.connection.disconnect()
 
         until("it is cancelled") { open() == null }
-        assertFalse("nothing is kept of it", rig.notesFile.exists())
+        until("nothing is kept of it but that no answer ruled a backup out") { rig.notesFile.readText() == """{"had_one":false,"may_have_had_one":true}""" }
         assertEquals(emptyList<String>(), gitHub.asked.filter { "git" in it })
     }
 

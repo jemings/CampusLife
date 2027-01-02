@@ -3,6 +3,7 @@ package campuslife.android.ui
 import androidx.annotation.StringRes
 import campuslife.android.R
 import campuslife.android.backup.Halt
+import campuslife.android.backup.isPassing
 import campuslife.android.campus.Campus
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
@@ -156,7 +157,7 @@ private fun MutableList<Part>.copied(copies: Copies, goes: Boolean, holdsSome: B
     when {
         last != null -> line(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.at)), last.rows)
         isKnown -> line(R.string.backup_rows_none)
-        else -> line(R.string.backup_rows_unknown)
+        else -> line(if ((copies.doing as? Copies.Doing.Halted)?.why.isPassing) R.string.backup_rows_unknown else R.string.backup_rows_unknown_still)
     }
     when {
         // How many rows are in no backup is not known either.

@@ -162,6 +162,16 @@ class BackupsTest {
         assertEquals(Halt.Stopped.FAILED, rig.notes!!.halt)
     }
 
+    /** As when the memory runs out: nothing tries again by itself, and nothing may say that it does. */
+    @Test
+    fun `an app that runs out of memory says so too`() {
+        rig.write("a")
+        gitHub.instead = { throw OutOfMemoryError("synthetic") }
+        assertEquals(Backups.Ran.ENDED, run())
+        assertEquals(Halt.Stopped.FAILED, rig.notes!!.halt)
+        assertNull("no one is under way", now()!!.under)
+    }
+
     /** Another process counts its time anew. */
     @Test
     fun `GitHub is asked nothing before the time it named, by the next process neither`() {
@@ -271,7 +281,7 @@ class BackupsTest {
         assertEquals("it asks for nothing more, of either", emptyList<String>(), gitHub.asked)
         assertEquals(before, rig.net.repo.git.history())
         assertEquals(chosen, BackupNotesFile(rig.notesFile).read(other.id))
-        assertEquals("nothing of the first is taken for the other's", BackupNotes(other.id, countedFrom = rig.net.now.toEpochMilli(), hadOne = true), chosen)
+        assertEquals("nothing of the first is taken for the other's", BackupNotes(other.id, countedFrom = rig.net.now.toEpochMilli(), before = Before.ONE), chosen)
         assertNotNull(first)
 
         assertEquals(Backups.Ran.ENDED, run())
@@ -301,10 +311,10 @@ class BackupsTest {
     @Test
     fun `that there is no backup is known only after a look, and that there was one stays known`() {
         rig.write("a")
-        assertEquals(LastBackup.Unknown, last())
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
         gitHub.instead = { throw GitHubTrouble.Unreached() }
         run()
-        assertEquals(LastBackup.Unknown, last())
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
         gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
         run()
         assertEquals(LastBackup.None(hadOne = false), last())
@@ -318,21 +328,84 @@ class BackupsTest {
         // It is looked at before what was known is forgotten, and after.
         gitHub.chosen = null
         rig.net.connection.disconnect()
-        assertEquals(LastBackup.Apart, last())
+        assertEquals(LastBackup.Apart(isCertain = true), last())
         rig.backups.forget()
-        assertEquals(LastBackup.Apart, last())
-        assertEquals("nothing else is kept", "{\"had_one\":true}", rig.notesFile.readText())
+        assertEquals(LastBackup.Apart(isCertain = true), last())
+        assertEquals("nothing else is kept", "{\"had_one\":true,\"may_have_had_one\":false}", rig.notesFile.readText())
         rig.backups = rig.process()
-        assertEquals(LastBackup.Apart, last())
+        assertEquals(LastBackup.Apart(isCertain = true), last())
 
         rig.net.connection.returned(gitHub.approve(rig.net.connection.held().begin()))
         val other = gitHub.repo().also { gitHub.install(it) }
         other.files["README.md"] = "mine"
         Repositories(rig.net.connection.held()).choose("synthetic", other.id, evenSo = true)
-        assertEquals(LastBackup.Unknown, last())
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
         gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
         run()
         assertEquals("the rows are not in this phone alone", LastBackup.None(hadOne = true), last())
+    }
+
+    /** The rows may be there: that they are in this phone alone is no longer known (D58). */
+    @Test
+    fun `a backup that may have been made is still not ruled out after the connection was ended`() {
+        rig.write("a")
+        gitHub.onTheWayBack = { ask -> if (ask.method == "PATCH") throw GitHubTrouble.Offline() }
+        run()
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
+        gitHub.onTheWayBack = {}
+        rig.backups = rig.process()
+        gitHub.chosen = null
+        rig.net.connection.disconnect()
+        assertEquals(LastBackup.Apart(isCertain = false), last())
+        rig.backups.forget()
+        assertEquals(LastBackup.Apart(isCertain = false), last())
+        rig.backups = rig.process()
+        assertEquals(LastBackup.Apart(isCertain = false), last())
+        rig.backups.forget()
+
+        rig.net.connection.returned(gitHub.approve(rig.net.connection.held().begin()))
+        val other = gitHub.repo().also { gitHub.install(it) }
+        Repositories(rig.net.connection.held()).choose("synthetic", other.id)
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
+        run()
+        assertEquals("the other holds none, and the first may", LastBackup.None(hadOne = true), last())
+        rig.net.connection.disconnect()
+        rig.backups.forget()
+        assertEquals("still not known", LastBackup.Apart(isCertain = false), last())
+    }
+
+    @Test
+    fun `a lost note rules no backup out either, and a repository that was seen to hold none does`() {
+        rig.write("a")
+        run()
+        rig.notesFile.delete()
+        process()
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
+        rig.net.connection.disconnect()
+        rig.backups.forget()
+        assertEquals(LastBackup.Apart(isCertain = false), last())
+
+        rig.notesFile.writeText("""{"repository":1,"counted_from":1,"holds_none":true,"had_one":false}""")
+        process()
+        rig.backups.forget()
+        assertEquals(LastBackup.None(hadOne = false), last())
+    }
+
+    /** Its message promises the next one: nothing looks before the user has done something. */
+    @Test
+    fun `that the next backup looks for the last is said only while one comes`() {
+        rig.write("a")
+        run()
+        rig.phone.db.openHelper.writableDatabase.execSQL("UPDATE owner SET epoch = '30000000-0000-4000-8000-000000000003'")
+        rig.notesFile.delete()
+        process()
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
+        run()
+        assertTrue(rig.notes!!.halt is Halt.Asks)
+        assertEquals(LastBackup.Unknown(isLookedFor = false), last())
+        gitHub.instead = { throw GitHubTrouble.Unreached() }
+        run()
+        assertEquals(LastBackup.Unknown(isLookedFor = true), last())
     }
 
     @Test
@@ -342,7 +415,7 @@ class BackupsTest {
         rig.notesFile.writeText("{")
         process()
         rig.net.connection.disconnect()
-        assertEquals(LastBackup.Apart, last())
+        assertEquals(LastBackup.Apart(isCertain = true), last())
     }
 
     /** The time of a phone is the user's to set. */
@@ -395,10 +468,10 @@ class BackupsTest {
         val bare = BackupNotes(7, 1)
         val halts = Question.entries.map { Halt.Asks(it, "a") } + Unfit.entries.map(Halt::Unfit) + Halt.Stopped.entries + Halt.Passing.entries + null
         val full = BackupNotes(
-            7, 1, Backup("a", "2026-03-02T00:00:00.000Z", 3, 4, "e"), holdsNone = true, hadOne = true, halt = null, triedSeq = 5, triedAt = 6, waitsSince = 7, partial = Partial("b", "c"),
+            7, 1, Backup("a", "2026-03-02T00:00:00.000Z", 3, 4, "e"), holdsNone = true, before = Before.ONE, halt = null, triedSeq = 5, triedAt = 6, waitsSince = 7, partial = Partial("b", "c"),
             over = "d", quiet = BackupNotes.Quiet(8, 9), late = true, told = true,
         )
-        for (notes in halts.flatMap { listOf(bare.copy(halt = it), full.copy(halt = it)) }) {
+        for (notes in halts.flatMap { listOf(bare.copy(halt = it), full.copy(halt = it)) } + Before.entries.map { bare.copy(before = it) }) {
             file.write(notes)
             assertEquals(notes, file.read(7))
             assertNull("of another repository", file.read(8))

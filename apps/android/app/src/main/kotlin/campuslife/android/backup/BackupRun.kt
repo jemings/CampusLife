@@ -137,9 +137,9 @@ class BackupRun(
 
         /** Gives an empty repository its first commit, and with it a branch. */
         private fun begun(): Round {
-            seen(true)
             try {
                 git.mayWrite().begin(README, README_TEXT, "CampusLife 백업의 자리")
+                seen(true)
             } catch (_: GitHubTrouble.Invalid) {
                 // There is a commit since.
             }

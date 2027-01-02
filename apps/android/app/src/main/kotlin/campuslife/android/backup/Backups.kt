@@ -42,11 +42,11 @@ sealed interface LastBackup {
     /** There is none; [hadOne] is that there is one of before in another repository. */
     data class None(val hadOne: Boolean) : LastBackup
 
-    /** It went to a repository that the user has ended the connection to. */
-    data object Apart : LastBackup
+    /** It is in a repository that the user has ended the connection to, or may be, where that is not [isCertain]. */
+    data class Apart(val isCertain: Boolean) : LastBackup
 
-    /** No try has looked into the repository yet. */
-    data object Unknown : LastBackup
+    /** What the repository holds was not seen. [isLookedFor] is that the next backup looks, and nobody has to do something before. */
+    data class Unknown(val isLookedFor: Boolean) : LastBackup
 }
 
 /** Tells the user that there was no backup for long. */
@@ -97,17 +97,19 @@ class Backups(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun observeLast(): Flow<LastBackup?> = connection.state.flatMapLatest { now ->
         if (now == null) return@flatMapLatest flowOf(null)
-        val chosen = now.chosen ?: return@flatMapLatest flowOf(if (synchronized(lock) { file.hadOne() }) LastBackup.Apart else LastBackup.None(hadOne = false))
+        val chosen = now.chosen ?: return@flatMapLatest flowOf(apart(synchronized(lock) { file.before() }))
         notes(chosen)
         kept.map { notes ->
             when {
                 notes == null -> null
                 notes.last != null -> LastBackup.Made(notes.last, notes.late)
-                notes.holdsNone -> LastBackup.None(notes.hadOne)
-                else -> LastBackup.Unknown
+                notes.holdsNone -> LastBackup.None(hadOne = notes.before != Before.NONE)
+                else -> LastBackup.Unknown(isLookedFor = notes.halt.isPassing)
             }
         }.distinctUntilChanged()
     }
+
+    private fun apart(before: Before): LastBackup = if (before == Before.NONE) LastBackup.None(hadOne = false) else LastBackup.Apart(isCertain = before == Before.ONE)
 
     /** What is known of the backups to [chosen]. */
     fun notes(chosen: Chosen): BackupNotes = synchronized(lock) {
@@ -117,7 +119,7 @@ class Backups(
 
     private fun anew(repository: Long): BackupNotes {
         notice.over()
-        return BackupNotes(repository, countedFrom = clock.millis(), hadOne = file.hadOne())
+        return BackupNotes(repository, countedFrom = clock.millis(), before = file.before())
     }
 
     /** The notes on [repository], if it is still that one which is backed up to. */
@@ -207,7 +209,7 @@ class Backups(
                 troubled(id, trouble)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) {
                 // Its message may hold what a row says.
                 Log.w(TAG, "a backup failed: ${failure.javaClass.simpleName} at ${failure.stackTrace.firstOrNull()}")
                 halted(id, Halt.Stopped.FAILED)

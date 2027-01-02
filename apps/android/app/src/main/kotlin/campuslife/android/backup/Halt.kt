@@ -47,3 +47,6 @@ sealed interface Halt {
         BUSY,
     }
 }
+
+/** Whether the next backup comes by itself, with nobody having to do something before. */
+val Halt?.isPassing: Boolean get() = this == null || this is Halt.Passing
