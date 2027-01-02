@@ -34,7 +34,8 @@ class Bundles(changes: Map<String, ByteArray?>) {
         through = 0
         if (whole.size < 2) return false
         entries = whole.size / 2
-        bytes = whole.sumOf { it.second.length } / 2
+        // What goes has no length, and says nothing of how much text may come after it.
+        if (whole.take(entries).any { it.second.length > 0 }) bytes = whole.sumOf { it.second.length } / 2
         return true
     }
 
