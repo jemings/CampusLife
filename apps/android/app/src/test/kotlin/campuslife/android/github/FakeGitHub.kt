@@ -162,6 +162,15 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         val body = ask.body?.let { payload -> payload.open().use { it.readBytes() }.also { assertEquals(payload.length, it.size.toLong()) } }?.decodeToString()
         val answer = if (uri.host == "github.com") signIn(ask, uri, body) else api(ask, uri, body)
         onTheWayBack(ask)
+        if (ask.take != null && answer.status == 200) {
+            val left = answer.body.inputStream()
+            try {
+                ask.take.invoke(left)
+            } finally {
+                chosenGit(uri)?.archiveRead = answer.body.size.toLong() - left.available()
+            }
+            return Answer(200, emptyMap(), ByteArray(0))
+        }
         // A request that was refused for its token, and the sign-in for another, come between the two at most.
         answeredOn = if (answer.status == 401 || uri.host == "github.com") before else about.takeIf { answer.status == 200 }
         return answer
@@ -226,8 +235,10 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
     private fun repository(ask: Ask, id: Long, rest: List<String>): Answer {
         if (chosen != null && id != chosen) return unknown(ask)
         val repo = seen(id) ?: return missing()
+        val uri = URI(ask.url.text)
         return when {
             rest.isEmpty() -> answer(200, repoJson(repo))
+            uri.rawQuery != null || rest[0] == "zipball" -> repo.git.answer(rest, formOf(uri.rawQuery.orEmpty())) ?: unknown(ask)
             rest[0] == "contents" -> contents(repo, rest.drop(1).joinToString("/"))
             else -> unknown(ask)
         }
@@ -237,8 +248,11 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         if (chosen != null && id != chosen) return unknown(ask)
         val repo = seen(id) ?: return missing()
         if (ask.method != "GET" && !repo.push) return answer(403, message("Resource not accessible by integration"))
-        return repo.git.answer(ask.method, rest, body?.let(::json)) ?: unknown(ask)
+        val query = URI(ask.url.text).rawQuery
+        return repo.git.answer(ask.method, if (query == null) rest else rest.dropLast(1) + "${rest.last()}?$query", body?.let(::json)) ?: unknown(ask)
     }
+
+    private fun chosenGit(uri: URI) = uri.path.split('/').getOrNull(2)?.toLongOrNull()?.let(::seen)?.git
 
     private fun seen(id: Long): Repo? = installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.id == id }
 

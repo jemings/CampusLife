@@ -1,7 +1,6 @@
 package campuslife.owner
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -102,6 +101,7 @@ object BackupShape {
     const val ROWS = "rows"
     const val MANIFEST_BYTES = 10_000
     const val ROW_BYTES = 2_002_000
+    const val DATA_BYTES = 2_000_000
     const val TREE_ENTRIES = 500
     const val TREE_BYTES = 1_000_000
 }
@@ -112,10 +112,14 @@ internal fun pathOf(entity: String, id: String): String =
 
 /** What a manifest says, as it was read from a repository. */
 class Manifest internal constructor(private val said: JsonObject) {
+    val hubId: String get() = said.getValue("hub_id").text
     val epoch: String get() = said.getValue("epoch").text
     val changeSeq: Long get() = said.getValue("change_seq").text.toLong()
     val rows: Long get() = said.getValue("rows").text.toLong()
     val backedUpAt: String get() = said.getValue("backed_up_at").text
+
+    /** What the phone that wrote it is called. */
+    val deviceName: String get() = said.getValue("device_name").text
     val madeRepositoryId: Long? get() = said["made_repository_id"]?.text?.toLong()
 
     /** Whether it says all that [ours] does, whatever it says of when and by which phone. */
@@ -127,9 +131,7 @@ class Manifest internal constructor(private val said: JsonObject) {
 }
 
 /** A commit that a backup is to follow: what the app's folder holds in it, [top], and the [manifest] there. */
-class Head(val top: Map<String, GitEntry>, private val manifest: ManifestFile?, internal val listing: GitListing) {
-    class ManifestFile(val size: Long, val read: () -> ByteArray)
-
+class Head(val top: Map<String, GitEntry>, private val manifest: StoredFile?, internal val listing: GitListing) {
     internal val hasRows: Boolean get() = top[BackupShape.ROWS]?.isFolder == true
 
     /** There is nothing of a backup in this commit, whoever's. */
@@ -148,24 +150,14 @@ class Head(val top: Map<String, GitEntry>, private val manifest: ManifestFile?, 
     }
 
     val backup: Backup by lazy {
-        when {
-            manifest == null -> Backup.None
-            manifest.size > BackupShape.MANIFEST_BYTES -> Backup.Newer
-            else -> manifest.read().let { bytes -> if (bytes.size > BackupShape.MANIFEST_BYTES) Backup.Newer else read(bytes) }
-        }
-    }
-
-    private fun read(bytes: ByteArray): Backup {
-        val said = try {
-            readStrictly(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
-        } catch (_: CharacterCodingException) {
-            null
-        } ?: return Backup.Unreadable
-        val format = (said["format"] as? JsonPrimitive)?.takeIf { it.isWholeNumber }
-        return when {
-            format != null && format.number > BackupShape.FORMAT.toBigDecimal() -> Backup.Newer
-            Contract.violations("backup/manifest", said).isNotEmpty() -> Backup.Unreadable
-            else -> Backup.Said(Manifest(said))
+        try {
+            Backup.Said(readManifest(manifest))
+        } catch (refused: Refused) {
+            when (refused.why) {
+                Refusal.NO_BACKUP -> Backup.None
+                Refusal.NEWER_FORMAT, Refusal.TOO_LARGE -> Backup.Newer
+                else -> Backup.Unreadable
+            }
         }
     }
 }

@@ -156,13 +156,14 @@ class BackupWishTest {
                 when (part) {
                     is Part.Button -> when (part.press) {
                         is Press.Open -> listOf("a page")
+                        Press.ToRestore -> emptyList()
                         Press.Of.MAKE -> listOf("MAKE", "MAKE, refused", "MAKE, offline")
                         else -> listOf(part.press.toString())
                     }.filter { part.enabled }
                     is Part.Row -> if (part.found.id == papers.id) listOf("a row of other things") else listOf("a row", "a row, offline")
                     is Part.NameField -> listOf("a name")
                     is Part.End -> listOf("the end")
-                    is Part.Title, is Part.Line, is Part.Spoken, is Part.Search -> emptyList()
+                    is Part.Title, is Part.Line, is Part.Spoken, is Part.Search, is Part.Choice, is Part.Progress -> emptyList()
                 }
             }
             val atGitHub = if (page != null) AT_GITHUB.keys else emptySet()

@@ -340,7 +340,7 @@ class StoreFolderTest {
 
             override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
         }
-        val store = StoreFolder(File(folder.root, "young"), aside, Clock.systemUTC()).also { it.database.parentFile!!.mkdirs() }
+        val store = StoreFolder(File(folder.root, "young"), aside, File(folder.root, AppGraph.REPLACED_STORES), Clock.systemUTC()).also { it.database.parentFile!!.mkdirs() }
         val configuration = SupportSQLiteOpenHelper.Configuration.builder(ApplicationProvider.getApplicationContext()).name(store.database.path).callback(asked).build()
 
         store.openHelperFactory().create(configuration).use { helper ->

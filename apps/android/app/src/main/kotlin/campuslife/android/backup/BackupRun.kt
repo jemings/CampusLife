@@ -4,6 +4,7 @@ import campuslife.android.github.Approval
 import campuslife.android.github.GitDatabase
 import campuslife.android.github.GitDatabase.Put
 import campuslife.android.github.GitHubTrouble
+import campuslife.android.github.GitReading
 import campuslife.android.github.Repositories
 import campuslife.owner.BackupFiles
 import campuslife.owner.BackupShape
@@ -13,6 +14,7 @@ import campuslife.owner.Head
 import campuslife.owner.Moment
 import campuslife.owner.Next
 import campuslife.owner.Said
+import campuslife.owner.StoredFile
 import campuslife.owner.Unsound
 import campuslife.owner.changes
 import campuslife.owner.instantText
@@ -101,7 +103,7 @@ class BackupRun(
             }
             val top = own(root)
             val manifest = top.entries[BackupShape.MANIFEST_NAME]?.takeIf { !it.isFolder }
-                ?.let { file -> Head.ManifestFile(top.sizes[BackupShape.MANIFEST_NAME] ?: 0) { git.file(file.sha) } }
+                ?.let { file -> StoredFile(top.sizes[BackupShape.MANIFEST_NAME] ?: 0) { git.file(file.sha) } }
             val head = Head(top.entries, manifest) { _, sha -> git.folder(sha).entries }
             holdsNone = head.isNew
             seen(holdsNone)
@@ -132,14 +134,14 @@ class BackupRun(
             return repository.id.takeIf { repository.made || told == it }
         }
 
-        private fun own(root: Map<String, GitEntry>): GitDatabase.Folder =
-            root[BackupShape.FOLDER]?.takeIf { it.isFolder }?.let { git.folder(it.sha) } ?: GitDatabase.Folder(emptyMap(), emptyMap())
+        private fun own(root: Map<String, GitEntry>): GitReading.Folder =
+            root[BackupShape.FOLDER]?.takeIf { it.isFolder }?.let { git.folder(it.sha) } ?: GitReading.Folder(emptyMap(), emptyMap())
 
         /** Gives an empty repository its first commit, and with it a branch. */
         private fun begun(): Round {
-            seen(true)
             try {
                 git.mayWrite().begin(README, README_TEXT, "CampusLife 백업의 자리")
+                seen(true)
             } catch (_: GitHubTrouble.Invalid) {
                 // There is a commit since.
             }

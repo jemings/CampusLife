@@ -55,7 +55,7 @@ import kotlinx.coroutines.delay
 
 /** "데이터 백업" over the settings (#312): GitHub's connection, the repository and how the backup to it stands. */
 @Composable
-fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Modifier, onRestore: () -> Unit = {}) {
     val state by model.state.collectAsStateWithLifecycle()
     val copies by model.copies.collectAsStateWithLifecycle()
     var sought by rememberSaveable { mutableStateOf("") }
@@ -77,6 +77,8 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
             is Press.Of -> press.does(model)
             is Press.GoOn -> model.goOnFrom(press.commit)
             is Press.Open -> model.opened(noBrowser = !context.openInBrowser(press.page))
+            Press.ToRestore -> onRestore()
+            is Press.Restoring, is Press.Restore, is Press.BringBack -> error("no press of this screen: $press")
         }
     }
     LazyColumn(
@@ -88,10 +90,7 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
         item("title") { Title(R.string.backup_title) }
         items(parts, key = ::keyOf) { part ->
             when (part) {
-                is Part.Title -> Title(part.text)
-                is Part.Line -> Line(part)
-                is Part.Spoken -> Spoken(part)
-                is Part.Button -> Pressed(part, onPress)
+                is Part.Title, is Part.Line, is Part.Spoken, is Part.Button, is Part.Choice, is Part.Progress -> PartRead(part, onPress)
                 is Part.End -> End(part.what, model::disconnect)
                 is Part.Search -> DraftField(
                     part.sought,
@@ -116,6 +115,18 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
     }
 }
 
+/** A [part] that is of no one screen. */
+@Composable
+internal fun PartRead(part: Part, onPress: (Press) -> Unit) = when (part) {
+    is Part.Title -> Title(part.text)
+    is Part.Line -> Line(part)
+    is Part.Spoken -> Spoken(part)
+    is Part.Button -> Pressed(part, onPress)
+    is Part.Choice -> Chosen(part, onPress)
+    is Part.Progress -> if (part.share == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ part.share }, Modifier.fillMaxWidth())
+    is Part.End, is Part.Search, is Part.Row, is Part.NameField -> error("it is of its screen alone: $part")
+}
+
 /** What a part is the same by while the state changes, so that a field keeps its cursor. */
 internal fun keyOf(part: Part): String = when (part) {
     is Part.Title -> "title-${part.text}"
@@ -123,6 +134,8 @@ internal fun keyOf(part: Part): String = when (part) {
     is Part.Spoken -> "spoken"
     is Part.Button -> "button-${part.words.id}"
     is Part.End -> "end"
+    is Part.Choice -> "choice-${part.key}"
+    is Part.Progress -> "progress"
     is Part.Search -> "search"
     is Part.Row -> "row-${part.found.id}"
     is Part.NameField -> "name"
@@ -145,7 +158,7 @@ private fun waitsInVain(waiting: Boolean): Boolean {
 }
 
 @Composable
-private fun Title(@StringRes text: Int) = Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+internal fun Title(@StringRes text: Int) = Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 @Composable
 private fun Line(line: Part.Line) = Text(
@@ -173,6 +186,17 @@ private fun Pressed(button: Part.Button, onPress: (Press) -> Unit) {
     } else {
         OutlinedButton(onClick, enabled = button.enabled) { Text(textOf(button.words)) }
     }
+}
+
+@Composable
+private fun Chosen(choice: Part.Choice, onPress: (Press) -> Unit) {
+    val press = choice.press
+    val pressed = if (press == null) Modifier else Modifier.clickable(role = Role.Button) { onPress(press) }
+    Text(
+        textOf(choice.words),
+        pressed.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
+        color = if (press == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+    )
 }
 
 /** One that cannot be used says why, and is no button. */
@@ -208,7 +232,7 @@ private fun End(@StringRes what: Int, onEnd: () -> Unit) {
 
 /** The words of a [Sentence], whose places can hold sentences. */
 @Composable
-private fun textOf(sentence: Sentence): String = textOf(LocalContext.current, sentence)
+internal fun textOf(sentence: Sentence): String = textOf(LocalContext.current, sentence)
 
 internal fun textOf(context: Context, sentence: Sentence): String =
     context.getString(sentence.id, *sentence.of.map { if (it is Sentence) textOf(context, it) else it }.toTypedArray())

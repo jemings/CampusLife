@@ -201,6 +201,7 @@ class BackupPartsTest {
             if (copies.isLate) assertTrue("$state, $copies does not say why", WHY_LATE.any { it in read } || read.any { it in STANDS - R.string.backup_chosen_private } || state !is Using)
             if (says.any { "이미 백업이 있었습니다" in it }) assertTrue("$state, $copies: there is one and there is none", says.none { "아직 백업하지 않았습니다" in it })
             if (copies.last == null && !copies.holdsNone) assertTrue("$state, $copies says what is not known", read.none { it in setOf(R.string.backup_rows_none, R.string.backup_rows_left, R.string.backup_rows_wait, R.string.backup_rows_all) })
+            if (says.any { "다음에 백업할 때" in it }) assertTrue("$state, $copies: none comes before the user did something", (copies.doing as? Copies.Doing.Halted)?.why.let { it == null || it is Halt.Passing })
             if (R.string.backup_rows_press in read) assertTrue("$state, $copies names a button that is not there", R.string.backup_now in buttonsIn(parts))
             if (copies.doing is Copies.Doing.Halted) assertTrue("$state, $copies: it was tried", R.string.backup_rows_awaited !in read)
         }
@@ -217,6 +218,7 @@ class BackupPartsTest {
                 is Part.Line -> idsOf(part.words)
                 is Part.Spoken -> part.lines.flatMap { idsOf(it.words) } + listOfNotNull(WAITED.takeIf { part.waited })
                 is Part.Button, is Part.End, is Part.Search, is Part.Row, is Part.NameField -> emptyList()
+                is Part.Choice, is Part.Progress -> error("of another screen: $part")
             }
         }
     }
@@ -344,7 +346,7 @@ class BackupPartsTest {
             setOf(R.string.backup_trouble_offline, R.string.backup_trouble_unreached, R.string.backup_trouble_slow, R.string.backup_trouble_not_trusted, R.string.backup_said_maybe_made),
             setOf(R.string.backup_renew_same, R.string.backup_renew_wished),
             // How the backup stands.
-            setOf(R.string.backup_rows_none, R.string.backup_rows_last, R.string.backup_rows_unknown),
+            setOf(R.string.backup_rows_none, R.string.backup_rows_last, R.string.backup_rows_unknown, R.string.backup_rows_unknown_still),
             setOf(R.string.backup_rows_none, R.string.backup_said_holds_backup),
             setOf(R.string.backup_rows_all, R.string.backup_rows_wait, R.string.backup_rows_left, R.string.backup_rows_soon),
             setOf(R.string.backup_rows_late, R.string.backup_rows_wait, R.string.backup_rows_soon),
@@ -381,21 +383,22 @@ class BackupPartsTest {
         val MADE = reads(R.string.backup_chosen_made)
         val TO_LIST = intArrayOf(R.string.backup_make_press, R.string.backup_more, R.string.backup_look, R.string.backup_end)
         val TO_CHANGE = intArrayOf(R.string.backup_change_not, R.string.backup_make_press, R.string.backup_more, R.string.backup_look)
-        val TO_USE = intArrayOf(R.string.backup_look, R.string.backup_change, R.string.backup_end)
-        val TO_MOVED = intArrayOf(R.string.backup_moved_keep, *TO_USE)
+        private val TO_KEEP = intArrayOf(R.string.backup_look, R.string.backup_change, R.string.backup_end)
+        val TO_USE = intArrayOf(R.string.restore_open, *TO_KEEP)
+        val TO_MOVED = intArrayOf(R.string.restore_open, R.string.backup_moved_keep, *TO_KEEP)
 
         /** The first line of each case is the one the user is most likely to see. */
         val TABLE: List<Pair<BackupState, Expected>> = listOf(
             BackupState.Reading to reads(R.string.backup_reading).and(),
 
-            BackupState.Unconnected() to GOES.and(R.string.backup_connect),
-            BackupState.Unconnected(Said.Disconnected) to (reads(R.string.backup_said_disconnected) + GOES).and(R.string.backup_connect),
+            BackupState.Unconnected() to GOES.and(R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Disconnected) to (reads(R.string.backup_said_disconnected) + GOES).and(R.string.backup_connect, R.string.restore_open),
             BackupState.Unconnected(Said.StillValid(Left.Valid(null, null))) to (reads(R.string.backup_said_valid, R.string.backup_valid_unknown) + GOES)
-                .and(R.string.backup_valid_open, R.string.backup_connect),
+                .and(R.string.backup_valid_open, R.string.backup_connect, R.string.restore_open),
             BackupState.Unconnected(Said.StillValid(Left.Valid(1, 2))) to (reads(R.string.backup_said_valid, R.string.backup_valid_refresh) + GOES)
-                .and(R.string.backup_valid_open, R.string.backup_connect),
-            BackupState.Unconnected(Said.Declined) to (reads(R.string.backup_said_declined) + GOES).and(R.string.backup_connect),
-            BackupState.Unconnected(Said.Late) to (reads(R.string.backup_said_late) + GOES).and(R.string.backup_connect),
+                .and(R.string.backup_valid_open, R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Declined) to (reads(R.string.backup_said_declined) + GOES).and(R.string.backup_connect, R.string.restore_open),
+            BackupState.Unconnected(Said.Late) to (reads(R.string.backup_said_late) + GOES).and(R.string.backup_connect, R.string.restore_open),
 
             BackupState.AtGitHub() to reads(R.string.backup_under_way).and(),
             BackupState.AtGitHub(said = Said.NotThisOne) to (reads(R.string.backup_said_not_this_one, R.string.backup_under_way) + ON)
@@ -511,6 +514,8 @@ class BackupPartsTest {
             // No try has looked yet.
             FIT to copies(Copies.Doing.Nothing, last = null, holdsNone = false) to (UNKNOWN + R.string.backup_rows_soon + NOT_SO).and(R.string.backup_now),
             FIT to copies(Copies.Doing.Halted(Halt.Passing.UNREACHED), last = null, holdsNone = false) to (UNKNOWN + NOT_SO + R.string.backup_halt_unreached).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Stopped.NEWER_FORMAT), last = null, holdsNone = false) to
+                (reads(R.string.backup_rows, R.string.backup_rows_unknown_still) + NOT_SO + R.string.backup_halt_newer).and(R.string.backup_now),
             FIT.copy(note = Note.HOLDS_BACKUP) to copies(Copies.Doing.Nothing, last = null) to (UNKNOWN + R.string.backup_rows_soon + NOT_SO).and(R.string.backup_now),
             // Seven days: why, in every case.
             FIT to copies(Copies.Doing.Nothing).copy(isLate = true) to (LATE + R.string.backup_rows_left + NOT_SO + NOT_BEGUN).and(R.string.backup_now),

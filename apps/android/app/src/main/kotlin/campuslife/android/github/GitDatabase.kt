@@ -15,49 +15,10 @@ import kotlinx.serialization.json.putJsonArray
  * The commits, folders and files of the repository of [place], and its default branch, as GitHub's git database gives and takes them.
  * Everything throws [GitHubTrouble].
  */
-class GitDatabase(private val approval: Approval, private val place: Repositories.Standing.Fit) {
-    private val at = "/repositories/${place.chosen.repository.id}"
-    private val ref = "heads/${GitHubUrl.inPath(place.branch)}"
-
+class GitDatabase(private val approval: Approval, private val place: Repositories.Standing.Fit) :
+    GitReading(approval, place.chosen.repository.id, place.branch) {
     /** The repository is not as it was looked at. [why] is that nothing may be written to it any more, if that is so. */
     class Changed(val why: Unfit?) : Exception("the repository is not as it was")
-
-    /** A folder of a commit: its [entries] by name, and the [sizes] of the files among them in bytes. */
-    class Folder(val entries: Map<String, GitEntry>, val sizes: Map<String, Long>)
-
-    /** The commit the branch is at; null in a repository without commits, which has no branch either. */
-    fun head(): String? {
-        val answer = get("$at/git/ref/$ref")
-        // An empty repository answers as one that is being changed does.
-        if (answer.status == CONFLICT || answer.status == NOT_THERE) return null
-        return sha(answer.done().json().members()["object"]?.members() ?: throw GitHubTrouble.Strange("a branch without a commit"))
-    }
-
-    /** The sha of the top folder of [commit]. */
-    fun treeOf(commit: String): String = sha(get("$at/git/commits/$commit").done().json().members()["tree"]?.members() ?: throw GitHubTrouble.Strange("a commit without a tree"))
-
-    /** What is in the folder [sha] itself. */
-    fun folder(sha: String): Folder {
-        val said = get("$at/git/trees/$sha").done().json().members()
-        // A list that leaves some out would have the rest taken for gone.
-        if (said.flag("truncated")) throw GitHubTrouble.Strange("a folder that is not listed whole")
-        val listed = said.list("tree")
-        return Folder(
-            listed.associate { it.text("path") to GitEntry(it.text("mode").trimStart('0'), sha(it)) },
-            listed.mapNotNull { entry -> entry.numberOrNull("size")?.let { entry.text("path") to it } }.toMap(),
-        )
-    }
-
-    fun file(sha: String): ByteArray {
-        val said = get("$at/git/blobs/$sha").done().json().members()
-        val bytes = try {
-            Base64.getMimeDecoder().decode(said.text("content"))
-        } catch (_: IllegalArgumentException) {
-            throw GitHubTrouble.Strange("a file that is no base64")
-        }
-        if (said.text("encoding") != "base64" || blobSha(bytes) != sha) throw GitHubTrouble.Strange("another file than the one asked for")
-        return bytes
-    }
 
     /** What a folder is to have at a path. */
     sealed interface Put {
@@ -160,15 +121,5 @@ class GitDatabase(private val approval: Approval, private val place: Repositorie
             if (answer.status == CONFLICT) throw Changed(null)
             return answer.done()
         }
-    }
-
-    private fun get(path: String): Answer = approval.send { Ask("GET", GitHubUrl.api(path), it) }
-
-    private fun sha(said: JsonObject): String = said.text("sha").takeIf(SHA::matches) ?: throw GitHubTrouble.Strange("a sha of an unknown shape")
-
-    private companion object {
-        const val CONFLICT = 409
-        const val NOT_THERE = 404
-        val SHA = Regex("[0-9a-f]{40}")
     }
 }

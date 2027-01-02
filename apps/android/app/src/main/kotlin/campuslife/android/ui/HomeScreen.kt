@@ -87,6 +87,8 @@ class HomeActions(
     val onDamagedRead: () -> Unit = {},
     /** "데이터 백업". */
     val onBackup: () -> Unit = {},
+    /** "데이터 복원", on a phone that holds nothing yet. */
+    val onRestore: (() -> Unit)? = null,
 )
 
 /**
@@ -111,6 +113,7 @@ fun HomeScreen(
     onDamagedRead: () -> Unit = {},
     backupLate: Boolean = false,
     onBackup: () -> Unit = {},
+    onRestore: (() -> Unit)? = null,
 ) {
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
@@ -138,6 +141,7 @@ fun HomeScreen(
             onGo = onGo,
             onDamagedRead = onDamagedRead,
             onBackup = onBackup,
+            onRestore = onRestore,
         ),
         modifier,
     )
@@ -208,7 +212,7 @@ private fun BelowIfRoom(modifier: Modifier, below: @Composable () -> Unit, conte
 }
 
 /**
- * That a damaged database was moved aside, until the user read it, that there was no backup for long, and the class below them. One item of the list, as the list
+ * That a damaged database was moved aside, until the user read it, that there was no backup for long, that a new phone can have its rows from a backup, and the class below them. One item of the list, as the list
  * holds on to the item it begins with: a card that comes above that one would come out of sight.
  */
 @Composable
@@ -224,6 +228,12 @@ private fun First(shown: HomeShown, actions: HomeActions) {
             HomeCard {
                 Text(stringResource(R.string.backup_rows_late), color = MaterialTheme.colorScheme.error)
                 Button(onClick = actions.onBackup) { Text(stringResource(R.string.backup_open)) }
+            }
+        }
+        actions.onRestore?.let { onRestore ->
+            HomeCard {
+                Text(stringResource(R.string.restore_home))
+                OutlinedButton(onClick = onRestore) { Text(stringResource(R.string.restore_open)) }
             }
         }
         NextClass(shown)

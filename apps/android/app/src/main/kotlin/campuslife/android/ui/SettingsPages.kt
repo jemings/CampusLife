@@ -9,11 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.backup.LastBackup
 
-internal enum class SettingsPage { SETTINGS, UNNAMED, BACKUP }
+internal enum class SettingsPage { SETTINGS, UNNAMED, BACKUP, RESTORE }
 
 /**
- * "설정", and over it the originals no row names, [unnamed], or "데이터 백업", [backup], once their line there is pressed. Coming back
- * from GitHub opens the latter too. [open] is which of them shows.
+ * "설정", and over it the originals no row names, [unnamed], or "데이터 백업", [backup], once their line there is pressed, and
+ * from there "데이터 복원", [restore]. Coming back from GitHub, and the app beginning anew with other rows, open these too. [open] is which of them shows.
  */
 @Composable
 internal fun SettingsPages(
@@ -23,6 +23,7 @@ internal fun SettingsPages(
     backup: BackupModel?,
     open: MutableState<SettingsPage>,
     modifier: Modifier = Modifier,
+    restore: RestoreModel? = null,
     viewer: MaterialViewer = PlatformViewer,
 ) {
     var page by open
@@ -35,11 +36,21 @@ internal fun SettingsPages(
             }
         }
     }
+    if (restore != null) {
+        val arrived by restore.arrived.collectAsStateWithLifecycle()
+        LaunchedEffect(arrived) {
+            if (arrived) {
+                page = SettingsPage.RESTORE
+                restore.shown()
+            }
+        }
+    }
     val alone = modifier.besideHinge(layout.hinge)
     val toSettings = { page = SettingsPage.SETTINGS }
     when {
         page == SettingsPage.UNNAMED -> UnnamedList(layout, unnamed, viewer, toSettings)
-        page == SettingsPage.BACKUP && backup != null -> BackupScreen(backup, toSettings, alone)
+        page == SettingsPage.BACKUP && backup != null -> BackupScreen(backup, toSettings, alone, onRestore = { page = SettingsPage.RESTORE })
+        page == SettingsPage.RESTORE && restore != null -> RestoreScreen(restore, { page = SettingsPage.BACKUP }, alone)
         else -> SettingsScreen(
             model,
             alone,

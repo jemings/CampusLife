@@ -1,9 +1,9 @@
-"""Random questions for the writer of a backup, answered by the reference (D54): what the fixtures of backup/fixtures/next, being examples, leave out.
+"""Random questions for the writer and the reader of a backup, answered by the reference (D54): what the fixtures of backup/fixtures, being examples, leave out.
 
     uv run python tests/backup_cases.py <directory> [--seed N] [--cases N]
 
 Writes next.jsonl under directory, a case a line, in the form of backup/fixtures/next with the sizes of the requests beside it, and
-prints the seed and how often each answer came. The android workflow has apps/android/owner replay the lines
+read.jsonl in that of backup/fixtures/read and refused. It prints the seed and how often each answer came. The android workflow has apps/android/owner replay the lines
 (BackupComparisonTest). A case is made from the seed and its number alone.
 """
 
@@ -15,7 +15,7 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from backup_repository import LIMITS, MANIFEST, ROWS, Refused, bundles, files_of, folders_of, next_backup, path_of
+from backup_repository import BACKUP, LIMITS, MANIFEST, ROWS, Refused, bundles, files_of, folders_of, next_backup, path_of, read
 
 from campuslife_contracts import canonical_json
 
@@ -24,6 +24,8 @@ CASES = 3_000
 ENTITIES = ("item", "relation", "tag", "capture", "attachment", "quiz", "a_later_entity")
 CREATED = {"item", "tag", "capture"}
 """Of these a backup always has the content they were made with, as the schema of a row says."""
+KNOWN = {"item", "relation", "tag", "capture", "attachment"}
+WRITTEN = [json.loads(path.read_text(encoding="utf-8"))["files"] for path in sorted((BACKUP / "fixtures" / "written").glob("*.json"))]
 
 TEXTS = ("메모", "", "\"\\/\b\f\t", "줄\n바꿈", "\U0001f4d3 공책", "\ue000", "\u2028", "\u007f", "a" * 300, "true", "0")
 NUMBERS = (0, -1, 2**53 + 1, 1.5, 1e16, 1e-7, 123456789012345680.0, 5e-324, 10**21, -0.0)
@@ -161,7 +163,63 @@ def case(seed: int, number: int) -> dict:
     }
 
 
+def _rows_in(files: dict[str, str]) -> list[str]:
+    return [path for path, text in files.items() if path.startswith(ROWS) and path.endswith(".json") and text.startswith('{"') and text.endswith("}")]
+
+
+def _break(rng: random.Random, files: dict[str, str]) -> None:
+    """What makes one row another than its phone wrote."""
+    path = rng.choice(_rows_in(files))
+    text = files[path]
+    row = json.loads(text)
+    match rng.randrange(9):
+        case 0:
+            files[path] = canonical_json(row | {"rev": rng.randrange(60)}).decode()
+        case 1:
+            files[path] = canonical_json({name: value for name, value in row.items() if name != rng.choice(sorted(row))}).decode()
+        case 2:
+            files[path] = text.replace('"deleted":', '"deleted":true,"deleted":')
+        case 3:
+            files[path] = text.replace("메모", "메\n모").replace('"rev":', '"rev": ')
+        case 4:
+            files[path] = canonical_json(row | {"data": row.get("data", {}) | {"rev": rng.choice((row["rev"], float(row["rev"]), str(row["rev"]), 0))}}).decode()
+        case 5:
+            files[path] = canonical_json(row | {"later": [1.5], "purged_at": "2026-03-02T01:00:00.000Z"}).decode()
+        case 6:
+            files[path] = canonical_json(row | {"id": rng.choice(("e\u0301", "é", "x" * 251, ""))}).decode()
+        case 7:
+            del files[path]
+            files[rng.choice((path.replace("/rows/", "/rows/later/"), path.replace(".json", ".txt"), f"{path}.json", path.replace("/rows/", "/rows/../rows/")))] = text
+        case 8:
+            files[path] = json.dumps(row, ensure_ascii=rng.random() < 0.5, indent=rng.choice((None, 1)))
+
+
+def read_case(seed: int, number: int) -> dict:
+    rng = random.Random(f"read/{seed}/{number}")
+    phone = Phone(rng)
+    for _ in range(rng.choice((0, 1, 3, 10, 40))):
+        phone.write(rng.choice((None, "메모")))
+    for entity, id in phone.rows:
+        if entity in KNOWN:  # the data of these has a schema, which one of this generator does not fit
+            phone.rows[entity, id].pop("data", None)
+            phone.rows[entity, id].setdefault("purged_at", None)
+    # Of the entities with a schema the rows are those of the fixtures.
+    files = dict(rng.choice(WRITTEN)) if rng.random() < 0.3 else {path: data.decode() for path, data in files_of(phone.store(), _said(rng)).items()}
+    whole = files[MANIFEST]
+    for _ in range(rng.choice((0, 0, 0, 0, 0, 1, 2))):
+        _touch(rng, files, whole)
+    if rng.random() < 0.4 and _rows_in(files):
+        _break(rng, files)
+    asked = {"about": f"read/{number}", "files": files}
+    try:
+        return asked | {"store": read({path: text.encode() for path, text in files.items()})}
+    except Refused as why:
+        return asked | {"reason": why.reason, "path": why.path}
+
+
 def answer(asked: dict) -> str:
+    if "store" in asked and "files" in asked:
+        return "read"
     if "reason" in asked:
         return asked["reason"]
     if asked["sent"] is None:
@@ -177,11 +235,12 @@ def main(arguments: list[str] | None = None) -> None:
     given = parser.parse_args(arguments)
     given.directory.mkdir(parents=True, exist_ok=True)
     counts: Counter[str] = Counter()
-    with (given.directory / "next.jsonl").open("w", encoding="utf-8", newline="\n") as out:
-        for number in range(given.cases):
-            asked = case(given.seed, number)
-            counts[answer(asked)] += 1
-            out.write(json.dumps(asked, ensure_ascii=False) + "\n")
+    for name, make in (("next", case), ("read", read_case)):
+        with (given.directory / f"{name}.jsonl").open("w", encoding="utf-8", newline="\n") as out:
+            for number in range(given.cases):
+                asked = make(given.seed, number)
+                counts[f"{name}: {answer(asked)}"] += 1
+                out.write(json.dumps(asked, ensure_ascii=False) + "\n")
     print(f"seed {given.seed}")
     print(dict(sorted(counts.items())))
 

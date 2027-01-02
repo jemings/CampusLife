@@ -1,13 +1,18 @@
 package campuslife.android.github
 
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.TreeMap
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -39,6 +44,18 @@ class FakeGit(private val branch: () -> String) {
 
     /** What a listing says it left out. */
     var truncates: (path: String) -> Boolean = { false }
+
+    /** Whether a listing of everything under a folder leaves some out, as one of more than 100,000 files does. */
+    var truncatesAll = false
+
+    /** What the zip of a commit has of a file, as `.gitattributes` may have it: other bytes, or none. */
+    var zips: (path: String, bytes: ByteArray) -> ByteArray? = { _, bytes -> bytes }
+
+    /** What is sent in place of a zip. */
+    var archive: ((OutputStream) -> Unit)? = null
+
+    /** How much of the last zip was read. */
+    var archiveRead = 0L
 
     /** Which writes, as "POST trees", are answered with the 409 that the documentation has for each of [WRITES]: another writes just then. */
     var conflicts: (write: String) -> Boolean = { false }
@@ -87,7 +104,7 @@ class FakeGit(private val branch: () -> String) {
         return when ("$method ${rest[1]}") {
             "GET ref" -> refs[what.removePrefix("heads/")]?.let { ref(what, it) } ?: missing()
             "GET commits" -> commits[what]?.let { answer(200, commitJson(what, it)) } ?: missing()
-            "GET trees" -> (trees[what] ?: commits[what]?.let { trees[it.tree] })?.let { answer(200, treeJson(what, it)) } ?: missing()
+            "GET trees" -> if (what.endsWith("?recursive=1")) everyFile(what.substringBefore('?')) else (trees[what] ?: commits[what]?.let { trees[it.tree] })?.let { answer(200, treeJson(what, it)) } ?: missing()
             "GET blobs" -> blobs[what]?.let { answer(200, blobJson(what, it)) } ?: missing()
             "POST blobs" -> made(body!!.let { if (it["encoding"]?.jsonPrimitive?.content == "base64") Base64.getDecoder().decode(it.text("content")) else it.text("content").encodeToByteArray() }.let(::keep))
             "POST trees" -> newTree(body!!)
@@ -95,6 +112,57 @@ class FakeGit(private val branch: () -> String) {
             "PATCH refs" -> move(what, body!!)
             else -> null
         }
+    }
+
+    /** What is read of a branch or a commit as a whole. */
+    fun answer(rest: List<String>, query: Map<String, String>): Answer? {
+        commitFiles()
+        return when (rest.first()) {
+            "commits" -> if (refs.isEmpty()) said(409, "Git Repository is empty.") else commitsOf(query.getValue("sha"), query.getValue("path"), query.getValue("per_page").toInt(), query.getValue("page").toInt())
+            "zipball" -> commits[rest[1]]?.let { Answer(200, emptyMap(), zip(rest[1])) } ?: missing()
+            "contents" -> contentsAt(query.getValue("ref"), rest.drop(1).joinToString("/"))
+            else -> null
+        }
+    }
+
+    private fun commitsOf(branch: String, path: String, size: Int, page: Int): Answer {
+        val from = refs[branch] ?: return missing()
+        val changed = generateSequence(from) { commits.getValue(it).parents.firstOrNull() }
+            .filter { commit -> shaAt(commit, path) != commits.getValue(commit).parents.firstOrNull()?.let { shaAt(it, path) } }
+        return FakeGitHub.answer(200, buildJsonArray {
+            for (commit in changed.drop((page - 1) * size).take(size)) add(buildJsonObject {
+                put("sha", commit)
+                putJsonObject("commit") { put("message", commits.getValue(commit).message) }
+            })
+        })
+    }
+
+    private fun contentsAt(commit: String, path: String): Answer {
+        val sha = commits[commit]?.let { shaAt(commit, path) } ?: return missing()
+        val bytes = blobs[sha] ?: return FakeGitHub.answer(200, JsonArray(emptyList()))
+        return answer(200, blobJson(sha, bytes))
+    }
+
+    /** As `git archive` has it: every file under one folder, which has the name of the repository. */
+    private fun zip(commit: String): ByteArray = ByteArrayOutputStream().also { out ->
+        archive?.let { return@also it(out) }
+        ZipOutputStream(out).use { zip ->
+            val top = "synthetic-repo-${commit.take(7)}"
+            zip.putNextEntry(ZipEntry("$top/"))
+            for ((path, entry) in TreeMap(flat(commits.getValue(commit).tree))) {
+                val bytes = zips(path, blobs.getValue(entry.sha)) ?: continue
+                zip.putNextEntry(ZipEntry("$top/$path"))
+                zip.write(bytes)
+            }
+        }
+    }.toByteArray()
+
+    /** A file that is no text, or too much of one, as another program commits it over what is there. */
+    fun commit(path: String, bytes: ByteArray) {
+        commitFiles()
+        val from = refs.getValue(branch())
+        refs[branch()] = keep(Commit(write(TreeMap(flat(commits.getValue(from).tree) + (path to Entry("100644", keep(bytes))))), listOf(from), "synthetic"))
+        checkOut()
     }
 
     private fun newTree(asked: JsonObject): Answer {
@@ -191,6 +259,24 @@ class FakeGit(private val branch: () -> String) {
         putJsonObject("tree") { put("sha", commit.tree) }
         putJsonArray("parents") { commit.parents.forEach { parent -> addJsonObject { put("sha", parent) } } }
     }
+
+    private fun everyFile(tree: String): Answer = if (tree !in trees) missing() else answer(200, buildJsonObject {
+        put("sha", tree)
+        put("truncated", truncatesAll)
+        putJsonArray("tree") {
+            fun list(sha: String, within: String): Unit = trees.getValue(sha).forEach { (name, entry) ->
+                addJsonObject {
+                    put("path", "$within$name")
+                    put("mode", entry.mode)
+                    put("type", if (entry.mode == "040000") "tree" else "blob")
+                    put("sha", entry.sha)
+                    blobs[entry.sha]?.let { put("size", it.size) }
+                }
+                if (entry.mode == "040000" && !truncatesAll) list(entry.sha, "$within$name/")
+            }
+            list(tree, "")
+        }
+    })
 
     private fun treeJson(sha: String, tree: Map<String, Entry>) = buildJsonObject {
         put("sha", sha)

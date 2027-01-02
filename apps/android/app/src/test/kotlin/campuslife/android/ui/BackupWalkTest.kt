@@ -181,7 +181,7 @@ class BackupWalkTest {
             val before = state
             val asked = requests
             val offered = partsOf(state, waited = true)
-                .filter { it is Part.Button && it.enabled || it is Part.Row && it.enabled && it.found.unfit == null || it is Part.End && random.nextInt(4) == 0 || it is Part.NameField }
+                .filter { it is Part.Button && it.enabled && it.press != Press.ToRestore || it is Part.Row && it.enabled && it.found.unfit == null || it is Part.End && random.nextInt(4) == 0 || it is Part.NameField }
                 // The names are others in every run, and a seed is to be the same walk.
                 .sortedBy { part -> (part as? Part.Row)?.let { row -> gitHub.installations.flatMap { it.repositories }.indexOfFirst { it.id == row.found.id } } ?: -1 }
             // One button among many, and the one with the most to go wrong after it.
@@ -194,7 +194,7 @@ class BackupWalkTest {
                         val saidAlready = press == Press.Of.MAKE && (before as Choosing.Listed).name.fault == NewName.Fault.Refused
                         assertTrue("$press does nothing in $before", state != before || requests > asked || saidAlready)
                     }
-                    is Press.GoOn -> error("there is no backup in this walk")
+                    is Press.GoOn, Press.ToRestore, is Press.Restoring, is Press.Restore, is Press.BringBack -> error("not in this walk: $press")
                     is Press.Open -> did("a page") { model.opened(noBrowser = random.nextInt(3) == 0) }
                 }
                 is Part.Row -> {

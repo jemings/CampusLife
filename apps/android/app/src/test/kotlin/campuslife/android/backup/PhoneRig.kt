@@ -2,6 +2,7 @@ package campuslife.android.backup
 
 import campuslife.android.data.CachedRow
 import campuslife.android.data.CreatedRow
+import campuslife.android.data.Origin
 import campuslife.android.data.OwnerMoments
 import campuslife.android.data.Phone
 import campuslife.android.data.TombstoneRow
@@ -39,9 +40,12 @@ internal class PhoneRig(gitHub: FakeGitHub, private val folder: File) : AutoClos
     var elapsedMs = 0L
     val slept = mutableListOf<Long>()
     var connection = net.connection
+
+    /** Where the rows were restored from, if they were. */
+    var origin: Origin? = null
     var backups = process()
 
-    fun process() = Backups(connection, moments, BackupNotesFile(notesFile), net.clock, { elapsedMs }, { "시험용 휴대폰" }, notice) { ms ->
+    fun process() = Backups(connection, moments, BackupNotesFile(notesFile), net.clock, { elapsedMs }, { "시험용 휴대폰" }, notice, { origin }) { ms ->
         slept += ms
         elapsedMs += ms
     }

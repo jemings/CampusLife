@@ -59,14 +59,16 @@ class SettingsScreenTest {
         compose.setContent { SettingsScreen(model, last = last) }
         for ((known, says) in listOf(
             null to emptyList(),
-            LastBackup.Unknown to listOf(R.string.backup_rows_unknown),
-            LastBackup.Apart to listOf(R.string.settings_backup_apart),
+            LastBackup.Unknown(isLookedFor = true) to listOf(R.string.backup_rows_unknown),
+            LastBackup.Unknown(isLookedFor = false) to listOf(R.string.backup_rows_unknown_still),
+            LastBackup.Apart(isCertain = true) to listOf(R.string.settings_backup_apart),
+            LastBackup.Apart(isCertain = false) to listOf(R.string.settings_backup_apart_unknown),
             LastBackup.None(hadOne = true) to listOf(R.string.settings_backup_none),
             LastBackup.None(hadOne = false) to listOf(R.string.settings_backup_none),
         )) {
             last = known
             compose.waitForIdle()
-            val all = listOf(R.string.backup_rows_unknown, R.string.settings_backup_apart, R.string.settings_backup_none, R.string.settings_only_here, R.string.settings_originals_only_here)
+            val all = listOf(R.string.backup_rows_unknown, R.string.backup_rows_unknown_still, R.string.settings_backup_apart, R.string.settings_backup_apart_unknown, R.string.settings_backup_none, R.string.settings_only_here, R.string.settings_originals_only_here)
             val isOnly = known == LastBackup.None(hadOne = false)
             assertEquals("$known", says + if (isOnly) R.string.settings_only_here else R.string.settings_originals_only_here, all.filter { compose.onAllNodesWithText(text(it)).fetchSemanticsNodes().isNotEmpty() })
         }

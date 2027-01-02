@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "데이터 복원" (#312, D60). -->
+<resources>
+    <string name="restore_title">데이터 복원</string>
+    <string name="restore_open">데이터 복원</string>
+    <string name="restore_to_backup_back">데이터 백업으로</string>
+    <string name="restore_home">전에 쓰던 휴대폰의 기록이 GitHub에 백업되어 있으면 이 휴대폰에 복원할 수 있습니다.</string>
+
+    <string name="restore_unconnected">백업한 저장소에 아직 연결되어 있지 않습니다. ‘데이터 백업’에서 GitHub를 연결하고, 백업이 있는 저장소를 고른 뒤 여기로 돌아오세요.</string>
+    <string name="restore_to_backup">데이터 백업 열기</string>
+
+    <string name="restore_newest">가장 최근 백업</string>
+    <string name="restore_backup">%1$s, %2$s, 기록 %3$d개</string>
+    <string name="restore_press">복원</string>
+    <string name="restore_open_public">지금 이 저장소는 공개되어 있어 누구나 볼 수 있습니다. 여기서 복원할 수는 있지만, 이 저장소에 더 백업하지는 않습니다. GitHub에서 비공개로 바꾸세요.</string>
+    <string name="restore_open_internal">지금 이 저장소는 회사나 학교의 모두가 볼 수 있습니다. 여기서 복원할 수는 있지만, 이 저장소에 더 백업하지는 않습니다. GitHub에서 비공개로 바꾸세요.</string>
+    <string name="restore_open_no_backup">이 저장소에는 지금 더 백업할 수 없습니다. 여기서 복원할 수는 있습니다.</string>
+
+    <string name="restore_earlier">이전 백업</string>
+    <string name="restore_earlier_more">이전 백업 더 보기</string>
+    <string name="restore_earlier_asked">이전 백업을 찾고 있습니다.</string>
+    <string name="restore_earlier_none">이보다 앞선 백업이 없습니다.</string>
+
+    <string name="restore_what">복원하면</string>
+    <string name="restore_what_anew">복원이 끝나면 앱이 다시 열립니다. 저장하지 않은 글은 사라집니다. 저절로 열리지 않으면 앱을 직접 여세요.</string>
+    <string name="restore_what_originals">녹음·사진·파일 원본은 아직 백업에 없어 함께 돌아오지 않습니다. 이 휴대폰에 이미 있는 원본은 그대로 둡니다.</string>
+
+    <!-- The question before it. -->
+    <string name="restore_ask">이 휴대폰의 기록을 백업으로 바꿀까요?</string>
+    <string name="restore_ask_large">이 백업을 복원할까요?</string>
+    <string name="restore_ask_backup">백업: %1$s</string>
+    <string name="restore_ask_phone">지금 이 휴대폰: 기록 %1$d개</string>
+    <string name="restore_ask_replaced">지금 있는 기록은 백업의 기록으로 바뀝니다. 지우지 않고 따로 두므로 ‘복원 전 기록으로 되돌리기’로 되돌릴 수 있습니다.</string>
+    <string name="restore_ask_others">저장소의 다른 파일 약 %1$dMB도 함께 내려받습니다. Wi-Fi에서 하는 것을 권합니다.</string>
+    <string name="restore_ask_others_untold">저장소에 파일이 많아 내려받을 크기를 미리 알 수 없습니다. Wi-Fi에서 하는 것을 권합니다.</string>
+    <string name="restore_ask_press">복원</string>
+    <string name="restore_ask_not">취소</string>
+    <string name="restore_newer_items">이 앱으로 고칠 수 없는 기록이 있습니다</string>
+    <string name="restore_newer_items_what">더 새로운 앱에서 만든 기록 %1$d개는 보고 지울 수는 있지만, 앱을 업데이트하기 전에는 고칠 수 없습니다. 그래도 복원할까요?</string>
+
+    <!-- While it goes on. -->
+    <string name="restore_preparing">백업을 확인하고 있습니다.</string>
+    <string name="restore_queued">하고 있는 백업이 끝나기를 기다리고 있습니다.</string>
+    <string name="restore_fetching">백업을 내려받고 있습니다.</string>
+    <string name="restore_fetched">파일 %2$d개 가운데 %1$d개를 받았습니다.</string>
+    <string name="restore_limited">GitHub가 요청을 잠시 받지 않아 약 %1$d분 뒤에 이어 받습니다.</string>
+    <string name="restore_writing">받은 기록을 확인하고 있습니다.</string>
+    <string name="restore_written">기록 %2$d개 가운데 %1$d개를 확인했습니다.</string>
+    <string name="restore_waits_recording">녹음이 끝나기를 기다리고 있습니다. 끝나면 기록을 바꿉니다.</string>
+    <string name="restore_waits_writing">저장하고 있는 자료가 있어 기다리고 있습니다. 다 저장하면 기록을 바꿉니다.</string>
+    <string name="restore_ready">준비가 끝났습니다. 앱을 다시 엽니다.</string>
+    <string name="restore_give_up">그만두기</string>
+    <string name="restore_ending">그만두고 있습니다.</string>
+
+    <!-- What it came to. -->
+    <string name="restore_begun">백업을 복원했습니다. 이 휴대폰의 기록은 이제 %1$d개입니다.</string>
+    <string name="restore_begun_originals">원본이 이 휴대폰에 없는 녹음·사진·파일은 열 때 없다고 나옵니다.</string>
+    <string name="restore_untouched">이 휴대폰의 기록은 바뀌지 않았습니다.</string>
+    <string name="restore_given_up">그만두었습니다.</string>
+    <string name="restore_recording">녹음하는 동안에는 기록을 바꿀 수 없습니다. 녹음을 마치고 다시 하세요.</string>
+    <string name="restore_newer_there">그사이 저장소의 백업이 바뀌었습니다. 아래에서 확인하고 다시 고르세요.</string>
+    <string name="restore_no_room">저장 공간이 모자라 복원하지 못했습니다. 공간을 비우고 다시 하세요.</string>
+    <string name="restore_not_stored">받은 기록을 이 휴대폰에 저장하지 못했습니다. 저장 공간을 확인하고 다시 하세요.</string>
+
+    <!-- Why a backup is not restored: packages/api-contracts/backup/README.md, "읽기". -->
+    <string name="restore_no_backup">이 저장소에는 백업이 없습니다.</string>
+    <string name="restore_newer_format">더 새로운 앱이 만든 백업입니다. 앱을 업데이트한 뒤 복원하세요.</string>
+    <string name="restore_broken_manifest">백업의 정보를 읽을 수 없습니다. 이전 백업을 고르세요.</string>
+    <string name="restore_broken_row">백업에 읽을 수 없는 항목이 있습니다. 이전 백업을 고르세요.</string>
+    <string name="restore_too_large">백업에 너무 큰 파일이 있습니다. 이전 백업을 고르세요.</string>
+    <string name="restore_wrong_path">백업의 파일이 다른 자리에 있습니다. 이전 백업을 고르세요.</string>
+    <string name="restore_newer_row">백업의 정보보다 새로운 항목이 섞여 있습니다. 이전 백업을 고르세요.</string>
+    <string name="restore_not_whole">백업에 빠지거나 더해진 항목이 있습니다. 이전 백업을 고르세요.</string>
+
+    <!-- The way back. -->
+    <string name="restore_back">복원 전 기록으로 되돌리기</string>
+    <string name="restore_back_what">복원하거나 되돌릴 때 따로 둔 기록입니다. 지우지 않고 이 휴대폰에 그대로 둡니다. 누르면 그때의 기록으로 되돌립니다.</string>
+    <string name="restore_back_one">%1$s까지 쓴 기록 %2$d개</string>
+    <string name="restore_back_ask">이 기록으로 되돌릴까요?</string>
+    <string name="restore_back_ask_to">되돌릴 기록: %1$s</string>
+    <string name="restore_back_ask_what">지금 있는 기록도 지우지 않고 따로 둡니다. 다시 되돌릴 수 있습니다. 앱이 다시 열리고, 저장하지 않은 글은 사라집니다.</string>
+    <string name="restore_back_press">되돌리기</string>
+    <string name="restore_back_damaged">따로 둔 기록이 손상되어 되돌리지 못했습니다.</string>
+    <string name="restore_back_begun">복원 전 기록으로 되돌렸습니다. 이 휴대폰의 기록은 이제 %1$d개입니다.</string>
+    <string name="for_good_replaced">복원하거나 되돌릴 때 따로 둔 기록에 들어 있는 것은 지워지지 않습니다.</string>
+</resources>

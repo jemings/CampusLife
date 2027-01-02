@@ -44,7 +44,7 @@ const val TRASH_LIST = "trash_list"
 
 /** What was thrown away, each with a way back and a way out for good, which asks once. [now] is when it is looked at. */
 @Composable
-fun TrashScreen(model: TrashModel, now: Instant, damagedKept: Boolean, modifier: Modifier = Modifier) {
+fun TrashScreen(model: TrashModel, now: Instant, damagedKept: Boolean, modifier: Modifier = Modifier, replacedKept: Boolean = false) {
     val entries by model.entries.collectAsStateWithLifecycle()
     // The one, or all with no id, the user is asked about.
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
@@ -74,6 +74,7 @@ fun TrashScreen(model: TrashModel, now: Instant, damagedKept: Boolean, modifier:
         Text(stringResource(R.string.trash_delete_goes))
         Text(stringResource(R.string.trash_delete_stays))
         if (damagedKept) Text(stringResource(R.string.for_good_damaged))
+        if (replacedKept) Text(stringResource(R.string.for_good_replaced))
     }
 }
 

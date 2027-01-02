@@ -41,6 +41,9 @@ class Photos(
     /** The names of the shots of this process that are on their way, which [recover] leaves alone. Guarded by itself. */
     private val taking = HashSet<String>()
 
+    /** Whether a shot is on its way. */
+    val isTaking: Boolean get() = synchronized(taking) { taking.isNotEmpty() }
+
     /** Taken as the user presses the shutter: the time D15 asks of a photo is the shutter's. [keep] or [missed] ends it. */
     fun shutter(): Shot {
         val at = clock.wallMs()

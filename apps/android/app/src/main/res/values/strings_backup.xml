@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "데이터 백업" (#312): the only words of the app that speak of a network, as the only screen that uses one. -->
+<!-- "데이터 백업" (#312): the only words of the app that speak of a network, with those of "데이터 복원". -->
 <resources>
     <string name="backup_title">데이터 백업</string>
     <string name="backup_open">데이터 백업 열기</string>
@@ -32,6 +32,7 @@
     <string name="backup_rows_all">그 뒤로 바뀐 기록이 없습니다.</string>
     <string name="backup_rows_wait">백업을 기다리는 기록: %1$d개. 마지막으로 바뀌고 10분쯤 지나면 저절로 백업합니다. 인터넷에 연결되어 있어야 합니다.</string>
     <string name="backup_rows_unknown">마지막 백업이 언제였는지 아직 모릅니다. 다음에 백업할 때 저장소에서 확인합니다.</string>
+    <string name="backup_rows_unknown_still">마지막 백업이 언제였는지 모릅니다.</string>
     <string name="backup_rows_soon">10분쯤 지나면 저절로 백업합니다. 인터넷에 연결되어 있어야 합니다.</string>
     <string name="backup_rows_left">아직 백업하지 않은 기록: %1$d개</string>
     <string name="backup_rows_awaited">인터넷에 연결되는 대로 백업합니다.</string>
@@ -45,12 +46,13 @@
     <string name="backup_now">지금 백업</string>
     <string name="backup_go_on">이 휴대폰의 내용으로 이어 가기</string>
     <string name="settings_backup_apart">지금은 백업하지 않습니다. 전에 백업하던 저장소와의 연결을 끊었습니다.</string>
+    <string name="settings_backup_apart_unknown">지금은 백업하지 않습니다. 전에 연결했던 저장소에 이 휴대폰의 백업이 있는지는 확인하지 못했습니다.</string>
     <string name="settings_originals_only_here">녹음·사진·파일 원본은 이 휴대폰에만 있습니다. 앱을 삭제하거나 앱 데이터를 지우면 함께 없어집니다.</string>
 
     <!-- Why the last try made no backup. -->
-    <string name="backup_halt_another_phone">이 저장소에는 다른 휴대폰이 쓴 백업이 있어 멈췄습니다. 앱을 다시 설치한 경우에도 이렇게 보입니다. 백업을 복원하는 기능은 아직 없습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
-    <string name="backup_halt_behind">백업에 이 휴대폰에 없는 기록이 있어 멈췄습니다. 휴대폰에서 사라졌거나, 누가 저장소에 더한 것일 수 있습니다. 백업을 복원하는 기능은 아직 없습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
-    <string name="backup_halt_unreadable">저장소에 있는 백업의 정보를 읽을 수 없어 멈췄습니다. 지금은 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_another_phone">이 저장소에는 다른 휴대폰이 쓴 백업이 있어 멈췄습니다. 앱을 다시 설치한 경우에도 이렇게 보입니다. 그 백업을 복원하거나, 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_behind">백업에 이 휴대폰에 없는 기록이 있어 멈췄습니다. 휴대폰에서 사라졌거나, 누가 저장소에 더한 것일 수 있습니다. 그 백업을 복원하거나, 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
+    <string name="backup_halt_unreadable">저장소에 있는 백업의 정보를 읽을 수 없어 멈췄습니다. 이전 백업을 복원하거나, 이 휴대폰의 내용으로 이어 가거나, 다른 저장소로 바꿀 수 있습니다. 이어 가도 앞의 백업은 저장소의 이력에 남습니다.</string>
     <string name="backup_halt_newer">저장소에 더 새로운 앱이 만든 백업이 있어 멈췄습니다. 앱을 업데이트하거나, 다른 저장소로 바꾸세요.</string>
     <string name="backup_halt_otherwise">백업하지 못했습니다. GitHub에 만들어진 내용이 이 휴대폰의 기록과 달라 올리지 않았습니다.</string>
     <string name="backup_halt_branch">GitHub가 저장소의 기본 브랜치에 쓰는 것을 막아 백업하지 못했습니다. GitHub에서 그 브랜치의 규칙(ruleset, branch protection)을 풀거나, 다른 저장소로 바꾸세요.</string>

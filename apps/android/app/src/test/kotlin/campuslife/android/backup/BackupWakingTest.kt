@@ -11,10 +11,12 @@ import androidx.work.WorkManager
 import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.TestDriver
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
 import campuslife.android.awaitUpkeep
+import campuslife.android.data.Origin
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.Repositories
@@ -60,6 +62,7 @@ class BackupWakingTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private lateinit var rig: PhoneRig
     private lateinit var work: WorkManager
+    private lateinit var driver: TestDriver
     private lateinit var waking: BackupWaking
     private var following = CoroutineScope(Dispatchers.IO)
 
@@ -72,11 +75,15 @@ class BackupWakingTest {
     /** A phone of its own, with no work asked for. */
     private fun phone(folder: File) {
         rig = PhoneRig(gitHub, folder)
+        val ofApp = WorkManager.getInstance(app) as WorkManagerImpl
         WorkManagerTestInitHelper.initializeTestWorkManager(
             app,
             Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(BackupWorkerFactory { rig.backups }).build(),
         )
         work = WorkManager.getInstance(app)
+        driver = WorkManagerTestInitHelper.getTestDriver(app)!!
+        // The app itself has no repository here, and as it sees so it cancels the work there is.
+        WorkManagerImpl.setDelegate(ofApp)
         process()
     }
 
@@ -125,9 +132,9 @@ class BackupWakingTest {
     }
 
     /** What the phone does as the time and the network have come. */
-    private fun runNow(id: UUID = open()!!.id) = WorkManagerTestInitHelper.getTestDriver(app)!!.let {
-        it.setInitialDelayMet(id)
-        it.setAllConstraintsMet(id)
+    private fun runNow(id: UUID = open()!!.id) = driver.run {
+        setInitialDelayMet(id)
+        setAllConstraintsMet(id)
     }
 
     @Test
@@ -141,6 +148,19 @@ class BackupWakingTest {
             assertEquals("after $at minutes", delay, minutes(askedAfter { rig.write("a", "$at") }))
         }
         assertEquals(1, infos().count { !it.state.isFinished })
+    }
+
+    @Test
+    fun `restored rows are backed up at once, and the changes after that as ever`() {
+        rig.origin = Origin(rig.net.repo.id, "c".repeat(40), rig.epoch)
+        process()
+        assertEquals(0, minutes(begin()))
+        assertEquals("until it was tried", 0, minutes(askedAfter { rig.write("a") }))
+
+        runNow()
+        until("it is backed up") { rig.notes!!.last != null && open() == null }
+
+        assertEquals(10, minutes(askedAfter { rig.write("b") }))
     }
 
     @Test
@@ -219,7 +239,7 @@ class BackupWakingTest {
     @Test
     fun `a look that found no backup is said on the page`() {
         rig.write("a")
-        gitHub.instead = { ask -> if (ask.method == "PUT") throw GitHubTrouble.Offline() else null }
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
         run()
         assertTrue("${says()}", "아직 백업하지 않았습니다." in says())
     }
@@ -287,9 +307,17 @@ class BackupWakingTest {
         begin()
         askedAfter { rig.write("a") }
         val pressed = askedAfter { waking.press() }
-        gitHub.onTheWayBack = { ask -> if ("/git/" in ask.url.text) throw Error("the process died") }
-        runCatching { runBlocking { rig.backups.run() } }
+        var left = ""
+        gitHub.onTheWayBack = { ask ->
+            if ("/git/" in ask.url.text) {
+                left = rig.notesFile.readText()
+                throw GitHubTrouble.Offline()
+            }
+        }
+        runBlocking { rig.backups.run() }
         gitHub.onTheWayBack = {}
+        // The process died there: what it would have written after that is not on the disk.
+        rig.notesFile.writeText(left)
         process()
         // WorkManager counts a try as it begins, and has the work wait again.
         specs().incrementWorkSpecRunAttemptCount(pressed.id.toString())
@@ -382,7 +410,7 @@ class BackupWakingTest {
         rig.net.connection.disconnect()
 
         until("it is cancelled") { open() == null }
-        assertFalse("nothing is kept of it", rig.notesFile.exists())
+        until("nothing is kept of it but that no answer ruled a backup out") { rig.notesFile.readText() == """{"had_one":false,"may_have_had_one":true}""" }
         assertEquals(emptyList<String>(), gitHub.asked.filter { "git" in it })
     }
 

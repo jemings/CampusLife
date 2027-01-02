@@ -29,14 +29,14 @@ class GitHubHttpTest {
     private val http = PlatformHttp { url -> FakeConnection(url).also { opened += it; answers.removeFirst()(it) } }
 
     @Test
-    fun `an address is made only for GitHub's sign-in and its API, over TLS`() {
+    fun `an address is made only for GitHub's sign-in, its API and the files it hands out, over TLS`() {
         for (good in listOf("https://github.com/login", "https://api.github.com/user?page=2")) assertEquals(good, GitHubUrl.of(good)?.text)
         for (bad in listOf(
             "http://api.github.com/user", "https://example.com/", "https://api.github.com.example.com/", "https://github.com@example.com/",
             "https://example.com@github.com/", "https://github.com:8443/", "https://uploads.github.com/", "https://gist.github.com/", "ftp://github.com/",
             "https://github.com\\@example.com/", "//github.com/", "github.com", "", "https://", "https://github.com/#part",
         )) assertNull(bad, GitHubUrl.of(bad))
-        assertEquals(setOf("github.com", "api.github.com"), GitHubUrl.HOSTS)
+        assertEquals(setOf("github.com", "api.github.com", "codeload.github.com"), GitHubUrl.HOSTS)
     }
 
     @Test
@@ -46,7 +46,9 @@ class GitHubHttpTest {
         http.send(Ask("GET", GitHubUrl.api("/user"), "ghu_synthetic"))
 
         assertEquals("Bearer ghu_synthetic", opened.single().sent["Authorization"])
-        assertThrows(IllegalArgumentException::class.java) { Ask("GET", GitHubUrl.web("/login"), "ghu_synthetic") }
+        for (other in listOf("https://github.com/login", "https://codeload.github.com/a/b/legacy.zip/c")) {
+            assertThrows(other, IllegalArgumentException::class.java) { Ask("GET", GitHubUrl.of(other)!!, "ghu_synthetic") }
+        }
     }
 
     @Test
@@ -60,6 +62,52 @@ class GitHubHttpTest {
             assertEquals(listOf("https://api.github.com/user"), opened.map { it.url.toString() })
         }
         assertTrue(opened.none { it.instanceFollowRedirects })
+    }
+
+    @Test
+    fun `only who asks for all files is sent on to where they are, without the token and as they come`() {
+        val files = "https://codeload.github.com/a/b/legacy.zip/c?token=synthetic"
+        fun isSentOn() {
+            opened.clear()
+            answers.clear()
+            answers += { says(302, "", "Location" to files) }
+            answers += { says(200, "the files") }
+        }
+        isSentOn()
+        var taken = ""
+        val answer = http.send(Ask("GET", GitHubUrl.api("/repos/a/b/zipball/c"), "ghu_synthetic", take = { taken = it.readBytes().decodeToString() }))
+        assertEquals(Triple(200, "the files", 0), Triple(answer.status, taken, answer.body.size))
+        assertEquals(listOf("api.github.com", "codeload.github.com"), opened.map { it.url.host })
+        assertEquals("Bearer ghu_synthetic", opened.first().sent["Authorization"])
+        assertEquals(setOf("User-Agent"), opened.last().sent.keys)
+
+        isSentOn()
+        assertThrows(GitHubTrouble.Strange::class.java) { http.send(Ask("GET", GitHubUrl.api("/repos/a/b/zipball/c"), "ghu_synthetic")) }
+        assertEquals(1, opened.size)
+
+        // Those files send nobody on, back to the API neither.
+        for (next in listOf("https://api.github.com/user", "https://github.com/a/b", "https://example.com/")) {
+            opened.clear()
+            answers.clear()
+            answers += { says(302, "", "Location" to files) }
+            answers += { says(302, "", "Location" to next) }
+            assertThrows(next, GitHubTrouble.Strange::class.java) { http.send(Ask("GET", GitHubUrl.api("/zip"), "ghu_synthetic", take = { error("nothing came") })) }
+            assertEquals(2, opened.size)
+        }
+    }
+
+    @Test
+    fun `a refusal is not taken for the files, and what the taker throws is told as it is`() {
+        answers += { says(404, "{}") }
+        assertEquals(404, http.send(Ask("GET", GitHubUrl.api("/zip"), take = { error("nothing came") })).status)
+
+        answers += { says(200, "files") }
+        val full = IOException("no room")
+        val thrown = assertThrows(NotTaken::class.java) { http.send(Ask("GET", GitHubUrl.api("/zip"), take = { throw NotTaken(full) })) }
+        assertTrue(generateSequence<Throwable>(thrown) { it.cause }.any { it === full })
+
+        answers += { says(200, "files") }
+        assertThrows(GitHubTrouble.Offline::class.java) { http.send(Ask("GET", GitHubUrl.api("/zip"), take = { throw IOException("cut off") })) }
     }
 
     @Test
