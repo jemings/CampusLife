@@ -208,6 +208,22 @@ class BackupWakingTest {
         )
     }
 
+    private fun run() = runBlocking { rig.backups.run() }
+
+    private fun says(): List<String> {
+        val copies = runBlocking { BackupCopying(rig.backups, waking).copies.first { it != null }!! }
+        return partsOf(BackupState.Using.Fit(rig.net.connection.now().chosen!!, null), copies)
+            .filterIsInstance<Part.Line>().map { app.getString(it.words.id, *it.words.of.toTypedArray()) }
+    }
+
+    @Test
+    fun `a look that found no backup is said on the page`() {
+        rig.write("a")
+        gitHub.instead = { ask -> if (ask.method == "PUT") throw GitHubTrouble.Offline() else null }
+        run()
+        assertTrue("${says()}", "아직 백업하지 않았습니다." in says())
+    }
+
     /** A press counts until its first try, and a change comes within its ten minutes whatever was tried before (#312 decision 14, D58). */
     @Test
     fun `what the screen says and when the next try is due, for a press or none, each number of tries, the network and a change since`() {
@@ -474,5 +490,25 @@ class BackupWakingTest {
         runNow()
         until("it ends") { open() == null }
         assertTrue("campuslife/backup.json" in other.files)
+    }
+
+    /** That one stands hours away, and says nothing of the second. */
+    @Test
+    fun `another repository does not wait for the retry of the first`() {
+        follow()
+        rig.write("a")
+        until("asked for") { open() != null }
+        gitHub.instead = { FakeGitHub.answer(503, FakeGitHub.message("synthetic")) }
+        for (tries in 1..5) {
+            runNow()
+            until("try $tries") { open()?.runAttemptCount == tries && open()?.state == WorkInfo.State.ENQUEUED }
+        }
+        gitHub.instead = { null }
+        gitHub.chosen = null
+        val other = gitHub.repo().also { gitHub.install(it) }
+        val before = open()!!.id
+        Repositories(rig.net.connection.held()).choose("synthetic", other.id)
+        until("the second has its own") { open().let { it != null && it.id != before } }
+        assertEquals(10, open()!!.initialDelayMillis / 60_000)
     }
 }

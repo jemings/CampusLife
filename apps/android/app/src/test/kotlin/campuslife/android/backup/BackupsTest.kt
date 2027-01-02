@@ -53,6 +53,13 @@ class BackupsTest {
 
     private fun run(): Backups.Ran = runBlocking { rig.backups.run() }
 
+    private fun last(): LastBackup? = runBlocking { rig.backups.observeLast().first() }
+
+    /** Another process of the same phone, which knows what is on the disk. */
+    private fun process() {
+        rig.backups = rig.process()
+    }
+
     private fun now(): BackupNow? = runBlocking { rig.backups.observe().first() }
 
     private fun pass(time: Duration) {
@@ -293,7 +300,6 @@ class BackupsTest {
 
     @Test
     fun `that there is no backup is known only after a look, and that there was one stays known`() {
-        fun last() = runBlocking { rig.backups.observeLast().first() }
         rig.write("a")
         assertEquals(LastBackup.Unknown, last())
         gitHub.instead = { throw GitHubTrouble.Unreached() }
@@ -327,6 +333,16 @@ class BackupsTest {
         gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
         run()
         assertEquals("the rows are not in this phone alone", LastBackup.None(hadOne = true), last())
+    }
+
+    @Test
+    fun `notes that cannot be read do not say that there never was a backup`() {
+        rig.write("a")
+        run()
+        rig.notesFile.writeText("{")
+        process()
+        rig.net.connection.disconnect()
+        assertEquals(LastBackup.Apart, last())
     }
 
     /** The time of a phone is the user's to set. */
