@@ -4,14 +4,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -19,13 +22,19 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.pan
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.scale
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -33,6 +42,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.data.FeedRead
 import campuslife.android.data.MaterialFiles.Reason
+import campuslife.android.keys.Act
+import campuslife.android.keys.LocalDoers
+import campuslife.android.keys.doers
+import campuslife.android.keys.press
 import campuslife.android.lectures.Drawing
 import java.io.File
 import java.io.FileNotFoundException
@@ -726,6 +739,150 @@ class PdfViewTest {
 
         eventually { described(R.string.pdf_page) }
         compose.onNodeWithText(text(R.string.pdf_ink_show, 0)).assertDoesNotExist()
+    }
+
+    private val doers = doers()
+
+    /** A PDF of [pages] pages in a window whose keys [doers] has. */
+    private fun keyed(pages: Int, page: Int = 0) {
+        val file = pdf()
+        compose.setContent { CompositionLocalProvider(LocalDoers provides doers) { PdfView(file, page = page, onLost = {}, open = opening(slides(pages))) } }
+        at(page + 1, pages)
+    }
+
+    private fun at(page: Int, of: Int) = eventually { compose.onAllNodesWithText(text(R.string.pdf_position, page, of)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun press(vararg acts: Act) = acts.forEach { act ->
+        compose.runOnIdle { assertTrue(doers.press(act)) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `keys turn the pages one by one, and no further than the first and the last`() {
+        keyed(pages = 10)
+
+        press(Act.PAGE_NEXT, Act.PAGE_NEXT)
+        at(3, of = 10)
+        press(Act.PAGE_PREVIOUS)
+        at(2, of = 10)
+        press(Act.PAGE_PREVIOUS, Act.PAGE_PREVIOUS)
+        at(1, of = 10)
+        repeat(12) { press(Act.PAGE_NEXT) }
+        compose.onNodeWithContentDescription(text(R.string.pdf_page, 10)).assertExists()
+    }
+
+    @Test
+    fun `keys zoom in to 400 and out to 100, and back to the size at first`() {
+        keyed(pages = 3)
+
+        press(Act.ZOOM_IN)
+        assertEquals(text(R.string.pdf_zoom, 125), zoom())
+        repeat(9) { press(Act.ZOOM_IN) }
+        assertEquals(text(R.string.pdf_zoom, 400), zoom())
+        press(Act.ZOOM_OUT)
+        assertEquals(text(R.string.pdf_zoom, 320), zoom())
+        press(Act.ZOOM_RESET)
+        assertEquals(text(R.string.pdf_zoom, 100), zoom())
+        press(Act.ZOOM_OUT)
+        assertEquals(text(R.string.pdf_zoom, 100), zoom())
+    }
+
+    @Test
+    fun `a wheel moves the pages, and with Ctrl zooms them within the same bounds`() {
+        keyed(pages = 10)
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performMouseInput {
+            moveTo(center)
+            scroll(40f)
+        }
+        compose.waitForIdle()
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isEmpty() }
+        assertEquals(text(R.string.pdf_zoom, 100), zoom())
+        val before = compose.onNodeWithTag(PDF_PAGES_TAG).onChildren().fetchSemanticsNodes().map { it.boundsInRoot }
+
+        ctrlWheel(-1f)
+        val once = zoom()
+        assertNotEquals(text(R.string.pdf_zoom, 100), once)
+        ctrlWheel(-40f)
+        assertEquals(text(R.string.pdf_zoom, 400), zoom())
+        ctrlWheel(40f)
+        assertEquals(text(R.string.pdf_zoom, 100), zoom())
+        assertEquals("the pages stay", before, compose.onNodeWithTag(PDF_PAGES_TAG).onChildren().fetchSemanticsNodes().map { it.boundsInRoot })
+    }
+
+    private fun ctrlWheel(ticks: Float) {
+        compose.onNodeWithTag(PDF_PAGES_TAG).performMultiModalInput {
+            key { keyDown(Key.CtrlLeft) }
+            mouse { scroll(ticks) }
+            key { keyUp(Key.CtrlLeft) }
+        }
+        compose.waitForIdle()
+    }
+
+    /** How far the pages are to the left of where they begin. */
+    private fun aside(): Float = compose.onNodeWithTag(PDF_PAGES_TAG).fetchSemanticsNode().children.first { SemanticsProperties.HorizontalScrollAxisRange in it.config }
+        .config[SemanticsProperties.HorizontalScrollAxisRange].value()
+
+    @Test
+    fun `zoomed, the pages move sideways by a wheel that turns so and by Shift`() {
+        keyed(pages = 3)
+        press(Act.ZOOM_IN, Act.ZOOM_IN, Act.ZOOM_IN)
+        assertEquals(0f, aside())
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performMouseInput {
+            moveTo(center)
+            scroll(1f, ScrollWheel.Horizontal)
+        }
+        compose.waitForIdle()
+        val one = aside()
+        assertTrue("$one", one > 0f)
+        compose.onNodeWithTag(PDF_PAGES_TAG).performMultiModalInput {
+            key { keyDown(Key.ShiftLeft) }
+            mouse { scroll(1f) }
+            key { keyUp(Key.ShiftLeft) }
+        }
+        compose.waitForIdle()
+        val two = aside()
+        assertTrue("$two", two > one)
+        at(1, of = 3)
+    }
+
+    @Test
+    fun `two fingers on a touchpad move the pages on, and sideways when they are zoomed`() {
+        keyed(pages = 10)
+        press(Act.ZOOM_IN, Act.ZOOM_IN, Act.ZOOM_IN)
+
+        for (by in listOf(Offset(-40f, 0f), Offset(0f, -900f))) {
+            compose.onNodeWithTag(PDF_PAGES_TAG).performTrackpadInput {
+                moveTo(center)
+                pan(by)
+            }
+            compose.waitForIdle()
+        }
+
+        assertTrue("${aside()}", aside() > 0f)
+        eventually { compose.onAllNodesWithText(text(R.string.pdf_position, 1, 10)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun `two fingers spread on a touchpad zoom`() {
+        keyed(pages = 3)
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performTrackpadInput {
+            moveTo(center)
+            scale(1.5f)
+        }
+        compose.waitForIdle()
+        assertEquals(text(R.string.pdf_zoom, 150), zoom())
+    }
+
+    @Test
+    fun `a double click of a mouse zooms as a double tap does`() {
+        keyed(pages = 3)
+
+        compose.onNodeWithTag(PDF_PAGES_TAG).performMouseInput { doubleClick() }
+        compose.waitForIdle()
+        assertEquals(text(R.string.pdf_zoom, 200), zoom())
     }
 
     /**

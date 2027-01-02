@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
+import campuslife.android.keys.LocalDoers
+import campuslife.android.keys.doers
+import campuslife.android.keys.press
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +86,27 @@ class PanesTest {
 
         assertEquals(96f to 832f, sides(DETAIL_PANE))
         compose.onNodeWithText("목록 0").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a pane that is hidden does nothing for a key, and comes to do it as it shows`() {
+        layout = ONE_PANE
+        val doers = doers()
+        val done = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDoers provides doers) {
+                Panes(layout, detailOpen, list = { Does(Act.SAVE) { done += "목록" } }, detail = { Does(Act.PAGE_NEXT) { done += "상세" } })
+            }
+        }
+        fun press(act: Act) = compose.runOnIdle { doers.press(act) }
+
+        assertTrue(press(Act.SAVE))
+        assertFalse(press(Act.PAGE_NEXT))
+        compose.runOnIdle { detailOpen = true }
+        assertFalse(press(Act.SAVE))
+        assertTrue(press(Act.PAGE_NEXT))
+
+        assertEquals(listOf("목록", "상세"), done)
     }
 
     @Test
