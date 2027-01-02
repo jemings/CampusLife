@@ -44,6 +44,7 @@ import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.RenamingDialog
 import campuslife.android.ui.SearchDetail
 import campuslife.android.ui.SearchScreen
+import campuslife.android.ui.SettingsPage
 import campuslife.android.ui.SettingsPages
 import campuslife.android.ui.TrashScreen
 import campuslife.android.ui.begunOf
@@ -113,6 +114,8 @@ class MainActivity : ComponentActivity() {
                     val lecture by graph.lectures.open.collectAsStateWithLifecycle()
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
                     val cardPlace = rememberCardPlace(graph.cards)
+                    // The search over "설정" goes back to the page open there; another tab ends it.
+                    val settingsPage = rememberSaveable(tab) { mutableStateOf(SettingsPage.SETTINGS) }
                     val alone = Modifier.besideHinge(layout.hinge)
                     CompositionLocalProvider(LocalDeletion provides graph.deleting::ask, LocalRenaming provides graph.renaming) {
                         if (searching) {
@@ -144,7 +147,7 @@ class MainActivity : ComponentActivity() {
                             Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                             Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                             Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
-                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup)
+                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup, settingsPage)
                             Destination.INBOX -> InboxScreen(
                                 layout,
                                 graph.inbox,
