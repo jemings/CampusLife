@@ -108,18 +108,25 @@ fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false,
 private fun MutableList<Part>.copying(state: Using, copies: Copies) {
     val free = !state.asks
     val isUsed = state !is Using.Refused && state !is Using.Moved
-    val doing = copies.doing
+    // To one that may not be written to nothing comes by itself, and no answer of the user's lets it: what is under way ends alone.
+    val doing = copies.doing.takeIf { isUsed || it is Copies.Doing.Under } ?: Copies.Doing.Nothing
     copied(copies, goes = isUsed && doing == Copies.Doing.Nothing)
     val question = (doing as? Copies.Doing.Halted)?.why as? Halt.Asks
     when (doing) {
         Copies.Doing.Nothing -> Unit
         Copies.Doing.Awaited -> line(R.string.backup_rows_awaited)
         is Copies.Doing.Under -> if (doing.all == 0) line(R.string.backup_rows_looking) else line(R.string.backup_rows_sending, doing.sent, doing.all)
-        is Copies.Doing.Halted -> haltedIn(state, doing.why)?.let { add(Part.Line(Sentence(it), isWrong = question == null, asks = question != null)) }
+        is Copies.Doing.Halted -> haltedIn(state, doing.why)?.let {
+            add(Part.Line(Sentence(it), isWrong = question == null, asks = question != null))
+            if (doing.why in LAST_STAYS && copies.last != null) line(R.string.backup_halt_last_stays)
+        }
     }
     if (question != null) add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
     if (isUsed) button(R.string.backup_now, Press.Of.BACK_UP, free && (doing == Copies.Doing.Nothing || doing is Copies.Doing.Halted), loud = question == null)
 }
+
+/** What may have the user ask whether the last backup is still whole. */
+private val LAST_STAYS = setOf<Halt>(Halt.Stopped.MADE_OTHERWISE, Halt.Stopped.UNSOUND, Halt.Stopped.FAILED)
 
 /** The sentence of [why], where [state] does not say by itself how the repository stands. */
 @StringRes

@@ -84,7 +84,9 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
     /** "이 휴대폰의 내용으로 이어 가기", over the backup [commit]. */
     fun goOnFrom(commit: String) = copy { goOnFrom(commit) }
 
+    /** A press like another: what was said before is over. */
     private fun copy(step: Copying.() -> Unit) {
+        current.update { it.unsaid() }
         copying?.let { scope.launch { it.step() } }
     }
 
