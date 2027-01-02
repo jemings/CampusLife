@@ -15,11 +15,14 @@ import campuslife.owner.Refused
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -228,10 +231,12 @@ class RestoreModel(private val restores: Restores, private val scope: CoroutineS
     private class GivenUp : CancellationException("given up")
 
     /** Does one thing at a time, which says what it came to. Once the app is to begin anew there is no end of it here. */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun begin(step: suspend () -> RestoreState.Said?) {
-        if (work?.isActive == true) return
-        current.update { it.copy(doing = RestoreState.Doing.Preparing, said = null) }
-        work = scope.launch {
+        // What the screen says is under way is, and nothing else: the job of the step before may take a moment longer to end.
+        if (current.getAndUpdate { if (it.doing == null) it.copy(doing = RestoreState.Doing.Preparing, said = null) else it }.doing != null) return
+        // Given up before it began, it says so all the same.
+        work = scope.launch(start = CoroutineStart.ATOMIC) {
             val said = try {
                 step()
             } catch (_: CancellationException) {
@@ -260,8 +265,7 @@ class RestoreModel(private val restores: Restores, private val scope: CoroutineS
 
     /** "그만두기": what is on its way from GitHub is waited for, and nothing is done with it. */
     fun giveUp() {
-        if (work?.isActive != true) return
-        current.update { it.copy(doing = RestoreState.Doing.Ending) }
+        if (current.getAndUpdate { if (it.doing == null) it else it.copy(doing = RestoreState.Doing.Ending) }.doing == null) return
         work?.cancel()
     }
 

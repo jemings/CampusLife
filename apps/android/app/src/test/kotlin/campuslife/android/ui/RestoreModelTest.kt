@@ -17,12 +17,15 @@ import campuslife.android.ui.RestoreState.There
 import campuslife.owner.Refusal
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -104,6 +107,44 @@ class RestoreModelTest {
         model.confirm()
         done()
         assertEquals(1, rig.begunAnew)
+    }
+
+    /** As soon as the screen says that it ended, its button works again. */
+    @Test
+    fun `a press in the moment of the end before it counts`() {
+        backedUp()
+        rig.phone.course("새 휴대폰의 과목")
+        val newest = look()
+        var pressed = 0
+        model.restore(newest)
+        until("the question") { it.question != null }
+        scope.launch(Dispatchers.Unconfined) { model.state.first { it.doing == null }.also { pressed++; model.restore(newest) } }
+
+        model.refuse()
+
+        until("the question again") { pressed == 1 && it.question != null }
+    }
+
+    @Test
+    fun `giving up before it began, or as it ended, leaves nothing under way`() {
+        backedUp()
+        rig.phone.course("새 휴대폰의 과목")
+        val newest = look()
+        val held = ArrayDeque<Runnable>()
+        val slow = RestoreModel(rig.restores, CoroutineScope(scope.coroutineContext + object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = synchronized(held) { held.addLast(block) }
+        }))
+        slow.restore(newest)
+        slow.giveUp()
+        while (true) (synchronized(held) { held.removeFirstOrNull() } ?: break).run()
+        assertEquals(null to Said.GivenUp, slow.state.value.let { it.doing to it.said })
+
+        model.restore(newest)
+        until("the question") { it.question != null }
+        scope.launch(Dispatchers.Unconfined) { model.state.first { it.doing == null }; model.giveUp() }
+        model.refuse()
+        assertEquals(null, done().said)
+        assertEquals(null, runBlocking { withTimeoutOrNull(500) { model.state.first { it.doing != null } } })
     }
 
     @Test
