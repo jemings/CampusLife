@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.android.search.Hit
 import campuslife.android.search.Looked
 import campuslife.android.search.excerptsOf
@@ -82,6 +84,18 @@ fun SearchScreen(layout: AppLayout, model: SearchModel, modifier: Modifier = Mod
     LaunchedEffect(Unit) {
         if (!asked && open == null) field.requestFocus()
         asked = true
+    }
+    var toField by remember { mutableStateOf(false) }
+    val resultsShown = layout.twoPanes || open == null
+    LaunchedEffect(toField, resultsShown) {
+        if (toField && resultsShown) {
+            field.requestFocus()
+            toField = false
+        }
+    }
+    Does(Act.SEARCH) {
+        if (!resultsShown) model.close()
+        toField = true
     }
     Panes(
         layout,

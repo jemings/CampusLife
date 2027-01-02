@@ -84,6 +84,7 @@ private fun Pieces(written: ReadText.Shown, at: Int, onPiece: (Int) -> Unit, onS
     val list = rememberLazyListState(at.coerceIn(0, maxOf(0, written.pieces.size - 1)))
     val told by rememberUpdatedState(onPiece)
     LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { told(it) } }
+    ScreenfulActs(list)
     Column(modifier) {
         if (written.cut) Unopened(stringResource(R.string.text_cut), onSave, Modifier, original)
         if (written.pieces.isEmpty()) Text(stringResource(R.string.text_empty))

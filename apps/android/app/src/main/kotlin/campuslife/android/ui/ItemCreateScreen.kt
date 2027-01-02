@@ -29,6 +29,8 @@ import campuslife.android.R
 import campuslife.android.agenda.ItemChange
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.cards.StudyCourse
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.ItemKind
 import java.time.ZoneId
@@ -49,6 +51,7 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
     val form = open ?: return
     val draft = form.draft
     val typable = saving != form.id
+    Does(Act.SAVE, enabled = saving == null) { creator.save() }
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag(CREATE_SCREEN),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -68,7 +71,7 @@ fun ItemCreateScreen(creator: ItemCreator, courses: List<StudyCourse>, modifier:
             }
         }
         draft.lecture?.let { Text(stringResource(R.string.cards_of_lecture, it.title), style = MaterialTheme.typography.bodySmall) }
-        Field(draft.title, if (isCard) R.string.cards_front else R.string.create_title, CREATE_TITLE, typable) { value -> creator.type { it.copy(title = value) } }
+        Field(draft.title, if (isCard) R.string.cards_front else R.string.create_title, CREATE_TITLE, typable, Modifier.firstFocus()) { value -> creator.type { it.copy(title = value) } }
         if (draft.kind in ItemCreate.TAKES_COURSE) {
             val has = { id: String -> courses.any { it.id == id } }
             val chosen = form.withCourse(has).courseId
@@ -183,14 +186,14 @@ private fun Repeat(draft: ItemCreate.Draft, creator: ItemCreator, typable: Boole
 }
 
 @Composable
-private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Boolean, onChange: (String) -> Unit) {
+private fun Field(value: String, @StringRes label: Int, tag: String, enabled: Boolean, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
     DraftField(
         value = value,
         onValueChange = onChange,
         label = { Text(stringResource(label)) },
         enabled = enabled,
         singleLine = true,
-        modifier = Modifier.testTag(tag),
+        modifier = modifier.testTag(tag),
     )
 }
 

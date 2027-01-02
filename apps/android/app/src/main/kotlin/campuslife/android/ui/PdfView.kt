@@ -46,7 +46,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -132,8 +134,6 @@ internal const val MAX_PAGE_PIXELS = 16_777_216L
 internal const val PDF_PAGES_TAG = "pdf-pages"
 internal const val PDF_SLIDER_TAG = "pdf-slider"
 
-private const val MIN_ZOOM = 1f
-private const val MAX_ZOOM = 4f
 private const val DOUBLE_TAP_ZOOM = 2f
 
 /** The tallest a page shows, in pixels, so a page far taller than wide still fits a layout's bounds. */
@@ -303,6 +303,10 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
     LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { turned(it) } }
     var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
+    val sideways = rememberScrollState()
+    PageActs(list, count)
+    val onZoom = { change: (Float) -> Float -> zoom = change(zoom) }
+    ZoomActs(onZoom)
     Column(modifier) {
         Position(list, count)
         unknownText(ink.ink)?.let { Text(stringResource(it), Modifier.padding(horizontal = 8.dp)) }
@@ -313,11 +317,12 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
                 .fillMaxWidth()
                 .testTag(PDF_PAGES_TAG)
                 .semantics { stateDescription = zoomSaid }
-                .zooms { change -> zoom = change(zoom) },
+                .zooms(onZoom)
+                .wheels(sideways, onZoom),
         ) {
             val zoomed = maxWidth * zoom
             val width = with(LocalDensity.current) { zoomed.roundToPx() }
-            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxSize().horizontalScroll(sideways)) {
                 LazyColumn(Modifier.width(zoomed).fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(count) { index -> PageImage(open.pages, index, width, ink) }
                 }
@@ -326,22 +331,33 @@ private fun PageColumn(open: Opening.Open, first: Int, onPage: (Int) -> Unit, in
     }
 }
 
-/** Pinch and double tap: [onZoom] is told how each changes the zoom there is, from 1, all of it shown, to 4. */
+/** Pinch, of two fingers on the screen or on a touchpad, and double tap: [onZoom] is told how each changes the zoom there is, from 1, all of it shown, to 4. */
 internal fun Modifier.zooms(onZoom: ((Float) -> Float) -> Unit): Modifier = this
     .pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.changes.count { it.pressed } >= 2) {
-                    val by = event.calculateZoom()
-                    onZoom { (it * by).coerceIn(MIN_ZOOM, MAX_ZOOM) }
+                val by = event.spread()
+                if (by != null) {
+                    onZoom { within(it * by) }
                     event.changes.forEach { it.consume() }
                 }
             } while (event.changes.any { it.pressed })
         }
     }
     .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onZoom { if (it > MIN_ZOOM) MIN_ZOOM else DOUBLE_TAP_ZOOM } }) }
+
+/**
+ * How far two fingers spread; null for one. A touchpad says it itself, where its two fingers are made up, and one that Android takes
+ * for a mouse has only the made up ones.
+ */
+private fun PointerEvent.spread(): Float? = when {
+    type == PointerEventType.ScaleStart || type == PointerEventType.ScaleChange || type == PointerEventType.ScaleEnd ->
+        changes.fold(1f) { all, each -> each.historical.fold(all * each.scaleFactor) { so, it -> so * it.scaleFactor } }
+    changes.count { it.pressed } >= 2 -> calculateZoom()
+    else -> null
+}
 
 /** "N / M" and, past one page, a slider that moves the column to a page. */
 @Composable

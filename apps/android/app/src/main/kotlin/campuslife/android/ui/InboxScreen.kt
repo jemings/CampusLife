@@ -30,6 +30,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -49,6 +50,8 @@ import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Review
 import campuslife.android.data.isTooLong
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stock
 import campuslife.android.lectures.Thing
@@ -387,7 +390,10 @@ internal fun OpenCited(cited: Jump, enabled: Boolean, onOpen: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CaptureCard(capture: Capture, making: InboxModel.Make, actions: InboxActions, courses: List<StudyCourse>, pressed: Boolean, holds: @Composable () -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    // Each card on the screen has a form, and the key is for the one the user is in.
+    var isHere by remember { mutableStateOf(false) }
+    Does(Act.SAVE, enabled = isHere && making.isWhole && !pressed) { actions.makeItem(capture.id) }
+    OutlinedCard(Modifier.fillMaxWidth().onFocusChanged { isHere = it.hasFocus }) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 "${SHOWN_AT.format(capture.createdAt)} · ${stringResource(captureKindOf(capture.origin.type))}",

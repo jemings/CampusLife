@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -85,7 +86,11 @@ fun AppShell(
     searching: Boolean = false,
     content: @Composable (AppLayout) -> Unit,
 ) {
+    val focus = remember { ShellFocus() }
+    ShellActs(focus, onGo, onSearch.takeUnless { searching })
+    KeepsFocus(focus)
     NavigationSuiteScaffold(
+        modifier = Modifier.outlinesFocus(focus),
         navigationSuiteType = layout.navigation,
         navigationItems = {
             if (layout.rail) {
@@ -102,7 +107,9 @@ fun AppShell(
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current).then(place)) {
             if (!layout.rail && !searching) TopRow(shown, onGo, onSearch)
             StatusArea(status)
-            content(sides?.let { (left, right) -> layout.within(left, right, least) } ?: layout)
+            CompositionLocalProvider(LocalShellFocus provides focus) {
+                Column(Modifier.focusArea(focus.content)) { content(sides?.let { (left, right) -> layout.within(left, right, least) } ?: layout) }
+            }
         }
     }
 }

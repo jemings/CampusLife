@@ -33,9 +33,11 @@
         <!--
           Whatever opens the app comes to the activity there is, by onNewIntent: a new one in its place would have no saved
           state, and one more over it leaves an older one below (#15).
+          A keyboard that connects does not make it anew, so what has focus keeps it (D59); a fold still does (D40).
         -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

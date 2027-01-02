@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,10 +14,12 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.TextFieldValue
+import campuslife.android.keys.LocalDoers
 
 /**
  * The app's text field. Its text [value] is its owner's and may outlive it, so it keeps the cursor as the window changes,
@@ -46,6 +49,9 @@ fun DraftField(
     // The last text the owner has: the one drawn, or one it was told since.
     var last by remember { mutableStateOf(value) }
     SideEffect { last = value }
+    val doers = LocalDoers.current
+    val field = remember { Any() }
+    DisposableEffect(doers) { onDispose { doers.leaves(field) } }
     OutlinedTextField(
         value = typed.copy(annotatedString = remember(value) { drawn(value) }),
         onValueChange = { next ->
@@ -55,7 +61,7 @@ fun DraftField(
                 onValueChange(next.text)
             }
         },
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { if (it.isFocused) doers.typesIn(field) else doers.leaves(field) },
         enabled = enabled,
         label = label,
         supportingText = supportingText,

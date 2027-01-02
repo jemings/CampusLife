@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,8 @@ import campuslife.android.agenda.ItemChange
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.agenda.ItemEdits
 import campuslife.android.data.UserData
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.wire.Agenda
 import campuslife.wire.DISPLAY_ZONE
 import campuslife.wire.DateValue
@@ -413,18 +416,25 @@ private fun ProgressChoices(choices: List<Progress?>, chosen: Progress?, onChoos
 private fun DueEdit(view: UserData.ItemView, allDay: Boolean, canMove: Boolean, editor: ItemEditor) {
     val draft by editor.due.collectAsStateWithLifecycle()
     val typing = draft?.takeIf { it.itemId == view.id }
+    var isAsked by remember { mutableStateOf(false) }
     if (typing == null) {
-        TextButton(onClick = { editor.startDue(view) }) { Text(stringResource(R.string.item_due_move)) }
+        TextButton(onClick = {
+            isAsked = true
+            editor.startDue(view)
+        }) { Text(stringResource(R.string.item_due_move)) }
         return
     }
     val typable = !typing.saving
+    Does(Act.SAVE, enabled = typable) { editor.saveDue(view) }
+    // What was left half typed is there as the Item opens, and takes nothing.
+    val first = if (isAsked) Modifier.firstFocus() else Modifier
     DraftField(
         value = typing.date,
         onValueChange = { editor.typeDue(it, typing.time) },
         label = { Text(stringResource(R.string.item_date)) },
         enabled = typable,
         singleLine = true,
-        modifier = Modifier.testTag(ITEM_DUE_DATE),
+        modifier = first.testTag(ITEM_DUE_DATE),
     )
     if (!allDay) {
         DraftField(
@@ -467,6 +477,7 @@ internal fun RemindersWithDue(canMove: Boolean, moves: Boolean, move: ItemEdits.
 private fun ReminderAdd(view: UserData.ItemView, editor: ItemEditor) {
     val draft by editor.reminder.collectAsStateWithLifecycle()
     val typing = draft?.takeIf { it.itemId == view.id } ?: ItemEditor.ReminderDraft(view.id, "", "")
+    Does(Act.SAVE, enabled = typing.date.isNotEmpty() || typing.time.isNotEmpty()) { editor.addReminder(view) }
     DraftField(
         value = typing.date,
         onValueChange = { editor.typeReminder(view.id, it, typing.time) },

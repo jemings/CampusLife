@@ -105,11 +105,14 @@ fun PhotoView(file: File, named: String, onLost: () -> Unit, onSave: (() -> Unit
 
 @Composable
 private fun Whole(bitmap: Bitmap, named: String, modifier: Modifier) {
-    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
     val zoomSaid = stringResource(R.string.pdf_zoom, (zoom * 100).roundToInt())
-    BoxWithConstraints(modifier.testTag(PHOTO_TAG).semantics { stateDescription = zoomSaid }.zooms { change -> zoom = change(zoom) }) {
+    val sideways = rememberScrollState()
+    val onZoom = { change: (Float) -> Float -> zoom = change(zoom) }
+    ZoomActs(onZoom)
+    BoxWithConstraints(modifier.testTag(PHOTO_TAG).semantics { stateDescription = zoomSaid }.zooms(onZoom).wheels(sideways, onZoom)) {
         val room = Modifier.size(maxWidth * zoom, maxHeight * zoom)
-        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxSize().horizontalScroll(sideways).verticalScroll(rememberScrollState())) {
             Image(bitmap.asImageBitmap(), named, room, Alignment.Center, ContentScale.Fit)
         }
     }

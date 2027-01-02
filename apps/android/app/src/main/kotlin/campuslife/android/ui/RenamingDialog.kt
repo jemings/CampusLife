@@ -25,6 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.data.EntityRef
 import campuslife.android.data.isTooLong
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 
 const val RENAME_FIELD = "rename-field"
 const val RENAME_SAVE = "rename-save"
@@ -47,29 +49,33 @@ internal fun Renames(name: String, of: EntityRef, enabled: Boolean = true) {
 internal fun RenamingDialog(model: RenamingModel) {
     val now by model.asked.collectAsStateWithLifecycle()
     val asked = now?.takeIf { it.isOpen } ?: return
-    AlertDialog(
-        onDismissRequest = model::setAside,
-        title = { Text(stringResource(R.string.rename)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DraftField(
-                        value = asked.typed,
-                        onValueChange = model::type,
-                        label = { Text(stringResource(R.string.rename_field)) },
-                        modifier = Modifier.weight(1f).testTag(RENAME_FIELD),
-                        supportingText = if (isTooLong(asked.typed)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
-                        singleLine = true,
-                    )
-                    if (asked.ending.isNotEmpty()) Text(asked.ending)
+    OfDialog { keys ->
+        AlertDialog(
+            onDismissRequest = model::setAside,
+            modifier = keys,
+            title = { Text(stringResource(R.string.rename)) },
+            text = {
+                Does(Act.SAVE, enabled = asked.isSavable, does = model::save)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DraftField(
+                            value = asked.typed,
+                            onValueChange = model::type,
+                            label = { Text(stringResource(R.string.rename_field)) },
+                            modifier = Modifier.weight(1f).firstFocus().testTag(RENAME_FIELD),
+                            supportingText = if (isTooLong(asked.typed)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
+                            singleLine = true,
+                        )
+                        if (asked.ending.isNotEmpty()) Text(asked.ending)
+                    }
+                    asked.received?.let { Text(stringResource(R.string.rename_received, it), style = MaterialTheme.typography.bodySmall) }
+                    if (asked.failed) {
+                        Text(stringResource(R.string.item_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                    }
                 }
-                asked.received?.let { Text(stringResource(R.string.rename_received, it), style = MaterialTheme.typography.bodySmall) }
-                if (asked.failed) {
-                    Text(stringResource(R.string.item_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = { TextButton(model::save, Modifier.testTag(RENAME_SAVE), enabled = asked.isSavable) { Text(stringResource(R.string.item_save)) } },
-        dismissButton = { TextButton(model::close) { Text(stringResource(R.string.item_cancel)) } },
-    )
+            },
+            confirmButton = { TextButton(model::save, Modifier.testTag(RENAME_SAVE), enabled = asked.isSavable) { Text(stringResource(R.string.item_save)) } },
+            dismissButton = { TextButton(model::close) { Text(stringResource(R.string.item_cancel)) } },
+        )
+    }
 }
