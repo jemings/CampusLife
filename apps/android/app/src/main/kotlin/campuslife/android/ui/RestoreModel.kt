@@ -246,15 +246,16 @@ class RestoreModel(private val restores: Restores, private val scope: CoroutineS
     private suspend fun answerTo(question: RestoreState.Question): Boolean {
         val answered = CompletableDeferred<Boolean>().also { answer = it }
         current.update { it.copy(question = question) }
-        return answered.await().also { current.update { it.copy(question = null) } }
+        return answered.await()
     }
 
-    fun confirm() {
-        answer?.complete(true)
-    }
+    fun confirm() = reply(true)
 
-    fun refuse() {
-        answer?.complete(false)
+    fun refuse() = reply(false)
+
+    private fun reply(isYes: Boolean) {
+        current.update { it.copy(question = null) }
+        answer?.complete(isYes)
     }
 
     /** "그만두기": what is on its way from GitHub is waited for, and nothing is done with it. */
