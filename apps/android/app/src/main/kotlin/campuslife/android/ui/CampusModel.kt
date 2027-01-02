@@ -251,7 +251,7 @@ class CampusModel(
         editors.update { now -> gone.fold(now) { forms, key -> forms.without(key) } }
     }
 
-    /** Stores what is typed on the editor open and closes it, or says there why not. */
+    /** Stores what is typed on the editor open and closes it, or says there why not: at once where it does not read. */
     fun save() = store(Notice.SAVED) { typed ->
         when (typed) {
             is Editing.Term -> saveTerm(typed.id, typed.draft)
@@ -263,18 +263,20 @@ class CampusModel(
     fun remove() {
         val title = editors.value.shown?.began?.title ?: return
         store(stored = null) { typed ->
-            typed.id?.let {
-                campus.remove(it)
-                thrown(it, title)
+            {
+                typed.id?.let {
+                    campus.remove(it)
+                    thrown(it, title)
+                }
             }
         }
     }
 
     /**
-     * Saves a new term when [id] is null, its dates in [zone], otherwise the term [draft] began from, its dates in the
+     * What saves a new term when [id] is null, its dates in [zone], otherwise the term [draft] began from, its dates in the
      * zones they had.
      */
-    private fun saveTerm(id: String?, draft: TermDraft) {
+    private fun saveTerm(id: String?, draft: TermDraft): () -> Unit {
         val title = titleOf(draft.title)
         val year = draft.year.trim().toIntOrNull() ?: throw Unread(Notice.BAD_YEAR)
         val was = draft.original?.fields
@@ -284,15 +286,15 @@ class CampusModel(
             LocalDay(dateOf(draft.startsOn), was?.startsOn?.tz ?: zone),
             LocalDay(dateOf(draft.endsOn), was?.endsOn?.tz ?: zone),
         )
-        if (id == null) campus.addTerm(title, fields) else campus.editTerm(requireNotNull(draft.original), title, fields)
+        return { if (id == null) campus.addTerm(title, fields) else campus.editTerm(requireNotNull(draft.original), title, fields) }
     }
 
     /**
-     * Saves a new course when [id] is null, otherwise the course [draft] began from: the members the screen does not
+     * What saves a new course when [id] is null, otherwise the course [draft] began from: the members the screen does not
      * show (its cloud policy, its confirmation) stay as they were, so only what the user changed goes out. A new slot
      * takes [zone].
      */
-    private fun saveCourse(id: String?, draft: CourseDraft) {
+    private fun saveCourse(id: String?, draft: CourseDraft): () -> Unit {
         val title = titleOf(draft.title)
         val was = draft.original?.fields ?: CourseFields()
         val slots = draft.slots.map(::slotOf)
@@ -303,7 +305,7 @@ class CampusModel(
             credits = textOf(draft.credits)?.let { it.toBigDecimalOrNull() ?: throw Unread(Notice.BAD_CREDITS) },
             scheduleSlots = if (slots.isEmpty() && was.scheduleSlots.isNullOrEmpty()) was.scheduleSlots else slots,
         )
-        if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields)
+        return { if (id == null) campus.addCourse(title, fields) else campus.editCourse(requireNotNull(draft.original), title, fields) }
     }
 
     fun classAlarms(): ClassAlarms = alarms.classAlarms()
@@ -320,36 +322,35 @@ class CampusModel(
     private class Unread(val notice: Notice) : Exception()
 
     /**
-     * Runs [write] of the editor open, after those pressed before it, and ends on that editor whichever is open by then; one
-     * at a time for each. [stored] is what the lists say then, null when it was thrown away.
+     * Runs what [writeOf] makes of the editor open, after those pressed before it, and ends on that editor whichever is open by
+     * then; one at a time for each. What does not read is never begun, and so the editor takes typing on. [stored] is what the
+     * lists say then, null when it was thrown away.
      */
-    private fun store(stored: Notice?, write: (Editing) -> Unit) {
-        var pressed: Form? = null
-        editors.update { now ->
-            val form = now.shown?.takeUnless { it.storing }
-            pressed = form
-            if (form == null) now else now.with(form.copy(storing = true, notice = null))
+    private fun store(stored: Notice?, writeOf: (Editing) -> () -> Unit) {
+        val pressed = editors.value.shown?.takeUnless { it.storing } ?: return
+        val write = try {
+            writeOf(pressed.typed)
+        } catch (text: Unread) {
+            editors.update { now -> now.all[pressed.began.key]?.let { now.with(it.copy(notice = text.notice)) } ?: now }
+            return
         }
-        val form = pressed ?: return
+        var begins = false
+        editors.update { now ->
+            begins = now.all[pressed.began.key] == pressed
+            if (begins) now.with(pressed.copy(storing = true, notice = null)) else now
+        }
+        if (!begins) return
         writes.add {
-            var unread: Notice? = null
-            val outcome = written {
-                try {
-                    write(form.typed)
-                } catch (text: Unread) {
-                    unread = text.notice
-                }
-            }
-            val why = unread ?: when (outcome) {
+            val why = when (written(write)) {
                 Written.STORED -> null
                 Written.GONE -> Notice.REFUSED
                 Written.FAILED -> Notice.FAILED
                 Written.NOT_HELD, Written.BROKEN -> Notice.BROKEN
             }
             editors.update { now ->
-                if (why != null) return@update now.with(form.copy(notice = why))
-                val removed = if (stored == null) now.removed + setOfNotNull(form.began.id) else now.removed
-                now.without(form.began.key).copy(done = stored, removed = removed)
+                if (why != null) return@update now.with(pressed.copy(notice = why))
+                val removed = if (stored == null) now.removed + setOfNotNull(pressed.began.id) else now.removed
+                now.without(pressed.began.key).copy(done = stored, removed = removed)
             }
         }
     }

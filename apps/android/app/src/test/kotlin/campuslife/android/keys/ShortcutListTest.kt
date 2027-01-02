@@ -19,9 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -30,10 +30,11 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = FOLDED_WITH_KEYBOARD, shadows = [WritingKeys::class])
 class ShortcutListTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
-
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(ChangedKeys(Act.SEARCH to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)))).around(compose)
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun change() = rig.graph.shortcuts.give(mapOf(Act.SEARCH to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true))))
 
     private val rig by lazy { KeysRig(compose) }
     private val app get() = rig.app

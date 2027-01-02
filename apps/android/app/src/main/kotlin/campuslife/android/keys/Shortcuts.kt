@@ -3,56 +3,9 @@ package campuslife.android.keys
 import android.view.KeyEvent
 import androidx.annotation.StringRes
 import campuslife.android.R
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-
-/** A key with what is held beside it. A digit or a sign of the number pad is that of the top row. */
-data class KeyChord(val code: Int, val ctrl: Boolean = false, val shift: Boolean = false) {
-    /** As it is printed on a keyboard, which no language changes. */
-    val name: String
-        get() = listOfNotNull("Ctrl".takeIf { ctrl }, "Shift".takeIf { shift }, printed(code)).joinToString("+")
-
-    /** Writes, or moves the cursor, in a text field. */
-    internal val isForText: Boolean get() = !ctrl && code != KeyEvent.KEYCODE_ESCAPE
-
-    private companion object {
-        val NAMES = mapOf(
-            KeyEvent.KEYCODE_SPACE to "Space",
-            KeyEvent.KEYCODE_ESCAPE to "Esc",
-            KeyEvent.KEYCODE_PAGE_UP to "PageUp",
-            KeyEvent.KEYCODE_PAGE_DOWN to "PageDown",
-            KeyEvent.KEYCODE_LEFT_BRACKET to "[",
-            KeyEvent.KEYCODE_RIGHT_BRACKET to "]",
-            KeyEvent.KEYCODE_EQUALS to "=",
-            KeyEvent.KEYCODE_MINUS to "-",
-        )
-
-        fun printed(code: Int): String = when (code) {
-            in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> "${'A' + (code - KeyEvent.KEYCODE_A)}"
-            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> "${code - KeyEvent.KEYCODE_0}"
-            else -> NAMES[code] ?: KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
-        }
-    }
-}
-
-/**
- * What [event] presses; null with Alt or Meta held, as a right Alt that switches the language may come to the app as one (#310
- * decision 13).
- */
-fun chordOf(event: KeyEvent): KeyChord? {
-    if (event.isAltPressed || event.isMetaPressed) return null
-    val code = when (val pressed = event.keyCode) {
-        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> KeyEvent.KEYCODE_0 + (pressed - KeyEvent.KEYCODE_NUMPAD_0)
-        KeyEvent.KEYCODE_NUMPAD_ADD, KeyEvent.KEYCODE_PLUS -> KeyEvent.KEYCODE_EQUALS
-        KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> KeyEvent.KEYCODE_MINUS
-        else -> pressed
-    }
-    return KeyChord(code, event.isCtrlPressed, event.isShiftPressed)
-}
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * What a key does (#310 decision 3), in the order the lists show. The names are stored with the keys the user chose, so none is
@@ -89,14 +42,20 @@ enum class Act(
     BACK(R.string.act_back, listOf(KeyChord(KeyEvent.KEYCODE_ESCAPE)), isFixed = true),
 }
 
+/** The most keys an act may have: two, or as many as it has at first. */
+internal val Act.most: Int get() = maxOf(2, defaults.size)
+
 private fun ctrl(vararg codes: Int): List<KeyChord> = codes.map { KeyChord(it, ctrl = true) }
 
-/** Which keys each act has. This never changes: a change of the user's makes another of [Shortcuts.table]. */
-class KeyTable internal constructor(changes: Map<Act, List<KeyChord>>) {
-    private val keys: Map<Act, List<KeyChord>> = changes.filterKeys { !it.isFixed }.let { changed ->
-        val taken = changed.values.flatten().toSet()
-        Act.entries.associateWith { act -> if (act.isFixed) act.defaults else changed[act] ?: (act.defaults - taken) }
-    }
+/**
+ * Which keys each act has: its defaults, but for what the user changed, whose key is no other act's any more. This never changes: a
+ * change of the user's makes another of [Shortcuts.table]. What [asked] breaks a rule ([refusalOf]) is in none.
+ */
+class KeyTable internal constructor(asked: Map<Act, List<KeyChord>> = emptyMap()) {
+    /** What the user gave each act, less what other acts were given since. */
+    internal val changes: Map<Act, List<KeyChord>> = allowedOf(asked)
+
+    private val keys: Map<Act, List<KeyChord>> = Act.entries.associateWith { keysOf(it, changes) }
 
     fun keysOf(act: Act): List<KeyChord> = keys.getValue(act)
 
@@ -105,13 +64,62 @@ class KeyTable internal constructor(changes: Map<Act, List<KeyChord>>) {
         val act = keys.entries.firstOrNull { (_, its) -> chord in its }?.key ?: return null
         return act.takeIf { !typing || (act.whileTyping && !chord.isForText) }
     }
+
+    /** What the other acts have left where [act] is given [to]: those alone that lose a key by it. */
+    fun leftBy(act: Act, to: List<KeyChord>): Map<Act, List<KeyChord>> =
+        keys.filter { (other, its) -> other != act && its.any { it in to } }.mapValues { (_, its) -> its - to.toSet() }
+
+    /**
+     * This with [act] given [to], each of which is its own alone then. Its first keys end its change; nothing else does, or a key
+     * taken away would be back once another act had it for a while.
+     */
+    internal fun with(act: Act, to: List<KeyChord>): KeyTable {
+        val others = changes.mapValues { (_, its) -> its - to.toSet() } - act
+        return KeyTable(if (to == act.defaults) others else others + (act to to))
+    }
+
+    private companion object {
+        fun keysOf(act: Act, changes: Map<Act, List<KeyChord>>): List<KeyChord> = changes[act] ?: (act.defaults - changes.values.flatten().toSet())
+
+        /** Of two acts given one key the first has it. An act none of whose keys may be its is as it was at first. */
+        fun allowedOf(asked: Map<Act, List<KeyChord>>): Map<Act, List<KeyChord>> = buildMap {
+            for (act in Act.entries.filter { !it.isFixed }) {
+                val its = asked[act] ?: continue
+                val allowed = its.distinct().filter { chord -> refusalOf(chord, act) == null && values.none { chord in it } }.take(act.most)
+                if (allowed.isNotEmpty() || its.isEmpty()) put(act, allowed)
+            }
+        }
+    }
 }
 
 /**
- * The keys of the app: the defaults of each act but for the [changes] of the user, whose key is no other act's default any more.
- * All that handles, lists or names a key has it from [table].
+ * The keys of the app. All that handles, lists or names a key has it from [table], and the user's changes come in here alone:
+ * [kept] is what was stored of them, and [store] stores all of them, or tells that it could not. Any thread may
+ * change them: one change is stored and holds before the next is made of it.
  */
-class Shortcuts(changes: StateFlow<Map<Act, List<KeyChord>>>) {
-    /** As it is now, for a key that is pressed; what shows keys collects it, and so shows each change. It changes with [changes], and not after. */
-    val table: StateFlow<KeyTable> = changes.map(::KeyTable).stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, KeyTable(changes.value))
+class Shortcuts(kept: Map<String, *> = emptyMap<String, String>(), private val store: (Map<String, String?>) -> Boolean = { true }) {
+    private val now = MutableStateFlow(KeyTable(readOf(kept)))
+
+    /** As it is now, for a key that is pressed; what shows keys collects it, and so shows each change. */
+    val table: StateFlow<KeyTable> = now.asStateFlow()
+
+    /** Gives [act] the keys [to], and takes them from any other; false where that was not stored, and nothing is changed. */
+    fun change(act: Act, to: List<KeyChord>): Boolean = put { it.with(act, to) }
+
+    /** Gives every act the keys it had at first; false where that was not stored, and nothing is changed. */
+    fun changeBack(): Boolean = put { KeyTable() }
+
+    /** What the user changed, as [putBack] takes it: for a backup (#312). */
+    fun kept(): Map<String, String> = now.value.changes.entries.associate { (act, its) -> act.name to writtenOf(its) }
+
+    /** Has the changes a backup [kept] in place of those there are, but for what is no act or may not be its key. */
+    fun putBack(kept: Map<String, String>): Boolean = put { KeyTable(readOf(kept)) }
+
+    @Synchronized
+    private fun put(nextOf: (KeyTable) -> KeyTable): Boolean {
+        val next = nextOf(now.value)
+        val isStored = store(Act.entries.associate { act -> act.name to next.changes[act]?.let(::writtenOf) })
+        if (isStored) now.value = next
+        return isStored
+    }
 }

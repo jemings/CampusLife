@@ -3,6 +3,7 @@ package campuslife.android.ui
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.view.KeyEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /** What has the focus in the shell, and the outline around it (#310 decisions 5 and 6). */
 @RunWith(AndroidJUnit4::class)
@@ -54,8 +56,10 @@ class FocusTest {
 
     private val doers = doers()
     private var isThere by mutableStateOf(true)
+    private var isStoring by mutableStateOf(false)
     private val button = hasText("단추")
     private val field = hasTestTag("field")
+    private val other = hasTestTag("other")
 
     private fun show() {
         touch(false)
@@ -64,7 +68,8 @@ class FocusTest {
                 AppShell(AppLayout.of(currentWindowAdaptiveInfo()), Destination.HOME, onGo = {}, awaiting = 0, status = emptyList()) {
                     Column(Modifier.padding(24.dp)) {
                         if (isThere) Button(onClick = {}) { Text("단추") }
-                        DraftField("", {}, { Text("칸") }, Modifier.testTag("field"))
+                        DraftField("", {}, { Text("칸") }, Modifier.testTag("field"), enabled = !isStoring)
+                        DraftField("", {}, { Text("다른 칸") }, Modifier.testTag("other"))
                     }
                 }
             }
@@ -77,11 +82,10 @@ class FocusTest {
         compose.waitForIdle()
     }
 
-    /** The colours met on the way out of the left side of [around], half way down it. */
-    private fun beside(around: SemanticsNodeInteraction): List<Color> {
+    /** The colours met in [window] on the way out of the left side of [around], half way down it. */
+    private fun beside(around: SemanticsNodeInteraction, window: View = compose.activity.window.decorView): List<Color> {
         compose.waitForIdle()
         val at: Rect = around.fetchSemanticsNode().boundsInRoot
-        val window = compose.activity.window.decorView
         val drawn = Bitmap.createBitmap(window.width, window.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { window.draw(android.graphics.Canvas(drawn)) }
         return (0..10).map { Color(drawn.getPixel(at.left.toInt() - 1 - it, at.center.y.toInt())) }
@@ -153,6 +157,64 @@ class FocusTest {
         assertEquals(false, doers.typing)
     }
 
+    /** Has the field off while what is typed in it is stored, and [meanwhile] done. */
+    private fun store(meanwhile: () -> Unit = {}) {
+        isStoring = true
+        compose.waitForIdle()
+        assertEquals(false, doers.typing)
+        meanwhile()
+        isStoring = false
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `a field that was off while it was stored has the focus again, where nothing took it meanwhile`() {
+        show()
+        compose.onNode(field).requestFocus()
+        store()
+        compose.onNode(field).assertIsFocused()
+
+        store { compose.onNode(button).requestFocus() }
+        compose.onNode(button).assertIsFocused()
+        store()
+        compose.onNode(button).assertIsFocused()
+    }
+
+    @Test
+    fun `what the user went to before it was stored, or another field since, keeps the focus`() {
+        show()
+        compose.onNode(field).requestFocus()
+        compose.onNode(button).requestFocus()
+        store()
+        compose.onNode(button).assertIsFocused()
+
+        compose.onNode(field).requestFocus()
+        store { compose.onNode(other).requestFocus() }
+        compose.onNode(other).assertIsFocused()
+    }
+
+    @Test
+    fun `a dialog with keys of its own outlines its focus as the shell does`() {
+        compose.activity.setContent {
+            AppWindow(doers) {
+                AppDialog(onDismissRequest = {}, title = { Text("묻기") }, confirmButton = { Button(onClick = {}) { Text("단추") } }, dismissButton = {}) { Text("글") }
+            }
+        }
+        compose.waitForIdle()
+        val dialog = { ShadowDialog.getLatestDialog().window!!.decorView }
+        fun mode(touch: Boolean) = compose.runOnUiThread { dialog().touchMode(touch) }.also { compose.waitForIdle() }
+        mode(touch = true)
+        val plain = beside(compose.onNode(button), dialog())
+        mode(touch = false)
+        compose.onNode(button).requestFocus()
+
+        val drawn = beside(compose.onNode(button), dialog())
+        assertTrue("$drawn", drawn.any { contrast(it, plain.last()) >= 3f })
+
+        mode(touch = true)
+        assertEquals(plain, beside(compose.onNode(button), dialog()))
+    }
+
     /** As of a phone whose keyboard slides under it: with it covered the system brings the soft one. */
     @Test
     fun `a keyboard that is there and covered is none, and open it is one`() {
@@ -180,6 +242,10 @@ class FocusTest {
         touch(true)
 
         compose.onNode(isFocused()).assertDoesNotExist()
+        // Nor does a field that was off: it would bring the soft keyboard back.
+        compose.onNode(field).requestFocus()
+        store()
+        compose.onNode(field).assertIsNotFocused()
         touch(false)
         press(KeyEvent.KEYCODE_TAB)
         // The first thing in the window, as ever.

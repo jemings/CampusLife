@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -103,6 +104,43 @@ internal fun Modifier.firstFocus(): Modifier {
         asked = true
     }
     return focusRequester(field)
+}
+
+/**
+ * What had the focus as it was turned off, not [enabled], takes it again once it is on, where the user gave it to neither another
+ * field nor a button meanwhile.
+ */
+@Composable
+internal fun Modifier.keepsFocus(enabled: Boolean): Modifier {
+    val field = remember { FocusRequester() }
+    val turned = remember { Turned() }
+    val isOn by rememberUpdatedState(enabled)
+    val typed = hasKeyboard()
+    val shell = LocalShellFocus.current
+    val doers = LocalDoers.current
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            turned.fellTo = shell.child
+        } else if (turned.isOwed) {
+            turned.isOwed = false
+            val isUntouched = !doers.typing && (shell.child == null || shell.child === turned.fellTo)
+            if (typed && isUntouched) field.requestFocus()
+        }
+    }
+    return focusRequester(field).onFocusChanged {
+        if (turned.hadFocus && !it.isFocused && !isOn) turned.isOwed = true
+        turned.hadFocus = it.isFocused
+    }
+}
+
+private class Turned {
+    var hadFocus = false
+
+    /** It lost the focus only as it was turned off. */
+    var isOwed = false
+
+    /** What the window gave the focus to in its place, if it did. */
+    var fellTo: LayoutCoordinates? = null
 }
 
 /**

@@ -57,6 +57,7 @@ import campuslife.android.github.GitHubGround
 import campuslife.android.github.ReleasedGround
 import campuslife.android.github.Unhurried
 import campuslife.android.keys.Shortcuts
+import campuslife.android.keys.keptShortcuts
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
 import campuslife.android.play.PlatformSound
@@ -105,7 +106,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
@@ -435,8 +435,8 @@ class AppGraph(
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
-    /** The keys each act has (D59); the user changes none of them yet. */
-    val shortcuts: Shortcuts by lazy { Shortcuts(MutableStateFlow(emptyMap())) }
+    /** The keys each act has (D59), with what the user changed (D61). */
+    val shortcuts: Shortcuts by lazy { keptShortcuts(context.getSharedPreferences(SHORTCUTS, Context.MODE_PRIVATE)) }
 
     val settingsModel: SettingsModel by lazy {
         SettingsModel(
@@ -503,6 +503,7 @@ class AppGraph(
         const val BLOBS = "blobs"
         const val PHOTOS = "photos"
         const val RECORDINGS = "recordings"
+        const val SHORTCUTS = "shortcuts"
         const val ALARM_SETTINGS = "alarm-settings"
     }
 }

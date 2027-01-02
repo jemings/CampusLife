@@ -1,11 +1,14 @@
 package campuslife.android.ui
 
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import campuslife.android.MainActivity.Destination
@@ -55,7 +58,8 @@ internal fun ShellActs(focus: ShellFocus, onGo: (Destination) -> Unit, onSearch:
 
 /**
  * A dialog with acts of its own: it is a window of its own, which no key of another comes to, and what is under it keeps its acts.
- * An Esc is no act in it, and closes it at once, from its field too (D59).
+ * An Esc closes it at once, from its field too (D59). It keeps the focus and draws the outline as the shell does:
+ * a key reaches nothing in a window where nothing has the focus.
  */
 @Composable
 internal fun AppDialog(
@@ -67,7 +71,20 @@ internal fun AppDialog(
 ) {
     val window = LocalDoers.current
     val own = remember(window) { window.ofDialog() }
-    CompositionLocalProvider(LocalDoers provides own) {
-        AlertDialog(onDismissRequest, confirmButton, own.hearing, dismissButton, title = title, text = text)
+    val focus = remember { ShellFocus() }
+    CompositionLocalProvider(LocalDoers provides own, LocalShellFocus provides focus) {
+        AlertDialog(
+            onDismissRequest,
+            confirmButton,
+            // Whether the last touch was after the last key is the dialog's own, and so this is asked within it.
+            own.hearing.composed { outlinesFocus(focus) },
+            dismissButton,
+            title = title,
+            text = {
+                Does(Act.BACK, does = onDismissRequest)
+                KeepsFocus(focus)
+                Box(Modifier.focusArea(focus.content)) { text() }
+            },
+        )
     }
 }

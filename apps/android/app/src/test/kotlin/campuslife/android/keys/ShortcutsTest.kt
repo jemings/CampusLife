@@ -2,7 +2,6 @@ package campuslife.android.keys
 
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -11,11 +10,10 @@ import org.junit.runner.RunWith
 /** The one table of the keys (#310 decisions 3 and 13). */
 @RunWith(AndroidJUnit4::class)
 class ShortcutsTest {
-    private val changes = MutableStateFlow(emptyMap<Act, List<KeyChord>>())
-    private val shortcuts = Shortcuts(changes)
+    private val shortcuts = Shortcuts()
 
     private fun act(code: Int, meta: Int = 0, typing: Boolean = false): Act? =
-        chordOf(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta))?.let { shortcuts.table.value.actOf(it, typing) }
+        shortcuts.table.value.actOf(chordOf(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)), typing)
 
     @Test
     fun `each key of the table has its act, and the names of the acts are what will be stored`() {
@@ -61,7 +59,7 @@ class ShortcutsTest {
         assertEquals(Act.PAGE_PREVIOUS, act(KeyEvent.KEYCODE_LEFT_BRACKET, CTRL, typing = true))
         assertEquals(Act.SAVE, act(KeyEvent.KEYCODE_S, CTRL, typing = true))
         assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE, typing = true))
-        changes.value = mapOf(Act.CARD_REVEAL to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)))
+        shortcuts.give(mapOf(Act.CARD_REVEAL to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true))))
         assertNull(act(KeyEvent.KEYCODE_J, CTRL, typing = true))
     }
 
@@ -88,11 +86,11 @@ class ShortcutsTest {
 
     @Test
     fun `a change of the user's holds at once, takes the key from a default, and leaves Esc`() {
-        changes.value = mapOf(
+        shortcuts.give(mapOf(
             Act.SAVE to listOf(KeyChord(KeyEvent.KEYCODE_F, ctrl = true)),
             Act.GO_HOME to emptyList(),
             Act.BACK to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)),
-        )
+        ))
 
         assertEquals(Act.SAVE, act(KeyEvent.KEYCODE_F, CTRL))
         assertEquals(emptyList<KeyChord>(), shortcuts.table.value.keysOf(Act.SEARCH))
@@ -100,6 +98,38 @@ class ShortcutsTest {
         assertNull(act(KeyEvent.KEYCODE_1, CTRL))
         assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE))
         assertNull(act(KeyEvent.KEYCODE_J, CTRL))
+    }
+
+    /** What is asked takes those that could be an act's; this holds whatever it takes. */
+    @Test
+    fun `while a key is asked for none does an act, and one that is not taken goes on to the window`() {
+        val doers = Doers(shortcuts)
+        val done = mutableListOf<Act>()
+        for (act in Act.entries) doers.begin(act) { done += act }
+        val asked = mutableListOf<Int>()
+        val onWindow = mutableListOf<Int>()
+        val choose = { event: KeyEvent -> false.also { asked += event.keyCode } }
+        val keys = Act.entries.flatMap { shortcuts.table.value.keysOf(it) }
+        fun pressAll() = keys.forEach { key -> doers.hears(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key.code, 0, if (key.ctrl) CTRL else 0)) { event -> false.also { onWindow += event.keyCode } } }
+
+        doers.ask(choose)
+        pressAll()
+        assertEquals(emptyList<Act>(), done)
+        assertEquals(listOf(keys.map { it.code }, keys.map { it.code }), listOf(asked, onWindow))
+
+        doers.askNoMore(choose)
+        pressAll()
+        assertEquals(keys.size, done.size)
+    }
+
+    @Test
+    fun `Esc given to another act stays what goes back`() {
+        val escape = shortcuts.table.value.keysOf(Act.BACK)
+        shortcuts.give(mapOf(Act.SAVE to escape + KeyChord(KeyEvent.KEYCODE_J, ctrl = true), Act.SEARCH to escape))
+
+        assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE, typing = true))
+        assertEquals(listOf(listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)), Act.SEARCH.defaults, escape), listOf(Act.SAVE, Act.SEARCH, Act.BACK).map { shortcuts.table.value.keysOf(it) })
     }
 
     @Test

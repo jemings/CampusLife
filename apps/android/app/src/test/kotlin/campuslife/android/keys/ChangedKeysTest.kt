@@ -5,6 +5,7 @@ import android.view.KeyboardShortcutGroup
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -28,7 +29,6 @@ import campuslife.wire.MutableEntity
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
@@ -40,21 +40,18 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = UNFOLDED_WITH_KEYBOARD, shadows = [WritingKeys::class])
 class ChangedKeysTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
-    private val keys = ChangedKeys()
-
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(keys).around(compose)
+    val compose = createAndroidComposeRule<MainActivity>()
 
     private val rig by lazy { KeysRig(compose) }
     private val graph get() = rig.graph
 
     private val changeable = Act.entries.filter { !it.isFixed }
 
-    private fun kinds(act: Act): List<List<KeyChord>> = listOf(
+    private fun kinds(act: Act): List<List<KeyChord>> = listOfNotNull(
         listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)),
         listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true, shift = true)),
-        listOf(KeyChord(KeyEvent.KEYCODE_PAGE_UP), KeyChord(KeyEvent.KEYCODE_PAGE_DOWN)),
+        listOf(KeyChord(KeyEvent.KEYCODE_PAGE_UP), KeyChord(KeyEvent.KEYCODE_PAGE_DOWN)).takeIf { act == Act.PAGE_PREVIOUS || act == Act.PAGE_NEXT },
         listOf(KeyChord(KeyEvent.KEYCODE_PAGE_UP, ctrl = true), KeyChord(KeyEvent.KEYCODE_PAGE_DOWN, ctrl = true)),
         emptyList(),
         takenFrom(act).defaults.take(2),
@@ -66,7 +63,7 @@ class ChangedKeysTest {
     /** Every act's keys with [act] changed [to] these, worked out here and not by the table. */
     private fun expected(act: Act, to: List<KeyChord>): Map<Act, List<KeyChord>> = Act.entries.associateWith { if (it == act) to else it.defaults - to.toSet() }
 
-    private val KeyChord.meta get() = (if (ctrl) CTRL else 0) or (if (shift) SHIFT else 0)
+    private val KeyChord.held get() = (if (ctrl) CTRL else 0) or (if (shift) SHIFT else 0)
 
     private fun toldToSystem(): Map<String, List<Pair<Int, Int>>> {
         val groups = mutableListOf<KeyboardShortcutGroup>()
@@ -88,16 +85,17 @@ class ChangedKeysTest {
         compose.runOnIdle { for (act in changeable) compose.activity.doers.begin(act) { done += act } }
         fun does(key: KeyChord): List<Act> {
             done.clear()
-            compose.runOnIdle { compose.activity.press(key.code, key.meta) }
+            compose.runOnIdle { compose.activity.press(key.code, key.held) }
             return done.toList()
         }
 
         for (act in changeable) for (to in kinds(act)) {
             val case = "$act to ${to.map { it.name }}"
-            rig.does { keys.changes.value = mapOf(act to to) }
+            rig.does { graph.shortcuts.give(mapOf(act to to)) }
 
             val table = expected(act, to)
-            assertEquals(case, table.filterValues { it.isNotEmpty() }.entries.associate { (each, its) -> rig.app.getString(each.label) to its.joinToString { it.name } }, shown())
+            val none = rig.app.getString(R.string.keyboard_shortcuts_none)
+            assertEquals(case, table.entries.associate { (each, its) -> rig.app.getString(each.label) to its.joinToString { it.name }.ifEmpty { none } }, shown())
             assertEquals(
                 case,
                 table.filterValues { it.isNotEmpty() }.entries.associate { (each, its) ->
@@ -134,7 +132,7 @@ class ChangedKeysTest {
             compose.runOnUiThread { ShadowDialog.getLatestDialog().window!!.decorView.touchMode(false) }
             rig.on(hasTestTag(RENAME_SAVE)).requestFocus().assertIsFocused()
         }
-        compose.runOnIdle { ShadowDialog.getLatestDialog().press(key.code, key.meta) }
+        compose.runOnIdle { ShadowDialog.getLatestDialog().press(key.code, key.held) }
         if (isStored) {
             runCatching { rig.until { graph.renaming.asked.value == null } }.onFailure { throw AssertionError("$case stores nothing", it) }
         } else {
@@ -151,35 +149,34 @@ class ChangedKeysTest {
         rig.put(HubRows.task(1, "트리 과제"))
 
         for (to in kinds(Act.SAVE)) {
-            rig.does { keys.changes.value = mapOf(Act.SAVE to to) }
-            for (key in to) {
-                rename(key, inField = false, isStored = true)
-                // In a field a page key alone is the field's, as in the window.
-                rename(key, inField = true, isStored = key.ctrl)
-            }
+            rig.does { graph.shortcuts.give(mapOf(Act.SAVE to to)) }
+            for (key in to) for (inField in listOf(false, true)) rename(key, inField, isStored = true)
             for (key in Act.SAVE.defaults - to.toSet()) rename(key, inField = true, isStored = false)
         }
     }
 
-    /** All the letters but those that are the field's own, which the user is not to choose (decision 13). */
-    private val letters = (KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) - "CVXZYAH".map { KeyEvent.KEYCODE_A + (it - 'A') }.toSet()
+    /** All that the user may choose for it: a key that a text field took for itself would be one that does nothing there. */
+    private val chosen = (0..KeyEvent.getMaxKeyCode()).flatMap { code -> listOf(false, true).map { KeyChord(code, ctrl = true, shift = it) } }
+        .filter { refusalOf(it, Act.SAVE) == null }
 
     @Test
-    fun `each letter with Ctrl, and with Shift too, does an act while typing, in the window and in the dialog`() {
+    fun `each key there is to choose does its act while typing and leaves what is typed, in the window and in the dialog`() {
         rig.put(HubRows.task(1, "트리 과제"))
         rig.press(KeyEvent.KEYCODE_F, CTRL)
+        rig.type(hasTestTag(SEARCH_FIELD), "그대로")
         rig.on(hasTestTag(SEARCH_FIELD)).assertIsFocused()
         var saved = 0
         compose.runOnIdle { compose.activity.doers.begin(Act.SAVE) { saved++ } }
-        val chords = letters.flatMap { code -> listOf(false, true).map { KeyChord(code, ctrl = true, shift = it) } }
+        assertEquals((19 + 25) + 2 * (10 + 10 + 2 + 12), chosen.size)
 
-        for ((at, key) in chords.withIndex()) {
-            rig.does { keys.changes.value = mapOf(Act.SAVE to listOf(key)) }
-            compose.runOnIdle { compose.activity.press(key.code, key.meta) }
+        for ((at, key) in chosen.withIndex()) {
+            rig.does { graph.shortcuts.give(mapOf(Act.SAVE to listOf(key))) }
+            compose.runOnIdle { compose.activity.press(key.code, key.held) }
             assertEquals("${key.name} in the window", at + 1, saved)
+            compose.onNode(hasTestTag(SEARCH_FIELD)).assertIsFocused().assertTextContains("그대로")
         }
-        for (key in chords) {
-            rig.does { keys.changes.value = mapOf(Act.SAVE to listOf(key)) }
+        for (key in chosen) {
+            rig.does { graph.shortcuts.give(mapOf(Act.SAVE to listOf(key))) }
             rename(key, inField = true, isStored = true)
         }
     }
