@@ -4,13 +4,19 @@ import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.MainActivity
 import campuslife.android.MainActivity.Destination
+import campuslife.android.R
 import campuslife.android.search.SearchRig
 import campuslife.android.ui.SEARCH_FIELD
 import org.junit.Assert.assertEquals
@@ -56,6 +62,17 @@ class ShellKeysTest {
     }
 
     @Test
+    fun `a number takes the focus off the way to another screen`() {
+        rig.untouched()
+        compose.onAllNodes(hasText(app.getString(R.string.tab_inbox)) and hasClickAction()).onFirst().requestFocus()
+        compose.onNode(isFocused()).assertExists()
+
+        press(KeyEvent.KEYCODE_4, CTRL)
+
+        compose.onNode(isFocused()).assertDoesNotExist()
+    }
+
+    @Test
     fun `digits and Space typed in a text field are its text, with a card beside it too`() {
         openSearch()
         val rated = mutableListOf<Act>()
@@ -97,7 +114,7 @@ class ShellKeysTest {
         assertEquals(Destination.LECTURES, compose.activity.shown)
     }
 
-    /** The system makes a back of an Esc that nothing took, and that would leave the app. */
+    /** Taken each time, so that no system can make a back of it, which would leave the app. */
     @Test
     fun `Esc with nothing open leaves the app as it is, and is taken`() {
         repeat(3) { assertTrue(press(KeyEvent.KEYCODE_ESCAPE)) }

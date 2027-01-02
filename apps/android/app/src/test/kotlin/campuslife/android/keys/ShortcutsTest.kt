@@ -15,7 +15,7 @@ class ShortcutsTest {
     private val shortcuts = Shortcuts(changes)
 
     private fun act(code: Int, meta: Int = 0, typing: Boolean = false): Act? =
-        chordOf(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta))?.let { shortcuts.actOf(it, typing) }
+        chordOf(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta))?.let { shortcuts.table.value.actOf(it, typing) }
 
     @Test
     fun `each key of the table has its act, and the names of the acts are what will be stored`() {
@@ -46,7 +46,7 @@ class ShortcutsTest {
         )
 
         assertEquals(table, table.map { (_, key) -> act(key.first, key.second)?.name to key })
-        assertEquals(table.size, Act.entries.sumOf { shortcuts.keysOf(it).size })
+        assertEquals(table.size, Act.entries.sumOf { shortcuts.table.value.keysOf(it).size })
         assertEquals(table.map { it.first }.toSet(), Act.entries.map { it.name }.toSet())
     }
 
@@ -67,7 +67,7 @@ class ShortcutsTest {
 
     @Test
     fun `no key with Alt or Meta held is an act, nor one with a Shift too many`() {
-        for (act in Act.entries) for (key in shortcuts.keysOf(act)) for (held in listOf(ALT, META, SHIFT, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)) {
+        for (act in Act.entries) for (key in shortcuts.table.value.keysOf(act)) for (held in listOf(ALT, META, SHIFT, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)) {
             assertNull("$act", act(key.code, held or if (key.ctrl) CTRL else 0))
         }
         // The locks are no modifier: Num Lock is on for the number pad.
@@ -95,7 +95,7 @@ class ShortcutsTest {
         )
 
         assertEquals(Act.SAVE, act(KeyEvent.KEYCODE_F, CTRL))
-        assertEquals(emptyList<KeyChord>(), shortcuts.keysOf(Act.SEARCH))
+        assertEquals(emptyList<KeyChord>(), shortcuts.table.value.keysOf(Act.SEARCH))
         assertNull(act(KeyEvent.KEYCODE_S, CTRL))
         assertNull(act(KeyEvent.KEYCODE_1, CTRL))
         assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE))
@@ -104,10 +104,10 @@ class ShortcutsTest {
 
     @Test
     fun `a key is called as it is printed`() {
-        assertEquals(listOf("Ctrl+[", "Ctrl+PageUp", "PageUp"), shortcuts.keysOf(Act.PAGE_PREVIOUS).map { it.name })
+        assertEquals(listOf("Ctrl+[", "Ctrl+PageUp", "PageUp"), shortcuts.table.value.keysOf(Act.PAGE_PREVIOUS).map { it.name })
         assertEquals(
             listOf("Ctrl+S", "Ctrl+1", "Ctrl+=", "Ctrl+-", "Space", "Esc"),
-            listOf(Act.SAVE, Act.GO_HOME, Act.ZOOM_IN, Act.ZOOM_OUT, Act.CARD_REVEAL, Act.BACK).map { shortcuts.keysOf(it).first().name },
+            listOf(Act.SAVE, Act.GO_HOME, Act.ZOOM_IN, Act.ZOOM_OUT, Act.CARD_REVEAL, Act.BACK).map { shortcuts.table.value.keysOf(it).first().name },
         )
         assertEquals("Ctrl+Shift+R", KeyChord(KeyEvent.KEYCODE_R, ctrl = true, shift = true).name)
     }

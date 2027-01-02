@@ -2,6 +2,9 @@ package campuslife.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -742,11 +746,15 @@ class PdfViewTest {
     }
 
     private val doers = doers()
+    private lateinit var window: View
 
     /** A PDF of [pages] pages in a window whose keys [doers] has. */
     private fun keyed(pages: Int, page: Int = 0) {
         val file = pdf()
-        compose.setContent { CompositionLocalProvider(LocalDoers provides doers) { PdfView(file, page = page, onLost = {}, open = opening(slides(pages))) } }
+        compose.setContent {
+            window = LocalView.current
+            CompositionLocalProvider(LocalDoers provides doers) { PdfView(file, page = page, onLost = {}, open = opening(slides(pages))) }
+        }
         at(page + 1, pages)
     }
 
@@ -873,6 +881,35 @@ class PdfViewTest {
             scale(1.5f)
         }
         compose.waitForIdle()
+        assertEquals(text(R.string.pdf_zoom, 150), zoom())
+    }
+
+    /** The system hands on in one event what came since the last frame: each step is how far the fingers spread since the one before. */
+    @Test
+    fun `steps of two fingers that come in one event zoom by all of them`() {
+        keyed(pages = 3)
+        val at = compose.onNodeWithTag(PDF_PAGES_TAG).fetchSemanticsNode().boundsInRoot.center
+        fun fingers(spread: Float) = Array(2) { finger ->
+            MotionEvent.PointerCoords().apply {
+                x = at.x + finger * 10
+                y = at.y
+                pressure = 1f
+                if (finger == 0) setAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR, spread)
+            }
+        }
+        val ids = Array(2) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        fun event(time: Long, action: Int, count: Int, spread: Float) = MotionEvent.obtain(
+            0, time, action, count, ids, fingers(spread), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0, 0, MotionEvent.CLASSIFICATION_PINCH,
+        )!!
+        val second = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val batched = event(20, MotionEvent.ACTION_MOVE, 2, spread = 1.2f).apply { addBatch(28, fingers(spread = 1.25f), 0) }
+        assertEquals(1, batched.historySize)
+
+        compose.runOnUiThread {
+            for (each in listOf(event(0, MotionEvent.ACTION_DOWN, 1, 1f), event(10, second, 2, 1f), batched)) window.dispatchTouchEvent(each)
+        }
+        compose.waitForIdle()
+
         assertEquals(text(R.string.pdf_zoom, 150), zoom())
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.MainActivity
@@ -34,6 +35,7 @@ import campuslife.android.ui.SEARCH_FIELD
 import campuslife.android.ui.TEXT_TAG
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,6 +120,18 @@ open class PlaceKeysTest {
         assertTrue("$made", "!제목 1" in made.single())
     }
 
+    @Test
+    fun `a card of the Inbox with no kind is not made by Ctrl+S`() {
+        var note = ""
+        offMain { note = Shelf(rig.app).note("메모") }
+        compose.goTo(Destination.INBOX)
+        rig.until { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size == 1 }
+        rig.does { graph.inbox.type(note) { it.copy(title = "제목") } }
+        rig.on(hasSetTextAction()).requestFocus()
+
+        assertFalse(rig.press(KeyEvent.KEYCODE_S, CTRL))
+    }
+
     /** The first lines of the text open. */
     private fun first(): String = compose.onNodeWithTag(TEXT_TAG).onChildren().onFirst().fetchSemanticsNode().config.toString()
 
@@ -145,6 +159,18 @@ open class PlaceKeysTest {
             assertTrue(rig.press(back.first, back.second))
             assertEquals("$back", top, first())
         }
+    }
+
+    @Test
+    fun `a page key held down goes on`() {
+        openText(SearchRig(compose, rig.app))
+        rig.press(KeyEvent.KEYCODE_RIGHT_BRACKET, CTRL)
+        val one = first()
+        rig.press(KeyEvent.KEYCODE_LEFT_BRACKET, CTRL)
+
+        rig.press(KeyEvent.KEYCODE_RIGHT_BRACKET, CTRL, repeat = 5)
+
+        assertNotEquals(one, first())
     }
 
     @Test

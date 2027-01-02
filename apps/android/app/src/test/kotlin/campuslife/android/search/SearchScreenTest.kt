@@ -191,7 +191,7 @@ class SearchScreenTest {
         compose.onNode(rig.field).assertDoesNotExist()
     }
 
-    /** Android makes a back of an Esc that nothing took, which would leave the app once nothing is open: the app takes each (#310). */
+    /** The app takes each, so that no system can make a back of one, which would leave the app once nothing is open (#310). */
     private fun esc(scenario: ActivityScenario<MainActivity>) {
         compose.waitForIdle()
         scenario.onActivity { assertTrue(it.press(KeyEvent.KEYCODE_ESCAPE)) }

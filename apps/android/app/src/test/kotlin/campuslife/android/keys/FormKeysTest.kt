@@ -38,12 +38,14 @@ import campuslife.android.ui.RENAME_FIELD
 import campuslife.android.ui.TermDraft
 import campuslife.wire.MutableEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** What is typed in a form, by the keys alone (#310): its first field, Ctrl+S, and an Esc that loses none of it. */
 @RunWith(AndroidJUnit4::class)
@@ -153,6 +155,58 @@ open class FormKeysTest {
     }
 
     @Test
+    fun `an Esc held down leaves the field and closes nothing`() {
+        compose.goTo(Destination.AGENDA)
+        rig.does { graph.agenda.creator.start() }
+        rig.on(hasTestTag(CREATE_TITLE)).assertIsFocused()
+
+        rig.press(KeyEvent.KEYCODE_ESCAPE, repeat = 20)
+
+        compose.onNode(hasTestTag(CREATE_SCREEN)).assertExists()
+    }
+
+    @Test
+    fun `a fold brings the first focus back to no form`() {
+        compose.goTo(Destination.AGENDA)
+        rig.does { graph.agenda.creator.start() }
+        rig.on(hasTestTag(CREATE_TITLE)).assertIsFocused()
+        esc()
+
+        compose.activityRule.scenario.recreate()
+
+        rig.on(hasTestTag(CREATE_TITLE)).assertIsNotFocused()
+    }
+
+    @Test
+    fun `a due time left half typed takes no focus as its item opens`() {
+        rig.put(HubRows.task(1, "트리 과제"), HubRows.task(2, "둘"))
+        fun open(at: Int) {
+            compose.runOnUiThread { compose.activity.openItem(HubRows.id(at)) }
+            compose.waitForIdle()
+        }
+        open(1)
+        rig.on(rig.button(R.string.item_due_move)).performScrollTo().performClick()
+        rig.type(hasTestTag(ITEM_DUE_DATE), "2099-03-05")
+
+        open(2)
+        open(1)
+
+        rig.on(hasTestTag(ITEM_DUE_DATE)).assertIsNotFocused()
+    }
+
+    @Test
+    fun `a field that leaves the screen ends the typing`() {
+        compose.goTo(Destination.AGENDA)
+        rig.does { graph.agenda.creator.start() }
+        rig.on(hasTestTag(CREATE_TITLE)).assertIsFocused()
+        assertTrue(compose.activity.doers.typing)
+
+        rig.does { graph.agenda.creator.cancel() }
+
+        assertFalse(compose.activity.doers.typing)
+    }
+
+    @Test
     @Config(qualifiers = "+keyshidden-nokeys")
     fun `without a keyboard no form takes the focus as it opens`() {
         compose.goTo(Destination.AGENDA)
@@ -181,5 +235,41 @@ class FormKeysUnfoldedTest : FormKeysTest() {
 
         rig.until { rows("item").any { "트리 과제 둘째" in it } }
         rig.until { graph.renaming.asked.value == null }
+    }
+
+    @Test
+    fun `with a term open beside it the lead alone is stored from its field`() {
+        compose.goTo(Destination.CAMPUS)
+        rig.does { graph.campus.edit(Editing.Term(null, TermDraft(title = "봄", year = "2027", startsOn = "2027-03-02", endsOn = "2027-06-20"))) }
+        val lead = hasText(rig.app.getString(R.string.alarm_lead_minutes)) and hasSetTextAction()
+        rig.on(lead).requestFocus()
+        rig.on(lead).performTextReplacement("25")
+
+        rig.press(KeyEvent.KEYCODE_S, CTRL)
+
+        rig.until { graph.campus.classAlarms().leadMinutes == 25 }
+        assertNotNull("the term stays open", graph.campus.forms.value.shown)
+    }
+
+    /** The one place where an Esc in a text field closes what it is in (D59): beside its field a dialog has nothing to go to. */
+    @Test
+    fun `one Esc closes the dialog of a name, which keeps what was typed, and leaves what is under it`() {
+        rig.put(HubRows.task(1, "트리 과제"))
+        compose.goTo(Destination.AGENDA)
+        rig.does { graph.agenda.creator.start() }
+        rig.type(hasTestTag(CREATE_TITLE), "새 과제")
+        val ask = { rig.does { graph.renaming.ask(EntityRef(MutableEntity.ITEM, HubRows.id(1))) } }
+        val field = hasTestTag(RENAME_FIELD) and hasAnyAncestor(isDialog())
+        ask()
+        rig.type(field, " 둘째")
+
+        compose.runOnIdle { ShadowDialog.getLatestDialog().press(KeyEvent.KEYCODE_ESCAPE) }
+        compose.waitForIdle()
+
+        compose.onNode(field).assertDoesNotExist()
+        rig.on(hasTestTag(CREATE_TITLE)).assertTextContains("새 과제")
+        assertEquals(Destination.AGENDA, compose.activity.shown)
+        ask()
+        rig.on(field).assertTextContains("트리 과제 둘째")
     }
 }

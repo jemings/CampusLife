@@ -11,25 +11,20 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import campuslife.android.CampusLifeApplication
 import campuslife.android.MainActivity
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
 import campuslife.android.goTo
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
 
 /** Where the app tells of its keys: the list of the system and the settings (#310 decisions 7 and 13). One key is changed, as its user will. */
 @RunWith(AndroidJUnit4::class)
@@ -37,16 +32,8 @@ import org.robolectric.util.ReflectionHelpers
 class ShortcutListTest {
     private val compose = createAndroidComposeRule<MainActivity>()
 
-    /** Before the activity, which has the keys of the graph there is. */
-    private val changed = object : ExternalResource() {
-        override fun before() {
-            val graph = (RuntimeEnvironment.getApplication() as CampusLifeApplication).graph
-            ReflectionHelpers.setField(graph, "shortcuts\$delegate", lazyOf(Shortcuts(MutableStateFlow(mapOf(Act.SEARCH to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)))))))
-        }
-    }
-
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(changed).around(compose)
+    val rules: RuleChain = RuleChain.outerRule(ChangedKeys(Act.SEARCH to listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)))).around(compose)
 
     private val rig by lazy { KeysRig(compose) }
     private val app get() = rig.app

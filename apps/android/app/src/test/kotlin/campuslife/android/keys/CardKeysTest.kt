@@ -81,6 +81,7 @@ open class CardKeysTest {
         assertEquals(Rating.entries, recorded)
     }
 
+    /** The second answer comes up under a key that is still down; what stores the first alone hides no more than that one. */
     @Test
     fun `a key held down rates one card`() {
         begin()
@@ -88,8 +89,14 @@ open class CardKeysTest {
 
         press(KeyEvent.KEYCODE_3, repeat = 20)
         until { rated() == 1 }
-
         assertFalse(round!!.revealed)
+        press(KeyEvent.KEYCODE_SPACE)
+        compose.runOnIdle { compose.activity.dispatchKeyEvent(KeyEvent(0, 30, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_3, 21, 0)) }
+        compose.waitForIdle()
+
+        assertTrue(round!!.revealed)
+        assertFalse(round!!.storing)
+        assertEquals(1, rated())
     }
 
     @Test
