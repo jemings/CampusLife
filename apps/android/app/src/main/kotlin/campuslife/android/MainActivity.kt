@@ -1,5 +1,6 @@
 package campuslife.android
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -190,7 +191,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Every key comes here first; what Compose has no use of comes to [onKeyDown] (#310 decision 1). */
+    /**
+     * Every key comes here first; what Compose has no use of comes to [onKeyDown] (#310 decision 1). It is the framework's own public
+     * method, which AndroidX marks as its own where it overrides it.
+     */
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = doers.takeAhead(event) || super.dispatchKeyEvent(event)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = doers.take(event) || super.onKeyDown(keyCode, event)
