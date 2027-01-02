@@ -91,9 +91,6 @@ internal fun Modifier.focusArea(requester: FocusRequester): Modifier {
 private class Here {
     var at: LayoutCoordinates? = null
     var isFocused = false
-
-    /** It lost the focus only as it was turned off. */
-    var isOwed = false
 }
 
 /** The first field of a form takes the focus as the user opens it, once: a fold does not bring it back from elsewhere. */
@@ -110,25 +107,40 @@ internal fun Modifier.firstFocus(): Modifier {
 }
 
 /**
- * What had the focus as it was turned off, not [enabled], takes it again once it is on, where neither another field nor a button
- * took it meanwhile.
+ * What had the focus as it was turned off, not [enabled], takes it again once it is on, where the user gave it to neither another
+ * field nor a button meanwhile.
  */
 @Composable
 internal fun Modifier.keepsFocus(enabled: Boolean): Modifier {
     val field = remember { FocusRequester() }
-    val here = remember { Here() }
+    val turned = remember { Turned() }
     val isOn by rememberUpdatedState(enabled)
     val typed = hasKeyboard()
     val shell = LocalShellFocus.current
     val doers = LocalDoers.current
     LaunchedEffect(enabled) {
-        if (enabled && here.isOwed && typed && !doers.typing && shell.child == null) field.requestFocus()
-        if (enabled) here.isOwed = false
+        if (!enabled) {
+            turned.fellTo = shell.child
+        } else if (turned.isOwed) {
+            turned.isOwed = false
+            val isUntouched = !doers.typing && (shell.child == null || shell.child === turned.fellTo)
+            if (typed && isUntouched) field.requestFocus()
+        }
     }
     return focusRequester(field).onFocusChanged {
-        if (here.isFocused && !it.isFocused && !isOn) here.isOwed = true
-        here.isFocused = it.isFocused
+        if (turned.hadFocus && !it.isFocused && !isOn) turned.isOwed = true
+        turned.hadFocus = it.isFocused
     }
+}
+
+private class Turned {
+    var hadFocus = false
+
+    /** It lost the focus only as it was turned off. */
+    var isOwed = false
+
+    /** What the window gave the focus to in its place, if it did. */
+    var fellTo: LayoutCoordinates? = null
 }
 
 /**

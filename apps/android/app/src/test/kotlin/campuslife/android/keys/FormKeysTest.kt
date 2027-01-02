@@ -28,7 +28,9 @@ import campuslife.android.data.EntityRef
 import campuslife.android.goTo
 import campuslife.android.ui.CREATE_SCREEN
 import campuslife.android.ui.CREATE_TITLE
+import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CampusModel.Editing
+import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.ITEM_DUE_DATE
 import campuslife.android.ui.ITEM_DUE_TIME
 import campuslife.android.ui.ITEM_REMINDER_DATE
@@ -37,6 +39,8 @@ import campuslife.android.ui.QUICK_NOTE_TEXT
 import campuslife.android.ui.RENAME_FIELD
 import campuslife.android.ui.TermDraft
 import campuslife.wire.MutableEntity
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -152,6 +156,34 @@ open class FormKeysTest {
         rig.type(hasTestTag(ITEM_REMINDER_TIME), "09:00")
         save()
         rig.until { rows("item").single().contains("2099-03-04") }
+    }
+
+    /** The fields are off while it is stored, and the window gives the focus to some button then. */
+    @Test
+    fun `a term the store refuses has the focus in the field it was typed in`() {
+        val name = hasText(rig.app.getString(R.string.campus_title)) and hasSetTextAction()
+        compose.goTo(Destination.CAMPUS)
+        rig.untouched()
+        val isBusy = CountDownLatch(1)
+        val ends = CountDownLatch(1)
+        val busy = thread { graph.db.runInTransaction { isBusy.countDown(); ends.await() } }
+        isBusy.await()
+        // What was pressed for before waits for the database, and the term for it.
+        rig.does {
+            graph.campus.edit(Editing.Course(null, CourseDraft(title = "자료구조")))
+            graph.campus.save()
+            graph.campus.edit(Editing.Term(null, TermDraft(title = "봄", year = "2027", startsOn = "2027-03-02", endsOn = "2027-01-20")))
+        }
+        rig.type(name, " 학기")
+
+        save()
+        assertEquals(true to false, graph.campus.forms.value.shown?.storing to compose.activity.doers.typing)
+        ends.countDown()
+        busy.join()
+
+        rig.until { graph.campus.forms.value.shown?.notice == CampusModel.Notice.REFUSED }
+        assertTrue(compose.activity.doers.typing)
+        rig.on(name).assertIsFocused()
     }
 
     @Test
