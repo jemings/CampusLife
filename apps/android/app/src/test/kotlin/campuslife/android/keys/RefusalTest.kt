@@ -67,6 +67,15 @@ class RefusalTest {
     }
 
     @Test
+    fun `what a refusal tells the user to press may be chosen`() {
+        for (act in Act.entries) for (code in 0..KeyEvent.getMaxKeyCode()) for (meta in helds) {
+            val key = chord(code, meta)
+            // The one says so, and the other that it is only without Ctrl that it may not be.
+            if (refusalOf(key, act) in setOf(Refusal.NEEDS_CTRL, Refusal.PAGES_ONLY)) assertNull("$act, ${key.name}", refusalOf(key.copy(ctrl = true), act))
+        }
+    }
+
+    @Test
     fun `each refusal says why`() {
         fun why(code: Int, meta: Int = CTRL, act: Act = Act.SAVE) = refusalOf(chord(code, meta), act)
         for (meta in listOf(ALT, META, CTRL or ALT, CTRL or SHIFT or META)) assertEquals(Refusal.ALT_OR_COMMAND, why(KeyEvent.KEYCODE_J, meta))
@@ -81,6 +90,9 @@ class RefusalTest {
         }
         for (act in listOf(Act.SAVE, Act.CARD_GOOD)) assertEquals(Refusal.PAGES_ONLY, why(KeyEvent.KEYCODE_PAGE_UP, 0, act))
         assertEquals(Refusal.NEEDS_CTRL, why(KeyEvent.KEYCODE_J, 0))
+        assertEquals("as it may be with Ctrl", Refusal.NEEDS_CTRL, why(KeyEvent.KEYCODE_C, SHIFT))
+        assertEquals("as it may not be with Ctrl either", Refusal.FOR_TEXT, why(KeyEvent.KEYCODE_C, 0))
+        assertEquals(Refusal.LANGUAGE, why(KeyEvent.KEYCODE_SPACE, 0))
         assertEquals(Refusal.NEEDS_CTRL, why(KeyEvent.KEYCODE_J, SHIFT, Act.CARD_GOOD))
         assertEquals(Refusal.NO_KEY, why(KeyEvent.KEYCODE_VOLUME_UP))
     }

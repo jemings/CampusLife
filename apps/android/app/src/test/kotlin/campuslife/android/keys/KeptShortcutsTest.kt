@@ -6,6 +6,10 @@ import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,7 +111,8 @@ class KeptShortcutsTest {
         shortcuts.change(Act.SAVE, Act.SAVE.defaults)
 
         assertEquals(listOf(listOf(s), listOf(f), listOf(j)), listOf(Act.SAVE, Act.SEARCH, Act.GO_HOME).map { shortcuts.keys(it) })
-        assertEquals(mapOf("GO_HOME" to "ctrl+38"), prefs.all)
+        // What the user gave the search is its own still, with what is left of it.
+        assertEquals(mapOf("GO_HOME" to "ctrl+38", "SEARCH" to "ctrl+34"), prefs.all)
     }
 
     @Test
@@ -119,6 +124,72 @@ class KeptShortcutsTest {
 
         for (now in listOf(shortcuts, nextStart())) for (act in Act.entries) assertEquals("$act", act.defaults, now.keys(act))
         assertEquals(emptyMap<String, Any>(), prefs.all)
+    }
+
+    @Test
+    fun `a key taken away stays away after another act had it for a while, at the next start too`() {
+        shortcuts.change(Act.SAVE, emptyList())
+        shortcuts.change(Act.PAGE_NEXT, Act.PAGE_NEXT.defaults.drop(1))
+        shortcuts.change(Act.SEARCH, listOf(f, s))
+        shortcuts.change(Act.SEARCH, listOf(f, Act.PAGE_NEXT.defaults.first()))
+        shortcuts.change(Act.SEARCH, listOf(f))
+
+        for (now in listOf(shortcuts, nextStart())) assertEquals(listOf(emptyList(), Act.PAGE_NEXT.defaults.drop(1)), listOf(Act.SAVE, Act.PAGE_NEXT).map { now.keys(it) })
+
+        shortcuts.change(Act.SAVE, Act.SAVE.defaults)
+        assertEquals(listOf(s), shortcuts.keys(Act.SAVE))
+    }
+
+    /** What the user gave an act stays all it has, though what is left of it is what the act had at first. */
+    @Test
+    fun `after any row of changes each act has what the user last gave it, less what others were given since`() {
+        val free = Act.entries.filter { !it.isFixed }
+        val some = (free.flatMap { it.defaults } + listOf(j, ctrl(KeyEvent.KEYCODE_K), ctrl(KeyEvent.KEYCODE_L))).distinct()
+        for (seed in 0 until 2_000) {
+            val at = Random(seed)
+            var disk = emptyMap<String, String>()
+            val own = Shortcuts { to -> true.also { disk = to.entries.mapNotNull { (act, its) -> its?.let { act to it } }.toMap() } }
+            val given = mutableMapOf<Act, List<KeyChord>>()
+            val row = mutableListOf<String>()
+            // Few acts, so that one key goes round them.
+            val these = free.shuffled(at).take(3)
+            repeat(12) {
+                val act = these.random(at)
+                val to = if (at.nextInt(5) == 0) act.defaults else (some.filter { refusalOf(it, act) == null && (it in these.flatMap { each -> each.defaults } || at.nextInt(8) == 0) }).shuffled(at).take(at.nextInt(act.most + 1))
+                own.change(act, to)
+                row += "$act: ${to.map { it.name }}"
+                for ((other, its) in given.toMap()) given[other] = its - to.toSet()
+                // "처음 값으로" is what gives it up.
+                if (to == act.defaults) given -= act else given[act] = to
+                val others = given.values.flatten().toSet()
+                for (each in free) for (now in listOf(own, Shortcuts(disk))) assertEquals("seed $seed, $row: $each", given[each] ?: (each.defaults - others), now.keys(each))
+            }
+        }
+    }
+
+    /** A restore puts them back from a thread of its own, while the page is there. */
+    @Test
+    fun `two changes at once leave on the disk what is in memory, and both of them`() {
+        val isIn = CountDownLatch(1)
+        val isOver = CountDownLatch(1)
+        var disk = emptyMap<String, String?>()
+        val own = Shortcuts { to ->
+            disk = to
+            if (isIn.count > 0) {
+                isIn.countDown()
+                // The other may come in between what is on the disk and what is in memory, if anything lets it.
+                isOver.await(500, TimeUnit.MILLISECONDS)
+            }
+            true
+        }
+        val first = thread { own.putBack(mapOf("SAVE" to "ctrl+38")) }
+        isIn.await()
+        val second = thread { own.change(Act.SEARCH, listOf(k)).also { isOver.countDown() } }
+        first.join()
+        second.join()
+
+        assertEquals(mapOf("SAVE" to "ctrl+38", "SEARCH" to "ctrl+shift+39"), own.kept())
+        assertEquals(own.kept(), disk.filterValues { it != null })
     }
 
     @Test

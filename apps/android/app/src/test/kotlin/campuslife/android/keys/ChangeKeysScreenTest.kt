@@ -150,6 +150,32 @@ class ChangeKeysScreenTest {
     }
 
     @Test
+    fun `while a key is asked for the arrows go through the dialog, and Back leaves it`() {
+        open(Act.SAVE)
+        press(j.code, CTRL)
+        rig.on(store).assertIsFocused()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        rig.on(giveUp).assertIsFocused()
+        assertFalse("the phone's own", press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(listOf(words(R.string.key_now, "Ctrl+J")), said())
+
+        press(KeyEvent.KEYCODE_BACK)
+
+        assertFalse(isOpen())
+        assertEquals(listOf(s), keys(Act.SAVE))
+    }
+
+    @Test
+    fun `the key it has is told to be its own, in its place too`() {
+        open(Act.SAVE)
+
+        press(s.code, CTRL)
+
+        assertEquals(listOf(words(R.string.key_now, "Ctrl+S"), words(R.string.key_already, "Ctrl+S")), said())
+        rig.on(store).assertIsNotEnabled()
+    }
+
+    @Test
     fun `a key of another act moves once that is stored, and what that act has left is told before`() {
         open(Act.SAVE)
         press(KeyEvent.KEYCODE_F, CTRL)
@@ -191,6 +217,7 @@ class ChangeKeysScreenTest {
             assertEquals(listOf(words(R.string.key_now, "Ctrl+J"), words(R.string.key_refused, name, words(why.why))), said())
         }
         assertEquals(listOf(s), keys(Act.SAVE))
+        press(k.code, CTRL)
         press(j.code, CTRL)
         for (held in listOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT, KeyEvent.KEYCODE_ALT_RIGHT)) press(held)
         assertEquals("what is held on the way to a key is none", listOf(words(R.string.key_now, "Ctrl+J")), said())
@@ -265,6 +292,14 @@ class ChangeKeysScreenTest {
 
         rig.until { !isOpen() }
         assertEquals(listOf(j, k), keys(Act.SAVE))
+
+        // The one left takes the place of the one taken away, and the next key its own.
+        open(Act.SAVE)
+        rig.on(chip(k)).performClick()
+        rig.on(button(R.string.key_take_away)).performClick()
+        rig.on(chip(j)).assertIsSelected()
+        press(s.code, CTRL)
+        assertEquals(listOf(words(R.string.key_now, "Ctrl+S")), said())
     }
 
     @Test
@@ -282,9 +317,58 @@ class ChangeKeysScreenTest {
     }
 
     @Test
-    fun `what could not be stored is told, and the keys are as before`() {
-        ReflectionHelpers.setField(rig.graph, "shortcuts\$delegate", lazyOf(Shortcuts { false }))
+    fun `a fold keeps the place chosen`() {
+        open(Act.SAVE)
+        rig.on(button(R.string.key_add)).performClick()
+        press(j.code, CTRL)
+
         compose.activityRule.scenario.recreate()
+
+        rig.on(chip(j)).assertIsSelected()
+        press(k.code, CTRL)
+        assertEquals(listOf(words(R.string.key_now, "Ctrl+S, Ctrl+K")), said())
+    }
+
+    /** The app with keys that are stored only while this [holds]. */
+    private fun storedWhile(holds: () -> Boolean) {
+        ReflectionHelpers.setField(rig.graph, "shortcuts\$delegate", lazyOf(Shortcuts { holds() }))
+        compose.activityRule.scenario.recreate()
+    }
+
+    @Test
+    fun `what all back could not store is told until it is tried again or anything is stored`() {
+        var isFull = false
+        val told = hasText(words(R.string.keyboard_shortcuts_not_stored))
+        val allBack = rig.button(R.string.keyboard_shortcuts_all_back)
+        storedWhile { !isFull }
+        rig.does { shortcuts.change(Act.SAVE, listOf(j)) }
+        fun fail() {
+            isFull = true
+            rig.on(allBack).performScrollTo().performClick()
+            rig.on(button(R.string.key_back)).performClick()
+            rig.until { !isOpen() }
+            rig.on(told).assertExists()
+            assertEquals(listOf(j), keys(Act.SAVE))
+        }
+
+        fail()
+        rig.on(allBack).performScrollTo().performClick()
+        compose.onNode(told).assertDoesNotExist()
+        rig.on(giveUp).performClick()
+
+        fail()
+        isFull = false
+        open(Act.SEARCH)
+        press(k.code, CTRL)
+        rig.on(store).performClick()
+        rig.until { !isOpen() }
+        assertEquals(listOf(k), keys(Act.SEARCH))
+        compose.onNode(told).assertDoesNotExist()
+    }
+
+    @Test
+    fun `what could not be stored is told, and the keys are as before`() {
+        storedWhile { false }
         open(Act.SAVE)
         press(j.code, CTRL)
 
@@ -293,6 +377,8 @@ class ChangeKeysScreenTest {
         assertEquals(words(R.string.keyboard_shortcuts_not_stored), said().last())
         rig.on(store).assertIsEnabled()
         assertEquals(listOf(s), keys(Act.SAVE))
+        press(k.code, CTRL)
+        assertEquals("and no longer than until the next key", listOf(words(R.string.key_now, "Ctrl+K")), said())
     }
 
     @Test
