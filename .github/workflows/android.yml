@@ -110,10 +110,16 @@ jobs:
         env:
           OWNER_SEED: ${{ inputs.owner_seed }}
         run: uv run --frozen python tests/owner_cases.py "$RUNNER_TEMP/owner-cases" ${OWNER_SEED:+"--seed=$OWNER_SEED"}
-      - name: The owner's rules answer them as the Hub did
-        if: ${{ !cancelled() && steps.cases.outcome == 'success' }}
+      - name: Random backups, answered by the reference (#312, D54)
+        id: backups
+        if: ${{ !cancelled() && !inputs.whole }}
+        working-directory: packages/api-contracts
+        run: uv run --frozen python tests/backup_cases.py "$RUNNER_TEMP/backup-cases"
+      - name: The phone answers them as the Hub and the reference did
+        if: ${{ !cancelled() && steps.cases.outcome == 'success' && steps.backups.outcome == 'success' }}
         env:
           CAMPUSLIFE_OWNER_CASES: ${{ runner.temp }}/owner-cases
+          CAMPUSLIFE_BACKUP_CASES: ${{ runner.temp }}/backup-cases
         run: gradle --continue --warning-mode all :owner:test :app:testDebugUnitTest
       - name: Compare the harness output with the contract fixtures
         working-directory: packages/api-contracts

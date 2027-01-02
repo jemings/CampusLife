@@ -27,6 +27,45 @@ internal fun readJson(text: String): JsonElement? = try {
 
 internal fun readJsonObject(text: String): JsonObject? = readJson(text) as? JsonObject
 
+/**
+ * As [readJson], for JSON that anybody may have written: a name that is twice in an object, a control character within a text
+ * and more than [DEEPEST] values within each other are refused too.
+ */
+internal fun readStrictly(text: String): JsonElement? = if (isSaidOnce(text)) readJson(text) else null
+
+/** Judges only what the parser does not notice: what is no JSON at all may pass. */
+private fun isSaidOnce(text: String): Boolean {
+    val names = ArrayList<HashSet<String>>()
+    var at = 0
+    while (at < text.length) {
+        when (text[at]) {
+            '{', '[' -> if (names.size == DEEPEST) return false else names += HashSet<String>()
+            '}', ']' -> if (names.isEmpty()) return false else names.removeAt(names.lastIndex)
+            '"' -> {
+                val end = endOfText(text, at) ?: return false
+                val next = (end + 1 until text.length).firstOrNull { text[it] !in " \t\n\r" }
+                val isName = next != null && text[next] == ':'
+                if (isName && names.lastOrNull()?.add(readJson(text.substring(at, end + 1)).textOrNull() ?: return false) != true) return false
+                at = end
+            }
+        }
+        at++
+    }
+    return true
+}
+
+/** Where the text that begins at [start] has its closing quote; null when it has none, or a control character before it. */
+private fun endOfText(text: String, start: Int): Int? {
+    var at = start + 1
+    while (at < text.length && text[at] != '"') {
+        if (text[at] < ' ') return null
+        at += if (text[at] == '\\') 2 else 1
+    }
+    return at.takeIf { it < text.length }
+}
+
+private const val DEEPEST = 200
+
 /** A row this module wrote, or was seeded with. */
 internal fun rowJson(data: String): JsonObject = checkNotNull(readJsonObject(data)) { "a row's data is a JSON object" }
 
@@ -86,8 +125,18 @@ fun canonicalJson(json: String): String = canonical(requireNotNull(readJson(json
 internal fun canonical(value: JsonElement): String = StringBuilder().also { it.writeCanonical(value) }.toString()
 
 /** sha256, lowercase hex, of the UTF-8 bytes of [text]. */
-fun sha256Hex(text: String): String =
-    MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+fun sha256Hex(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).hex()
+
+internal fun ByteArray.hex(): String {
+    val text = CharArray(size * 2)
+    for (at in indices) {
+        text[at * 2] = HEX[(this[at].toInt() shr 4) and 0xf]
+        text[at * 2 + 1] = HEX[this[at].toInt() and 0xf]
+    }
+    return String(text)
+}
+
+private const val HEX = "0123456789abcdef"
 
 /** What created_content holds of the JSON an id was created from. */
 internal fun contentSha256(content: JsonObject): String = sha256Hex(canonical(content))
@@ -128,7 +177,7 @@ internal val BY_CODE_POINT: Comparator<String> = Comparator { one, other ->
     }
 }
 
-private fun StringBuilder.writeQuoted(text: String) {
+internal fun StringBuilder.writeQuoted(text: String) {
     append('"')
     for (letter in text) {
         when (letter) {

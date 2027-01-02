@@ -131,7 +131,7 @@ class RepositoriesTest {
         val repo = gitHub.repo(files = arrayOf("README.md", "notes/2026/a.md", "campuslife/mine.txt"))
         gitHub.install(repo)
 
-        assertEquals(Choice.HoldsOther(Found(repo.id, gitHub.user.id, repo.fullName, null)), repositories.choose(me, repo.id))
+        assertEquals(Choice.HoldsOther(Found(repo.id, gitHub.user.id, repo.fullName, null, repo.branch)), repositories.choose(me, repo.id))
         assertTrue(connection.now() is Connection.Unchosen)
 
         assertTrue(repositories.choose(me, repo.id, evenSo = true) is Choice.Made)
@@ -401,7 +401,7 @@ class RepositoriesTest {
     @Test
     fun `the one function before an upload says whether it may be written to, each time anew`() {
         val repo = chosenRepo()
-        assertEquals(Standing.Fit(connection.now().chosen!!), repositories.standing())
+        assertEquals(Standing.Fit(connection.now().chosen!!, repo.branch), repositories.standing())
 
         fun refused(why: Unfit, change: () -> Unit, back: () -> Unit) {
             change()

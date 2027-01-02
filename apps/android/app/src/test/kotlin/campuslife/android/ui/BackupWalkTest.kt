@@ -194,6 +194,7 @@ class BackupWalkTest {
                         val saidAlready = press == Press.Of.MAKE && (before as Choosing.Listed).name.fault == NewName.Fault.Refused
                         assertTrue("$press does nothing in $before", state != before || requests > asked || saidAlready)
                     }
+                    is Press.GoOn -> error("there is no backup in this walk")
                     is Press.Open -> did("a page") { model.opened(noBrowser = random.nextInt(3) == 0) }
                 }
                 is Part.Row -> {

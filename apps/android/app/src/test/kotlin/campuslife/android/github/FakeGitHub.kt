@@ -24,10 +24,11 @@ import org.junit.rules.ExternalResource
  * GitHub as its documentation of 2027-01-02 describes it, in memory: the sign-in, the pages a user presses through and the part
  * of the REST API the app uses. No real GitHub is ever asked. The account, the repositories, their branches and ids are others in
  * every test, so nothing in the app can go by one it knows. A request it does not know, or to a repository other than [chosen]
- * once that is set, fails the test that is under this rule.
+ * once that is set, fails the test that is under this rule, and so does a write into a repository that it was not asked about right
+ * before, as D58 has it.
  */
 class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResource(), GitHubHttp {
-    class Repo(val id: Long, owner: Account, name: String, val branch: String) {
+    class Repo(val id: Long, owner: Account, name: String, var branch: String) {
         var owner = owner
             set(value) {
                 former += fullName
@@ -47,8 +48,10 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         var push = true
         var description: String? = null
 
+        val git = FakeGit { branch }
+
         /** Files by path; none in an empty repository. */
-        val files = mutableMapOf<String, String>()
+        val files get() = git.files
         val fullName: String get() = "${owner.login}/$name"
     }
 
@@ -82,10 +85,17 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
     var onTheWayBack: (Ask) -> Unit = {}
 
     private val outside = mutableListOf<String>()
+
+    /** The writes into a repository that no answer on that repository stood right before. */
+    private val unasked = mutableListOf<String>()
+    private var answeredOn: Long? = null
     private val codes = mutableMapOf<String, Code>()
     private val grants = mutableListOf<Grant>()
 
-    override fun after() = assertEquals("requests GitHub does not know, or about a repository that was not chosen", emptyList<String>(), outside)
+    override fun after() {
+        assertEquals("requests GitHub does not know, or about a repository that was not chosen", emptyList<String>(), outside)
+        assertEquals("writes without the question whether the repository may be written to", emptyList<String>(), unasked)
+    }
 
     fun repo(name: String = word("repo"), owner: Account = user, vararg files: String): Repo =
         Repo(Random.nextLong(1, 1L shl 40), owner, name, word("branch")).also { repo -> files.forEach { repo.files[it] = "synthetic" } }
@@ -143,10 +153,17 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         val uri = URI(ask.url.text)
         asked += "${ask.method} ${uri.rawPath}"
         ask.token?.let { tokensSeen += it }
+        val into = INTO.matchEntire(uri.path)?.groupValues?.get(1)?.toLong()
+        if (ask.method != "GET" && into != null && into != answeredOn) unasked += asked.last()
+        val about = ABOUT.matchEntire(uri.path)?.groupValues?.get(1)?.toLong()
+        val before = answeredOn
+        answeredOn = null
         instead(ask)?.let { return it }
         val body = ask.body?.let { payload -> payload.open().use { it.readBytes() }.also { assertEquals(payload.length, it.size.toLong()) } }?.decodeToString()
         val answer = if (uri.host == "github.com") signIn(ask, uri, body) else api(ask, uri, body)
         onTheWayBack(ask)
+        // A request that was refused for its token, and the sign-in for another, come between the two at most.
+        answeredOn = if (answer.status == 401 || uri.host == "github.com") before else about.takeIf { answer.status == 200 }
         return answer
     }
 
@@ -190,6 +207,7 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
         val path = uri.path.trimEnd('/').split("/").drop(1)
         return when {
             ask.method == "POST" && path == listOf("user", "repos") -> make(json(body))
+            path[0] == "repositories" && path.size > 2 && (path[2] == "git" || ask.method != "GET") -> git(ask, path[1].toLong(), path.drop(2), body)
             ask.method != "GET" -> unknown(ask)
             path == listOf("user") -> answer(200, accountJson(user))
             path == listOf("user", "installations") -> paged(uri, "installations", installations.map(::installationJson))
@@ -207,13 +225,22 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
 
     private fun repository(ask: Ask, id: Long, rest: List<String>): Answer {
         if (chosen != null && id != chosen) return unknown(ask)
-        val repo = installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.id == id } ?: return missing()
+        val repo = seen(id) ?: return missing()
         return when {
             rest.isEmpty() -> answer(200, repoJson(repo))
             rest[0] == "contents" -> contents(repo, rest.drop(1).joinToString("/"))
             else -> unknown(ask)
         }
     }
+
+    private fun git(ask: Ask, id: Long, rest: List<String>, body: String?): Answer {
+        if (chosen != null && id != chosen) return unknown(ask)
+        val repo = seen(id) ?: return missing()
+        if (ask.method != "GET" && !repo.push) return answer(403, message("Resource not accessible by integration"))
+        return repo.git.answer(ask.method, rest, body?.let(::json)) ?: unknown(ask)
+    }
+
+    private fun seen(id: Long): Repo? = installations.filter { !it.suspended }.flatMap { it.repositories }.firstOrNull { it.id == id }
 
     private fun contents(repo: Repo, folder: String): Answer {
         if (repo.files.isEmpty()) return answer(404, message("This repository is empty."))
@@ -288,6 +315,8 @@ class FakeGitHub(private val clock: Clock = Clock.systemUTC()) : ExternalResourc
     companion object {
         private const val CLIENT_ID = "Iv23lis8wXXfaSYvcpC6"
         private const val REDIRECT = "campuslife://github"
+        private val ABOUT = Regex("/repositories/([0-9]+)/?")
+        private val INTO = Regex("/repositories/([0-9]+)/.+")
 
         fun answer(status: Int, body: JsonElement, vararg headers: Pair<String, String>) = Answer(status, mapOf(*headers), body.toString().encodeToByteArray())
 

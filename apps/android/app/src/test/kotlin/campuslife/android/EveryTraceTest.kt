@@ -26,6 +26,7 @@ import campuslife.android.search.Shelf
 import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.DeletingModel
+import campuslife.android.ui.TestClock
 import campuslife.android.ui.toBundle
 import campuslife.wire.AttachmentRole
 import campuslife.wire.Capture
@@ -50,12 +51,15 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.security.MessageDigest
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -367,6 +371,30 @@ class EveryTraceTest {
         graph.upkeep.run()
 
         assertEquals(emptyList<Any>(), graph.agenda.creator.typed())
+        assertEquals(null, graph.agenda.editor.reminder.value)
+    }
+
+    /** No one deletes it for good: the daily upkeep finds that its days in the trash are over. */
+    @Test
+    fun `an item that leaves the trash after thirty days leaves no typed words`() = offMain {
+        var passed = Duration.ZERO
+        val begun = Instant.parse("2026-03-02T00:00:00Z")
+        ReflectionHelpers.setField(app, "graph\$delegate", lazyOf(AppGraph(app, TestClock { begun + passed }, elapsed = { passed.toMillis() })))
+        val item = graph.items.create(ItemData(ItemKind.TASK, "$SECRET 할 일", fields = TaskFields(Progress.PLANNED).toJson()))
+        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.type { it.copy(body = "$SECRET 적던 것") }
+        graph.agenda.editor.typeReminder(item, "2026-03-05", "08:00")
+        graph.items.delete(EntityRef(MutableEntity.ITEM, item))
+        graph.upkeep.run()
+        passed += Duration.ofDays(29)
+        graph.upkeep.run()
+        assertTrue("it can still be taken back", words().any { SECRET in it })
+
+        passed += Duration.ofDays(2)
+        graph.upkeep.run()
+
+        assertEquals(null, graph.db.cache().get("item", item))
+        assertEquals(emptyList<String>(), words().filter { SECRET in it || item in it })
         assertEquals(null, graph.agenda.editor.reminder.value)
     }
 

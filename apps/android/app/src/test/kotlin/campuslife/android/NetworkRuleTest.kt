@@ -14,8 +14,12 @@ import campuslife.android.github.ReleasedGround
 import campuslife.android.github.RigGround
 import campuslife.android.ui.BackupState
 import campuslife.android.ui.TestClock
+import campuslife.wire.ItemData
+import campuslife.wire.ItemKind
 import java.io.File
 import java.time.Instant
+import kotlin.concurrent.thread
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -140,6 +144,8 @@ class NetworkRuleTest {
     fun `nothing is asked of GitHub before the user connects`() {
         val graph = graph(released = true)
         graph.upkeep.run()
+        graph.backUpChanges()
+        thread { graph.items.create(ItemData(kind = ItemKind.NOTE, title = "synthetic", fields = JsonObject(emptyMap()))) }.join()
         graph.settingsModel.load()
         graph.backup!!.look()
 

@@ -97,6 +97,9 @@ interface CacheDao {
     @Query("SELECT * FROM entity_cache WHERE entity = :entity AND id = :id")
     fun get(entity: String, id: String): CachedRow?
 
+    @Query("SELECT * FROM entity_cache")
+    fun rows(): List<CachedRow>
+
     @Query("SELECT * FROM entity_cache WHERE entity = :entity ORDER BY id")
     fun rowsOf(entity: String): List<CachedRow>
 
@@ -359,6 +362,20 @@ interface OwnerDao {
 
     @Query("SELECT change_seq FROM owner")
     fun changeSeq(): Long
+
+    /** Null before there is an owner. */
+    @Query("SELECT change_seq FROM owner")
+    fun observeChangeSeq(): Flow<Long?>
+
+    /**
+     * How many rows were written or deleted after the change [rev] of the [epoch], again each time one is: all of them, where the
+     * owner's count is another or has not come so far.
+     */
+    @Query(
+        "SELECT (SELECT count(*) FROM entity_cache WHERE rev > since) + (SELECT count(*) FROM tombstone WHERE rev > since) " +
+            "FROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM owner WHERE epoch = :epoch AND change_seq >= :rev) THEN :rev ELSE -1 END AS since)",
+    )
+    fun observeChangedSince(epoch: String?, rev: Long): Flow<Int>
 
     @Upsert
     fun put(tombstone: TombstoneRow)

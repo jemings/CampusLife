@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
             val awaiting by graph.inbox.awaiting.collectAsStateWithLifecycle()
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
+            val copies = graph.backup?.copies?.collectAsStateWithLifecycle()?.value
             val damagedKept = settings.damaged.any { it.left }
             val searching by graph.search.searching.collectAsStateWithLifecycle()
             AppWindow(doers) {
@@ -151,6 +152,8 @@ class MainActivity : ComponentActivity() {
                                     cardsDue = cards?.dueInAll ?: 0,
                                     damaged = settings.news,
                                     onDamagedRead = graph.settingsModel::dismissDamaged,
+                                    backupLate = copies?.isLate == true,
+                                    onBackup = ::showBackup,
                                 )
                             }
                             Destination.CAMPUS -> CampusScreen(layout, graph.campus)
@@ -271,14 +274,21 @@ class MainActivity : ComponentActivity() {
      * activity before this one. Any other intent opens nothing.
      */
     private fun follow(intent: Intent?) {
-        if (intent?.action !in RECORDING && intent?.action != AlarmScheduler.ACTION_SHOW_ITEM && intent?.action != ACTION_SHOW_SETTINGS) return
+        if (intent?.action !in RECORDING && intent?.action !in listOf(AlarmScheduler.ACTION_SHOW_ITEM, ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP)) return
         go(tabFor(intent))
         chooseCourse(intent)
         showItem(intent)
     }
 
+    /** "데이터 백업" over the settings. */
+    private fun showBackup() {
+        (application as CampusLifeApplication).graph.backup?.open()
+        go(Destination.SETTINGS)
+    }
+
     /** A reminder's notification names its Item: the "할 일" tab shows it, or that this device does not have it (#117 decision 8). */
     private fun showItem(intent: Intent?) {
+        if (intent?.action == ACTION_SHOW_BACKUP) showBackup()
         itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
@@ -350,6 +360,9 @@ class MainActivity : ComponentActivity() {
 
         /** What coming back from GitHub opens: the settings, with "데이터 백업" over them (#312). */
         const val ACTION_SHOW_SETTINGS = "campuslife.android.action.SHOW_SETTINGS"
+
+        /** What the notification that there was no backup for long opens. */
+        const val ACTION_SHOW_BACKUP = "campuslife.android.action.SHOW_BACKUP"
         private const val DESTINATION = "destination"
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
@@ -372,7 +385,7 @@ class MainActivity : ComponentActivity() {
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
             AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
-            ACTION_SHOW_SETTINGS -> Destination.SETTINGS
+            ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP -> Destination.SETTINGS
             else -> Destination.HOME
         }
 

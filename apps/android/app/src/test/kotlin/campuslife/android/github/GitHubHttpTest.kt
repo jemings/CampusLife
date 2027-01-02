@@ -196,7 +196,11 @@ class GitHubHttpTest {
 
         assertTrue((System.nanoTime() - begun) / 1_000_000 in 300..5_000)
         assertTrue("the connection is closed", drips.closed)
-        assertTrue(Ask("GET", GitHubUrl.api("/user")).withinMs <= 60_000)
+        val short = Ask("GET", GitHubUrl.api("/user")).withinMs
+        assertTrue("$short", short <= 60_000)
+        // As long a request as the backup sends, over a mobile network that takes 160 kbit/s.
+        val long = Ask("POST", GitHubUrl.api("/user/repos"), body = Payload("application/json", ByteArray(1_000_000))).withinMs
+        assertTrue("$long", long - short in 50_000..120_000)
     }
 
     /** The name was looked up for longer than the request had. */
