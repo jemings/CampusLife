@@ -218,7 +218,7 @@ class Backups(
     }
 
     private fun made(repository: Long, backup: Backup): Ran {
-        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), last = backup, hadOne = it.hadOne, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
+        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), last = backup, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
         notice.over()
         return Ran.ENDED
     }
