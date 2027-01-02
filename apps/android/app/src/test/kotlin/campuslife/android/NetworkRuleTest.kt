@@ -232,7 +232,7 @@ class NetworkRuleTest {
          * `android.app.DownloadManager`, `android.webkit.WebView` and `android.media.MediaDrm`.
          */
         val ON_THE_PHONE = listOf(
-            "android.Manifest", "android.R", "android.content", "android.database", "android.graphics", "android.icu", "android.os", "android.security.keystore", "android.text", "android.util",
+            "android.Manifest", "android.R", "android.annotation", "android.content", "android.database", "android.graphics", "android.icu", "android.os", "android.security.keystore", "android.text", "android.util",
         ) + listOf(
             "Activity", "AlarmManager", "Application", "KeyguardManager", "Notification", "NotificationChannel", "NotificationManager", "PendingIntent", "Service",
         ).map { "android.app.$it" } + listOf(
