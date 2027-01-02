@@ -46,6 +46,8 @@ internal class PhoneRig(gitHub: FakeGitHub, private val folder: File) : AutoClos
         elapsedMs += ms
     }
 
+    val epoch: String get() = phone.db.ask("SELECT epoch FROM owner").single().single()!!
+
     val notes: BackupNotes? get() = BackupNotesFile(notesFile).read(net.repo.id)
 
     fun write(id: String, text: String = "synthetic", entity: String = "item") = phone.db.inTransaction {

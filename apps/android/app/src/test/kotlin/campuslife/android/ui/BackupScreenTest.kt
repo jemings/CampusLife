@@ -30,6 +30,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
 import campuslife.android.backup.Backup
 import campuslife.android.backup.Halt
+import campuslife.android.backup.LastBackup
 import campuslife.android.github.Connection
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubConnection
@@ -83,6 +84,7 @@ class BackupScreenTest {
     /** The backups, as far as the screen sees them. */
     private val copying = object : Copying {
         override val copies = MutableStateFlow<Copies?>(null)
+        override val last = MutableStateFlow<LastBackup?>(null)
         val pressed = mutableListOf<String>()
 
         override fun backUp() {
@@ -94,13 +96,13 @@ class BackupScreenTest {
         }
     }
 
-    private fun halted(why: Halt) = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 4), 3, Copies.Doing.Halted(why))
+    private fun halted(why: Halt) = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 4, "e"), 3, Copies.Doing.Halted(why))
 
     @Test
     fun `the backup is pressed for, and how it goes is read`() {
         gitHub.install(gitHub.repo())
         approved()
-        copying.copies.value = Copies(null, 3, Copies.Doing.Nothing)
+        copying.copies.value = Copies(null, 3, Copies.Doing.Nothing, holdsNone = true)
         reads("백업을 기다리는 기록: 3개")
         press(R.string.backup_now)
         assertEquals(listOf("now"), copying.pressed)
@@ -108,7 +110,7 @@ class BackupScreenTest {
         copying.copies.value = Copies(null, 3, Copies.Doing.Under(500, 701))
         reads("파일 701개 가운데 500개를 올렸습니다")
         find(text(R.string.backup_now)).assertIsNotEnabled()
-        copying.copies.value = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 700), 0, Copies.Doing.Nothing)
+        copying.copies.value = Copies(Backup("a", "2026-03-04T15:30:00.000Z", 5, 700, "e"), 0, Copies.Doing.Nothing)
         reads("마지막 백업: 2026-03-05 00:30, 기록 700개")
         reads(R.string.backup_originals_not)
     }

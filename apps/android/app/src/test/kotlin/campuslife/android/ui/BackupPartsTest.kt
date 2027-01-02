@@ -165,7 +165,18 @@ class BackupPartsTest {
     @Test
     fun `whatever GitHub says of the repository, the backup beside it contradicts nothing`() {
         val doing = listOf(Copies.Doing.Nothing, Copies.Doing.Awaited, Copies.Doing.Under(0, 0), Copies.Doing.Under(1, 2)) + HALTS.map(Copies.Doing::Halted)
-        val all = doing.flatMap { each -> listOf(copies(each), copies(each, waits = 0), copies(each, last = null), copies(each, last = null, waits = 0), copies(each).copy(isLate = true)) }
+        val all = doing.flatMap { each ->
+            listOf(copies(each), copies(each, last = null), copies(each, last = null, holdsNone = false)).flatMap { copies -> listOf(copies, copies.copy(waits = 0)) }.flatMap { copies -> listOf(copies, copies.copy(isLate = true)) }
+        }
+        val choosing = LISTED.filter { it.instead != null && it.news == null }
+        for (state in choosing) for (copies in all) {
+            val read = readIn(partsOf(state, copies))
+            for (apart in NOT_TOGETHER) assertTrue("$state, $copies says ${read.intersect(apart).map(::nameOf)}", read.intersect(apart).size <= 1)
+            assertEquals("$state, $copies", copies.isLate, R.string.backup_rows_late in read)
+            if (copies.isLate) assertTrue("$state, $copies does not say why", WHY_LATE.any { it in read } || read.any { it == R.string.backup_unfit_of })
+            assertEquals("$state, $copies", state.wish != null, R.string.backup_rows_apart in read)
+            assertFalse("$state, $copies: there is no such button", R.string.backup_rows_press in read)
+        }
         for (state in USING + BackupState.MustRenew("me/notes")) for (copies in all) {
             val parts = partsOf(state, copies)
             val read = readIn(parts)
@@ -183,6 +194,15 @@ class BackupPartsTest {
             val awaits = read.map(context::getString).filter { "저절로" in it || "되는 대로" in it }
             if (!isFit) assertEquals("$state, $copies", emptyList<String>(), awaits)
             if (copies.last == null) assertTrue("$state, $copies: no backup stays", R.string.backup_halt_last_stays !in read)
+            val asks = (copies.doing as? Copies.Doing.Halted)?.why is Halt.Asks
+            if (asks) assertTrue("$state, $copies: all is well beside a question", R.string.backup_rows_all !in read)
+            val says = read.map(context::getString)
+            if (says.any { "7일 넘게" in it }) assertTrue("$state, $copies: ten minutes after seven days", says.none { "10분" in it })
+            if (copies.isLate) assertTrue("$state, $copies does not say why", WHY_LATE.any { it in read } || read.any { it in STANDS - R.string.backup_chosen_private } || state !is Using)
+            if (says.any { "이미 백업이 있었습니다" in it }) assertTrue("$state, $copies: there is one and there is none", says.none { "아직 백업하지 않았습니다" in it })
+            if (copies.last == null && !copies.holdsNone) assertTrue("$state, $copies says what is not known", read.none { it in setOf(R.string.backup_rows_none, R.string.backup_rows_left, R.string.backup_rows_wait, R.string.backup_rows_all) })
+            if (R.string.backup_rows_press in read) assertTrue("$state, $copies names a button that is not there", R.string.backup_now in buttonsIn(parts))
+            if (copies.doing is Copies.Doing.Halted) assertTrue("$state, $copies: it was tried", R.string.backup_rows_awaited !in read)
         }
     }
 
@@ -324,11 +344,19 @@ class BackupPartsTest {
             setOf(R.string.backup_trouble_offline, R.string.backup_trouble_unreached, R.string.backup_trouble_slow, R.string.backup_trouble_not_trusted, R.string.backup_said_maybe_made),
             setOf(R.string.backup_renew_same, R.string.backup_renew_wished),
             // How the backup stands.
-            setOf(R.string.backup_rows_none, R.string.backup_rows_last),
-            setOf(R.string.backup_rows_all, R.string.backup_rows_wait, R.string.backup_rows_left),
-            setOf(R.string.backup_rows_awaited, R.string.backup_rows_looking, R.string.backup_rows_sending, R.string.backup_halt_cut_off, R.string.backup_halt_behind),
-            setOf(R.string.backup_chosen_private, R.string.backup_halt_unfit),
+            setOf(R.string.backup_rows_none, R.string.backup_rows_last, R.string.backup_rows_unknown),
+            setOf(R.string.backup_rows_none, R.string.backup_said_holds_backup),
+            setOf(R.string.backup_rows_all, R.string.backup_rows_wait, R.string.backup_rows_left, R.string.backup_rows_soon),
+            setOf(R.string.backup_rows_late, R.string.backup_rows_wait, R.string.backup_rows_soon),
+            setOf(
+                R.string.backup_rows_awaited, R.string.backup_rows_looking, R.string.backup_rows_sending, R.string.backup_halt_cut_off, R.string.backup_halt_behind, R.string.backup_rows_not_begun,
+                R.string.backup_rows_apart, R.string.backup_halt_unfit,
+            ),
         )
+
+        /** What the notification after seven days sends the user to read. */
+        val WHY_LATE = (Halt.Stopped.entries + Halt.Passing.entries + Question.entries.map { Halt.Asks(it, "c0mm1t") }).map(::wordsOf) +
+            reads(R.string.backup_halt_unfit, R.string.backup_rows_not_begun, R.string.backup_rows_apart, R.string.backup_rows_awaited, R.string.backup_rows_looking, R.string.backup_rows_sending)
 
         /** Each has a sentence of its own, which `no two reasons read alike` looks at. */
         val WHYS = TROUBLES.map { trouble -> partsOf(BackupState.MustRenew(null, Said.Trouble(trouble))).filterIsInstance<Part.Spoken>().single().lines.single().words.id }.toSet() +
@@ -450,11 +478,16 @@ class BackupPartsTest {
             Using.Unknown(CHOSEN, Said.Trouble(GitHubTrouble.Offline()), null) to (reads(R.string.backup_trouble_offline) + CHOSEN_ONE + R.string.backup_standing_not_told + MADE).and(*TO_USE),
         )
 
-        fun copies(doing: Copies.Doing, last: Backup? = Backup("a", "2026-03-02T00:00:00.000Z", 5, 4), waits: Int = 3) = Copies(last, waits, doing)
+        fun copies(doing: Copies.Doing, last: Backup? = Backup("a", "2026-03-02T00:00:00.000Z", 5, 4, "e"), waits: Int = 3, holdsNone: Boolean = last == null) =
+            Copies(last, waits, doing, holdsNone = holdsNone)
 
         val HALTS: List<Halt> = Question.entries.map { Halt.Asks(it, "c0mm1t") } + Unfit.entries.map(Halt::Unfit) + Halt.Stopped.entries + Halt.Passing.entries
         val SO_FAR = reads(R.string.backup_rows, R.string.backup_rows_last)
         val NOT_SO = reads(R.string.backup_originals_not)
+        val UNKNOWN = reads(R.string.backup_rows, R.string.backup_rows_unknown)
+        val LATE = reads(R.string.backup_rows, R.string.backup_rows_late, R.string.backup_rows_last)
+        val NOT_BEGUN = reads(R.string.backup_rows_not_begun, R.string.backup_rows_press)
+        val CHANGING = Choosing.Unlisted(FIT, null, null)
 
         /** What is said and pressed for the backup, beside what is for the repository. */
         val COPIED: List<Pair<Pair<BackupState, Copies>, Expected>> = listOf(
@@ -470,10 +503,25 @@ class BackupPartsTest {
                 (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_behind).and(R.string.backup_go_on, R.string.backup_now),
             FIT to copies(Copies.Doing.Halted(Halt.Stopped.FAILED)) to
                 (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_failed + R.string.backup_halt_last_stays).and(R.string.backup_now),
-            FIT to copies(Copies.Doing.Nothing, waits = 0).copy(isLate = true) to
-                (reads(R.string.backup_rows, R.string.backup_rows_late, R.string.backup_rows_last, R.string.backup_rows_all) + NOT_SO).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Asks(Question.ANOTHER_PHONE, "c0mm1t")), waits = 0) to
+                (SO_FAR + NOT_SO + R.string.backup_halt_another_phone).and(R.string.backup_go_on, R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Passing.DOWN), waits = 0) to (SO_FAR + R.string.backup_rows_all + NOT_SO + R.string.backup_halt_down).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Under(0, 0), waits = 0) to (SO_FAR + NOT_SO + R.string.backup_rows_looking).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Awaited, waits = 0) to (SO_FAR + NOT_SO + R.string.backup_rows_awaited).and(R.string.backup_now),
+            // No try has looked yet.
+            FIT to copies(Copies.Doing.Nothing, last = null, holdsNone = false) to (UNKNOWN + R.string.backup_rows_soon + NOT_SO).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Passing.UNREACHED), last = null, holdsNone = false) to (UNKNOWN + NOT_SO + R.string.backup_halt_unreached).and(R.string.backup_now),
+            FIT.copy(note = Note.HOLDS_BACKUP) to copies(Copies.Doing.Nothing, last = null) to (UNKNOWN + R.string.backup_rows_soon + NOT_SO).and(R.string.backup_now),
+            // Seven days: why, in every case.
+            FIT to copies(Copies.Doing.Nothing).copy(isLate = true) to (LATE + R.string.backup_rows_left + NOT_SO + NOT_BEGUN).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Nothing, waits = 0).copy(isLate = true) to (LATE + R.string.backup_rows_all + NOT_SO + NOT_BEGUN).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Passing.DOWN)).copy(isLate = true) to (LATE + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_down).and(R.string.backup_now),
+            CHANGING to copies(Copies.Doing.Nothing).copy(isLate = true) to reads(R.string.backup_rows_late, R.string.backup_rows_not_begun).and(),
+            CHANGING to copies(Copies.Doing.Halted(Halt.Passing.DOWN)) to reads().and(),
+            CHANGING.copy(wish = OWN) to copies(Copies.Doing.Nothing) to reads(R.string.backup_rows_apart).and(),
+            CHANGING.copy(wish = OWN) to copies(Copies.Doing.Halted(Halt.Passing.DOWN)).copy(isLate = true) to reads(R.string.backup_rows_late, R.string.backup_rows_apart).and(),
             // GitHub says now how the repository stands, and the backup what it was when it looked.
-            FIT to copies(Copies.Doing.Halted(Halt.Unfit(Unfit.PUBLIC))) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Unfit(Unfit.PUBLIC))) to (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_unfit).and(R.string.backup_now),
             Using.Unknown(CHOSEN, null, null) to copies(Copies.Doing.Halted(Halt.Unfit(Unfit.PUBLIC))) to (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_unfit).and(R.string.backup_now),
             Using.Refused(CHOSEN, Unfit.PUBLIC, null) to copies(Copies.Doing.Nothing) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(),
             // It was tried again by itself, or the user was asked, while the repository could be used.
@@ -485,7 +533,7 @@ class BackupPartsTest {
         val LABELS = listOf(
             R.string.backup_look, R.string.backup_connect, R.string.backup_under_way_again, R.string.backup_under_way_cancel, R.string.backup_renew_press, R.string.backup_install_open,
             R.string.backup_install_make, R.string.backup_more, R.string.backup_narrow_open, R.string.backup_make_press, R.string.backup_other_use, R.string.backup_other_not, R.string.backup_change,
-            R.string.backup_change_not, R.string.backup_end, R.string.backup_valid_open,
+            R.string.backup_change_not, R.string.backup_end, R.string.backup_valid_open, R.string.backup_now,
         )
     }
 }

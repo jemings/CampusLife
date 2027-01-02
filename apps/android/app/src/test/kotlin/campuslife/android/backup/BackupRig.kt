@@ -54,8 +54,11 @@ class BackupRig(val gitHub: FakeGitHub, folder: File) {
     var partial: Partial? = null
     val told = mutableListOf<Pair<Int, Int>>()
 
+    /** Whether the last run said that there was no backup in the repository. */
+    var holdsNone: Boolean? = null
+
     fun run(moment: () -> Moment = phone::moment, approval: Approval = connection.held()): BackupRun.End =
-        BackupRun(approval, moment, clock::instant, "시험용 휴대폰", over, { partial }, { partial = it }, { done, all -> told += done to all }).run()
+        BackupRun(approval, moment, clock::instant, "시험용 휴대폰", over, { partial }, { partial = it }, { done, all -> told += done to all }, { holdsNone = it }).run()
 
     fun made(moment: () -> Moment = phone::moment): Backup = when (val end = run(moment)) {
         is BackupRun.End.Made -> end.backup

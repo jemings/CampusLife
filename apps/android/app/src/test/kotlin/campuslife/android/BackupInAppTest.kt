@@ -2,6 +2,7 @@ package campuslife.android
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Intent
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,7 @@ import campuslife.android.backup.LateBackup
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubRig
 import campuslife.android.github.RigGround
+import campuslife.android.search.SearchRig
 import campuslife.android.ui.BACKUP_LIST
 import campuslife.android.ui.Copies
 import campuslife.android.ui.TestClock
@@ -26,18 +28,25 @@ import campuslife.wire.ItemKind
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 /** The backup as the app puts it together: its own store, its own work and its own screens, and GitHub alone in its place (#312). */
@@ -67,7 +76,58 @@ class BackupInAppTest {
     }
 
     @After
-    fun end() = WorkManager.getInstance(app).cancelAllWork().result.get().let {}
+    fun end() {
+        // It would go on asking for backups, of the next test's work.
+        runBlocking { ReflectionHelpers.getField<CoroutineScope>(app.graph, "scope").coroutineContext.job.cancelAndJoin() }
+        WorkManager.getInstance(app).cancelAllWork().result.get()
+    }
+
+    private fun readsOnPage(words: String) = compose.waitUntil(30_000) {
+        runCatching { compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(hasText(words, substring = true)) }.isSuccess
+    }
+
+    /** The search stands over every screen, and what a backup came to meanwhile is there as it is left (D57). */
+    @Test
+    @Config(qualifiers = SearchRig.FOLDED)
+    fun `the search over the backup's page goes back to how the backup stands now`() {
+        makeNote("트리 메모")
+        val repo = connect()
+        runNow()
+        until("the backup") { copies()!!.last != null && waiting().isEmpty() }
+        repo.files["campuslife/backup.json"] = "{"
+        makeNote("둘째 메모")
+        until("the change is seen") { waiting().isNotEmpty() }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val rig = SearchRig(compose, app)
+            rig.search("트리")
+            // As the notification after seven days is pressed.
+            scenario.onActivity {
+                val launched = it.intent
+                it.onNewIntent(Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_SHOW_BACKUP))
+                it.intent = launched
+            }
+            assertFalse(app.graph.search.searching.value)
+            readsOnPage(app.getString(R.string.backup_rows_last).substringBefore("%"))
+
+            rig.search("트리")
+            runNow()
+            until("the question") { copies()!!.doing is Copies.Doing.Halted }
+            rig.back(scenario)
+            readsOnPage("저장소에 있는 백업의 정보를 읽을 수 없어 멈췄습니다")
+
+            val goesOn = CountDownLatch(1)
+            gitHub.instead = { ask -> if (ask.method == "PATCH") goesOn.await(30, TimeUnit.SECONDS); null }
+            rig.search("트리")
+            thread { backup.goOnFrom(repo.git.history().first()) }.join()
+            until("the answer") { copies()!!.doing == Copies.Doing.Awaited }
+            runNow()
+            until("it is sent") { (copies()!!.doing as? Copies.Doing.Under)?.run { sent == all && all > 0 } == true }
+            rig.back(scenario)
+            readsOnPage("백업하고 있습니다")
+            goesOn.countDown()
+            readsOnPage("그 뒤로 바뀐 기록이 없습니다")
+        }
+    }
 
     private fun until(what: String, holds: () -> Boolean) {
         val end = System.nanoTime() + Duration.ofSeconds(30).toNanos()

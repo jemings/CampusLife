@@ -6,10 +6,13 @@ import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.Unfit
 import campuslife.owner.Question
+import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,7 +51,7 @@ class BackupRunTest {
         val backup = other.made()
         assertEquals(before, other.repo.files.filterKeys { it in before })
         assertEquals(before.size + 2, other.repo.files.size)
-        assertEquals(Backup(other.head, "2026-03-02T00:00:00.000Z", 1, 1), backup)
+        assertEquals(Backup(other.head, "2026-03-02T00:00:00.000Z", 1, 1, other.phone.epoch), backup)
     }
 
     @Test
@@ -258,6 +261,77 @@ class BackupRunTest {
         assertEquals(Halt.Stopped.MADE_OTHERWISE, rig.halted())
 
         assertEquals(setOf("README.md", "notes/a.md"), rig.repo.files.keys)
+    }
+
+    @Test
+    fun `a try after one that was made otherwise begins anew`() {
+        rig.phone.write("item", "a")
+        rig.repo.files["notes/a.md"] = "mine too"
+        rig.repo.git.makesOf = { rig.repo.git.without(it, "notes") }
+        assertEquals(Halt.Stopped.MADE_OTHERWISE, rig.halted())
+        assertNull("nothing is kept of it", rig.partial)
+        rig.repo.git.makesOf = { it }
+        rig.made()
+        assertEquals("mine too", rig.repo.files["notes/a.md"])
+    }
+
+    /** What is read or kept is known by its content: another file under its name is no file of ours. */
+    @Test
+    fun `a file that is not the one asked for or sent ends the run`() {
+        rig.phone.write("relation", "long", "y".repeat(3_000))
+        rig.repo.files["README.md"] = "mine"
+        gitHub.instead = { ask ->
+            when {
+                ask.url.text.endsWith("/git/trees") && ask.body!!.length > 2_000 -> throw GitHubTrouble.Slow()
+                ask.method == "POST" && ask.url.text.endsWith("/git/blobs") -> FakeGitHub.answer(201, buildJsonObject { put("sha", "0".repeat(40)) })
+                else -> null
+            }
+        }
+        assertThrows(GitHubTrouble.Strange::class.java) { rig.run() }
+        assertEquals(1, rig.repo.git.history().size)
+
+        gitHub.instead = { null }
+        rig.made()
+        rig.phone.write("item", "more")
+        val text = rig.repo.files.getValue("campuslife/backup.json").replace("\"change_seq\":1", "\"change_seq\":0")
+        gitHub.instead = { ask ->
+            if (ask.method != "GET" || "/git/blobs/" !in ask.url.text) null else FakeGitHub.answer(200, buildJsonObject {
+                put("encoding", "base64")
+                put("content", Base64.getEncoder().encodeToString(text.encodeToByteArray()))
+            })
+        }
+        rig.asked()
+        assertThrows(GitHubTrouble.Strange::class.java) { rig.run() }
+        assertEquals(emptyList<String>(), rig.writes())
+    }
+
+    /** Of a backup it is said that there is none only while that is known (D58). */
+    @Test
+    fun `whether the repository holds a backup is told as far as it is known`() {
+        rig.phone.write("item", "a")
+        gitHub.instead = { throw GitHubTrouble.Unreached() }
+        assertThrows(GitHubTrouble.Unreached::class.java) { rig.run() }
+        assertNull("it was not looked into", rig.holdsNone)
+        gitHub.instead = { ask -> if (ask.method == "PUT") throw GitHubTrouble.Offline() else null }
+        assertThrows(GitHubTrouble.Offline::class.java) { rig.run() }
+        assertEquals("an empty repository", true, rig.holdsNone)
+        gitHub.instead = { ask -> if (ask.method == "PATCH") FakeGitHub.answer(422, FakeGitHub.message("synthetic")) else null }
+        assertEquals(Halt.Stopped.BRANCH_REFUSES, rig.halted())
+        assertEquals("GitHub did not take it", true, rig.holdsNone)
+        gitHub.instead = { null }
+        gitHub.onTheWayBack = { ask -> if (ask.method == "PATCH") throw GitHubTrouble.Offline() }
+        assertThrows(GitHubTrouble.Offline::class.java) { rig.run() }
+        assertEquals("the answer to the last request was lost, and it is there", false, rig.holdsNone)
+        gitHub.onTheWayBack = {}
+        rig.phone.epoch = "30000000-0000-4000-8000-000000000002"
+        rig.holdsNone = null
+        rig.halted()
+        assertEquals("another phone's", false, rig.holdsNone)
+
+        rig.repo.files.clear()
+        rig.repo.files["campuslife"] = "mine"
+        assertEquals(Halt.Stopped.IN_THE_WAY, rig.halted())
+        assertEquals(true, rig.holdsNone)
     }
 
     /** GitHub applied what comes before what goes, say: the second time they are two requests. */

@@ -71,11 +71,13 @@ class OwnerMomentsTest {
     fun `it counts what was written and deleted since`() = Phone(folder.root).use { phone ->
         val moments = OwnerMoments(phone.owner)
         assertNull(runBlocking { moments.observeChangeSeq().first() })
-        moments.read()
+        val epoch = moments.read().epoch
         repeat(4) { phone.db.write(it) }
         runBlocking {
             assertEquals(4L, moments.observeChangeSeq().first())
-            assertEquals(listOf(2, 1, 0), listOf(0L, 2L, 4L).map { moments.observeChangedSince(it).first() })
+            assertEquals(listOf(2, 1, 0), listOf(0L, 2L, 4L).map { moments.observeChangedSince(epoch, it).first() })
+            // The store was lost, whole or its last writes: the count says nothing of what there is now.
+            assertEquals(listOf(2, 2, 2), listOf(null, "another", epoch).map { moments.observeChangedSince(it, if (it == epoch) 5 else 4).first() })
         }
     }
 }

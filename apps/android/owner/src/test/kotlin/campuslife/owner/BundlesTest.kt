@@ -36,6 +36,19 @@ class BundlesTest {
         assertEquals(listOf(2, 2), sizes(gone))
     }
 
+    /** As after the rows of another phone: what goes comes first, and the texts after it are as many to a request as ever. */
+    @Test
+    fun `a request of deletions that is halved leaves the length of the texts after it`() {
+        val bundles = Bundles(changes(*IntArray(600) { -1 }, *IntArray(1_000) { 450 }))
+        assertTrue(bundles.halve())
+        assertEquals(listOf(250, 250, 250, 250, 500, 100), sizes(bundles))
+
+        // The one text is far down, and says as little of how long a request may be.
+        val last = Bundles(changes(*IntArray(499) { -1 }, 10, *IntArray(1_000) { 450 }))
+        assertTrue(last.halve())
+        assertEquals(listOf(250, 250, 250, 250, 500), sizes(last))
+    }
+
     @Test
     fun `requests grow back once four came through`() {
         val bundles = Bundles(changes(*IntArray(2000) { 1 }))

@@ -40,6 +40,9 @@ class FakeGit(private val branch: () -> String) {
     /** What a listing says it left out. */
     var truncates: (path: String) -> Boolean = { false }
 
+    /** Which writes, as "POST trees", are answered with the 409 that the documentation has for each of [WRITES]: another writes just then. */
+    var conflicts: (write: String) -> Boolean = { false }
+
     /** The commits of the default branch, the last first. */
     fun history(): List<String> {
         commitFiles()
@@ -75,6 +78,8 @@ class FakeGit(private val branch: () -> String) {
 
     fun answer(method: String, rest: List<String>, body: JsonObject?): Answer? {
         commitFiles()
+        val write = "$method ${if (rest.first() == "git") rest[1] else rest.first()}"
+        if (write in WRITES && conflicts(write)) return said(409, "Conflict")
         if (rest.first() == "contents" && method == "PUT") return putFile(rest.drop(1).joinToString("/"), body!!)
         if (rest.first() != "git") return null
         if (refs.isEmpty()) return said(409, "Git Repository is empty.")
@@ -216,14 +221,15 @@ class FakeGit(private val branch: () -> String) {
 
     private fun answer(status: Int, body: JsonObject) = FakeGitHub.answer(status, body)
 
-    private companion object {
-        val MODES = setOf("100644", "100755", "120000")
+    companion object {
+        val WRITES = setOf("PUT contents", "POST blobs", "POST trees", "POST commits", "PATCH refs")
+        private val MODES = setOf("100644", "100755", "120000")
 
-        fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+        private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
 
-        fun latin(bytes: ByteArray) = String(bytes, Charsets.ISO_8859_1)
+        private fun latin(bytes: ByteArray) = String(bytes, Charsets.ISO_8859_1)
 
-        fun sha(kind: String, body: ByteArray): String =
+        private fun sha(kind: String, body: ByteArray): String =
             MessageDigest.getInstance("SHA-1").digest("$kind ${body.size}".encodeToByteArray() + 0 + body).joinToString("") { "%02x".format(it) }
     }
 }

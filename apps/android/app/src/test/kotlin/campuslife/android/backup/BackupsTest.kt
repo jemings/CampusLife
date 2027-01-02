@@ -7,8 +7,10 @@ import campuslife.android.data.PurgedBlob
 import campuslife.android.data.ask
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubTrouble
+import campuslife.android.github.Repositories
 import campuslife.android.github.Unfit
 import campuslife.android.github.Wish
+import campuslife.android.github.chosen
 import campuslife.android.github.tokens
 import campuslife.owner.Question
 import java.time.Duration
@@ -69,7 +71,7 @@ class BackupsTest {
 
         assertEquals(rig.rows(), rig.backedUp())
         val last = now()!!.notes.last!!
-        assertEquals(Backup(rig.net.head, "2026-03-02T00:00:00.000Z", 3, 2), last)
+        assertEquals(Backup(rig.net.head, "2026-03-02T00:00:00.000Z", 3, 2, rig.epoch), last)
         assertEquals(0, now()!!.waits)
         rig.write("b", "changed")
         assertEquals(1, now()!!.waits)
@@ -102,6 +104,7 @@ class BackupsTest {
         assertEquals("nothing is sent after it was stopped", 1, trees())
         assertNull(rig.notes!!.last)
         assertNull("no one is under way", now()!!.under)
+        assertEquals("why it is not done is known", Halt.Passing.INTERRUPTED, rig.notes!!.halt)
 
         rig.backups = rig.process()
         assertEquals(Backups.Ran.ENDED, run())
@@ -186,11 +189,17 @@ class BackupsTest {
     }
 
     @Test
-    fun `requests are a second apart after one that writes`() {
+    fun `requests are a second apart after one that writes, and no more than 900 a minute after one that reads`() {
         rig.write("a")
         run()
         val writes = gitHub.asked.count { !it.startsWith("GET") }
         assertTrue("$writes writes, ${rig.slept.sum()} ms", rig.slept.sum() >= (writes - 1) * 1_000L)
+        // What comes after the last request of the one before is not waited for.
+        rig.slept.clear()
+        gitHub.asked.clear()
+        run()
+        assertTrue("${gitHub.asked}", gitHub.asked.size > 5 && gitHub.asked.all { it.startsWith("GET") })
+        assertTrue("${gitHub.asked.size} reads, ${rig.slept.sum()} ms", rig.slept.sum() * 900 >= (gitHub.asked.size - 1) * 60_000L)
     }
 
     @Test
@@ -204,6 +213,7 @@ class BackupsTest {
         // Another commit came since.
         rig.net.repo.files["README.md"] = "mine"
         rig.backups.goOnFrom(asked.commit)
+        assertNull("it was answered", rig.notes!!.halt)
         run()
         assertEquals(Halt.Asks(Question.UNREADABLE_HEAD, rig.net.head), rig.notes!!.halt)
         rig.backups.goOnFrom("0".repeat(40))
@@ -223,8 +233,127 @@ class BackupsTest {
         repeat(700) { rig.write("id-$it") }
         gitHub.onTheWayBack = { ask -> if (ask.url.text.endsWith("/git/trees") && ask.method == "POST") rig.net.connection.disconnect() }
         assertEquals(Backups.Ran.ENDED, run())
+        assertNull("the connection says so itself", rig.notes?.halt)
         assertEquals("POST /credentials/revoke", gitHub.asked.last())
         assertTrue(rig.net.repo.git.history().none { "campuslife/backup.json" in rig.net.repo.git.filesOf(it) })
+    }
+
+    /** What is under way belongs to the repository it began with, and what is known of the other stays as it is. */
+    @Test
+    fun `another repository chosen in the middle ends the backup to the first`() {
+        rig.write("a")
+        run()
+        val first = rig.notes!!.last
+        repeat(700) { rig.write("id-$it") }
+        gitHub.chosen = null
+        val other = gitHub.repo().also { gitHub.install(it) }
+        var chosen: BackupNotes? = null
+        gitHub.onTheWayBack = { ask ->
+            if (chosen == null && ask.method == "POST" && ask.url.text.endsWith("/git/trees")) {
+                Repositories(rig.net.connection.held()).choose("synthetic", other.id)
+                // As follow() and the screen do once the connection says so.
+                chosen = rig.backups.notes(rig.net.connection.now().chosen!!)
+                gitHub.asked.clear()
+            }
+        }
+        val before = rig.net.repo.git.history()
+
+        assertEquals(Backups.Ran.ENDED, run())
+
+        gitHub.onTheWayBack = {}
+        assertEquals("it asks for nothing more, of either", emptyList<String>(), gitHub.asked)
+        assertEquals(before, rig.net.repo.git.history())
+        assertEquals(chosen, BackupNotesFile(rig.notesFile).read(other.id))
+        assertEquals("nothing of the first is taken for the other's", BackupNotes(other.id, countedFrom = rig.net.now.toEpochMilli(), hadOne = true), chosen)
+        assertNotNull(first)
+
+        assertEquals(Backups.Ran.ENDED, run())
+        assertEquals(701, other.files.keys.count { it.startsWith("campuslife/rows/") })
+        assertEquals(other.git.history().first(), now()!!.notes.last!!.commit)
+    }
+
+    /** backup-notes is not in the folder of the database, and stays as that is moved aside. */
+    @Test
+    fun `the rows of a database that is not the one backed up all wait`() {
+        repeat(20) { rig.write("old-$it") }
+        run()
+        fun counted(epoch: String?, seq: Long): Int {
+            rig.phone.db.openHelper.writableDatabase.run {
+                execSQL("UPDATE owner SET change_seq = $seq, epoch = '$epoch'")
+                execSQL("DELETE FROM created_content")
+            }
+            rig.backups = rig.process()
+            return now()!!.waits
+        }
+        val epoch = rig.epoch
+        assertEquals("as it was", 0, counted(epoch, 20))
+        assertEquals("its last writes were lost", 20, counted(epoch, 19))
+        assertEquals("a new one", 20, counted("30000000-0000-4000-8000-000000000003", 20))
+    }
+
+    @Test
+    fun `that there is no backup is known only after a look, and that there was one stays known`() {
+        fun last() = runBlocking { rig.backups.observeLast().first() }
+        rig.write("a")
+        assertEquals(LastBackup.Unknown, last())
+        gitHub.instead = { throw GitHubTrouble.Unreached() }
+        run()
+        assertEquals(LastBackup.Unknown, last())
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
+        run()
+        assertEquals(LastBackup.None(hadOne = false), last())
+        rig.backups = rig.process()
+        assertEquals(LastBackup.None(hadOne = false), last())
+        gitHub.instead = { null }
+        run()
+        val made = rig.notes!!.last!!
+        assertEquals(LastBackup.Made(made, isLate = false), last())
+
+        // It is looked at before what was known is forgotten, and after.
+        gitHub.chosen = null
+        rig.net.connection.disconnect()
+        assertEquals(LastBackup.Apart, last())
+        rig.backups.forget()
+        assertEquals(LastBackup.Apart, last())
+        assertEquals("nothing else is kept", "{\"had_one\":true}", rig.notesFile.readText())
+        rig.backups = rig.process()
+        assertEquals(LastBackup.Apart, last())
+
+        rig.net.connection.returned(gitHub.approve(rig.net.connection.held().begin()))
+        val other = gitHub.repo().also { gitHub.install(it) }
+        other.files["README.md"] = "mine"
+        Repositories(rig.net.connection.held()).choose("synthetic", other.id, evenSo = true)
+        assertEquals(LastBackup.Unknown, last())
+        gitHub.instead = { ask -> if (ask.method == "POST") throw GitHubTrouble.Offline() else null }
+        run()
+        assertEquals("the rows are not in this phone alone", LastBackup.None(hadOne = true), last())
+    }
+
+    /** The time of a phone is the user's to set. */
+    @Test
+    fun `a clock set back keeps neither the daily backup nor the one of a change from coming`() {
+        rig.write("a")
+        run()
+        val chosen = rig.net.connection.now().chosen!!
+        assertFalse(rig.backups.isDue())
+        rig.backups.waitsSince(chosen)
+        rig.net.now -= Duration.ofDays(400)
+        assertTrue(rig.backups.isDue())
+        assertEquals(rig.net.now.toEpochMilli(), rig.backups.waitsSince(chosen))
+    }
+
+    @Test
+    fun `another repository ends what was told of the one before`() {
+        rig.write("a")
+        rig.backups.tellIfLate()
+        pass(Duration.ofDays(8))
+        rig.backups.tellIfLate()
+        assertTrue(rig.notice.stands)
+        gitHub.chosen = null
+        val other = gitHub.repo().also { gitHub.install(it) }
+        Repositories(rig.net.connection.held()).choose("synthetic", other.id)
+        assertFalse(now()!!.notes.late)
+        assertFalse(rig.notice.stands)
     }
 
     /** The next backup compares by what is there, so nothing of the notes is needed for it. */
@@ -249,7 +378,10 @@ class BackupsTest {
         val file = BackupNotesFile(rig.notesFile)
         val bare = BackupNotes(7, 1)
         val halts = Question.entries.map { Halt.Asks(it, "a") } + Unfit.entries.map(Halt::Unfit) + Halt.Stopped.entries + Halt.Passing.entries + null
-        val full = BackupNotes(7, 1, Backup("a", "2026-03-02T00:00:00.000Z", 3, 4), null, 5, 6, 7, Partial("b", "c"), "d", BackupNotes.Quiet(8, 9), late = true, told = true)
+        val full = BackupNotes(
+            7, 1, Backup("a", "2026-03-02T00:00:00.000Z", 3, 4, "e"), holdsNone = true, hadOne = true, halt = null, triedSeq = 5, triedAt = 6, waitsSince = 7, partial = Partial("b", "c"),
+            over = "d", quiet = BackupNotes.Quiet(8, 9), late = true, told = true,
+        )
         for (notes in halts.flatMap { listOf(bare.copy(halt = it), full.copy(halt = it)) }) {
             file.write(notes)
             assertEquals(notes, file.read(7))

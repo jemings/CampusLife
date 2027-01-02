@@ -1,5 +1,6 @@
 package campuslife.android.backup
 
+import android.annotation.SuppressLint
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
@@ -7,15 +8,24 @@ import androidx.work.ListenableWorker.Result
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.CampusLifeApplication
+import campuslife.android.R
 import campuslife.android.awaitUpkeep
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.Repositories
 import campuslife.android.github.Wish
+import campuslife.android.github.chosen
+import campuslife.android.ui.BackupCopying
+import campuslife.android.ui.BackupState
+import campuslife.android.ui.Part
+import campuslife.android.ui.Press
+import campuslife.android.ui.partsOf
+import java.io.File
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -30,6 +40,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -55,7 +66,12 @@ class BackupWakingTest {
     @Before
     fun start() {
         awaitUpkeep()
-        rig = PhoneRig(gitHub, folder.root)
+        phone(folder.root)
+    }
+
+    /** A phone of its own, with no work asked for. */
+    private fun phone(folder: File) {
+        rig = PhoneRig(gitHub, folder)
         WorkManagerTestInitHelper.initializeTestWorkManager(
             app,
             Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(BackupWorkerFactory { rig.backups }).build(),
@@ -167,6 +183,7 @@ class BackupWakingTest {
         val pressed = askedAfter { waking.press() }
         assertEquals(0, pressed.initialDelayMillis)
         assertEquals(NetworkType.CONNECTED, pressed.constraints.requiredNetworkType)
+        assertTrue("the system is asked to begin it at once", isExpedited(pressed.id))
         assertTrue(runBlocking { waking.isAwaited.first() })
         rig.write("a", "changed")
         Thread.sleep(300)
@@ -176,6 +193,164 @@ class BackupWakingTest {
         assertEquals(rig.rows(), rig.backedUp())
         assertFalse(runBlocking { waking.isAwaited.first() })
     }
+
+    /** What the screen says of the backup, whether "지금 백업" works, and in how many minutes the next try is due, by the clock of the work. */
+    private data class Seen(val says: List<Int>, val isFree: Boolean, val dueIn: Long)
+
+    private fun seen(): Seen {
+        val copies = runBlocking { BackupCopying(rig.backups, waking).copies.first { it != null }!! }
+        val parts = partsOf(BackupState.Using.Fit(rig.net.connection.now().chosen!!, null), copies)
+        val due = Duration.ofMillis(open()!!.nextScheduleTimeMillis - System.currentTimeMillis())
+        return Seen(
+            parts.dropWhile { it != Part.Title(R.string.backup_rows) }.takeWhile { it != Part.Title(R.string.backup_chosen) }.filterIsInstance<Part.Line>().map { it.words.id } - R.string.backup_originals_not,
+            parts.filterIsInstance<Part.Button>().single { it.press == Press.Of.BACK_UP }.enabled,
+            due.plusSeconds(30).toMinutes().coerceAtLeast(0),
+        )
+    }
+
+    /** A press counts until its first try, and a change comes within its ten minutes whatever was tried before (#312 decision 14, D58). */
+    @Test
+    fun `what the screen says and when the next try is due, for a press or none, each number of tries, the network and a change since`() {
+        val none = R.string.backup_rows_unknown
+        val soon = R.string.backup_rows_soon
+        val awaited = R.string.backup_rows_awaited
+        val down = R.string.backup_halt_down
+        val unreached = R.string.backup_halt_unreached
+        // Without a network no work begins: what was tried there is what lost it on the way.
+        val table = mapOf(
+            // pressed, tries, online, changed since
+            Case(false, 0, true, false) to Seen(listOf(none, soon), true, 10),
+            Case(false, 0, true, true) to Seen(listOf(none, soon), true, 10),
+            Case(false, 0, false, false) to Seen(listOf(none, soon), true, 10),
+            Case(false, 0, false, true) to Seen(listOf(none, soon), true, 10),
+            Case(false, 1, true, false) to Seen(listOf(none, down), true, 10),
+            Case(false, 1, true, true) to Seen(listOf(none, down), true, 10),
+            Case(false, 1, false, false) to Seen(listOf(none, unreached), true, 10),
+            Case(false, 1, false, true) to Seen(listOf(none, unreached), true, 10),
+            Case(false, 5, true, false) to Seen(listOf(none, down), true, 160),
+            Case(false, 5, true, true) to Seen(listOf(none, down), true, 10),
+            Case(false, 5, false, false) to Seen(listOf(none, unreached), true, 160),
+            Case(false, 5, false, true) to Seen(listOf(none, unreached), true, 10),
+            Case(true, 0, true, false) to Seen(listOf(none, awaited), false, 0),
+            Case(true, 0, true, true) to Seen(listOf(none, awaited), false, 0),
+            Case(true, 0, false, false) to Seen(listOf(none, awaited), false, 0),
+            Case(true, 0, false, true) to Seen(listOf(none, awaited), false, 0),
+            Case(true, 1, true, false) to Seen(listOf(none, down), true, 10),
+            Case(true, 1, true, true) to Seen(listOf(none, down), true, 10),
+            Case(true, 1, false, false) to Seen(listOf(none, unreached), true, 10),
+            Case(true, 1, false, true) to Seen(listOf(none, unreached), true, 10),
+            Case(true, 5, true, false) to Seen(listOf(none, down), true, 160),
+            Case(true, 5, true, true) to Seen(listOf(none, down), true, 10),
+            Case(true, 5, false, false) to Seen(listOf(none, unreached), true, 160),
+            Case(true, 5, false, true) to Seen(listOf(none, unreached), true, 10),
+        )
+        val cases = listOf(false, true).flatMap { pressed -> listOf(0, 1, 5).flatMap { tries -> listOf(true, false).flatMap { online -> listOf(false, true).map { Case(pressed, tries, online, it) } } } }
+        assertEquals(cases, table.keys.toList())
+        for ((case, expected) in table) {
+            close()
+            phone(folder.newFolder())
+            begin()
+            askedAfter { rig.write("a") }
+            if (case.pressed) askedAfter { waking.press() }
+            gitHub.instead = { throw if (case.online) GitHubTrouble.Down(503) else GitHubTrouble.Unreached() }
+            repeat(case.tries) { before ->
+                runNow()
+                until("try ${before + 1} of $case") { open()?.runAttemptCount == before + 1 && open()?.state == WorkInfo.State.ENQUEUED }
+            }
+            gitHub.instead = { null }
+            if (case.changed && !(case.pressed && case.tries == 0)) askedAfter { rig.write("b") } else if (case.changed) rig.write("b").also { Thread.sleep(200) }
+            assertEquals("$case", expected, seen())
+        }
+    }
+
+    private data class Case(val pressed: Boolean, val tries: Int, val online: Boolean, val changed: Boolean)
+
+    @SuppressLint("RestrictedApi")
+    @Test
+    fun `a backup that was stopped in the middle says so, and is no press that waits`() {
+        begin()
+        askedAfter { rig.write("a") }
+        val pressed = askedAfter { waking.press() }
+        gitHub.onTheWayBack = { ask -> if ("/git/" in ask.url.text) throw Error("the process died") }
+        runCatching { runBlocking { rig.backups.run() } }
+        gitHub.onTheWayBack = {}
+        process()
+        // WorkManager counts a try as it begins, and has the work wait again.
+        specs().incrementWorkSpecRunAttemptCount(pressed.id.toString())
+        assertEquals(listOf(R.string.backup_rows_unknown, R.string.backup_halt_interrupted), seen().says)
+        assertTrue(seen().isFree)
+        runNow()
+        until("it is made") { open() == null }
+        assertEquals(null, rig.notes!!.halt)
+    }
+
+    /** The process died between writing down that the change waits and asking for its backup. */
+    @Test
+    fun `a change that another process was about to ask for is asked for, also over a retry`() {
+        begin()
+        askedAfter { rig.write("a") }
+        gitHub.instead = { throw GitHubTrouble.Down(503) }
+        runNow()
+        until("it failed") { open()?.runAttemptCount == 1 && open()?.state == WorkInfo.State.ENQUEUED }
+        following.cancel()
+        rig.write("b")
+        rig.backups.waitsSince(rig.net.connection.now().chosen!!)
+        process()
+        val asked = askedAfter { follow() }
+        assertEquals(10, minutes(asked))
+        Thread.sleep(300)
+        assertEquals("once", asked.id, open()!!.id)
+    }
+
+    /** GitHub named a time: no change has it asked before, and it does not have the work asked for again and again. */
+    @Test
+    fun `a change while GitHub wants no request waits with the others`() {
+        begin()
+        askedAfter { rig.write("a") }
+        gitHub.instead = { FakeGitHub.answer(429, FakeGitHub.message("slow down"), "retry-after" to "1800") }
+        runNow()
+        until("it failed") { open()?.runAttemptCount == 1 && open()?.state == WorkInfo.State.ENQUEUED }
+        gitHub.instead = { null }
+        gitHub.asked.clear()
+        rig.net.elapsedMs += Duration.ofHours(1).toMillis()
+        val asked = askedAfter { rig.write("b") }
+        for (tries in 1..2) {
+            runNow()
+            until("try $tries") { open()?.runAttemptCount == tries && open()?.state == WorkInfo.State.ENQUEUED }
+        }
+        process()
+        follow()
+        Thread.sleep(300)
+        assertEquals(emptyList<String>(), gitHub.asked)
+        assertEquals(1, infos().count { !it.state.isFinished })
+        assertNotNull(asked)
+        pass(31)
+        runNow()
+        until("it is made") { open() == null }
+        assertEquals(rig.rows(), rig.backedUp())
+    }
+
+    @Test
+    fun `an answer whose process died before the press is acted on by the next`() {
+        rig.write("a")
+        runBlocking { rig.backups.run() }
+        rig.net.repo.files["campuslife/backup.json"] = "{"
+        rig.write("b")
+        runBlocking { rig.backups.run() }
+        rig.backups.goOnFrom((rig.notes!!.halt as Halt.Asks).commit)
+        process()
+        askedAfter { follow() }
+        assertEquals(listOf(R.string.backup_rows_last, R.string.backup_rows_wait), seen().says)
+        runNow()
+        until("it is made") { open() == null }
+        assertEquals(rig.rows(), rig.backedUp())
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun specs() = (work as WorkManagerImpl).workDatabase.workSpecDao()
+
+    @SuppressLint("RestrictedApi")
+    private fun isExpedited(id: UUID): Boolean = specs().getWorkSpec(id.toString())!!.expedited
 
     @Test
     fun `nothing is asked for without a repository, and what was asked for goes with it`() {
