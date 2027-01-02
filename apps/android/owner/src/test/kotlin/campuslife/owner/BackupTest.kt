@@ -86,7 +86,7 @@ class BackupTest {
     @Test
     fun `a manifest that is not as the contract has it is unreadable, and one of a newer format is known whatever else it says`() {
         val good = """{"backed_up_at":"2027-01-02T00:00:00.000Z","change_seq":1,"device_name":"phone","epoch":"$ID","format":1,"hub_id":"$ID","rows":1}"""
-        fun backupOf(text: ByteArray) = Head(emptyMap(), Head.ManifestFile(text.size.toLong()) { text }, { _, _ -> emptyMap() }).backup
+        fun backupOf(text: ByteArray) = Head(emptyMap(), StoredFile(text.size.toLong()) { text }, { _, _ -> emptyMap() }).backup
         fun backupOf(text: String) = backupOf(text.encodeToByteArray())
 
         assertEquals(1L, (backupOf(good) as Head.Backup.Said).manifest.rows)

@@ -17,7 +17,7 @@ internal class NextCase(val name: String, private val case: JsonObject) {
         val files = BackupFiles(momentOf(store, manifest), saidOf(manifest))
         val folders = foldersOf(head)
         val top = folders["campuslife"].orEmpty()
-        val file = head[BackupShape.MANIFEST]?.let { text -> Head.ManifestFile(text.size.toLong()) { text } }
+        val file = head[BackupShape.MANIFEST]?.let { text -> StoredFile(text.size.toLong()) { text } }
         val next = nextBackup(Head(top, file) { path, _ -> folders.getValue(path) }, files, chosen = case["commit"] == case["over"] && case["over"] !is JsonNull)
         val reason = when (next) {
             is Next.Ask -> next.question.name.lowercase()
