@@ -15,11 +15,11 @@ import campuslife.wire.Restore
 import campuslife.wire.SetEntry
 import campuslife.wire.wireJson
 import java.time.Instant
-import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.UUID
 
 /**
  * Every place the app puts the bytes of an original or words read from it in, one to each entry, in the order a purge empties them.
