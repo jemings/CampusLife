@@ -15,10 +15,17 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.room.Room
 import androidx.work.Configuration
+import androidx.work.DelegatingWorkerFactory
 import androidx.work.WorkManager
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
 import campuslife.android.alarm.AlarmSettings
+import campuslife.android.backup.BackupNotesFile
+import campuslife.android.backup.BackupWaking
+import campuslife.android.backup.BackupWorkerFactory
+import campuslife.android.backup.Backups
+import campuslife.android.backup.LateBackup
+import campuslife.android.backup.deviceName
 import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
 import campuslife.android.capture.ShareCopies
@@ -36,6 +43,7 @@ import campuslife.android.data.Lectures
 import campuslife.android.data.MaterialFiles
 import campuslife.android.data.MaterialShelf
 import campuslife.android.data.OwnerDevice
+import campuslife.android.data.OwnerMoments
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
 import campuslife.android.data.StoreFolder
@@ -60,6 +68,7 @@ import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.search.sharedWords
 import campuslife.android.ui.AgendaModel
+import campuslife.android.ui.BackupCopying
 import campuslife.android.ui.BackupModel
 import campuslife.android.ui.BindingModel
 import campuslife.android.ui.CampusModel
@@ -91,6 +100,7 @@ import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,6 +110,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -120,11 +131,17 @@ class CampusLifeApplication : Application(), Configuration.Provider {
             } catch (failure: Exception) {
                 Log.w(TAG, "no daily upkeep was asked for; the next start asks again", failure)
             }
+            graph.backUpChanges()
         }
     }
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder().setWorkerFactory(UpkeepWorkerFactory { graph.upkeep }).build()
+        get() = Configuration.Builder().setWorkerFactory(
+            DelegatingWorkerFactory().apply {
+                addFactory(UpkeepWorkerFactory { graph.upkeep })
+                addFactory(BackupWorkerFactory { graph.backups })
+            },
+        ).build()
 
     private companion object {
         const val TAG = "CampusLifeApplication"
@@ -176,6 +193,8 @@ class AppGraph(
                     owner.look()
                     forgetWords()
                 },
+                "the daily backup" to { waking?.daily() },
+                "the look for a backup" to { backups?.tellIfLate() },
             ),
         )
     }
@@ -433,18 +452,50 @@ class AppGraph(
         )
     }
 
-    /** "데이터 백업" (#312); null in an app that has no secret to ask GitHub with. Nothing of it reaches the network before the user connects. */
-    val backup: BackupModel? by lazy {
+    /** The user's connection to GitHub (#312); null in an app that has no secret to ask GitHub with. Nothing of it reaches the network before the user connects. */
+    private val connection: GitHubConnection? by lazy {
         gitHub.secret()?.let { secret ->
             val file = ConnectionFile(File(context.noBackupFilesDir, GITHUB), gitHub.sealer)
-            val connection = GitHubConnection(Unhurried(gitHub.http, elapsed), file, secret, clock)
-            BackupModel(connection, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+            GitHubConnection(Unhurried(gitHub.http, elapsed), file, secret, clock)
         }
+    }
+
+    private val moments by lazy { OwnerMoments(owner) }
+
+    /** The backups of the rows. */
+    val backups: Backups? by lazy {
+        connection?.let { Backups(it, moments, BackupNotesFile(File(context.noBackupFilesDir, BACKUP_NOTES)), clock, elapsed, { deviceName(context) }, LateBackup(context)) }
+    }
+
+    private val waking: BackupWaking? by lazy {
+        connection?.let { BackupWaking({ WorkManager.getInstance(context) }, it, moments, backups!!, clock) }
+    }
+
+    /** Has the changes from now on backed up, for as long as the process lives. */
+    fun backUpChanges() {
+        val waking = waking ?: return
+        scope.launch {
+            try {
+                waking.follow()
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                Log.w(TAG, "the changes are no longer followed; the daily backup takes them along", failure)
+            }
+        }
+    }
+
+    /** "데이터 백업". */
+    val backup: BackupModel? by lazy {
+        connection?.let { BackupModel(it, CoroutineScope(SupervisorJob() + Dispatchers.IO), BackupCopying(backups!!, waking!!)) }
     }
 
     companion object {
         /** The connection to GitHub, in the folder that no backup takes along. */
         const val GITHUB = "github-connection"
+
+        /** How the backups stand, beside it. */
+        const val BACKUP_NOTES = "backup-notes"
+        private const val TAG = "AppGraph"
 
         /** The folder of the database and its -wal and -shm, and nothing else of the app's. */
         const val STORE = "owner"

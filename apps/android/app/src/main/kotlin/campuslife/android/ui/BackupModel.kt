@@ -1,6 +1,7 @@
 package campuslife.android.ui
 
 import android.util.Log
+import campuslife.android.backup.LastBackup
 import campuslife.android.github.Connection
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
@@ -27,19 +28,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * "데이터 백업" (#312): connecting GitHub, choosing the repository and ending it. Nothing is backed up yet. GitHub is asked only for
- * a press, or as the screen comes to the front while there is a connection; nothing repeats by itself. The work runs in [scope],
- * off the main thread in the app, one thing after another; only [disconnect] waits for none of it.
+ * "데이터 백업" (#312): connecting GitHub, choosing the repository and ending it; the backups themselves are made by [copying] in the
+ * background. GitHub is asked here only for a press, or as the screen comes to the front while there is a connection; nothing repeats by
+ * itself. The work runs in [scope], off the main thread in the app, one thing after another; only [disconnect] waits for none of it.
  */
-class BackupModel(private val connection: GitHubConnection, private val scope: CoroutineScope) {
+class BackupModel(private val connection: GitHubConnection, private val scope: CoroutineScope, private val copying: Copying? = null) {
+    /** How the backup to the chosen repository stands; null where there is none, and until it is read. */
+    val copies: StateFlow<Copies?> = (copying?.copies ?: flowOf(null)).stateIn(scope, SharingStarted.WhileSubscribed(STAYS_MS), null)
+
+    /** What is known of the last backup; null until that is read. */
+    val last: StateFlow<LastBackup?> = (copying?.last ?: flowOf(LastBackup.None(hadOne = false))).stateIn(scope, SharingStarted.WhileSubscribed(STAYS_MS), null)
+
     /** Null until it is read. */
     val connected: StateFlow<Connection?> = connection.state
 
@@ -62,6 +72,32 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
 
     /** Counts the times the screen came to the front or left it: an answer to a question from before is no longer shown as how it is now. */
     private val fronts = AtomicInteger()
+
+    init {
+        // The backup, which asks GitHub too, may be who finds that the approval has ended.
+        scope.launch {
+            connection.state.collect { now ->
+                if (now is Connection.MustRenew) current.update { if (!it.asks && (it is Using || it is Choosing)) it.at(now, null) else it }
+            }
+        }
+    }
+
+    /** "지금 백업". */
+    fun backUp() = copy { backUp() }
+
+    /** "이 휴대폰의 내용으로 이어 가기", over the backup [commit]. */
+    fun goOnFrom(commit: String) = copy { goOnFrom(commit) }
+
+    /** A press like another: what was said before is over. */
+    private fun copy(step: Copying.() -> Unit) {
+        current.update { it.unsaid() }
+        copying?.let { scope.launch { it.step() } }
+    }
+
+    /** "데이터 백업" is to be seen, whatever is open. */
+    fun open() {
+        came.value = true
+    }
 
     /** The screen came to the front: after a page of GitHub's, what it shows may have changed. */
     fun look() {
@@ -392,6 +428,9 @@ class BackupModel(private val connection: GitHubConnection, private val scope: C
 
     private companion object {
         const val TAG = "BackupModel"
+
+        /** As long as the window is made again, when it is folded. */
+        const val STAYS_MS = 5_000L
 
         /** As GitHub is asked for something new, what was said before is over. [Turn.change] says anew what is waited for. */
         fun Choosing.Listed.fresh(): Choosing.Listed = copy(news = News.Asked(), name = name.copy(fault = null), wish = null)

@@ -53,14 +53,16 @@ import campuslife.android.R
 import campuslife.android.github.GitHubUrl
 import kotlinx.coroutines.delay
 
-/** "데이터 백업" over the settings (#312): GitHub's connection, and the repository the backup will go to. */
+/** "데이터 백업" over the settings (#312): GitHub's connection, the repository and how the backup to it stands. */
 @Composable
 fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by model.state.collectAsStateWithLifecycle()
+    val copies by model.copies.collectAsStateWithLifecycle()
     var sought by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
     BackHandler(onBack = onBack)
-    LifecycleResumeEffect(model) {
+    // What the backup found of the repository is asked of GitHub for the screen too.
+    LifecycleResumeEffect(model, copies?.foundUnfit) {
         model.look()
         onPauseOrDispose { model.unseen() }
     }
@@ -69,10 +71,11 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
         state.page?.let { model.opened(noBrowser = !context.openInBrowser(it)) }
         onPauseOrDispose {}
     }
-    val parts = partsOf(state, waitsInVain(state is BackupState.AtGitHub), sought)
+    val parts = partsOf(state, copies, waitsInVain(state is BackupState.AtGitHub), sought)
     val onPress = { press: Press ->
         when (press) {
             is Press.Of -> press.does(model)
+            is Press.GoOn -> model.goOnFrom(press.commit)
             is Press.Open -> model.opened(noBrowser = !context.openInBrowser(press.page))
         }
     }
@@ -83,7 +86,6 @@ fun BackupScreen(model: BackupModel, onBack: () -> Unit, modifier: Modifier = Mo
     ) {
         item("back") { TextButton(onBack) { Text(stringResource(R.string.backup_back)) } }
         item("title") { Title(R.string.backup_title) }
-        item("not-yet") { Text(stringResource(R.string.backup_not_yet)) }
         items(parts, key = ::keyOf) { part ->
             when (part) {
                 is Part.Title -> Title(part.text)

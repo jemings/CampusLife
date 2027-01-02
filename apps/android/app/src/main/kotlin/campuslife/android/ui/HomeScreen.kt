@@ -68,6 +68,8 @@ data class HomeShown(
     val awaiting: Int = 0,
     /** Cards to review today (#66). */
     val cardsDue: Int = 0,
+    /** There was no backup for long (#312). */
+    val backupLate: Boolean = false,
     /** How the last quick note ended; null with nothing to say. */
     val noteKept: Boolean? = null,
 )
@@ -83,6 +85,8 @@ class HomeActions(
     val onGo: (Destination) -> Unit,
     /** The user read of the damaged database. */
     val onDamagedRead: () -> Unit = {},
+    /** "데이터 백업". */
+    val onBackup: () -> Unit = {},
 )
 
 /**
@@ -105,6 +109,8 @@ fun HomeScreen(
     cardsDue: Int = 0,
     damaged: List<StoreFolder.Damaged> = emptyList(),
     onDamagedRead: () -> Unit = {},
+    backupLate: Boolean = false,
+    onBackup: () -> Unit = {},
 ) {
     val board by model.board.collectAsStateWithLifecycle()
     val recording by record.state.collectAsStateWithLifecycle()
@@ -119,7 +125,7 @@ fun HomeScreen(
     }
     HomeContent(
         layout,
-        HomeShown(board, recording is Recordings.State.Recording, start.refused, damaged, awaiting, cardsDue, typing.kept),
+        HomeShown(board, recording is Recordings.State.Recording, start.refused, damaged, awaiting, cardsDue, backupLate, typing.kept),
         HomeActions(
             onRecord = { courseId ->
                 record.choose(courseId)
@@ -131,6 +137,7 @@ fun HomeScreen(
             onOpenItem = onOpenItem,
             onGo = onGo,
             onDamagedRead = onDamagedRead,
+            onBackup = onBackup,
         ),
         modifier,
     )
@@ -201,7 +208,7 @@ private fun BelowIfRoom(modifier: Modifier, below: @Composable () -> Unit, conte
 }
 
 /**
- * That a damaged database was moved aside, until the user read it, and the class below it. One item of the list, as the list
+ * That a damaged database was moved aside, until the user read it, that there was no backup for long, and the class below them. One item of the list, as the list
  * holds on to the item it begins with: a card that comes above that one would come out of sight.
  */
 @Composable
@@ -211,6 +218,12 @@ private fun First(shown: HomeShown, actions: HomeActions) {
             HomeCard {
                 for (words in damagedWords(shown.damaged)) Text(stringResource(words), color = MaterialTheme.colorScheme.error)
                 Button(onClick = actions.onDamagedRead) { Text(stringResource(R.string.damaged_read)) }
+            }
+        }
+        if (shown.backupLate) {
+            HomeCard {
+                Text(stringResource(R.string.backup_rows_late), color = MaterialTheme.colorScheme.error)
+                Button(onClick = actions.onBackup) { Text(stringResource(R.string.backup_open)) }
             }
         }
         NextClass(shown)

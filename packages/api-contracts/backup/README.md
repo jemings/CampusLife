@@ -68,16 +68,17 @@ draft release campuslife-originals-<n> 의 첨부            원본. <sha256>, �
 
 | | 읽는 요청 | 만드는 요청 |
 |---|---|---|
-| 첫 백업, 15,000행 | 6개쯤 | **33**: tree 31, commit 1, ref 1 (빈 저장소면 34) |
-| 보통 백업, 20행 바뀜 | 35개쯤: 다른 폴더마다 하나(29)와 1, 5의 것들 | 3 |
+| 첫 백업, 15,000행 | 6개와 쓰는 것마다 하나 | **33**: tree 31, commit 1, ref 1 (빈 저장소면 34) |
+| 보통 백업, 20행 바뀜 | 35개쯤: 다른 폴더마다 하나(29)와 1, 5의 것들, 쓰는 것마다 하나 | 3 |
 | 보통 백업, 200행 바뀜 | 210개쯤 | 3 |
 | 행이 그대로일 때 | 6 | 0 |
 | 모든 폴더가 다를 때 | 2,600개쯤 | 첫 백업과 같음 |
 
 - GitHub의 한도(문서 `rest/using-the-rest-api/rate-limits-for-the-rest-api`, `best-practices…`, `troubleshooting…`, 2027-01-01에 읽음): 시간당 5,000, 만드는 요청은 분당 80과 시간당 500, 분당 900점(GET 1, 그 밖 5), 쓰는 요청 사이 1초, 요청 하나의 처리 10초. 첫 백업은 1초씩 띄워도 분당 80과 시간당 500 안입니다. 행마다 `POST git/blobs`를 부르면 15,000 / 500으로 30시간이라 쓰지 않습니다. 모든 폴더가 다를 때는 분당 900점 때문에 3분쯤 걸립니다.
 - 요청의 수는 참조로 합성 15,000행(entity 10가지, 모두 7.5 MB)을 돌려 센 것입니다. 행의 길이는 #312의 합성 학기(14,240행, 7.7 MB)에 맞췄습니다.
-- 셈: 15,000행의 글과 sha를 모두 만드는 데 PC의 Python으로 0.15초입니다. 휴대폰에서는 재지 않았습니다(PR3).
-- `tree_entries`와 `tree_bytes`는 우리가 정한 값입니다. 요청 하나의 크기 한도는 문서에 없습니다. 10초를 넘겨 끊기면 묶음을 반으로 줄이고, 혼자 간 행도 끊기면 그 행은 `POST git/blobs`로 먼저 보내고 tree에는 그 `sha`를 넣습니다. GitHub에서 재지 않았습니다(PR3).
+- "쓰는 것마다 하나"는 앱이 쓰기 바로 앞에서 저장소가 아직 비공개이고 쓸 수 있는지 묻는 것입니다(D56). 참조는 세지 않습니다. 앱이 가짜 GitHub에 물은 수는 첫 백업 읽기 43과 쓰기 34(빈 저장소), 1행 바뀜 14와 3, 그대로 6과 0입니다.
+- 셈: 15,000행의 글과 sha를 모두 만드는 데 PC의 Python으로 0.15초, 앱의 Kotlin으로 0.05–0.13초입니다(D58). 휴대폰에서는 재지 않았습니다(#53).
+- `tree_entries`와 `tree_bytes`는 우리가 정한 값입니다. 요청 하나의 크기 한도는 문서에 없습니다. 10초를 넘겨 끊기면 묶음을 반으로 줄이고, 혼자 간 행도 끊기면 그 행은 `POST git/blobs`로 먼저 보내고 tree에는 그 `sha`를 넣습니다. GitHub에서 재지 않았습니다(#53).
 
 ## 읽기
 
@@ -125,5 +126,7 @@ commit을 하나 정해 그 tree만 읽습니다. 경로를 휴대폰의 파일 
 **Kotlin에서:** `schemas/`를 `packages/api-contracts/schemas` 위에 겹쳐 놓습니다. 두 스키마의 `$id`와 `$ref`는 그 자리를 전제로 합니다. `apps/android/owner/build.gradle.kts`의 `processResources`에 `from(contractPackage.dir("backup/schemas")) { into("campuslife/contract/schemas") }`를 더하면 `Contract.violations("backup/row", …)`가 읽습니다. 행의 스키마가 닿는 키워드 가운데 `Contract.kt`가 아직 모르는 것은 `x-locator-anchor`(Relation), `x-conflict-not-self`와 `dependentSchemas`(Suggestion)입니다. 모르는 키워드를 만나면 예외이므로 먼저 더합니다. 시험은 `OwnerVectorsTest`처럼 fixture 자리를 system property로 받습니다. 참조 구현은 `../tests/backup_repository.py`입니다.
 
 **앱의 JSON parser가 닫을 것(PR4):** 앱의 `readJson`은 참조와 둘이 다릅니다(리뷰가 JVM에서 잼). 겹친 member에서 뒤의 것을 받고(`refused/row_that_says_a_member_twice`), 글 안의 날 줄바꿈·탭·제어 문자를 받습니다(`refused/row_with_a_line_end_in_a_text`). 백업을 읽을 때는 둘 다 거절해야 합니다.
+
+**무작위 비교:** 여기에 없는 것은 `uv run python tests/backup_cases.py <디렉터리>`(이 패키지에서)가 씨앗 하나로 3,000건을 만들어 참조에 묻습니다. `android` CI가 만들고 Kotlin이 모두 다시 풉니다(`BackupComparisonTest`, `CAMPUSLIFE_BACKUP_CASES`).
 
 **만들기:** `services/agent`에서 `uv run python tests/backup_fixtures.py`. 손으로 고치지 않습니다. `store`와 `answered`의 답은 Hub의 것입니다.

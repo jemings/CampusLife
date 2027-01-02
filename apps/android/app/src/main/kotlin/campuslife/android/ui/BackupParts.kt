@@ -2,6 +2,7 @@ package campuslife.android.ui
 
 import androidx.annotation.StringRes
 import campuslife.android.R
+import campuslife.android.backup.Halt
 import campuslife.android.campus.Campus
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
@@ -10,8 +11,10 @@ import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.GitHubUrl
 import campuslife.android.github.Reach
 import campuslife.android.github.Unfit
+import campuslife.android.github.Wish
 import campuslife.android.ui.BackupState.Choosing
 import campuslife.android.ui.BackupState.Using
+import campuslife.owner.Question
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,17 +60,22 @@ sealed interface Press {
         USE_EVEN_SO(BackupModel::chooseEvenSo),
         USE_NONE(BackupModel::chooseNone),
         MAKE(BackupModel::make),
+        BACK_UP(BackupModel::backUp),
     }
+
+    /** Has this phone go on from the backup [commit]. */
+    data class GoOn(val commit: String) : Press
 
     /** Opens [page] of GitHub's in the browser. */
     data class Open(val page: GitHubUrl) : Press
 }
 
 /**
- * What is read and pressed in [state], from the top; nothing else says it. [waited] is that the user has been back from GitHub for a
+ * What is read and pressed in [state], from the top; nothing else says it. [copies] is how the backup to the chosen repository stands,
+ * null until that is read. [waited] is that the user has been back from GitHub for a
  * moment without an answer, and [sought] the name looked for among the repositories.
  */
-fun partsOf(state: BackupState, waited: Boolean = false, sought: String = ""): List<Part> = buildList {
+fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false, sought: String = ""): List<Part> = buildList {
     spoken(state)
     when (state) {
         BackupState.Reading -> line(R.string.backup_reading)
@@ -85,13 +93,82 @@ fun partsOf(state: BackupState, waited: Boolean = false, sought: String = ""): L
             line(R.string.backup_renew)
             if (state.wished != null) line(R.string.backup_renew_wished, state.wished) else state.repository?.let { line(R.string.backup_renew_same, it) }
             button(R.string.backup_renew_press, Press.Of.CONNECT, loud = true)
+            copies?.let { copied(it, goes = false) }
             add(Part.End(R.string.backup_end_what_ended))
         }
         BackupState.Ending -> line(R.string.backup_ending)
-        is Choosing -> choosing(state, sought)
-        is Using -> using(state)
+        is Choosing -> choosing(state, copies, sought)
+        is Using -> {
+            copies?.let { copying(state, it) }
+            using(state)
+        }
     }
 }
+
+/** How the backup stands, and what the user can do for it, where [state] is what is known of the repository. */
+private fun MutableList<Part>.copying(state: Using, copies: Copies) {
+    val free = !state.asks
+    val isUsed = state.isUsed
+    val doing = copies.doing
+    val isStill = doing == Copies.Doing.Nothing
+    copied(copies, goes = isUsed && isStill && !copies.isLate, holdsSome = state.note == Note.HOLDS_BACKUP)
+    whyNot(state, copies)
+    if (!isUsed) return
+    if (isStill && copies.isLate) line(R.string.backup_rows_press)
+    val question = (doing as? Copies.Doing.Halted)?.why as? Halt.Asks
+    if (question != null) add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
+    button(R.string.backup_now, Press.Of.BACK_UP, free && (isStill || doing is Copies.Doing.Halted), loud = question == null)
+}
+
+/** Whether it may be written to, as far as GitHub said. */
+private val Using.isUsed: Boolean get() = this !is Using.Refused && this !is Using.Moved
+
+/** What is under way for the repository [using], or what keeps its backup from being newer. */
+private fun MutableList<Part>.whyNot(using: Using, copies: Copies) {
+    val doing = copies.doing
+    // To one that may not be written to nothing comes by itself, and no answer of the user's lets it: what is under way ends alone.
+    if (!using.isUsed && doing !is Copies.Doing.Under) return
+    when (doing) {
+        Copies.Doing.Nothing -> if (copies.isLate) line(R.string.backup_rows_not_begun)
+        Copies.Doing.Awaited -> line(R.string.backup_rows_awaited)
+        is Copies.Doing.Under -> if (doing.all == 0) line(R.string.backup_rows_looking) else line(R.string.backup_rows_sending, doing.sent, doing.all)
+        is Copies.Doing.Halted -> {
+            val asks = doing.why is Halt.Asks
+            // How it is now is said with the repository.
+            add(Part.Line(Sentence(if (doing.why is Halt.Unfit) R.string.backup_halt_unfit else wordsOf(doing.why)), isWrong = !asks, asks = asks))
+            if (doing.why in LAST_STAYS && copies.last != null) line(R.string.backup_halt_last_stays)
+        }
+    }
+}
+
+/** What may have the user ask whether the last backup is still whole. */
+private val LAST_STAYS = setOf<Halt>(Halt.Stopped.MADE_OTHERWISE, Halt.Stopped.UNSOUND, Halt.Stopped.FAILED)
+
+/**
+ * The last backup, what is other since, and what is in none. Whether the next one comes by itself is what [goes] says, and [holdsSome]
+ * that the screen says of the repository that a backup was in it.
+ */
+private fun MutableList<Part>.copied(copies: Copies, goes: Boolean, holdsSome: Boolean = false) {
+    add(Part.Title(R.string.backup_rows))
+    if (copies.isLate) add(Part.Line(Sentence(R.string.backup_rows_late), isWrong = true))
+    val last = copies.last
+    val isKnown = last != null || copies.holdsNone && !holdsSome
+    when {
+        last != null -> line(R.string.backup_rows_last, DATE_AND_TIME.format(Instant.parse(last.at)), last.rows)
+        isKnown -> line(R.string.backup_rows_none)
+        else -> line(R.string.backup_rows_unknown)
+    }
+    when {
+        // How many rows are in no backup is not known either.
+        !isKnown -> if (goes) line(R.string.backup_rows_soon)
+        copies.waits > 0 -> line(if (goes) R.string.backup_rows_wait else R.string.backup_rows_left, copies.waits)
+        last != null && copies.hasNoQuestion -> line(R.string.backup_rows_all)
+    }
+    line(R.string.backup_originals_not)
+}
+
+/** The last try found the backup to go on from, and none is looking for it again. */
+private val Copies.hasNoQuestion: Boolean get() = doing == Copies.Doing.Nothing || doing is Copies.Doing.Halted && doing.why !is Halt.Asks
 
 private fun MutableList<Part>.spoken(state: BackupState) {
     val said = state.said
@@ -152,13 +229,14 @@ private fun refusalOf(using: Using?): Unfit? = when (using) {
 }
 
 /** The repositories the app sees, and the ways to one more. */
-private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
+private fun MutableList<Part>.choosing(state: Choosing, copies: Copies?, sought: String) {
     val free = !state.asks
     val instead = state.instead?.chosen?.repository
     add(Part.Title(if (instead == null) R.string.backup_choose else R.string.backup_change))
     if (instead != null) {
         line(R.string.backup_change_what, instead.name)
         refusalOf(state.instead)?.let { add(Part.Line(Sentence(R.string.backup_unfit_of, instead.name, Sentence(wordsOf(it))), isWrong = true)) }
+        if (copies != null) state.instead?.let { meanwhile(it, state.wish, copies) }
         button(R.string.backup_change_not, Press.Of.CHANGE_NOT, free)
     }
     when (state) {
@@ -182,6 +260,12 @@ private fun MutableList<Part>.choosing(state: Choosing, sought: String) {
     }
     button(R.string.backup_look, Press.Of.LOOK, free)
     if (instead == null) add(Part.End(R.string.backup_end_what))
+}
+
+/** Why [using], in place of which another is chosen, has had no backup for long. To wait for the one of [wish] stops its backups (D56). */
+private fun MutableList<Part>.meanwhile(using: Using, wish: Wish?, copies: Copies) {
+    if (copies.isLate) add(Part.Line(Sentence(R.string.backup_rows_late), isWrong = true))
+    if (wish != null) line(R.string.backup_rows_apart, wish.name) else if (copies.isLate) whyNot(using, copies)
 }
 
 private fun MutableList<Part>.holdsOther(found: Found, free: Boolean) {
@@ -275,6 +359,32 @@ private fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
     is GitHubTrouble.Strange -> Sentence(R.string.backup_trouble_strange)
 }
 
+/** Why no backup was made. Each says what can be done now: restoring is not in this version. */
+@StringRes
+fun wordsOf(halt: Halt): Int = when (halt) {
+    is Halt.Asks -> when (halt.question) {
+        Question.ANOTHER_PHONE -> R.string.backup_halt_another_phone
+        Question.BEHIND -> R.string.backup_halt_behind
+        Question.UNREADABLE_HEAD -> R.string.backup_halt_unreadable
+    }
+    is Halt.Unfit -> wordsOf(halt.why)
+    Halt.Stopped.NEWER_FORMAT -> R.string.backup_halt_newer
+    Halt.Stopped.MADE_OTHERWISE -> R.string.backup_halt_otherwise
+    Halt.Stopped.BRANCH_REFUSES -> R.string.backup_halt_branch
+    Halt.Stopped.IN_THE_WAY -> R.string.backup_halt_in_the_way
+    Halt.Stopped.UNSOUND -> R.string.backup_halt_unsound
+    Halt.Stopped.FORBIDDEN -> R.string.backup_halt_forbidden
+    Halt.Stopped.FAILED -> R.string.backup_halt_failed
+    Halt.Passing.INTERRUPTED -> R.string.backup_halt_interrupted
+    Halt.Passing.UNREACHED -> R.string.backup_halt_unreached
+    Halt.Passing.CUT_OFF -> R.string.backup_halt_cut_off
+    Halt.Passing.NOT_TRUSTED -> R.string.backup_halt_not_trusted
+    Halt.Passing.LIMITED -> R.string.backup_halt_limited
+    Halt.Passing.DOWN -> R.string.backup_halt_down
+    Halt.Passing.STRANGE -> R.string.backup_halt_strange
+    Halt.Passing.BUSY -> R.string.backup_halt_busy
+}
+
 @StringRes
 fun wordsOf(unfit: Unfit): Int = when (unfit) {
     Unfit.PUBLIC -> R.string.backup_unfit_public
@@ -298,8 +408,8 @@ private fun leftOf(said: Said?): Left.Valid? = when (said) {
 private fun leftOf(trouble: GitHubTrouble): Left.Valid? = (trouble as? GitHubTrouble.NotKept)?.left as? Left.Valid
 
 private fun untilOf(left: Left.Valid): Sentence {
-    val access = left.accessUntilMs?.let { UNTIL.format(Instant.ofEpochMilli(it)) }
-    val refresh = left.refreshUntilMs?.let { UNTIL.format(Instant.ofEpochMilli(it)) }
+    val access = left.accessUntilMs?.let { DATE_AND_TIME.format(Instant.ofEpochMilli(it)) }
+    val refresh = left.refreshUntilMs?.let { DATE_AND_TIME.format(Instant.ofEpochMilli(it)) }
     return when {
         access == null -> Sentence(R.string.backup_valid_unknown)
         refresh == null -> Sentence(R.string.backup_valid_access, access)
@@ -322,4 +432,5 @@ private val WHAT = listOf(
 )
 private val HOW = listOf(R.string.backup_how_approve, R.string.backup_how_install, R.string.backup_how_back)
 
-private val UNTIL: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of(Campus.DISPLAY_ZONE))
+/** When a backup was made, or an approval ends, as a screen says it. */
+internal val DATE_AND_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of(Campus.DISPLAY_ZONE))

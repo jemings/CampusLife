@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 private val INSTANT = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
 /** common/instant: UTC, to the millisecond. */
-internal fun instantText(moment: Instant): String = INSTANT.format(moment)
+fun instantText(moment: Instant): String = INSTANT.format(moment)
 
 /** Applies one Mutation within one transaction, at [now], sent by [device]. */
 internal class Applier(

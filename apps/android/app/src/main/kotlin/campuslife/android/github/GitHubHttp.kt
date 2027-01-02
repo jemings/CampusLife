@@ -43,6 +43,9 @@ class GitHubUrl private constructor(val text: String, val host: String) {
 
         fun web(path: String): GitHubUrl = checkNotNull(of("https://$WEB$path")) { "no address of GitHub's pages: $path" }
 
+        /** [name] as it stands in the path of an address, its slashes too. */
+        fun inPath(name: String): String = URI(null, null, "/$name", null).rawPath.drop(1)
+
         fun api(path: String): GitHubUrl = checkNotNull(of("https://$API$path")) { "no address of GitHub's API: $path" }
 
         /** The address [text] names, as GitHub gave it; null when it is not one of GitHub's over TLS. */
@@ -63,8 +66,8 @@ class Payload(val type: String, val length: Long, val open: () -> InputStream) {
     constructor(type: String, bytes: ByteArray) : this(type, bytes.size.toLong(), { bytes.inputStream() })
 }
 
-/** One request, given up when its answer is not whole [withinMs] later. The [token] is the user's, and goes to the API alone. */
-class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null, val withinMs: Long = LONGEST_MS) {
+/** One request, given up when its answer is not whole [withinMs] later: a long body has longer. The [token] is the user's, and goes to the API alone. */
+class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null, val withinMs: Long = LONGEST_MS + (body?.length ?: 0) / SLOWEST) {
     init {
         require(token == null || url.host == GitHubUrl.API) { "a token for ${url.host}" }
     }
@@ -72,6 +75,9 @@ class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val
     companion object {
         /** For a question and its short answer. */
         const val LONGEST_MS = 45_000L
+
+        /** How many bytes a ms the slowest connection takes that is waited for. */
+        private const val SLOWEST = 20
     }
 }
 
