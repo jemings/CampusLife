@@ -23,9 +23,13 @@ import campuslife.android.github.GitHubRig
 import campuslife.android.github.GitHubUrl
 import campuslife.android.github.RigGround
 import campuslife.android.github.chosen
+import campuslife.android.search.SearchRig
+import campuslife.android.search.Shelf
+import campuslife.android.search.offMain
 import campuslife.android.ui.BACKUP_LIST
 import campuslife.android.ui.BACKUP_NAME
 import campuslife.android.ui.BackupState
+import campuslife.android.ui.CREATE_TITLE
 import campuslife.android.ui.GitHubReturnActivity
 import campuslife.android.ui.TestClock
 import java.io.File
@@ -92,6 +96,61 @@ class GitHubReturnTest {
             scenario.becomes(AppShellTest.FOLDED)
             waitFor(repo.fullName)
             assertEquals(repo.id, backup.connected.value?.chosen?.repository?.id)
+        }
+    }
+
+    @Test
+    fun `coming back while the search is open over home leaves it, and shows what came of it`() = comesBackInSearch(over = Destination.HOME) {}
+
+    @Test
+    fun `coming back while the search is open over the backup's page leaves it, and shows what came of it`() = comesBackInSearch(over = Destination.SETTINGS) {
+        compose.onNode(hasText(app.getString(R.string.backup_open)) and hasClickAction()).performScrollTo().performClick()
+    }
+
+    /** With a form half typed in the search, which waits as when any other destination is gone to. */
+    private fun comesBackInSearch(over: Destination, opened: () -> Unit) {
+        val repo = gitHub.repo()
+        gitHub.install(repo)
+        offMain { Shelf(app).task("트리 과제") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(over)
+            opened()
+            val page = connect()
+            val rig = SearchRig(compose, app)
+            rig.search("트리")
+            rig.press("트리 과제")
+            rig.press(hasText(app.getString(R.string.item_edit)))
+            rig.waitFor(hasTestTag(CREATE_TITLE))
+            compose.onNodeWithTag(CREATE_TITLE).performTextReplacement("트리 과제 급함")
+
+            scenario.comesBack(gitHub.approve(page))
+
+            waitFor(repo.fullName)
+            assertFalse(app.graph.search.searching.value)
+            assertEquals("", app.graph.search.words.value)
+            assertEquals(listOf("트리 과제 급함"), app.graph.agenda.creator.waiting.value.values.map { it.draft.title })
+            scenario.onActivity { assertEquals(Destination.SETTINGS, it.shown) }
+        }
+    }
+
+    @Test
+    fun `the search opened over the backup's page goes back to it, and another destination does not`() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.goTo(Destination.SETTINGS)
+            compose.onNode(hasText(app.getString(R.string.backup_open)) and hasClickAction()).performScrollTo().performClick()
+            waitFor(R.string.backup_connect)
+            val rig = SearchRig(compose, app)
+            rig.search("트리")
+            scenario.becomes(UNFOLDED)
+
+            rig.back(scenario)
+
+            waitFor(R.string.backup_connect)
+
+            rig.search("트리")
+            compose.goTo(Destination.HOME)
+            compose.goTo(Destination.SETTINGS)
+            compose.onNode(hasText(app.getString(R.string.backup_open)) and hasClickAction()).assertExists()
         }
     }
 
