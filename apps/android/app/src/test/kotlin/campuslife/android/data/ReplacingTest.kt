@@ -115,17 +115,21 @@ class ReplacingTest {
         }
     }
 
-    /** As a clock that was set back, or two in one moment. */
     @Test
-    fun `no replaced database takes the name of another`() {
-        for (title in listOf("첫 과목", "둘째 과목", "셋째 과목")) {
-            start().use { phone -> phone.course(title); phone.restore() }
-            time.now -= Duration.ofMinutes(1)
+    fun `what was replaced in one moment, or after the clock was set back, is all kept with the latest first`() {
+        for ((n, back) in listOf(Duration.ZERO, Duration.ZERO, Duration.ofMinutes(1)).withIndex()) {
+            time.now -= back
+            start().use { phone ->
+                // Beside the two records that the backup of the time before brought.
+                repeat(maxOf(n, 1)) { phone.course("과목 $it") }
+                phone.restore()
+            }
         }
+        time.now -= Duration.ofMinutes(1)
 
         start().use { phone ->
             phone.titles()
-            assertEquals(3, phone.store.replaced().size)
+            assertEquals(listOf(4, 3, 1), phone.store.replaced().map(StoreFolder.Replaced::records))
         }
     }
 
