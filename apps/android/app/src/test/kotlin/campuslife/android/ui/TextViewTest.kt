@@ -2,10 +2,14 @@ package campuslife.android.ui
 
 import android.content.Context
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,6 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.keys.Act
+import campuslife.android.keys.LocalDoers
+import campuslife.android.keys.doers
+import campuslife.android.keys.press
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +44,28 @@ class TextViewTest {
     private fun file(content: String): File = folder.newFile().apply { writeText(content) }
 
     private fun waitFor(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun `the keys that turn pages move a text by a screenful, and no further than its ends`() {
+        val long = file((0 until 50).joinToString("\n") { "$it 번째 " + "가".repeat(900) })
+        val pieces = mutableListOf<Int>()
+        val doers = doers()
+        compose.setContent {
+            CompositionLocalProvider(LocalDoers provides doers) { TextView(long, at = 0, pieces::add, onLost = {}, onSave = null, Modifier.height(300.dp)) }
+        }
+        compose.waitUntil(10_000) { pieces.isNotEmpty() }
+        fun press(act: Act) {
+            compose.runOnIdle { assertTrue(doers.press(act)) }
+            compose.waitForIdle()
+        }
+
+        press(Act.PAGE_NEXT)
+        val down = pieces.last()
+        assertTrue("$down", down > 0)
+        compose.onNodeWithTag(TEXT_TAG).onChildren().onFirst().assertTextContains("$down 번째", substring = true)
+        repeat(2) { press(Act.PAGE_PREVIOUS) }
+        assertEquals(0, pieces.last())
+    }
 
     @Test
     fun `a text opens where the reader was, and tells where the reader goes`() {

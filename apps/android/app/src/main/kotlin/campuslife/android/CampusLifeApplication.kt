@@ -48,6 +48,7 @@ import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubGround
 import campuslife.android.github.ReleasedGround
 import campuslife.android.github.Unhurried
+import campuslife.android.keys.Shortcuts
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
 import campuslife.android.play.PlatformSound
@@ -94,6 +95,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
@@ -413,6 +415,9 @@ class AppGraph(
     val capture: CaptureModel by lazy {
         CaptureModel(photos, shares, captures.observeRecent(), recordings.state, context.contentResolver, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
+
+    /** The keys each act has (D59); the user changes none of them yet. */
+    val shortcuts: Shortcuts by lazy { Shortcuts(MutableStateFlow(emptyMap())) }
 
     val settingsModel: SettingsModel by lazy {
         SettingsModel(

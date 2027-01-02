@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
@@ -57,6 +58,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import campuslife.android.R
 import campuslife.android.alarm.ClassAlarms
 import campuslife.android.campus.Campus
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.android.ui.CampusModel.Bar
 import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CampusModel.Notice
@@ -72,6 +75,7 @@ fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Mod
     val timetable by model.timetable.collectAsState()
     val forms by model.forms.collectAsState()
     val open = forms.shown
+    var isOnAlarm by remember { mutableStateOf(false) }
     // Kept here, as one pane has the lists go while an editor is open.
     val scrolled = rememberScrollState()
     BackHandler(enabled = open != null, onBack = model::close)
@@ -90,7 +94,7 @@ fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Mod
                     Lists(timetable, forms, onEdit = model::edit)
                     forms.done?.let { Text(stringResource(it.text)) }
                     HorizontalDivider()
-                    AlarmSettings(model)
+                    AlarmSettings(model, isOnAlarm) { isOnAlarm = it }
                 }
             }
         },
@@ -99,7 +103,7 @@ fun CampusScreen(layout: AppLayout, model: CampusModel, modifier: Modifier = Mod
                 Text(stringResource(R.string.campus_none_open), Modifier.padding(16.dp))
             } else {
                 // Each from its top, its fields its own.
-                key(open.began.key) { Editor(open, timetable.barOf(open, forms.removed), timetable, model) }
+                key(open.began.key) { Editor(open, timetable.barOf(open, forms.removed), timetable, model, savedByKey = !isOnAlarm) }
             }
         },
     )
@@ -141,7 +145,9 @@ private fun toldOf(forms: CampusModel.Forms, timetable: Campus.Timetable, model:
 }
 
 @Composable
-private fun Editor(form: CampusModel.Form, bar: Bar?, timetable: Campus.Timetable, model: CampusModel) {
+private fun Editor(form: CampusModel.Form, bar: Bar?, timetable: Campus.Timetable, model: CampusModel, savedByKey: Boolean) {
+    val saves = !form.storing && bar == null
+    Does(Act.SAVE, enabled = saves && savedByKey, does = model::save)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -155,7 +161,7 @@ private fun Editor(form: CampusModel.Form, bar: Bar?, timetable: Campus.Timetabl
             is Editing.Course -> CourseCells(typed.draft, timetable.terms, !form.storing) { model.type(typed.copy(draft = it)) }
         }
         Actions(
-            saves = !form.storing && bar == null,
+            saves = saves,
             deletes = !form.storing && (bar == null || bar == Bar.TERM_GONE),
             onSave = model::save,
             onDelete = if (form.began.id != null) model::remove else null,
@@ -231,7 +237,7 @@ private fun Entry(editing: Editing, forms: CampusModel.Forms, onEdit: (Editing) 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TermCells(draft: TermDraft, enabled: Boolean, onChange: (TermDraft) -> Unit) {
-    Field(draft.title, R.string.campus_title, enabled) { onChange(draft.copy(title = it)) }
+    Field(draft.title, R.string.campus_title, enabled, modifier = Modifier.firstFocus()) { onChange(draft.copy(title = it)) }
     Field(draft.year, R.string.campus_year, enabled, KeyboardType.Number) { onChange(draft.copy(year = it)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (semester in Semester.entries) {
@@ -250,7 +256,7 @@ private fun TermCells(draft: TermDraft, enabled: Boolean, onChange: (TermDraft) 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun CourseCells(draft: CourseDraft, terms: List<Campus.Term>, enabled: Boolean, onChange: (CourseDraft) -> Unit) {
-    Field(draft.title, R.string.campus_title, enabled) { onChange(draft.copy(title = it)) }
+    Field(draft.title, R.string.campus_title, enabled, modifier = Modifier.firstFocus()) { onChange(draft.copy(title = it)) }
     Field(draft.instructor, R.string.campus_instructor, enabled) { onChange(draft.copy(instructor = it)) }
     Field(draft.room, R.string.campus_room, enabled) { onChange(draft.copy(room = it)) }
     Field(draft.credits, R.string.campus_credits, enabled, KeyboardType.Decimal) { onChange(draft.copy(credits = it)) }
@@ -299,11 +305,18 @@ private fun CourseCells(draft: CourseDraft, terms: List<Campus.Term>, enabled: B
 }
 
 @Composable
-private fun Field(value: String, @StringRes label: Int, enabled: Boolean, keyboard: KeyboardType = KeyboardType.Text, onValue: (String) -> Unit) {
+private fun Field(
+    value: String,
+    @StringRes label: Int,
+    enabled: Boolean,
+    keyboard: KeyboardType = KeyboardType.Text,
+    modifier: Modifier = Modifier,
+    onValue: (String) -> Unit,
+) {
     DraftField(
         value = value,
         onValueChange = onValue,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         label = { Text(stringResource(label)) },
         enabled = enabled,
         singleLine = true,
@@ -322,9 +335,12 @@ private fun Actions(saves: Boolean, deletes: Boolean, onSave: () -> Unit, onDele
     }
 }
 
-/** The pre-class alarm (decision 9) and the leave Android asks for to post notifications and ring on time. */
+/**
+ * The pre-class alarm (decision 9) and the leave Android asks for to post notifications and ring on time. What is typed here is
+ * saved by a key only while the focus [isHere], as an editor may be open beside it.
+ */
 @Composable
-private fun AlarmSettings(model: CampusModel) {
+private fun AlarmSettings(model: CampusModel, isHere: Boolean, onHere: (Boolean) -> Unit) {
     val context = LocalContext.current
     var setting by remember { mutableStateOf(model.classAlarms()) }
     val lead by model.lead.collectAsState()
@@ -350,13 +366,15 @@ private fun AlarmSettings(model: CampusModel) {
         DraftField(
             value = lead,
             onValueChange = model::typeLead,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).onFocusChanged { onHere(it.isFocused) },
             label = { Text(stringResource(R.string.alarm_lead_minutes)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         val minutes = lead.trim().toIntOrNull()?.takeIf { it in 0..ClassAlarms.MAX_LEAD_MINUTES }
-        TextButton(onClick = { minutes?.let { keep(setting.copy(leadMinutes = it)) } }, enabled = minutes != null) {
+        val apply = { minutes?.let { keep(setting.copy(leadMinutes = it)) } ?: Unit }
+        Does(Act.SAVE, enabled = isHere && minutes != null, does = apply)
+        TextButton(onClick = apply, enabled = minutes != null) {
             Text(stringResource(R.string.alarm_lead_apply))
         }
     }

@@ -29,19 +29,19 @@ import campuslife.android.R
 import campuslife.android.awaitUpkeep
 import campuslife.android.data.CachedRow
 import campuslife.android.goTo
+import campuslife.android.keys.press
+import campuslife.android.ui.DETAIL_PANE
 import campuslife.android.ui.ITEM_SCREEN
 import campuslife.android.ui.LECTURE_PAGE
+import campuslife.android.ui.LIST_PANE
 import campuslife.android.ui.SEARCH_RESULTS
 import campuslife.android.ui.SearchModel
-import campuslife.android.ui.DETAIL_PANE
-import campuslife.android.ui.LIST_PANE
 import campuslife.wire.ItemKind
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -178,24 +178,24 @@ class SearchScreenTest {
         compose.onNode(rig.result("트리 과제")).performKeyInput { pressKey(Key.Enter) }
         rig.waitFor(hasTestTag(ITEM_SCREEN))
 
-        assertLeftToTheSystem(it)
-        rig.back(it)
+        esc(it)
+        compose.onNode(hasTestTag(ITEM_SCREEN)).assertDoesNotExist()
 
         compose.onNode(rig.field).performClick()
         compose.onNode(rig.field).performKeyInput { pressKey(Key.Tab) }
         compose.onNode(rig.field).assertIsNotFocused()
         compose.onNode(rig.field).performClick()
-        assertLeftToTheSystem(it)
+        esc(it)
+        compose.onNode(rig.field).assertIsNotFocused()
+        esc(it)
+        compose.onNode(rig.field).assertDoesNotExist()
     }
 
-    /** Android makes a back of an Esc that nothing took; no test here has the system that does it. */
-    private fun assertLeftToTheSystem(scenario: ActivityScenario<MainActivity>) {
+    /** The app takes each, so that no system can make a back of one, which would leave the app once nothing is open (#310). */
+    private fun esc(scenario: ActivityScenario<MainActivity>) {
         compose.waitForIdle()
-        scenario.onActivity {
-            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                assertFalse(it.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ESCAPE)))
-            }
-        }
+        scenario.onActivity { assertTrue(it.press(KeyEvent.KEYCODE_ESCAPE)) }
+        compose.waitForIdle()
     }
 
     @Test
