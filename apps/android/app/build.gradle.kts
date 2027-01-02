@@ -66,6 +66,8 @@ val contractSchemas = layout.projectDirectory.dir("../../../packages/api-contrac
 val ownerCases = providers.environmentVariable("CAMPUSLIFE_OWNER_CASES")
 
 tasks.withType<Test>().configureEach {
+    // One process runs them all, and each that starts the app leaves its graph behind. Gradle's own 512 MB was full.
+    maxHeapSize = "2g"
     testLogging.events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
     inputs.file(referenceDdl)
         .withPropertyName("referenceDdl")
