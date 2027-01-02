@@ -13,9 +13,11 @@ import campuslife.android.github.Unfit
 import campuslife.owner.Question
 import campuslife.owner.Refusal
 import campuslife.owner.Refused
+import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -202,10 +204,15 @@ class RestoresTest {
                 finish()
             }
         }
+        val damaged = { out: OutputStream ->
+            val zip = ByteArrayOutputStream().also { whole -> ZipOutputStream(whole).run { putNextEntry(ZipEntry("top/other")); write(Random(7).nextBytes(20_000)); finish() } }.toByteArray()
+            out.write(zip.also { it.fill(0xff.toByte(), 100, 12_000) })
+        }
         val lies = listOf<(OutputStream) -> Unit>(
             {},
             { it.write("<html>synthetic</html>".encodeToByteArray()) },
             bomb,
+            damaged,
             { out -> ZipOutputStream(out).run { putNextEntry(ZipEntry("top/$row")); repeat(200) { write(ByteArray(1 shl 20)) }; finish() } },
             { out -> ZipOutputStream(out).run { putNextEntry(ZipEntry("top/../../$row")); write(1); putNextEntry(ZipEntry("/$row")); write(1); finish() } },
             { out -> ZipOutputStream(out).run { putNextEntry(ZipEntry("top/other")); write(1); finish() }.also { out.write(ByteArray(40) { 7 }) } },
@@ -237,7 +244,7 @@ class RestoresTest {
             change(rig.repo.files)
             val refused = assertThrows(why, Refused::class.java) { rig.restore() }
             assertEquals(Refusal.valueOf(why), refused.why)
-            assertEquals("one that is too long is not fetched", 0, gitHub.asked.count { "/git/blobs/" in it })
+            if (why == "TOO_LARGE") assertEquals("it is not fetched", files.keys.count { "/rows/" in it }, rig.steps.filterIsInstance<Restores.Step.Fetching>().last().progress.all)
             assertUntouched(why, before)
             rig.repo.files.clear()
         }
@@ -375,6 +382,19 @@ class RestoresTest {
             assertEquals(3, asked.size)
             rig.start()
         }
+    }
+
+    @Test
+    fun `what began just before the database would change is waited for`() {
+        backedUp()
+        val said = ArrayDeque(listOf(null, Busy.WRITING, Busy.WRITING))
+        val restores = rig.restoresOver({ if (said.isEmpty()) null else said.removeFirst() })
+
+        runBlocking { restores.look().newest!!.let { restores.restore(it, restores.contentsOf(it), { step -> rig.steps += step }) {} } }
+
+        assertEquals("nothing was replaced while it went on", emptyList<Busy?>(), said)
+        assertTrue(Restores.Step.Waiting(Busy.WRITING) in rig.steps)
+        assertEquals(1, rig.begunAnew)
     }
 
     @Test

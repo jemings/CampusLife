@@ -15,6 +15,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
 import campuslife.android.awaitUpkeep
+import campuslife.android.data.Origin
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubTrouble
 import campuslife.android.github.Repositories
@@ -141,6 +142,19 @@ class BackupWakingTest {
             assertEquals("after $at minutes", delay, minutes(askedAfter { rig.write("a", "$at") }))
         }
         assertEquals(1, infos().count { !it.state.isFinished })
+    }
+
+    @Test
+    fun `restored rows are backed up at once, and the changes after that as ever`() {
+        rig.origin = Origin(rig.net.repo.id, "c".repeat(40), rig.epoch)
+        process()
+        assertEquals(0, minutes(begin()))
+        assertEquals("until it was tried", 0, minutes(askedAfter { rig.write("a") }))
+
+        runNow()
+        until("it is backed up") { rig.notes!!.last != null && open() == null }
+
+        assertEquals(10, minutes(askedAfter { rig.write("b") }))
     }
 
     @Test

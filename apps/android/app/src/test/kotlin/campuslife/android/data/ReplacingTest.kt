@@ -80,7 +80,7 @@ class ReplacingTest {
             assertEquals(listOf(listOf("item", gone.id, "7", gone.purgedAt)), phone.db.ask("SELECT entity, id, rev, purged_at FROM tombstone"))
             assertEquals(mapOf(there.id to there.contentSha256, gone.id to gone.contentSha256), phone.db.owner().created().associate { it.id to it.contentSha256 })
             assertEquals(backup.hubId to 7L, now.hubId to now.changeSeq)
-            assertTrue("$now", now.epoch !in setOf(before.epoch, backup.epoch) && now.deviceId != before.deviceId)
+            assertTrue("$now", now.epoch !in setOf(before.epoch, backup.epoch) && now.deviceId !in setOf(before.deviceId, backup.hubId))
             assertEquals(Origin(1, "c".repeat(40), now.epoch), phone.store.origin())
 
             phone.course("새 과목")
@@ -112,6 +112,20 @@ class ReplacingTest {
         start().use { phone ->
             assertEquals("and there again", listOf("백업의 기록", "복원한 뒤의 과목"), phone.titles())
             assertEquals(Origin(1, "c".repeat(40), phone.owner.identity().epoch), phone.store.origin())
+        }
+    }
+
+    /** As a clock that was set back, or two in one moment. */
+    @Test
+    fun `no replaced database takes the name of another`() {
+        for (title in listOf("첫 과목", "둘째 과목", "셋째 과목")) {
+            start().use { phone -> phone.course(title); phone.restore() }
+            time.now -= Duration.ofMinutes(1)
+        }
+
+        start().use { phone ->
+            phone.titles()
+            assertEquals(3, phone.store.replaced().size)
         }
     }
 
@@ -148,7 +162,9 @@ class ReplacingTest {
 
         start(move = watched).use { it.restore() }
         phase = "starting"
-        start(move = watched).use { it.owner.identity() }
+        start(move = watched).use { phone -> phone.owner.identity(); phone.store.onArrival {} }
+        phase = "bringing back"
+        start(move = watched).use { phone -> phone.owner.handOver { held -> phone.store.bringBack(phone.store.replaced().single().at, held) } }
 
         for (left in folder.root.listFiles()!!.filter { it.name.startsWith("at-") }.sortedBy { it.lastModified() }) {
             val titles = start(left).use { it.titles() }
@@ -156,17 +172,21 @@ class ReplacingTest {
             val names = left.list()!!.toSet()
             assertTrue("$names", names.none { it.endsWith("-next") || it.endsWith("-staged") })
             val kept = start(left).use { it.store.replaced().map(StoreFolder.Replaced::records) }
-            found += "${left.name.removePrefix("at-")}: $titles, kept $kept"
+            var arrives = ""
+            start(left).use { phone -> phone.store.onArrival { arrives = if (it) ", restored" else ", brought back" } }
+            found += "${left.name.removePrefix("at-").replace(Regex("[0-9]{5,}"), "kept")}: $titles, kept $kept$arrives"
         }
 
         assertEquals(
             listOf(
                 "restoring store before: [전의 과목], kept []",
-                "restoring store after: [백업의 기록], kept [1]",
-                "starting owner before: [백업의 기록], kept [1]",
-                "starting owner after: [백업의 기록], kept [1]",
-                "starting owner-next before: [백업의 기록], kept [1]",
-                "starting owner-next after: [백업의 기록], kept [1]",
+                "restoring store after: [백업의 기록], kept [1], restored",
+                "starting owner before: [백업의 기록], kept [1], restored",
+                "starting owner after: [백업의 기록], kept [1], restored",
+                "starting owner-next before: [백업의 기록], kept [1], restored",
+                "starting owner-next after: [백업의 기록], kept [1], restored",
+                "bringing back kept before: [백업의 기록], kept [1]",
+                "bringing back kept after: [전의 과목], kept [2], brought back",
             ).sorted(),
             found.sorted(),
         )

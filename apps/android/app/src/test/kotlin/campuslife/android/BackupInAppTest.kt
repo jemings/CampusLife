@@ -3,10 +3,15 @@ package campuslife.android
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,11 +19,19 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import campuslife.android.MainActivity.Destination
 import campuslife.android.backup.BackupWaking
 import campuslife.android.backup.LateBackup
 import campuslife.android.github.FakeGitHub
 import campuslife.android.github.GitHubRig
 import campuslife.android.github.RigGround
+import campuslife.android.keys.Act
+import campuslife.android.keys.CTRL
+import campuslife.android.keys.FOLDED_WITH_KEYBOARD
+import campuslife.android.keys.UNFOLDED_WITH_KEYBOARD
+import campuslife.android.keys.WritingKeys
+import campuslife.android.keys.press
+import campuslife.android.keys.touchMode
 import campuslife.android.search.SearchRig
 import campuslife.android.ui.BACKUP_LIST
 import campuslife.android.ui.Copies
@@ -47,6 +60,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 
 /** The backup as the app puts it together: its own store, its own work and its own screens, and GitHub alone in its place (#312). */
@@ -222,5 +236,94 @@ class BackupInAppTest {
         runNow()
         until("the backup") { !copies()!!.isLate }
         until("the notification is gone") { notifications.activeNotifications.none { it.id == LateBackup.ID } }
+    }
+
+    @Test
+    @Config(qualifiers = FOLDED_WITH_KEYBOARD, shadows = [WritingKeys::class])
+    fun `the page of the backup works by keys alone, folded`() = byKeysAlone()
+
+    @Test
+    @Config(qualifiers = UNFOLDED_WITH_KEYBOARD, shadows = [WritingKeys::class])
+    fun `the page of the backup works by keys alone, unfolded`() = byKeysAlone()
+
+    /** The press, the question with the search over it, the dialog, and the ways out. */
+    private fun byKeysAlone() {
+        makeNote("트리 메모")
+        val repo = connect()
+        runNow()
+        until("the backup") { copies()!!.last != null && waiting().isEmpty() }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun press(code: Int, meta: Int = 0): Boolean {
+                compose.waitForIdle()
+                var taken = false
+                scenario.onActivity {
+                    assertEquals("acts that two things on the screen do", emptySet<Act>(), it.doers.doubled)
+                    taken = it.press(code, meta)
+                }
+                compose.waitForIdle()
+                return taken
+            }
+            fun enter(button: Int) {
+                val what = hasText(app.getString(button)) and hasClickAction()
+                compose.onNodeWithTag(BACKUP_LIST).performScrollToNode(what)
+                compose.onNode(what).requestFocus()
+                compose.onNode(what).assertIsFocused()
+                assertTrue(press(KeyEvent.KEYCODE_ENTER))
+            }
+            val open = hasText(app.getString(R.string.backup_open)) and hasClickAction()
+            fun openPage() {
+                compose.onNode(open).performScrollTo().requestFocus()
+                assertTrue(press(KeyEvent.KEYCODE_ENTER))
+            }
+            scenario.onActivity { it.touchMode(false) }
+            compose.goTo(Destination.SETTINGS)
+            readsOnPage("그 뒤로 바뀐 기록이 없습니다")
+
+            val goesOn = CountDownLatch(1)
+            gitHub.instead = { ask -> if (ask.method == "GET") goesOn.await(30, TimeUnit.SECONDS); null }
+            enter(R.string.backup_now)
+            until("the press") { copies()!!.doing == Copies.Doing.Awaited }
+            runNow()
+            until("it is under way") { copies()!!.doing is Copies.Doing.Under }
+            assertTrue("the page is left meanwhile", press(KeyEvent.KEYCODE_ESCAPE))
+            compose.onNode(open).assertExists()
+            goesOn.countDown()
+            gitHub.instead = { null }
+            until("it ends") { copies()!!.doing == Copies.Doing.Nothing }
+
+            repo.files["campuslife/backup.json"] = "{"
+            openPage()
+            makeNote("둘째 메모")
+            until("the change is seen") { waiting().isNotEmpty() }
+            runNow()
+            until("the question") { copies()!!.doing is Copies.Doing.Halted }
+            readsOnPage("읽을 수 없어 멈췄습니다")
+            assertTrue(press(KeyEvent.KEYCODE_F, CTRL))
+            assertTrue(app.graph.search.searching.value)
+            repeat(3) { if (app.graph.search.searching.value) press(KeyEvent.KEYCODE_ESCAPE) }
+            assertFalse(app.graph.search.searching.value)
+            readsOnPage("읽을 수 없어 멈췄습니다")
+            enter(R.string.backup_go_on)
+            until("the answer") { copies()!!.doing == Copies.Doing.Awaited }
+            runNow()
+            until("the next backup") { copies()!!.doing == Copies.Doing.Nothing && copies()!!.waits == 0 }
+
+            enter(R.string.backup_end)
+            val asked = hasText(app.getString(R.string.backup_end_ask))
+            compose.onNode(asked).assertExists()
+            val dialog = ShadowDialog.getLatestDialog()
+            compose.runOnUiThread { assertTrue(dialog.press(KeyEvent.KEYCODE_ESCAPE)) }
+            compose.waitForIdle()
+            compose.onNode(asked).assertDoesNotExist()
+            assertTrue("it was not ended", copies() != null)
+
+            press(KeyEvent.KEYCODE_ESCAPE)
+            compose.onNode(open).assertExists()
+            press(KeyEvent.KEYCODE_ESCAPE)
+            scenario.onActivity { assertEquals(Destination.SETTINGS to false, it.shown to it.isFinishing) }
+            openPage()
+            assertTrue(press(KeyEvent.KEYCODE_1, CTRL))
+            scenario.onActivity { assertEquals(Destination.HOME, it.shown) }
+        }
     }
 }
