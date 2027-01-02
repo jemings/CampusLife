@@ -144,9 +144,9 @@ class ItemCreator(
     /** One that was open is set aside when another was opened since. */
     private fun restore(saved: TypedForm, draft: ItemCreate.Draft, began: ItemCreate.Draft, view: UserData.ItemView? = null) {
         val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = began)
-        val isOpen = saved.isOpen && isAsRestored && opened.compareAndSet(null, form)
+        val isOpen = saved.isOpen && opened.compareAndSet(null, form)
         if (!isOpen) aside.update { mapOf(form.key to form) + it }
-        // [setAside] came between the two, and found nothing open.
+        // [setAside] came before, and found nothing open.
         if (isOpen && !isAsRestored) setAside()
     }
 
