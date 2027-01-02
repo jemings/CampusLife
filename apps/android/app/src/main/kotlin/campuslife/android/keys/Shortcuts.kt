@@ -52,8 +52,8 @@ private fun ctrl(vararg codes: Int): List<KeyChord> = codes.map { KeyChord(it, c
  * change of the user's makes another of [Shortcuts.table]. What [asked] breaks a rule ([refusalOf]) is in none.
  */
 class KeyTable internal constructor(asked: Map<Act, List<KeyChord>> = emptyMap()) {
-    /** What the user changed, and nothing that is as it was at first. */
-    internal val changes: Map<Act, List<KeyChord>> = allowedOf(asked).let { all -> all.filter { (act, its) -> its != keysOf(act, all - act) } }
+    /** What the user gave each act, less what other acts were given since. */
+    internal val changes: Map<Act, List<KeyChord>> = allowedOf(asked)
 
     private val keys: Map<Act, List<KeyChord>> = Act.entries.associateWith { keysOf(it, changes) }
 
@@ -69,8 +69,14 @@ class KeyTable internal constructor(asked: Map<Act, List<KeyChord>> = emptyMap()
     fun leftBy(act: Act, to: List<KeyChord>): Map<Act, List<KeyChord>> =
         keys.filter { (other, its) -> other != act && its.any { it in to } }.mapValues { (_, its) -> its - to.toSet() }
 
-    /** This with [act] given [to], each of which is its own alone then. */
-    internal fun with(act: Act, to: List<KeyChord>) = KeyTable(changes.mapValues { (_, its) -> its - to.toSet() } + (act to to))
+    /**
+     * This with [act] given [to], each of which is its own alone then. Its first keys end its change; nothing else does, or a key
+     * taken away would be back once another act had it for a while.
+     */
+    internal fun with(act: Act, to: List<KeyChord>): KeyTable {
+        val others = changes.mapValues { (_, its) -> its - to.toSet() } - act
+        return KeyTable(if (to == act.defaults) others else others + (act to to))
+    }
 
     private companion object {
         fun keysOf(act: Act, changes: Map<Act, List<KeyChord>>): List<KeyChord> = changes[act] ?: (act.defaults - changes.values.flatten().toSet())
@@ -88,7 +94,8 @@ class KeyTable internal constructor(asked: Map<Act, List<KeyChord>> = emptyMap()
 
 /**
  * The keys of the app. All that handles, lists or names a key has it from [table], and the user's changes come in here alone:
- * [kept] is what was stored of them, and [store] stores all of them, or tells that it could not.
+ * [kept] is what was stored of them, and [store] stores all of them, or tells that it could not. Any thread may
+ * change them: one change is stored and holds before the next is made of it.
  */
 class Shortcuts(kept: Map<String, *> = emptyMap<String, String>(), private val store: (Map<String, String?>) -> Boolean = { true }) {
     private val now = MutableStateFlow(KeyTable(readOf(kept)))
@@ -97,18 +104,20 @@ class Shortcuts(kept: Map<String, *> = emptyMap<String, String>(), private val s
     val table: StateFlow<KeyTable> = now.asStateFlow()
 
     /** Gives [act] the keys [to], and takes them from any other; false where that was not stored, and nothing is changed. */
-    fun change(act: Act, to: List<KeyChord>): Boolean = put(now.value.with(act, to))
+    fun change(act: Act, to: List<KeyChord>): Boolean = put { it.with(act, to) }
 
     /** Gives every act the keys it had at first; false where that was not stored, and nothing is changed. */
-    fun changeBack(): Boolean = put(KeyTable())
+    fun changeBack(): Boolean = put { KeyTable() }
 
     /** What the user changed, as [putBack] takes it: for a backup (#312). */
     fun kept(): Map<String, String> = now.value.changes.entries.associate { (act, its) -> act.name to writtenOf(its) }
 
     /** Has the changes a backup [kept] in place of those there are, but for what is no act or may not be its key. */
-    fun putBack(kept: Map<String, String>): Boolean = put(KeyTable(readOf(kept)))
+    fun putBack(kept: Map<String, String>): Boolean = put { KeyTable(readOf(kept)) }
 
-    private fun put(next: KeyTable): Boolean {
+    @Synchronized
+    private fun put(nextOf: (KeyTable) -> KeyTable): Boolean {
+        val next = nextOf(now.value)
         val isStored = store(Act.entries.associate { act -> act.name to next.changes[act]?.let(::writtenOf) })
         if (isStored) now.value = next
         return isStored

@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.keys.Act
 import campuslife.android.keys.KeyChord
+import campuslife.android.keys.KeyTable
 import campuslife.android.keys.LocalDoers
 
 /**
@@ -61,16 +62,20 @@ private fun ShortcutRows() {
             Text(table.keysOf(act).joinToString { it.name }.ifEmpty { stringResource(R.string.keyboard_shortcuts_none) }, Modifier.weight(1f))
         }
     }
-    if (table.changes.isNotEmpty()) AllBack()
+    if (table.changes.isNotEmpty()) AllBack(table)
     asked?.let { act -> ShortcutDialog(act) { asked = null } }
 }
 
+/** Has every act have its first keys again, in place of those of [table]; a failure is told until this is tried again or anything is stored. */
 @Composable
-private fun AllBack() {
+private fun AllBack(table: KeyTable) {
     val shortcuts = LocalDoers.current.shortcuts
     var isAsked by rememberSaveable { mutableStateOf(false) }
-    var hasFailed by remember { mutableStateOf(false) }
-    OutlinedButton({ isAsked = true }) { Text(stringResource(R.string.keyboard_shortcuts_all_back)) }
+    var hasFailed by remember(table) { mutableStateOf(false) }
+    OutlinedButton({
+        isAsked = true
+        hasFailed = false
+    }) { Text(stringResource(R.string.keyboard_shortcuts_all_back)) }
     if (hasFailed) Text(stringResource(R.string.keyboard_shortcuts_not_stored), color = MaterialTheme.colorScheme.error)
     if (!isAsked) return
     AppDialog(

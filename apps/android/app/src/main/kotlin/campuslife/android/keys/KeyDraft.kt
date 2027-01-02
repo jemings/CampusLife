@@ -13,7 +13,6 @@ internal data class KeyDraft(val act: Act, val keys: List<KeyChord>, val at: Int
     val refusal: Refusal? get() = told?.let { refusalOf(it, act) }
 
     fun pressed(key: KeyChord): KeyDraft = when {
-        keys.getOrNull(at) == key -> copy(told = null)
         key in keys || refusalOf(key, act) != null -> copy(told = key)
         else -> copy(keys = keys.take(at) + key + keys.drop(at + 1), told = null)
     }

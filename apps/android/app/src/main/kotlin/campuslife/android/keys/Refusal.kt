@@ -26,9 +26,9 @@ fun refusalOf(chord: KeyChord, act: Act): Refusal? = when {
     chord.code == KeyEvent.KEYCODE_SPACE && (chord.ctrl || chord.shift) -> Refusal.LANGUAGE
     !chord.code.isOfActs -> Refusal.NO_KEY
     chord.ctrl -> null
-    chord.shift || chord.code in FUNCTIONS -> Refusal.NEEDS_CTRL
-    chord.code in PAGES -> Refusal.PAGES_ONLY.takeUnless { act == Act.PAGE_PREVIOUS || act == Act.PAGE_NEXT }
-    else -> Refusal.NEEDS_CTRL.takeIf { act.whileTyping }
+    chord.code in PAGES && !chord.shift -> Refusal.PAGES_ONLY.takeUnless { act == Act.PAGE_PREVIOUS || act == Act.PAGE_NEXT }
+    chord.shift || chord.code in FUNCTIONS || act.whileTyping -> refusalOf(chord.copy(ctrl = true), act) ?: Refusal.NEEDS_CTRL
+    else -> null
 }
 
 /** With Ctrl a text field takes it for itself, or for what was typed. */

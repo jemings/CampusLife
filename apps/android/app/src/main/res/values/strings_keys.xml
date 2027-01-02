@@ -28,7 +28,7 @@
     <!-- While the keys of an act are changed. -->
     <string name="key_press">쓸 키를 누르세요.</string>
     <string name="key_press_no_keyboard">연결된 키보드가 없습니다. 키를 고르려면 키보드를 연결하세요.</string>
-    <string name="key_never_comes">키를 눌러도 바뀌지 않으면 휴대폰이 먼저 쓰는 키입니다. 다른 키를 누르세요.</string>
+    <string name="key_never_comes">키를 눌러도 바뀌지 않으면 휴대폰이 먼저 쓰는 키일 수 있습니다. 다른 키를 누르세요.</string>
     <string name="key_now">이 동작의 키: %1$s</string>
     <string name="key_add">키 추가</string>
     <string name="key_take_away">이 키 빼기</string>
@@ -40,7 +40,7 @@
     <string name="key_refused">%1$s: %2$s</string>
     <string name="key_refused_alt">Alt나 command와 함께 누르는 키는 휴대폰과 한/영 전환이 쓰므로 고를 수 없습니다.</string>
     <string name="key_refused_fixed">Esc는 뒤로 갈 때만 씁니다.</string>
-    <string name="key_refused_language">한/영을 바꾸는 키라서 고를 수 없습니다.</string>
+    <string name="key_refused_language">Ctrl+Space와 Shift+Space는 한/영을 바꾸는 키라서 고를 수 없습니다.</string>
     <string name="key_refused_moves">화면에서 움직이고 누르는 키라서 고를 수 없습니다.</string>
     <string name="key_refused_text">글을 적고 고칠 때 쓰는 키라서 고를 수 없습니다.</string>
     <string name="key_refused_pages">Ctrl 없는 PageUp과 PageDown은 쪽 넘기기에만 쓸 수 있습니다.</string>
