@@ -88,7 +88,7 @@ commit을 하나 정해 그 tree만 읽습니다. 경로를 휴대폰의 파일 
 
 목록: GitHub의 재귀 tree는 100,000개, 7 MB까지이고 넘으면 `truncated: true`입니다. **그런 답은 목록으로 쓰지 않습니다.** 재귀 없이 `campuslife/rows`의 entity, 그 아래의 폴더(entity마다 많아야 256개)를 tree sha로 하나씩 읽습니다. 경로 하나가 80바이트를 넘으므로 100,000개보다 7 MB에 먼저 닿습니다(항목 하나 300바이트로 셈하면 23,000행쯤). 다 읽었는지는 매니페스트의 `rows`가 말합니다.
 
-매니페스트를 먼저 읽고, 행마다 크기, JSON과 스키마, `data`의 `id`·`rev`, 경로, `change_seq`를 차례로 봅니다. 끝으로 행의 수, 서로 다른 `rev`, 가장 큰 `rev` = `change_seq`를 봅니다. 하나라도 틀리면 **행을 하나도 되살리지 않습니다.** 앞의 commit도 저마다 온전한 백업이므로 그것을 고를 수 있습니다. 통과하면 transaction 하나로 빈 주인에 씁니다. `data`는 `canonical_json`으로 저장합니다.
+매니페스트를 먼저 읽고, 행마다 크기, JSON과 스키마, `data`의 `id`·`rev`, 경로, `change_seq`를 차례로 봅니다. 끝으로 행의 수, 서로 다른 `rev`, 가장 큰 `rev` = `change_seq`를 봅니다. 하나라도 틀리면 **행을 하나도 되살리지 않습니다.** 앞의 commit도 저마다 온전한 백업이므로 그것을 고를 수 있습니다. 통과하면 transaction 하나로 빈 주인에 씁니다. 앱은 쓰던 데이터베이스 곁에 새로 만들고, 다음에 시작할 때 자리를 바꿉니다(D60). `data`는 `canonical_json`으로 저장합니다.
 
 | 까닭 | 사용자에게 하는 말 |
 |---|---|
@@ -123,9 +123,9 @@ commit을 하나 정해 그 tree만 읽습니다. 경로를 휴대폰의 파일 
 | `originals` | `releases`에서 `sha256`인 원본의 답(`whole`이거나 까닭) |
 | `answered` | `backup`에서 만든 주인에게 `batch`를 물으면 `results`와 `after`(`owner/vectors/apply`와 같은 모양) |
 
-**Kotlin에서:** `schemas/`를 `packages/api-contracts/schemas` 위에 겹쳐 놓습니다. 두 스키마의 `$id`와 `$ref`는 그 자리를 전제로 합니다. `apps/android/owner/build.gradle.kts`의 `processResources`에 `from(contractPackage.dir("backup/schemas")) { into("campuslife/contract/schemas") }`를 더하면 `Contract.violations("backup/row", …)`가 읽습니다. 행의 스키마가 닿는 키워드 가운데 `Contract.kt`가 아직 모르는 것은 `x-locator-anchor`(Relation), `x-conflict-not-self`와 `dependentSchemas`(Suggestion)입니다. 모르는 키워드를 만나면 예외이므로 먼저 더합니다. 시험은 `OwnerVectorsTest`처럼 fixture 자리를 system property로 받습니다. 참조 구현은 `../tests/backup_repository.py`입니다.
+**Kotlin에서:** 스키마는 `apps/android/owner/build.gradle.kts`가 `packages/api-contracts/schemas` 위에 겹쳐 놓고 `Contract.violations("backup/row", …)`가 읽습니다. 읽기는 `:owner`의 `Restoring.kt`, 쓰기는 `Backup.kt`이고 `RestoringTest`와 `BackupTest`가 모든 fixture를 풉니다. 참조 구현은 `../tests/backup_repository.py`입니다.
 
-**앱의 JSON parser가 닫을 것(PR4):** 앱의 `readJson`은 참조와 둘이 다릅니다(리뷰가 JVM에서 잼). 겹친 member에서 뒤의 것을 받고(`refused/row_that_says_a_member_twice`), 글 안의 날 줄바꿈·탭·제어 문자를 받습니다(`refused/row_with_a_line_end_in_a_text`). 백업을 읽을 때는 둘 다 거절해야 합니다.
+**JSON:** 겹친 member와 글 안의 날 제어 문자(줄바꿈, 탭)는 거절합니다(`refused/row_that_says_a_member_twice`, `refused/row_with_a_line_end_in_a_text`). 앱의 `readJson`은 둘 다 받으므로 백업은 `readStrictly`로만 읽습니다.
 
 **무작위 비교:** 여기에 없는 것은 `uv run python tests/backup_cases.py <디렉터리>`(이 패키지에서)가 씨앗 하나로 3,000건을 만들어 참조에 묻습니다. `android` CI가 만들고 Kotlin이 모두 다시 풉니다(`BackupComparisonTest`, `CAMPUSLIFE_BACKUP_CASES`).
 
