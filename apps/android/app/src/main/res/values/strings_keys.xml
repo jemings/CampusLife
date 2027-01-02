@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a key of a hardware keyboard does (D59), beside its keys. Those that go to a screen are called as it is. -->
+    <string name="act_save">적던 것 저장</string>
+    <string name="act_page_previous">이전 쪽</string>
+    <string name="act_page_next">다음 쪽</string>
+    <string name="act_zoom_in">크게</string>
+    <string name="act_zoom_out">작게</string>
+    <string name="act_zoom_reset">처음 크기로</string>
+    <string name="act_card_reveal">카드의 답 보기</string>
+    <string name="act_card_again">카드 평가: 다시</string>
+    <string name="act_card_hard">카드 평가: 어려움</string>
+    <string name="act_card_good">카드 평가: 보통</string>
+    <string name="act_card_easy">카드 평가: 쉬움</string>
+    <string name="act_back">글 칸에서 나오기, 뒤로</string>
+
+    <string name="keyboard_shortcuts">키보드 단축키</string>
+    <string name="keyboard_shortcuts_about">휴대폰에 연결한 키보드로 쓰는 키입니다.</string>
+    <string name="keyboard_shortcuts_show">단축키 보기</string>
+    <string name="keyboard_shortcuts_hide">단축키 접기</string>
+    <string name="keyboard_language">한/영 전환</string>
+    <string name="keyboard_language_about">한/영은 휴대폰이 바꿉니다. 휴대폰의 하드웨어 키보드 설정에서 언어 변경 단축키를 켜면 %1$s로 바꿀 수 있습니다.</string>
+    <string name="keyboard_language_open">하드웨어 키보드 설정 열기</string>
+    <string name="keyboard_language_path">설정 → 일반 → 하드웨어 키보드 → 언어 변경 단축키</string>
+</resources>

@@ -1,7 +1,11 @@
 package campuslife.android
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -9,7 +13,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -24,11 +27,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.agenda.ItemCreate
 import campuslife.android.alarm.AlarmScheduler
+import campuslife.android.keys.Doers
+import campuslife.android.keys.listed
 import campuslife.android.lectures.Lecture
 import campuslife.android.search.Hit
 import campuslife.android.ui.AgendaScreen
 import campuslife.android.ui.AppLayout
 import campuslife.android.ui.AppShell
+import campuslife.android.ui.AppWindow
 import campuslife.android.ui.CampusScreen
 import campuslife.android.ui.CaptureScreen
 import campuslife.android.ui.CardsOfLecture
@@ -63,6 +69,9 @@ class MainActivity : ComponentActivity() {
     /** The tab shown, for the tests of what an intent or a restore opens. */
     internal val shown: Destination get() = tab
 
+    /** What the keys of a hardware keyboard come to on this screen. */
+    internal val doers by lazy { Doers((application as CampusLifeApplication).graph.shortcuts) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -94,7 +103,7 @@ class MainActivity : ComponentActivity() {
             val copies = graph.backup?.copies?.collectAsStateWithLifecycle()?.value
             val damagedKept = settings.damaged.any { it.left }
             val searching by graph.search.searching.collectAsStateWithLifecycle()
-            MaterialTheme {
+            AppWindow(doers) {
                 DeletingDialog(graph.deleting, damagedKept)
                 RenamingDialog(graph.renaming)
                 AppShell(
@@ -183,6 +192,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Every key comes here, before Compose and the rest of the window (D59). It is the framework's own public method, which AndroidX
+     * marks as its own where it overrides it.
+     */
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = doers.hears(event) { super.dispatchKeyEvent(it) }
+
+    /** The system asks each time it shows its list, and has the keys as they are then. */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data += KeyboardShortcutGroup(getString(R.string.app_name), doers.shortcuts.table.value.listed(resources))
     }
 
     /** To a destination, out of the search when it is over one. */

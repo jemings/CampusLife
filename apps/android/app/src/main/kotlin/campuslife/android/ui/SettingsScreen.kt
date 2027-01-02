@@ -65,6 +65,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, last: La
             Text(stringResource(R.string.settings_unnamed_count, state.unnamed))
             OutlinedButton(onUnnamed) { Text(stringResource(R.string.settings_unnamed_open)) }
         }
+        KeyboardSettings()
     }
 }
 

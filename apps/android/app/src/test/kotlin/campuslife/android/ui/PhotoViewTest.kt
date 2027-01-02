@@ -3,7 +3,9 @@ package campuslife.android.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -17,11 +19,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.R
+import campuslife.android.keys.Act
+import campuslife.android.keys.LocalDoers
+import campuslife.android.keys.doers
+import campuslife.android.keys.press
 import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -64,6 +71,28 @@ class PhotoViewTest {
         photo.performTouchInput { doubleClick() }
         photo.assert(zoom(100))
         compose.onNodeWithContentDescription(NAME).assertIsDisplayed()
+    }
+
+    @Test
+    fun `keys and a wheel with Ctrl zoom a photo`() {
+        val doers = doers()
+        compose.setContent { CompositionLocalProvider(LocalDoers provides doers) { PhotoView(picture(400, 300), NAME, onLost = {}, onSave = null) } }
+        compose.waitUntil(TIMEOUT) { compose.onAllNodesWithContentDescription(NAME).fetchSemanticsNodes().isNotEmpty() }
+        val photo = compose.onNodeWithTag(PHOTO_TAG)
+
+        compose.runOnIdle { assertTrue(doers.press(Act.ZOOM_IN)) }
+        photo.assert(zoom(125))
+        photo.performMultiModalInput {
+            key { keyDown(Key.CtrlLeft) }
+            mouse {
+                moveTo(center)
+                scroll(-40f)
+            }
+            key { keyUp(Key.CtrlLeft) }
+        }
+        photo.assert(zoom(400))
+        compose.runOnIdle { assertTrue(doers.press(Act.ZOOM_RESET)) }
+        photo.assert(zoom(100))
     }
 
     @Test

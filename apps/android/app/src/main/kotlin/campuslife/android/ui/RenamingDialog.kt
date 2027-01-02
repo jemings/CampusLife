@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.data.EntityRef
 import campuslife.android.data.isTooLong
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 
 const val RENAME_FIELD = "rename-field"
 const val RENAME_SAVE = "rename-save"
@@ -47,17 +48,18 @@ internal fun Renames(name: String, of: EntityRef, enabled: Boolean = true) {
 internal fun RenamingDialog(model: RenamingModel) {
     val now by model.asked.collectAsStateWithLifecycle()
     val asked = now?.takeIf { it.isOpen } ?: return
-    AlertDialog(
+    AppDialog(
         onDismissRequest = model::setAside,
         title = { Text(stringResource(R.string.rename)) },
         text = {
+            Does(Act.SAVE, enabled = asked.isSavable, does = model::save)
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     DraftField(
                         value = asked.typed,
                         onValueChange = model::type,
                         label = { Text(stringResource(R.string.rename_field)) },
-                        modifier = Modifier.weight(1f).testTag(RENAME_FIELD),
+                        modifier = Modifier.weight(1f).firstFocus().testTag(RENAME_FIELD),
                         supportingText = if (isTooLong(asked.typed)) ({ Text(stringResource(R.string.words_too_long)) }) else null,
                         singleLine = true,
                     )

@@ -2,9 +2,13 @@ package campuslife.android.ui
 
 import android.view.View
 import android.view.inputmethod.InputConnection
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
@@ -19,7 +23,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import campuslife.android.keys.LocalDoers
+import campuslife.android.keys.doers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +75,31 @@ class DraftFieldTest {
     private fun leave() {
         compose.runOnIdle { shown = false }
         compose.waitForIdle()
+    }
+
+    /** Keys with letters go to the field while it is there, and to the app as it goes, however that is. */
+    @Test
+    fun `the typing ends as the field leaves, as a row, in a list and with its whole screen, and as it takes no more`() {
+        val doers = doers()
+        val ways = listOf<@Composable (Boolean) -> Unit>(
+            { there -> if (there) DraftField("", {}, label = {}) },
+            { there -> LazyColumn { if (there) item { DraftField("", {}, label = {}) } } },
+            { there -> key(there) { if (there) Column { Text("화면"); DraftField("", {}, label = {}) } else Text("다른 화면") } },
+            { there -> DraftField("", {}, label = {}, enabled = there) },
+        )
+        var at by mutableStateOf(0)
+        var there by mutableStateOf(true)
+        compose.setContent { CompositionLocalProvider(LocalDoers provides doers) { key(at) { ways[at](there) } } }
+        for (way in ways.indices) {
+            there = true
+            at = way
+            compose.waitForIdle()
+            field.performClick()
+            compose.runOnIdle { assertTrue("$way", doers.typing) }
+
+            there = false
+            compose.runOnIdle { assertFalse("$way", doers.typing) }
+        }
     }
 
     @Test

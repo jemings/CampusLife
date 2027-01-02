@@ -37,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -57,6 +58,8 @@ import campuslife.android.data.Excerpt
 import campuslife.android.data.ExcerptSource
 import campuslife.android.data.Excerpts
 import campuslife.android.data.Recalls
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 import campuslife.android.lectures.Playing
 import campuslife.android.ui.CardsModel.Round
 import campuslife.wire.Locator
@@ -396,8 +399,12 @@ private fun Review(
     back: Boolean,
     onOpenItem: (String) -> Unit,
 ) {
+    val body = remember { FocusRequester() }
+    val typed = hasKeyboard()
+    // A button pressed on the card before, or the one that began the review, would else take the keys of this card.
+    LaunchedEffect(Unit) { if (typed) body.requestFocus() }
     Column(
-        Modifier.fillMaxSize().verticalScroll(place.scroll).padding(16.dp).testTag(CARDS_ROUND),
+        Modifier.fillMaxSize().verticalScroll(place.scroll).focusArea(body).padding(16.dp).testTag(CARDS_ROUND),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (back) TextButton(onClick = actions::close) { Text(stringResource(R.string.item_back)) }
@@ -445,6 +452,8 @@ private fun Asked(
     Text(listOfNotNull(deck.courseTitle(card.courseId), left).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
     Text(card.front, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     card.mcq?.choices?.forEachIndexed { at, choice -> Text("${at + 1}. $choice") }
+    Does(Act.CARD_REVEAL, enabled = !round.revealed) { actions.reveal(card.id) }
+    for ((act, rating) in RATED) Does(act, enabled = round.revealed && !round.storing) { actions.rate(card.id, rating) }
     if (!round.revealed) {
         Button(onClick = { actions.reveal(card.id) }) { Text(stringResource(R.string.cards_reveal)) }
     }
@@ -528,6 +537,8 @@ private fun Rate(card: StudyCard, rating: Rating, today: LocalDate, enabled: Boo
         }
     }
 }
+
+private val RATED = mapOf(Act.CARD_AGAIN to Rating.AGAIN, Act.CARD_HARD to Rating.HARD, Act.CARD_GOOD to Rating.GOOD, Act.CARD_EASY to Rating.EASY)
 
 @StringRes
 private fun nameOf(rating: Rating): Int = when (rating) {

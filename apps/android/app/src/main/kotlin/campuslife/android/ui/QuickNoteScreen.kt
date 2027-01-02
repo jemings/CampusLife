@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import campuslife.android.R
+import campuslife.android.keys.Act
+import campuslife.android.keys.Does
 
 /** The form of "빠른 기록" (#15 decision 6), over home: ready to type in, and kept with one press. */
 @Composable
@@ -34,6 +36,7 @@ fun QuickNoteScreen(
 ) {
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { field.requestFocus() }
+    Does(Act.SAVE, enabled = state.savable, does = onSave)
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
