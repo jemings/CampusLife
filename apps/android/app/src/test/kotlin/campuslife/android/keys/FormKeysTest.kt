@@ -121,7 +121,7 @@ open class FormKeysTest {
         rig.on(lead).requestFocus()
         rig.on(lead).performTextReplacement("25")
         save()
-        assertEquals(25, graph.campus.classAlarms().leadMinutes)
+        rig.until { graph.campus.classAlarms().leadMinutes == 25 }
 
         rig.does { graph.campus.edit(Editing.Term(null, TermDraft(year = "2027", startsOn = "2027-03-02", endsOn = "2027-06-20"))) }
         val title = hasText(rig.app.getString(R.string.campus_title)) and hasSetTextAction()
