@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import campuslife.android.MainActivity
 import campuslife.android.MainActivity.Destination
 import campuslife.android.R
@@ -190,10 +191,9 @@ class ChangeKeysScreenTest {
             assertEquals(listOf(words(R.string.key_now, "Ctrl+J"), words(R.string.key_refused, name, words(why.why))), said())
         }
         assertEquals(listOf(s), keys(Act.SAVE))
-        press(KeyEvent.KEYCODE_CTRL_LEFT, CTRL)
-        assertEquals("a key held on the way to one says nothing new", 2, said().size)
         press(j.code, CTRL)
-        assertEquals(listOf(words(R.string.key_now, "Ctrl+J")), said())
+        for (held in listOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT, KeyEvent.KEYCODE_ALT_RIGHT)) press(held)
+        assertEquals("what is held on the way to a key is none", listOf(words(R.string.key_now, "Ctrl+J")), said())
     }
 
     @Test
@@ -233,6 +233,8 @@ class ChangeKeysScreenTest {
     /** In a window where nothing has the focus no key is heard. */
     @Test
     fun `a key is heard after a touch, and as the button that had the focus goes off`() {
+        // A window that opens after a touch gives the focus to nothing.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         open(Act.SAVE)
         compose.runOnUiThread { ShadowDialog.getLatestDialog().window!!.decorView.touchMode(true) }
         press(j.code, CTRL)

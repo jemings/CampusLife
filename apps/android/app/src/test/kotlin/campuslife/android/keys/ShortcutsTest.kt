@@ -100,6 +100,28 @@ class ShortcutsTest {
         assertNull(act(KeyEvent.KEYCODE_J, CTRL))
     }
 
+    /** What is asked takes those that could be an act's; this holds whatever it takes. */
+    @Test
+    fun `while a key is asked for none does an act, and one that is not taken goes on to the window`() {
+        val doers = Doers(shortcuts)
+        val done = mutableListOf<Act>()
+        for (act in Act.entries) doers.begin(act) { done += act }
+        val asked = mutableListOf<Int>()
+        val onWindow = mutableListOf<Int>()
+        val choose = { event: KeyEvent -> false.also { asked += event.keyCode } }
+        val keys = Act.entries.flatMap { shortcuts.table.value.keysOf(it) }
+        fun pressAll() = keys.forEach { key -> doers.hears(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key.code, 0, if (key.ctrl) CTRL else 0)) { event -> false.also { onWindow += event.keyCode } } }
+
+        doers.ask(choose)
+        pressAll()
+        assertEquals(emptyList<Act>(), done)
+        assertEquals(listOf(keys.map { it.code }, keys.map { it.code }), listOf(asked, onWindow))
+
+        doers.askNoMore(choose)
+        pressAll()
+        assertEquals(keys.size, done.size)
+    }
+
     @Test
     fun `Esc given to another act stays what goes back`() {
         val escape = shortcuts.table.value.keysOf(Act.BACK)
