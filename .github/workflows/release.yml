@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/release.py current
 
-  # The only job that sees the key. It waits for the owner's approval.
+  # The only job that sees the key and the GitHub App's client secret. It waits for the owner's approval.
   sign:
     needs: [android, tested]
     runs-on: ubuntu-latest
@@ -82,6 +82,7 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GH_APP_CLIENT_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET }}
           UNSIGNED_SHA256: ${{ needs.android.outputs.unsigned_sha256 }}
         run: >
           python3 tools/apk_sign.py sign

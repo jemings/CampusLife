@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
                             Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                             Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                             Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
-                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed)
+                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup)
                             Destination.INBOX -> InboxScreen(
                                 layout,
                                 graph.inbox,
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
     public override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action in RECORDING || intent.action == AlarmScheduler.ACTION_SHOW_ITEM) {
+        if (intent.action in RECORDING || intent.action == AlarmScheduler.ACTION_SHOW_ITEM || intent.action == ACTION_SHOW_SETTINGS) {
             tab = tabFor(intent)
             chooseCourse(intent)
             showItem(intent)
@@ -285,6 +285,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** What the recording's own notification opens: the recording going on. */
         const val ACTION_SHOW_RECORDING = "campuslife.android.action.SHOW_RECORDING"
+
+        /** What coming back from GitHub opens: the settings, with "데이터 백업" over them (#312). */
+        const val ACTION_SHOW_SETTINGS = "campuslife.android.action.SHOW_SETTINGS"
         private const val DESTINATION = "destination"
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
@@ -301,11 +304,12 @@ class MainActivity : ComponentActivity() {
 
         /**
          * The tab an intent opens: a pre-class notification and a recording's notification open recording, a reminder's
-         * the "할 일" tab, anything else home (#15 decision 4).
+         * the "할 일" tab, coming back from GitHub the settings, anything else home (#15 decision 4).
          */
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
             AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
+            ACTION_SHOW_SETTINGS -> Destination.SETTINGS
             else -> Destination.HOME
         }
 

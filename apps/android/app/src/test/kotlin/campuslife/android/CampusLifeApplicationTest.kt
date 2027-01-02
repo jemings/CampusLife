@@ -1,6 +1,5 @@
 package campuslife.android
 
-import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.WorkManager
@@ -11,7 +10,6 @@ import java.io.File
 import java.time.Duration
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,14 +47,6 @@ class CampusLifeApplicationTest {
         waitFor { !taken.exists() }
         assertEquals("11111111-1111-4111-8111-111111111111", offMain { app.graph.db.cache().rowsOf("capture") }.single().id)
         assertEquals(1, offMain { app.graph.db.cache().rowsOf("attachment") }.size)
-    }
-
-    /** The phone alone holds the data (D50): there is nothing to connect to, and the app does not ask for it. */
-    @Test
-    fun `the app asks for no internet`() {
-        val asked = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
-
-        assertFalse(asked.joinToString(), "android.permission.INTERNET" in asked)
     }
 
     private fun <T> offMain(block: () -> T): T {

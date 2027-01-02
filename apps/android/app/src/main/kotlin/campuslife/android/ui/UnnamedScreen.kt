@@ -9,10 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -20,16 +17,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import campuslife.android.R
 import campuslife.android.lectures.Playing
 
-/** "설정", and over it the originals no row names, [unnamed], once their line there is pressed. */
-@Composable
-internal fun SettingsPages(layout: AppLayout, model: SettingsModel, unnamed: StockModel, modifier: Modifier = Modifier, viewer: MaterialViewer = PlatformViewer) {
-    var listed by rememberSaveable { mutableStateOf(false) }
-    if (listed) UnnamedList(layout, unnamed, viewer) { listed = false } else SettingsScreen(model, modifier.besideHinge(layout.hinge)) { listed = true }
-}
-
 /** The originals no row names, each to open, hand to another app or save, and to delete one at a time, never all at once (D53). */
 @Composable
-private fun UnnamedList(layout: AppLayout, model: StockModel, viewer: MaterialViewer, onBack: () -> Unit) {
+internal fun UnnamedList(layout: AppLayout, model: StockModel, viewer: MaterialViewer, onBack: () -> Unit) {
     val stock by model.stock.collectAsStateWithLifecycle()
     val open by model.open.collectAsStateWithLifecycle()
     val evidence = model.evidence

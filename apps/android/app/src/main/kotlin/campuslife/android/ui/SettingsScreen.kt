@@ -25,10 +25,10 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Where the user's data is and how safe: no screen lock (decision 12), no backup yet (#312), databases found damaged, and
- * originals that no row names, which [onUnnamed] lists.
+ * originals that no row names, which [onUnnamed] lists. [onBackup] opens "데이터 백업", which an app that cannot connect to GitHub lacks.
  */
 @Composable
-fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onUnnamed: () -> Unit = {}) {
+fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onBackup: (() -> Unit)? = null, onUnnamed: () -> Unit = {}) {
     val state by model.state.collectAsState()
     Column(
         modifier
@@ -41,6 +41,7 @@ fun SettingsScreen(model: SettingsModel, modifier: Modifier = Modifier, onUnname
         Heading(R.string.settings_backup)
         Text(stringResource(R.string.settings_backup_none))
         Text(stringResource(R.string.settings_only_here))
+        if (onBackup != null) OutlinedButton(onBackup) { Text(stringResource(R.string.backup_open)) }
         if (state.damaged.isNotEmpty()) {
             Heading(R.string.settings_damaged)
             for (words in damagedWords(state.damaged)) Text(stringResource(words))

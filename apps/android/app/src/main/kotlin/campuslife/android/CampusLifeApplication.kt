@@ -43,6 +43,11 @@ import campuslife.android.data.Trace
 import campuslife.android.data.Trash
 import campuslife.android.data.UnnamedOriginals
 import campuslife.android.data.UserData
+import campuslife.android.github.ConnectionFile
+import campuslife.android.github.GitHubConnection
+import campuslife.android.github.GitHubGround
+import campuslife.android.github.ReleasedGround
+import campuslife.android.github.Unhurried
 import campuslife.android.play.AndroidSoundFocus
 import campuslife.android.play.OpenSound
 import campuslife.android.play.PlatformSound
@@ -53,6 +58,7 @@ import campuslife.android.record.MediaSegmentRecorder
 import campuslife.android.record.Recordings
 import campuslife.android.record.ServiceRecordCommands
 import campuslife.android.ui.AgendaModel
+import campuslife.android.ui.BackupModel
 import campuslife.android.ui.BindingModel
 import campuslife.android.ui.CampusModel
 import campuslife.android.ui.CaptureModel
@@ -129,6 +135,8 @@ class AppGraph(
     private val openSound: OpenSound = PlatformSound::open,
     /** How long the phone has run since it started, in ms; tests set it. */
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
+    /** What the connection to GitHub stands on; tests put theirs in its place. */
+    private val gitHub: GitHubGround = ReleasedGround(context),
 ) {
     private val begun = AtomicBoolean()
 
@@ -406,7 +414,19 @@ class AppGraph(
         )
     }
 
+    /** "데이터 백업" (#312); null in an app that has no secret to ask GitHub with. Nothing of it reaches the network before the user connects. */
+    val backup: BackupModel? by lazy {
+        gitHub.secret()?.let { secret ->
+            val file = ConnectionFile(File(context.noBackupFilesDir, GITHUB), gitHub.sealer)
+            val connection = GitHubConnection(Unhurried(gitHub.http, elapsed), file, secret, clock)
+            BackupModel(connection, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        }
+    }
+
     companion object {
+        /** The connection to GitHub, in the folder that no backup takes along. */
+        const val GITHUB = "github-connection"
+
         /** The folder of the database and its -wal and -shm, and nothing else of the app's. */
         const val STORE = "owner"
         const val DAMAGED_STORES = "damaged-owner"

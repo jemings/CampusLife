@@ -76,6 +76,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 checkout, download("unsigned", name="unsigned-apk"),
                 ('python3 tools/apk_sign.py sign "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$UNSIGNED_SHA256" "$RUNNER_TEMP/CampusLife.apk" "$RUNNER_TEMP/signing-key"', {
                     "KEYSTORE_BASE64": "${{ secrets.ANDROID_KEYSTORE_BASE64 }}", "KEYSTORE_PASSWORD": "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}",
+                    "GH_APP_CLIENT_SECRET": "${{ secrets.GH_APP_CLIENT_SECRET }}",
                     "UNSIGNED_SHA256": "${{ needs.android.outputs.unsigned_sha256 }}",
                 }),
                 ("if always()", 'rm -rf "$RUNNER_TEMP/signing-key"'), upload("release-apk", "CampusLife.apk"),
@@ -108,7 +109,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_only_the_signing_step_of_the_job_in_the_environment_sees_the_key(self):
         """That the two are there, the test above says. The context has other spellings, and a called workflow can inherit it."""
         self.assertEqual(having(r"\n    environment: release\n"), {"sign"})
-        self.assertEqual(len(re.findall(r"\bsecrets\b", RELEASE, re.IGNORECASE)), 2)
+        self.assertEqual(len(re.findall(r"\bsecrets\b", RELEASE, re.IGNORECASE)), 3)
         self.assertNotRegex(HUB + ANDROID, r"(?i)\bsecrets\b")
 
     def test_a_job_may_do_only_what_it_needs(self):
