@@ -156,7 +156,8 @@ class BackupPartsTest {
             if (halt is Halt.Asks) assertTrue(words, "이어 가거나" in words && "다른 저장소로 바꿀 수" in words && "이력에 남습니다" in words)
             for (state in USING) {
                 val read = readIn(partsOf(state, copies(Copies.Doing.Halted(halt))))
-                assertTrue("$halt in $state", halt is Halt.Unfit || read.count { it == wordsOf(halt) } == 1)
+                val isSaid = halt !is Halt.Unfit && state !is Using.Refused && state !is Using.Moved
+                if (halt !is Halt.Unfit) assertEquals("$halt in $state", if (isSaid) 1 else 0, read.count { it == wordsOf(halt) })
             }
         }
     }
@@ -176,7 +177,12 @@ class BackupPartsTest {
             if (state is Using.Refused || state is Using.Moved || copies.doing is Copies.Doing.Under) assertTrue("$state, $copies", pressed.none { it.press == Press.Of.BACK_UP })
             val goesOn = pressed.mapNotNull { (it.press as? Press.GoOn)?.commit }
             val asked = ((copies.doing as? Copies.Doing.Halted)?.why as? Halt.Asks)?.commit
-            assertEquals("$state, $copies", listOfNotNull(asked.takeIf { state is Using && !state.asks }), goesOn)
+            val isFit = state is Using && state !is Using.Refused && state !is Using.Moved
+            assertEquals("$state, $copies", listOfNotNull(asked.takeIf { isFit && !state.asks }), goesOn)
+            // Nothing comes by itself to a repository that may not be written to, or without an approval.
+            val awaits = read.map(context::getString).filter { "저절로" in it || "되는 대로" in it }
+            if (!isFit) assertEquals("$state, $copies", emptyList<String>(), awaits)
+            if (copies.last == null) assertTrue("$state, $copies: no backup stays", R.string.backup_halt_last_stays !in read)
         }
     }
 
@@ -462,12 +468,17 @@ class BackupPartsTest {
             FIT to copies(Copies.Doing.Halted(Halt.Passing.CUT_OFF)) to (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_cut_off).and(R.string.backup_now),
             FIT to copies(Copies.Doing.Halted(Halt.Asks(Question.BEHIND, "c0mm1t"))) to
                 (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_behind).and(R.string.backup_go_on, R.string.backup_now),
+            FIT to copies(Copies.Doing.Halted(Halt.Stopped.FAILED)) to
+                (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_failed + R.string.backup_halt_last_stays).and(R.string.backup_now),
             FIT to copies(Copies.Doing.Nothing, waits = 0).copy(isLate = true) to
                 (reads(R.string.backup_rows, R.string.backup_rows_late, R.string.backup_rows_last, R.string.backup_rows_all) + NOT_SO).and(R.string.backup_now),
             // GitHub says now how the repository stands, and the backup what it was when it looked.
             FIT to copies(Copies.Doing.Halted(Halt.Unfit(Unfit.PUBLIC))) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(R.string.backup_now),
             Using.Unknown(CHOSEN, null, null) to copies(Copies.Doing.Halted(Halt.Unfit(Unfit.PUBLIC))) to (SO_FAR + R.string.backup_rows_left + NOT_SO + R.string.backup_halt_unfit).and(R.string.backup_now),
             Using.Refused(CHOSEN, Unfit.PUBLIC, null) to copies(Copies.Doing.Nothing) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(),
+            // It was tried again by itself, or the user was asked, while the repository could be used.
+            Using.Refused(CHOSEN, Unfit.PUBLIC, null) to copies(Copies.Doing.Halted(Halt.Passing.DOWN)) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(),
+            Using.Refused(CHOSEN, Unfit.PUBLIC, null) to copies(Copies.Doing.Halted(Halt.Asks(Question.BEHIND, "c0mm1t"))) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(),
             BackupState.MustRenew("me/notes") to copies(Copies.Doing.Nothing) to (SO_FAR + R.string.backup_rows_left + NOT_SO).and(),
         )
 

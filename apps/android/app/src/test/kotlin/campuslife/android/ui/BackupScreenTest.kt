@@ -124,6 +124,21 @@ class BackupScreenTest {
         assertEquals(listOf("from c0mm1t"), copying.pressed)
     }
 
+    @Test
+    fun `a press for a backup is one like another, and what was said before is over`() {
+        gitHub.install(gitHub.repo())
+        approved()
+        gitHub.instead = { throw GitHubTrouble.Offline() }
+        press(R.string.backup_look)
+        reads(R.string.backup_trouble_offline)
+        copying.copies.value = Copies(null, 3, Copies.Doing.Nothing)
+
+        press(R.string.backup_now)
+
+        assertEquals(listOf("now"), copying.pressed)
+        assertFalse(shows(R.string.backup_trouble_offline))
+    }
+
     /** GitHub is asked for the screen as the backup stops, which would say "비공개 저장소입니다" above why. */
     @Test
     fun `what the backup finds of the repository the open screen says too`() {
