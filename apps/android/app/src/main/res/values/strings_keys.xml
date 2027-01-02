@@ -18,6 +18,35 @@
     <string name="keyboard_shortcuts_about">휴대폰에 연결한 키보드로 쓰는 키입니다.</string>
     <string name="keyboard_shortcuts_show">단축키 보기</string>
     <string name="keyboard_shortcuts_hide">단축키 접기</string>
+    <string name="keyboard_shortcuts_how">동작을 누르면 키를 바꿀 수 있습니다.</string>
+    <string name="keyboard_shortcuts_change">키 바꾸기</string>
+    <string name="keyboard_shortcuts_none">키 없음</string>
+    <string name="keyboard_shortcuts_all_back">모두 처음 값으로</string>
+    <string name="keyboard_shortcuts_all_back_ask">바꾼 단축키를 모두 처음 값으로 되돌릴까요?</string>
+    <string name="keyboard_shortcuts_not_stored">저장하지 못했습니다. 단축키는 전과 같습니다.</string>
+
+    <!-- While the keys of an act are changed. -->
+    <string name="key_press">쓸 키를 누르세요.</string>
+    <string name="key_press_no_keyboard">연결된 키보드가 없습니다. 키를 고르려면 키보드를 연결하세요.</string>
+    <string name="key_never_comes">키를 눌러도 바뀌지 않으면 휴대폰이 먼저 쓰는 키입니다. 다른 키를 누르세요.</string>
+    <string name="key_now">이 동작의 키: %1$s</string>
+    <string name="key_add">키 추가</string>
+    <string name="key_take_away">이 키 빼기</string>
+    <string name="key_back">처음 값으로</string>
+    <string name="key_none_left">이 동작에는 키가 없게 됩니다.</string>
+    <string name="key_of_another">%1$s: \'%2$s\'에서 쓰는 키입니다. 옮길까요?</string>
+    <string name="key_other_left">\'%1$s\'에는 %2$s 키가 남습니다.</string>
+    <string name="key_other_none">\'%1$s\'에는 키가 남지 않습니다.</string>
+    <string name="key_refused">%1$s: %2$s</string>
+    <string name="key_refused_alt">Alt나 command와 함께 누르는 키는 휴대폰과 한/영 전환이 쓰므로 고를 수 없습니다.</string>
+    <string name="key_refused_fixed">Esc는 뒤로 갈 때만 씁니다.</string>
+    <string name="key_refused_language">한/영을 바꾸는 키라서 고를 수 없습니다.</string>
+    <string name="key_refused_moves">화면에서 움직이고 누르는 키라서 고를 수 없습니다.</string>
+    <string name="key_refused_text">글을 적고 고칠 때 쓰는 키라서 고를 수 없습니다.</string>
+    <string name="key_refused_pages">Ctrl 없는 PageUp과 PageDown은 쪽 넘기기에만 쓸 수 있습니다.</string>
+    <string name="key_refused_needs_ctrl">Ctrl과 함께 누르세요.</string>
+    <string name="key_refused_no_key">단축키로 쓸 수 없는 키입니다.</string>
+    <string name="key_already">%1$s: 이미 이 동작의 키입니다.</string>
     <string name="keyboard_language">한/영 전환</string>
     <string name="keyboard_language_about">한/영은 휴대폰이 바꿉니다. 휴대폰의 하드웨어 키보드 설정에서 언어 변경 단축키를 켜면 %1$s로 바꿀 수 있습니다.</string>
     <string name="keyboard_language_open">하드웨어 키보드 설정 열기</string>
