@@ -100,22 +100,23 @@ class GitHubReturnTest {
     }
 
     @Test
-    fun `coming back while the search is open over home leaves it, and shows what came of it`() = comesBackInSearch(over = Destination.HOME) {}
+    fun `coming back while the search is open over home leaves it, and shows what came of it`() = comesBackInSearch(over = Destination.HOME, ::connect)
 
     @Test
     fun `coming back while the search is open over the backup's page leaves it, and shows what came of it`() = comesBackInSearch(over = Destination.SETTINGS) {
         compose.onNode(hasText(app.getString(R.string.backup_open)) and hasClickAction()).performScrollTo().performClick()
+        press(R.string.backup_connect)
+        awaitPage()
     }
 
     /** With a form half typed in the search, which waits as when any other destination is gone to. */
-    private fun comesBackInSearch(over: Destination, opened: () -> Unit) {
+    private fun comesBackInSearch(over: Destination, connects: () -> GitHubUrl) {
         val repo = gitHub.repo()
         gitHub.install(repo)
         offMain { Shelf(app).task("트리 과제") }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.goTo(over)
-            opened()
-            val page = connect()
+            val page = connects()
             val rig = SearchRig(compose, app)
             rig.search("트리")
             rig.press("트리 과제")
@@ -205,7 +206,7 @@ class GitHubReturnTest {
                 val saved = Bundle()
                 InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(activity, saved)
                 val said = wordsOf(saved)
-                assertTrue(said, "SETTINGS" in said)
+                assertTrue(said, "destination=SETTINGS" in said)
                 for (secret in listOf("ghu_", "ghr_", "code=", page.text.substringAfter("&state=").substringBefore("&"))) assertFalse(secret in said)
             }
         }
@@ -219,7 +220,7 @@ class GitHubReturnTest {
         else -> saved.toString()
     }
 
-    /** The press on "GitHub 연결", and the page it opens. */
+    /** The press on "GitHub 연결", and the page it opens, where the backup's page is not on the screen: that one opens it itself. */
     private fun connect(): GitHubUrl {
         backup.connect()
         compose.waitUntil(TIMEOUT) { backup.state.value.page != null }
