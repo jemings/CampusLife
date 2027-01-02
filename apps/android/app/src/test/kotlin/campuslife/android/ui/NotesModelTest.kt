@@ -199,10 +199,16 @@ class NotesModelTest {
 
         until { NoteText("하나", "1 더") in listed() }
         assertEquals("1 더", opened(first).typed.body)
-        model.open(second)
-        model.start()
-        Thread.sleep(50)
-        assertEquals("what was asked for last is open", "", note.typed.body)
+        // The worker is at the first of these until all are asked for.
+        synchronized(notes) {
+            model.keep()
+            model.open(second)
+            model.start()
+        }
+        note.body.write("셋")
+        model.store()
+        until { note.told.value == Told.STORED }
+        assertEquals("what was asked for last is open", "셋", note.typed.body)
     }
 
     /** A key may come between the close and the next frame. */
@@ -279,7 +285,13 @@ class NotesModelTest {
         elsewhere(id, "다른 글")
         until { note.told.value == Told.CHANGED }
 
-        model.storeAsNew()
+        // The app is left before the other is made.
+        synchronized(notes) {
+            model.keep()
+            model.storeAsNew()
+            model.keep()
+            model.leave()
+        }
         until { note.id != id }
         assertSame(field, note.body)
         note.body.write(" 더")

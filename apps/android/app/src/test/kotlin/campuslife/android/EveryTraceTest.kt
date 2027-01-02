@@ -42,14 +42,6 @@ import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
-import java.io.File
-import java.security.MessageDigest
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
-import java.util.UUID
-import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
@@ -66,6 +58,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlin.concurrent.thread
 
 /**
  * After a deletion for good no place the app has holds a byte or a word of it. The places are those of [Trace], which the deletion
@@ -149,7 +149,7 @@ class EveryTraceTest {
             val made = createItem(ItemData(ItemKind.TASK, "$SECRET 할 일", body = "$SECRET 글", fields = fields))
             apply(CreateRelation(UUID.randomUUID().toString(), "item:$made|evidence|capture:$text", RelationData("item:$made", RelationType.EVIDENCE, "capture:$text")))
         }
-        // A note made of it, with more typed on it than is stored: open, and as it was closed on a full disk.
+        // A note made of it, with more typed on it than is stored.
         val note = graph.owner.write {
             createItem(ItemData(ItemKind.NOTE, "$SECRET 노트", body = "$SECRET 글", fields = JsonObject(emptyMap()))).also {
                 apply(CreateRelation(UUID.randomUUID().toString(), "item:$it|evidence|capture:$text", RelationData("item:$it", RelationType.EVIDENCE, "capture:$text")))

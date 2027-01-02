@@ -251,6 +251,7 @@ class NotesTest {
 
         assertEquals(listOf("$stays.json"), folder.list()!!.toList())
         notes.keep(drafts.first())
+        assertEquals(listOf("$stays.json"), folder.list()!!.toList())
         assertEquals(Outcome.Gone, notes.store(drafts.first()))
         assertEquals(listOf("$stays.json"), folder.list()!!.toList())
         assertEquals(listOf(stays), listed().map { it.id })
