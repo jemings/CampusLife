@@ -476,17 +476,16 @@ class SearchOpenedTest {
         compose.onNode(rig.field).assertDoesNotExist()
     }
 
-    /** The results stand beside it: there is no room for the lectures too. */
+    /** The results stand beside it, where the "강의" tab has what the lecture has. */
     @Test
     @Config(qualifiers = SearchRig.UNFOLDED)
-    fun `a lecture of the search is alone beside the results`() = rig.launched {
-        offMain { lecture("3강 트리") }
+    fun `a lecture of the search has its materials on its page, beside the results`() = rig.launched {
+        offMain { bind(sound("특강.m4a"), lecture("3강 트리"), "3강 트리") }
         rig.search("3강")
         rig.press("3강 트리")
 
-        rig.waitFor(hasTestTag(LECTURE_PAGE))
+        rig.waitFor(hasText("특강.m4a", substring = true) and hasAnyAncestor(hasTestTag(LECTURE_PAGE)))
 
-        compose.onNode(hasTestTag(LECTURES_LIST)).assertDoesNotExist()
         compose.onNode(hasTestTag(SEARCH_RESULTS)).assertExists()
     }
 
