@@ -377,6 +377,10 @@ interface OwnerDao {
     )
     fun observeChangedSince(epoch: String?, rev: Long): Flow<Int>
 
+    /** How many records there are, as a backup counts them: those deleted too. */
+    @Query("SELECT (SELECT count(*) FROM entity_cache) + (SELECT count(*) FROM tombstone)")
+    fun records(): Int
+
     @Upsert
     fun put(tombstone: TombstoneRow)
 

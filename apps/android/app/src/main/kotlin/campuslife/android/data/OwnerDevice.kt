@@ -29,6 +29,8 @@ class OwnerDevice(
     private val files: BlobFiles,
     private val clock: Clock,
     private val elapsed: () -> Long,
+    /** The originals that databases name which another took the place of; null where that cannot be told. */
+    private val replaced: () -> Set<String>? = { emptySet() },
 ) {
     private val owner = Owner(RoomOwnerStore(db, clock::millis), clock::instant, files::has, files::typeOf)
 
@@ -121,7 +123,8 @@ class OwnerDevice(
     fun holdsAny(sha256s: Set<String>): Boolean = sha256s.any(files::has)
 
     /** Whether [sha256] is an original here that no row names ([unnamed]). */
-    fun isUnnamed(sha256: String): Boolean = files.has(sha256) && !isNamed(sha256) && db.owner().purgedBlobs().none { it.sha256 == sha256 }
+    fun isUnnamed(sha256: String): Boolean =
+        files.has(sha256) && !isNamed(sha256) && db.owner().purgedBlobs().none { it.sha256 == sha256 } && replaced()?.contains(sha256) == false
 
     private fun writeDown(removed: String) {
         files.writtenMs(removed)?.let { db.owner().put(PurgedBlob(removed, it)) }
@@ -176,13 +179,25 @@ class OwnerDevice(
 
     /**
      * The originals no row names, as when a damaged database took their rows along or the app died before it wrote them.
-     * They stay.
+     * They stay. One that only a database names which another took the place of is none of these: it comes back with it.
      */
     fun unnamed(): List<String> = files.hold {
+        val replaced = replaced() ?: return@hold emptyList()
+        (files.all() - named() - replaced - db.owner().purgedBlobs().map { it.sha256 }.toSet()).toList()
+    }
+
+    private fun named(): Set<String> {
         val named = HashSet(db.captures().blobs())
         for (row in db.cache().rowsOfAny(NAMING)) SHA256.findAll(row.data).mapTo(named) { it.value }
-        (files.all() - named - db.owner().purgedBlobs().map { it.sha256 }.toSet()).toList()
+        return named
     }
+
+    /** How many records there are, those deleted too. */
+    fun records(): Int = db.owner().records()
+
+    /** Runs [give] with what this database holds, while nothing is written to it: another is to take its place ([StoreFolder.replaceWith]). */
+    fun <T> handOver(give: (StoreFolder.Held) -> T): T =
+        files.hold { db.inTransaction { give(StoreFolder.Held(db.owner().records(), named())) } }
 
     /** Notes how far the owner has written by now, and returns these notes, the last first. */
     private fun mark(): List<LookRow> = db.inTransaction {

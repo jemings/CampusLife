@@ -20,6 +20,7 @@ class SettingsModel(
     private val markRead: () -> Unit,
     private val unnamed: () -> Int,
     private val scope: CoroutineScope,
+    private val replaced: () -> List<StoreFolder.Replaced> = { emptyList() },
 ) {
     data class State(
         /** False when the phone has no screen lock, so its storage is not encrypted under the user's credential. */
@@ -28,7 +29,12 @@ class SettingsModel(
         val damaged: List<StoreFolder.Damaged> = emptyList(),
         /** How many originals here no row names: they stay. */
         val unnamed: Int = 0,
+        /** Whether there are databases that another took the place of (D60). */
+        val isReplacedKept: Boolean = false,
     ) {
+        /** Whether what is deleted for good stays in a database that was damaged and moved aside. */
+        val isDamagedKept: Boolean get() = damaged.any { it.left }
+
         /** The databases moved aside that the user was not told of yet. */
         val news: List<StoreFolder.Damaged> get() = damaged.filterNot { it.read }
     }
@@ -40,6 +46,7 @@ class SettingsModel(
     fun load() {
         work { deviceSecure().let { secure -> current.update { it.copy(deviceSecure = secure) } } }
         work(::readDamaged)
+        work { replaced().isNotEmpty().let { kept -> current.update { it.copy(isReplacedKept = kept) } } }
         work { unnamed().let { count -> current.update { it.copy(unnamed = count) } } }
     }
 

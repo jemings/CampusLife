@@ -3,6 +3,7 @@ package campuslife.android
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -24,7 +25,9 @@ import campuslife.android.backup.BackupNotesFile
 import campuslife.android.backup.BackupWaking
 import campuslife.android.backup.BackupWorkerFactory
 import campuslife.android.backup.Backups
+import campuslife.android.backup.Busy
 import campuslife.android.backup.LateBackup
+import campuslife.android.backup.Restores
 import campuslife.android.backup.deviceName
 import campuslife.android.campus.Campus
 import campuslife.android.capture.Photos
@@ -46,6 +49,7 @@ import campuslife.android.data.OwnerDevice
 import campuslife.android.data.OwnerMoments
 import campuslife.android.data.Recalls
 import campuslife.android.data.Review
+import campuslife.android.data.Staging
 import campuslife.android.data.StoreFolder
 import campuslife.android.data.Trace
 import campuslife.android.data.Trash
@@ -86,6 +90,7 @@ import campuslife.android.ui.MaterialsModel.Subject
 import campuslife.android.ui.QuickNoteModel
 import campuslife.android.ui.RecordModel
 import campuslife.android.ui.RenamingModel
+import campuslife.android.ui.RestoreModel
 import campuslife.android.ui.SearchDetails
 import campuslife.android.ui.SearchModel
 import campuslife.android.ui.SettingsModel
@@ -111,6 +116,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class CampusLifeApplication : Application(), Configuration.Provider {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -159,6 +165,8 @@ class AppGraph(
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
     /** What the connection to GitHub stands on; tests put theirs in its place. */
     private val gitHub: GitHubGround = ReleasedGround(context),
+    /** Ends this process and has another begin, which finds the database that was put in the place of this one. */
+    private val beginAnew: () -> Unit = { beginAnew(context) },
 ) {
     private val begun = AtomicBoolean()
 
@@ -169,7 +177,7 @@ class AppGraph(
      */
     fun beginsProcess(): Boolean = begun.compareAndSet(false, true)
 
-    private val store by lazy { StoreFolder(File(context.filesDir, STORE), File(context.filesDir, DAMAGED_STORES), clock) }
+    private val store by lazy { StoreFolder(File(context.filesDir, STORE), File(context.filesDir, DAMAGED_STORES), File(context.filesDir, REPLACED_STORES), clock) }
 
     /** Internal for the tests of the app's own wiring, which set up what it finds in the store. */
     internal val db by lazy {
@@ -181,12 +189,13 @@ class AppGraph(
     private val files by lazy { BlobFiles(File(context.filesDir, BLOBS)) }
 
     /** This phone as the owner of the data (D50). */
-    val owner: OwnerDevice by lazy { OwnerDevice(db, files, clock, elapsed) }
+    val owner: OwnerDevice by lazy { OwnerDevice(db, files, clock, elapsed, store::originalsReplaced) }
 
     /** The recordings and photos a process that died left come first: the user looks for them as the app opens. */
     val upkeep: Upkeep by lazy {
         Upkeep(
             listOf(
+                "what goes with other rows" to { store.onArrival(::begunAnew) },
                 "taking in the recordings left" to { recordings.recover() },
                 "taking in the photos left" to { photos.recover() },
                 "the look at what goes for good" to {
@@ -198,6 +207,16 @@ class AppGraph(
             ),
         )
     }
+
+    /** Lets go of what the process before kept of its rows outside the database, where these took their place (D60). */
+    private fun begunAnew(isRestored: Boolean) {
+        recordings.dismissRecovered()
+        alarms.replan()
+        runBlocking { restore?.begun(isRestored) }
+    }
+
+    /** Which rows there are: the epoch they began with as they were restored, and nothing for those that began on this phone. What a screen saved of others is of no use. */
+    val rows: String by lazy { store.origin()?.epoch.orEmpty() }
 
     /** The write seam of user data; each write plans the alarms again (decision 9). */
     val items: UserData by lazy { UserData(owner) { alarms.replan() } }
@@ -395,13 +414,14 @@ class AppGraph(
         ).also { forgetsMaterial(it.evidence) }
     }
 
+    private val documents by lazy { DocumentWriter(context.contentResolver) }
+
     /** What opens the originals of [files], as long as each is [held]; an export writes one where the user chose, through the system's picker. */
     private fun materialsModel(
         files: Flow<List<MaterialShelf.Entry>>,
         named: (sha256: String) -> MaterialShelf.Named = MaterialShelf(db)::named,
         held: (sha256: String) -> Flow<Boolean> = MaterialShelf(db)::observeNamed,
     ): MaterialsModel {
-        val documents = DocumentWriter(context.contentResolver)
         return MaterialsModel(
             files,
             materials::open,
@@ -449,6 +469,7 @@ class AppGraph(
             store::markRead,
             { owner.unnamed().size },
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            replaced = store::replaced,
         )
     }
 
@@ -462,9 +483,12 @@ class AppGraph(
 
     private val moments by lazy { OwnerMoments(owner) }
 
+    /** Whether nothing was written here yet, so that "데이터 복원" is what a user may have come for. */
+    val isNew: Flow<Boolean> by lazy { moments.observeChangeSeq().map { it == null || it == 0L } }
+
     /** The backups of the rows. */
     val backups: Backups? by lazy {
-        connection?.let { Backups(it, moments, BackupNotesFile(File(context.noBackupFilesDir, BACKUP_NOTES)), clock, elapsed, { deviceName(context) }, LateBackup(context)) }
+        connection?.let { Backups(it, moments, BackupNotesFile(File(context.noBackupFilesDir, BACKUP_NOTES)), clock, elapsed, { deviceName(context) }, LateBackup(context), store::origin) }
     }
 
     private val waking: BackupWaking? by lazy {
@@ -489,6 +513,21 @@ class AppGraph(
         connection?.let { BackupModel(it, CoroutineScope(SupervisorJob() + Dispatchers.IO), BackupCopying(backups!!, waking!!)) }
     }
 
+    /** "데이터 복원". */
+    val restore: RestoreModel? by lazy {
+        connection?.let {
+            val restores = Restores(it, backups!!, owner, store, Staging(context, store::staging), ::busy, beginAnew, elapsed)
+            RestoreModel(restores, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        }
+    }
+
+    /** What the end of the process would cut off: everything that is written outside a transaction of the database. */
+    private fun busy(): Busy? = when {
+        recordings.state.value != Recordings.State.Idle -> Busy.RECORDING
+        photos.isTaking || files.isCopying || documents.isWriting -> Busy.WRITING
+        else -> null
+    }
+
     companion object {
         /** The connection to GitHub, in the folder that no backup takes along. */
         const val GITHUB = "github-connection"
@@ -500,10 +539,20 @@ class AppGraph(
         /** The folder of the database and its -wal and -shm, and nothing else of the app's. */
         const val STORE = "owner"
         const val DAMAGED_STORES = "damaged-owner"
+        const val REPLACED_STORES = "replaced-owner"
         const val BLOBS = "blobs"
         const val PHOTOS = "photos"
         const val RECORDINGS = "recordings"
         const val ALARM_SETTINGS = "alarm-settings"
+    }
+}
+
+/** Has the system open the app anew on "데이터 복원", and ends the process. What it was writing to the database then is not written. */
+private fun beginAnew(context: Context) {
+    try {
+        context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)).setAction(MainActivity.ACTION_SHOW_RESTORE))
+    } finally {
+        Process.killProcess(Process.myPid())
     }
 }
 

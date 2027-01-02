@@ -40,7 +40,7 @@ class BackupWorkerFactory(private val backups: () -> Backups?) : WorkerFactory()
 
 /**
  * When a backup is made (#312 decision 14): [QUIET] after the last change and no later than [LONGEST] after the first, once a day, and
- * at once as the user presses. All of these are the one unique work [NAME], so there are never two.
+ * at once as the user presses or the rows were restored. All of these are the one unique work [NAME], so there are never two.
  */
 class BackupWaking(
     private val work: () -> WorkManager,
@@ -88,7 +88,9 @@ class BackupWaking(
         asked = seq
         if (isAsked) return
         val left = Duration.ofMillis(backups.waitsSince(chosen) - clock.millis()) + LONGEST
-        ask(ExistingWorkPolicy.REPLACE) { setInitialDelay(minOf(left, QUIET).coerceAtLeast(Duration.ZERO).toMillis(), TimeUnit.MILLISECONDS) }
+        // Until the repository has this phone's own commit, the phone that made the last one goes on writing there.
+        val wait = if (notes.over != null && notes.triedSeq == null) Duration.ZERO else minOf(left, QUIET).coerceAtLeast(Duration.ZERO)
+        ask(ExistingWorkPolicy.REPLACE) { setInitialDelay(wait.toMillis(), TimeUnit.MILLISECONDS) }
     }
 
     /** "지금 백업". One under way goes on. */

@@ -46,6 +46,8 @@ data class BackupNotes(
     /** There was no backup for long, and [told] that the user was told. */
     val late: Boolean = false,
     val told: Boolean = false,
+    /** Of which rows this is: the epoch they began with as they were restored, null for those that began on this phone. */
+    val store: String? = null,
 ) {
     /** GitHub wants no request from [from] to [until]. */
     data class Quiet(val from: Long, val until: Long)
@@ -126,6 +128,7 @@ class BackupNotesFile(private val file: File) {
     private fun jsonOf(notes: BackupNotes) = buildJsonObject {
         put("repository", notes.repository)
         put("counted_from", notes.countedFrom)
+        notes.store?.let { put("store", it) }
         notes.last?.let {
             putJsonObject("last") {
                 put("commit", it.commit)
@@ -170,6 +173,7 @@ class BackupNotesFile(private val file: File) {
         return BackupNotes(
             repository = kept.number("repository"),
             countedFrom = kept.number("counted_from"),
+            store = kept.textOrNull("store"),
             last = kept["last"]?.members()?.let { Backup(it.text("commit"), it.text("at"), it.number("change_seq"), it.number("rows").toInt(), it.text("epoch")) },
             holdsNone = kept.flagOrNull("holds_none") ?: false,
             before = kept.before(),

@@ -45,6 +45,15 @@ fun readBackup(files: Map<String, StoredFile>, take: (BackedRow) -> Unit): Manif
     return manifest
 }
 
+/**
+ * Whether this app can change what [row] says. An Item that a newer app gave a field this one does not know is shown and deleted here,
+ * and every change of it is refused.
+ */
+fun canBeChanged(row: BackedRow): Boolean {
+    val data = row.data?.takeIf { row.entity == Entity.ITEM.wire } ?: return true
+    return couldBeCreated(rowJson(data), row.id)
+}
+
 /** Whether a row has to be at [path]. Everything else in a commit is passed over. */
 fun isOfRow(path: String): Boolean = path.startsWith("${BackupShape.FOLDER}/${BackupShape.ROWS}/") && path.endsWith(".json")
 

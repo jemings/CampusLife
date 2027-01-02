@@ -4,6 +4,7 @@ import campuslife.android.github.Approval
 import campuslife.android.github.GitDatabase
 import campuslife.android.github.GitDatabase.Put
 import campuslife.android.github.GitHubTrouble
+import campuslife.android.github.GitReading
 import campuslife.android.github.Repositories
 import campuslife.owner.BackupFiles
 import campuslife.owner.BackupShape
@@ -133,8 +134,8 @@ class BackupRun(
             return repository.id.takeIf { repository.made || told == it }
         }
 
-        private fun own(root: Map<String, GitEntry>): GitDatabase.Folder =
-            root[BackupShape.FOLDER]?.takeIf { it.isFolder }?.let { git.folder(it.sha) } ?: GitDatabase.Folder(emptyMap(), emptyMap())
+        private fun own(root: Map<String, GitEntry>): GitReading.Folder =
+            root[BackupShape.FOLDER]?.takeIf { it.isFolder }?.let { git.folder(it.sha) } ?: GitReading.Folder(emptyMap(), emptyMap())
 
         /** Gives an empty repository its first commit, and with it a branch. */
         private fun begun(): Round {

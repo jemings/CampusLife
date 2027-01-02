@@ -80,6 +80,9 @@ open class BlobFiles(private val dir: File) {
         }
     }
 
+    /** Whether a [put] is copying one in. */
+    val isCopying: Boolean get() = synchronized(lock) { writing.isNotEmpty() }
+
     /** Runs [work] while no copy goes and none comes. A transaction [work] opens is within it, never around it. */
     fun <T> hold(work: () -> T): T = synchronized(lock, work)
 

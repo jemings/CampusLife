@@ -1,6 +1,7 @@
 package campuslife.android.backup
 
 import android.util.Log
+import campuslife.android.data.Origin
 import campuslife.android.data.OwnerMoments
 import campuslife.android.github.Chosen
 import campuslife.android.github.Connection
@@ -67,6 +68,8 @@ class Backups(
     private val elapsed: () -> Long,
     private val deviceName: () -> String,
     private val notice: LateNotice,
+    /** Where the rows were restored from. */
+    private val origin: () -> Origin? = { null },
     private val sleep: (ms: Long) -> Unit = Thread::sleep,
 ) {
     private val one = Mutex()
@@ -114,13 +117,21 @@ class Backups(
     /** What is known of the backups to [chosen]. */
     fun notes(chosen: Chosen): BackupNotes = synchronized(lock) {
         val id = chosen.repository.id
-        kept.value?.takeIf { it.repository == id } ?: (file.read(id) ?: anew(id)).also(::keep)
+        kept.value?.takeIf { it.repository == id } ?: run {
+            val origin = origin()
+            (file.read(id)?.takeIf { it.store == origin?.epoch } ?: anew(id, origin)).also(::keep)
+        }
     }
 
-    private fun anew(repository: Long): BackupNotes {
+    /** What was known of the backups of other rows says nothing of these. Rows that were restored go on from the commit they are of (D24). */
+    private fun anew(repository: Long, origin: Origin?): BackupNotes {
         notice.over()
-        return BackupNotes(repository, countedFrom = clock.millis(), before = file.before())
+        val over = origin?.takeIf { it.repository == repository }?.commit
+        return BackupNotes(repository, countedFrom = clock.millis(), store = origin?.epoch, before = file.before(), over = over)
     }
+
+    /** Runs [work] while no backup is made. */
+    suspend fun <T> alone(work: suspend () -> T): T = one.withLock { work() }
 
     /** The notes on [repository], if it is still that one which is backed up to. */
     private fun of(repository: Long): BackupNotes? = kept.value?.takeIf { it.repository == repository }
@@ -220,7 +231,7 @@ class Backups(
     }
 
     private fun made(repository: Long, backup: Backup): Ran {
-        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), last = backup, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
+        change(repository) { BackupNotes(repository, countedFrom = clock.millis(), store = it.store, last = backup, triedSeq = backup.changeSeq, triedAt = it.triedAt, waitsSince = it.waitsSince) }
         notice.over()
         return Ran.ENDED
     }

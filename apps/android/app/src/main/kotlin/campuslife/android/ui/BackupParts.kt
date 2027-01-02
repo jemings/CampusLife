@@ -3,8 +3,10 @@ package campuslife.android.ui
 import androidx.annotation.StringRes
 import campuslife.android.R
 import campuslife.android.backup.Halt
+import campuslife.android.backup.Stored
 import campuslife.android.backup.isPassing
 import campuslife.android.campus.Campus
+import campuslife.android.data.StoreFolder
 import campuslife.android.github.Found
 import campuslife.android.github.GitHubConnection
 import campuslife.android.github.GitHubConnection.Left
@@ -25,7 +27,7 @@ data class Sentence(@StringRes val id: Int, val of: List<Any> = emptyList()) {
     constructor(@StringRes id: Int, vararg of: Any) : this(id, of.toList())
 }
 
-/** One thing that is read or pressed on "데이터 백업". The list of them, from the top, is all the screen knows of a [BackupState]. */
+/** One thing that is read or pressed on "데이터 백업" and "데이터 복원". The list of them, from the top, is all the screen knows of its state. */
 sealed interface Part {
     data class Title(@StringRes val text: Int) : Part
 
@@ -42,6 +44,12 @@ sealed interface Part {
     data class End(@StringRes val what: Int) : Part
 
     data class Search(val sought: String) : Part
+
+    /** One of several alike, the one of this [key]; [press] is null where it can only be read. */
+    data class Choice(val key: String, val words: Sentence, val press: Press?) : Part
+
+    /** How far what is under way is, from 0 to 1, null where nobody can tell. */
+    data class Progress(val share: Float?) : Part
 
     data class Row(val found: Found, val enabled: Boolean) : Part
 
@@ -64,6 +72,21 @@ sealed interface Press {
         BACK_UP(BackupModel::backUp),
     }
 
+    /** Opens "데이터 복원". */
+    data object ToRestore : Press
+
+    enum class Restoring(val does: RestoreModel.() -> Unit) : Press {
+        /** Opens "데이터 백업", which the screen does. */
+        TO_BACKUP({}),
+        LOOK(RestoreModel::look),
+        EARLIER(RestoreModel::earlier),
+        GIVE_UP(RestoreModel::giveUp),
+    }
+
+    data class Restore(val stored: Stored) : Press
+
+    data class BringBack(val to: StoreFolder.Replaced) : Press
+
     /** Has this phone go on from the backup [commit]. */
     data class GoOn(val commit: String) : Press
 
@@ -80,7 +103,10 @@ fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false,
     spoken(state)
     when (state) {
         BackupState.Reading -> line(R.string.backup_reading)
-        is BackupState.Unconnected -> beforeConnecting()
+        is BackupState.Unconnected -> {
+            beforeConnecting()
+            button(R.string.restore_open, Press.ToRestore)
+        }
         is BackupState.AtGitHub -> {
             line(R.string.backup_under_way)
             if (waited || state.said != null) waysOn()
@@ -101,6 +127,7 @@ fun partsOf(state: BackupState, copies: Copies? = null, waited: Boolean = false,
         is Choosing -> choosing(state, copies, sought)
         is Using -> {
             copies?.let { copying(state, it) }
+            if (none { it is Part.Button && it.press == Press.ToRestore }) button(R.string.restore_open, Press.ToRestore, !state.asks)
             using(state)
         }
     }
@@ -117,7 +144,10 @@ private fun MutableList<Part>.copying(state: Using, copies: Copies) {
     if (!isUsed) return
     if (isStill && copies.isLate) line(R.string.backup_rows_press)
     val question = (doing as? Copies.Doing.Halted)?.why as? Halt.Asks
-    if (question != null) add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
+    if (question != null) {
+        button(R.string.restore_open, Press.ToRestore, free)
+        add(Part.Button(Sentence(R.string.backup_go_on), Press.GoOn(question.commit), free))
+    }
     button(R.string.backup_now, Press.Of.BACK_UP, free && (isStill || doing is Copies.Doing.Halted), loud = question == null)
 }
 
@@ -310,9 +340,9 @@ private fun MutableList<Part>.making(state: Choosing.Listed, free: Boolean) {
     button(R.string.backup_more, Press.Open(GitHubConnection.INSTALL))
 }
 
-private fun MutableList<Part>.line(@StringRes id: Int, vararg of: Any) = add(Part.Line(Sentence(id, *of)))
+internal fun MutableList<Part>.line(@StringRes id: Int, vararg of: Any) = add(Part.Line(Sentence(id, *of)))
 
-private fun MutableList<Part>.button(@StringRes id: Int, press: Press, enabled: Boolean = true, loud: Boolean = false) =
+internal fun MutableList<Part>.button(@StringRes id: Int, press: Press, enabled: Boolean = true, loud: Boolean = false) =
     add(Part.Button(Sentence(id), press, enabled, loud))
 
 private fun wordsOf(said: Said): Sentence = when (said) {
@@ -343,7 +373,7 @@ private fun wordsOf(fault: NewName.Fault): Sentence = when (fault) {
     is NewName.Fault.Hidden -> Sentence(R.string.backup_said_hidden, fault.name)
 }
 
-private fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
+internal fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
     is GitHubTrouble.Unreached -> Sentence(R.string.backup_trouble_unreached)
     is GitHubTrouble.Offline -> Sentence(R.string.backup_trouble_offline)
     is GitHubTrouble.Slow -> Sentence(R.string.backup_trouble_slow)
@@ -360,7 +390,7 @@ private fun wordsOf(trouble: GitHubTrouble): Sentence = when (trouble) {
     is GitHubTrouble.Strange -> Sentence(R.string.backup_trouble_strange)
 }
 
-/** Why no backup was made. Each says what can be done now: restoring is not in this version. */
+/** Why no backup was made. Each says what can be done now. */
 @StringRes
 fun wordsOf(halt: Halt): Int = when (halt) {
     is Halt.Asks -> when (halt.question) {

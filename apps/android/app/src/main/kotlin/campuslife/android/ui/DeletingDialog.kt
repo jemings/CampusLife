@@ -56,9 +56,9 @@ internal fun DeletesOpen(found: Citable?, key: String) {
     IconButton({ ask(open, name) }) { Icon(painterResource(R.drawable.ic_trash), stringResource(R.string.for_good_named, name)) }
 }
 
-/** The question [model] asks, over whatever screen shows. [damagedKept] when copies of an older database are kept, which nothing deletes from. */
+/** The question [model] asks, over whatever screen shows. [damagedKept] and [replacedKept] when copies of an older database are kept, which nothing deletes from. */
 @Composable
-internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
+internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean, replacedKept: Boolean = false) {
     val state by model.state.collectAsStateWithLifecycle()
     val asked = state.asked ?: return
     val plan = asked.plan
@@ -89,6 +89,7 @@ internal fun DeletingDialog(model: DeletingModel, damagedKept: Boolean) {
         for (line in recordLinesOf(plan)) Text(stringResource(line))
         Text(stringResource(R.string.deleting_copies_stay))
         if (damagedKept) Text(stringResource(R.string.for_good_damaged))
+        if (replacedKept) Text(stringResource(R.string.for_good_replaced))
     }
 }
 

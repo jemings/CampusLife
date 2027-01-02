@@ -38,13 +38,19 @@ class GitHubUrl private constructor(val text: String, val host: String) {
         /** GitHub's REST API, and the one host that is given the user's token. */
         const val API = "api.github.com"
 
+        /** Where GitHub's API sends who asks for all the files of a commit at once; the address it gives is good without a token. */
+        const val FILES = "codeload.github.com"
+
         /** Every host the app speaks to. */
-        val HOSTS: Set<String> = setOf(WEB, API)
+        val HOSTS: Set<String> = setOf(WEB, API, FILES)
 
         fun web(path: String): GitHubUrl = checkNotNull(of("https://$WEB$path")) { "no address of GitHub's pages: $path" }
 
         /** [name] as it stands in the path of an address, its slashes too. */
         fun inPath(name: String): String = URI(null, null, "/$name", null).rawPath.drop(1)
+
+        /** [text] as the value of a parameter. */
+        fun inQuery(text: String): String = URI(null, null, "/$text", null).rawPath.drop(1).replace("&", "%26").replace("+", "%2B").replace("=", "%3D")
 
         fun api(path: String): GitHubUrl = checkNotNull(of("https://$API$path")) { "no address of GitHub's API: $path" }
 
@@ -67,7 +73,15 @@ class Payload(val type: String, val length: Long, val open: () -> InputStream) {
 }
 
 /** One request, given up when its answer is not whole [withinMs] later: a long body has longer. The [token] is the user's, and goes to the API alone. */
-class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val body: Payload? = null, val withinMs: Long = LONGEST_MS + (body?.length ?: 0) / SLOWEST) {
+class Ask(
+    val method: String,
+    val url: GitHubUrl,
+    val token: String? = null,
+    val body: Payload? = null,
+    val withinMs: Long = LONGEST_MS + (body?.length ?: 0) / SLOWEST,
+    /** Reads what was asked for as it comes, as far as it wants, on a thread of its own; [Answer.body] is empty then. GitHub may send such a request on to [GitHubUrl.FILES]. */
+    val take: ((InputStream) -> Unit)? = null,
+) {
     init {
         require(token == null || url.host == GitHubUrl.API) { "a token for ${url.host}" }
     }
@@ -76,10 +90,16 @@ class Ask(val method: String, val url: GitHubUrl, val token: String? = null, val
         /** For a question and its short answer. */
         const val LONGEST_MS = 45_000L
 
+        /** For all the files of a repository. One that stands still ends sooner, as every read does. */
+        const val ARCHIVE_MS = 6 * 60 * 60_000L
+
         /** How many bytes a ms the slowest connection takes that is waited for. */
         private const val SLOWEST = 20
     }
 }
+
+/** What [Ask.take] throws when it can use no more of what comes, for a reason of its own. */
+class NotTaken(cause: Throwable) : Exception("what came was not taken", cause)
 
 /** What GitHub answered, whatever it says; [header] is asked for in lower case. */
 class Answer(val status: Int, private val headers: Map<String, String>, val body: ByteArray) {
@@ -93,7 +113,8 @@ fun interface GitHubHttp {
 }
 
 /**
- * The platform's client. A redirect is followed only where it stays on its host and the request changes nothing. The platform counts
+ * The platform's client. A redirect is followed only where it stays on its host, or leads from the API to the files that were asked for,
+ * and the request changes nothing; the token stays with the API. The platform counts
  * its own time for each read alone, and none for a name that is looked up, so a thread of its own does the asking and is left behind
  * when the time of the whole request is over.
  */
@@ -141,7 +162,8 @@ class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openCo
             val answer = once(ask, url, asking)
             if (answer.status !in REDIRECTS) return answer
             val next = answer.header("location")?.let { url.sentTo(it) }
-            if (ask.method != "GET" || next == null || next.host != url.host) throw GitHubTrouble.Strange("sent elsewhere by ${url.host}")
+            val isOn = next != null && (next.host == url.host || ask.take != null && url.host == GitHubUrl.API && next.host == GitHubUrl.FILES)
+            if (ask.method != "GET" || next == null || !isOn) throw GitHubTrouble.Strange("sent elsewhere by ${url.host}")
             url = next
         }
         throw GitHubTrouble.Strange("sent round by ${url.host}")
@@ -159,9 +181,11 @@ class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openCo
                     connectTimeout = CONNECT_MS
                     readTimeout = READ_MS
                     setRequestProperty("User-Agent", "CampusLife")
-                    setRequestProperty("Accept", if (url.host == GitHubUrl.API) "application/vnd.github+json" else "application/json")
-                    if (url.host == GitHubUrl.API) setRequestProperty("X-GitHub-Api-Version", API_VERSION)
-                    ask.token?.let { setRequestProperty("Authorization", "Bearer $it") }
+                    if (url.host != GitHubUrl.FILES) setRequestProperty("Accept", if (url.host == GitHubUrl.API) "application/vnd.github+json" else "application/json")
+                    if (url.host == GitHubUrl.API) {
+                        setRequestProperty("X-GitHub-Api-Version", API_VERSION)
+                        ask.token?.let { setRequestProperty("Authorization", "Bearer $it") }
+                    }
                     ask.body?.let { body ->
                         doOutput = true
                         setRequestProperty("Content-Type", body.type)
@@ -175,6 +199,10 @@ class PlatformHttp(private val connect: (URL) -> HttpURLConnection = { it.openCo
                 }
                 val status = connection.responseCode
                 val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it.lowercase() to values.last() } }.toMap()
+                if (ask.take != null && status in 200..299) {
+                    connection.inputStream.use(ask.take)
+                    return Answer(status, headers, ByteArray(0))
+                }
                 val stream = if (status >= 400) connection.errorStream else connection.inputStream
                 return Answer(status, headers, stream?.use(::whole) ?: ByteArray(0))
             } finally {

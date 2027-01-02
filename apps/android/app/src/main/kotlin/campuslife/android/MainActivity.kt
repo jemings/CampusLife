@@ -73,26 +73,28 @@ class MainActivity : ComponentActivity() {
     internal val doers by lazy { Doers((application as CampusLifeApplication).graph.shortcuts) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // What was open over other rows, and typed over them, is of no row there is (D60).
+        val saved = savedInstanceState?.takeIf { it.getString(ROWS).orEmpty() == (application as CampusLifeApplication).graph.rows }
+        super.onCreate(saved)
         enableEdgeToEdge()
-        tab = savedInstanceState?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
+        tab = saved?.getString(DESTINATION)?.let(::destinationNamed) ?: tabFor(intent)
         val graph = (application as CampusLifeApplication).graph
         // The Item open, what was typed on the Inbox, the review going on and the lecture read are the models', which a process the system
         // killed lost.
-        if (graph.beginsProcess() && savedInstanceState != null) {
-            savedInstanceState.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
-            savedInstanceState.getBundle(AGENDA)?.let { graph.agenda.restore(it) }
-            savedInstanceState.getBundle(ITEM_TYPED)?.let(graph.agenda.editor::restore)
-            savedInstanceState.getBundle(RENAMING)?.let(graph.renaming::restore)
-            savedInstanceState.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
-            savedInstanceState.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
-            savedInstanceState.getBundle(CARD_FORMS)?.let { graph.cards.writer.restore(it, graph.items::itemOrTrashed) }
-            savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
-            savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
-            savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
-            savedInstanceState.getBundle(SEARCH)?.let { graph.search.restore(it) }
+        if (graph.beginsProcess() && saved != null) {
+            saved.getString(OPEN_ITEM)?.takeIf(UUID::matches)?.let(graph.agenda::open)
+            saved.getBundle(AGENDA)?.let { graph.agenda.restore(it) }
+            saved.getBundle(ITEM_TYPED)?.let(graph.agenda.editor::restore)
+            saved.getBundle(RENAMING)?.let(graph.renaming::restore)
+            saved.getBundle(INBOX)?.let { graph.inbox.restore(begunOf(it)) }
+            saved.getBundle(CARDS)?.let { graph.cards.restore(cardsOf(it)) }
+            saved.getBundle(CARD_FORMS)?.let { graph.cards.writer.restore(it, graph.items::itemOrTrashed) }
+            saved.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
+            saved.getBundle(STOCK)?.let { graph.stock.restore(it) }
+            saved.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
+            saved.getBundle(SEARCH)?.let { graph.search.restore(it) }
         }
-        if (savedInstanceState == null) follow(intent)
+        if (saved == null) follow(intent)
         // A process the system killed, or an exact-alarm permission taken back, leaves no alarms until a plan.
         thread(name = "alarm-plan") { graph.alarms.replan() }
         setContent {
@@ -101,10 +103,9 @@ class MainActivity : ComponentActivity() {
             val recording by graph.record.state.collectAsStateWithLifecycle()
             val timetable by graph.record.timetable.collectAsStateWithLifecycle()
             val copies = graph.backup?.copies?.collectAsStateWithLifecycle()?.value
-            val damagedKept = settings.damaged.any { it.left }
             val searching by graph.search.searching.collectAsStateWithLifecycle()
             AppWindow(doers) {
-                DeletingDialog(graph.deleting, damagedKept)
+                DeletingDialog(graph.deleting, settings.isDamagedKept, settings.isReplacedKept)
                 RenamingDialog(graph.renaming)
                 AppShell(
                     AppLayout.of(currentWindowAdaptiveInfo()),
@@ -136,6 +137,7 @@ class MainActivity : ComponentActivity() {
                         } else when (tab) {
                             Destination.HOME -> {
                                 val cards by graph.cards.deck.collectAsStateWithLifecycle()
+                                val isNew by graph.isNew.collectAsStateWithLifecycle(false)
                                 HomeScreen(
                                     layout,
                                     graph.home,
@@ -154,12 +156,13 @@ class MainActivity : ComponentActivity() {
                                     onDamagedRead = graph.settingsModel::dismissDamaged,
                                     backupLate = copies?.isLate == true,
                                     onBackup = ::showBackup,
+                                    onRestore = if (graph.restore != null && isNew) ::showRestore else null,
                                 )
                             }
                             Destination.CAMPUS -> CampusScreen(layout, graph.campus)
                             Destination.RECORD -> RecordScreen(graph.record, onPhoto = ::takePhoto, modifier = alone)
                             Destination.CAPTURE -> CaptureScreen(layout, graph.capture, graph.stock, timetable, binding = graph.binding)
-                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup, settingsPage)
+                            Destination.SETTINGS -> SettingsPages(layout, graph.settingsModel, graph.unnamed, graph.backup, settingsPage, restore = graph.restore)
                             Destination.INBOX -> InboxScreen(
                                 layout,
                                 graph.inbox,
@@ -177,7 +180,7 @@ class MainActivity : ComponentActivity() {
                                 onThrowAway = { graph.trash.throwAway(it.id, it.title) },
                                 cardsOf = CardsOfLecture(::makeCard, ::openItem, graph.cards.writer.waiting),
                             )
-                            Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept, alone)
+                            Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), settings.isDamagedKept, alone, settings.isReplacedKept)
                             Destination.CARDS -> CardsScreen(
                                 layout,
                                 graph.cards,
@@ -274,7 +277,7 @@ class MainActivity : ComponentActivity() {
      * activity before this one. Any other intent opens nothing.
      */
     private fun follow(intent: Intent?) {
-        if (intent?.action !in RECORDING && intent?.action !in listOf(AlarmScheduler.ACTION_SHOW_ITEM, ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP)) return
+        if (intent?.action !in RECORDING && intent?.action !in listOf(AlarmScheduler.ACTION_SHOW_ITEM, ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP, ACTION_SHOW_RESTORE)) return
         go(tabFor(intent))
         chooseCourse(intent)
         showItem(intent)
@@ -286,9 +289,16 @@ class MainActivity : ComponentActivity() {
         go(Destination.SETTINGS)
     }
 
+    /** "데이터 복원" over the settings. */
+    private fun showRestore() {
+        (application as CampusLifeApplication).graph.restore?.open()
+        go(Destination.SETTINGS)
+    }
+
     /** A reminder's notification names its Item: the "할 일" tab shows it, or that this device does not have it (#117 decision 8). */
     private fun showItem(intent: Intent?) {
         if (intent?.action == ACTION_SHOW_BACKUP) showBackup()
+        if (intent?.action == ACTION_SHOW_RESTORE) showRestore()
         itemFor(intent)?.let { (application as CampusLifeApplication).graph.agenda.open(it) }
     }
 
@@ -324,6 +334,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(DESTINATION, tab.name)
         val graph = (application as CampusLifeApplication).graph
+        outState.putString(ROWS, graph.rows)
         graph.agenda.openItem.value?.let { outState.putString(OPEN_ITEM, it) }
         graph.agenda.creator.saved()?.let { outState.putBundle(AGENDA, it) }
         graph.agenda.editor.saved()?.let { outState.putBundle(ITEM_TYPED, it) }
@@ -363,7 +374,11 @@ class MainActivity : ComponentActivity() {
 
         /** What the notification that there was no backup for long opens. */
         const val ACTION_SHOW_BACKUP = "campuslife.android.action.SHOW_BACKUP"
+
+        /** What the app begun anew with other rows opens. */
+        const val ACTION_SHOW_RESTORE = "campuslife.android.action.SHOW_RESTORE"
         private const val DESTINATION = "destination"
+        private const val ROWS = "rows"
         private const val OPEN_ITEM = "open_item"
         private const val INBOX = "inbox"
         private const val AGENDA = "agenda"
@@ -385,7 +400,7 @@ class MainActivity : ComponentActivity() {
         fun tabFor(intent: Intent?): Destination = when (intent?.action) {
             in RECORDING -> Destination.RECORD
             AlarmScheduler.ACTION_SHOW_ITEM -> Destination.AGENDA
-            ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP -> Destination.SETTINGS
+            ACTION_SHOW_SETTINGS, ACTION_SHOW_BACKUP, ACTION_SHOW_RESTORE -> Destination.SETTINGS
             else -> Destination.HOME
         }
 
