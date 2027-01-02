@@ -48,6 +48,9 @@ enum class Trace {
     /** The excerpts of originals the cards of "Inbox" and "카드 복습" showed. */
     EXCERPTS,
 
+    /** What the search read of the rows and what it found in them, held in memory while it is open. */
+    SEARCH,
+
     /** What is half typed over an Item, in memory until the form ends and in what the system keeps of a screen put away. */
     FORMS,
 

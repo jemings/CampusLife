@@ -2,18 +2,17 @@ package campuslife.android.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-private enum class SettingsPage { SETTINGS, UNNAMED, BACKUP }
+internal enum class SettingsPage { SETTINGS, UNNAMED, BACKUP }
 
 /**
  * "설정", and over it the originals no row names, [unnamed], or "데이터 백업", [backup], once their line there is pressed. Coming back
- * from GitHub opens the latter too.
+ * from GitHub opens the latter too. [open] is which of them shows.
  */
 @Composable
 internal fun SettingsPages(
@@ -21,10 +20,11 @@ internal fun SettingsPages(
     model: SettingsModel,
     unnamed: StockModel,
     backup: BackupModel?,
+    open: MutableState<SettingsPage>,
     modifier: Modifier = Modifier,
     viewer: MaterialViewer = PlatformViewer,
 ) {
-    var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
+    var page by open
     if (backup != null) {
         val arrived by backup.arrived.collectAsStateWithLifecycle()
         LaunchedEffect(arrived) {

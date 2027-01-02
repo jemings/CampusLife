@@ -40,6 +40,10 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
 
     /** What was saved, by the text of what was read and where to. */
     val saved = CopyOnWriteArrayList<Pair<String, Uri>>()
+
+    /** What a save waits for before it writes. */
+    @Volatile
+    var beforeSave: () -> Unit = {}
     private val opens = HashMap<String, () -> Flow<Opened>>()
 
     /** The Blob [sha256] is here, and is [text]. */
@@ -88,7 +92,7 @@ internal class LecturesRig(private val db: CampusLifeDatabase, private val folde
 
     private fun opener(files: Flow<List<MaterialShelf.Entry>>, scope: CoroutineScope): MaterialsModel {
         val shelf = MaterialShelf(db)
-        return MaterialsModel(files, ::open, { from, to -> saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed = feed)
+        return MaterialsModel(files, ::open, { from, to -> beforeSave(); saved += from.readText() to to }, {}, scope, shelf::named, shelf::observeNamed, feed = feed)
     }
 
     @Suppress("UNUSED_PARAMETER")

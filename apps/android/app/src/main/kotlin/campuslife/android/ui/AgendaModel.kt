@@ -14,6 +14,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,13 @@ class AgendaModel(
     }
 
     private val opened = MutableStateFlow<String?>(null)
+
+    /** Guards [returning], so that what is put back late does not go over what was opened since. */
+    private val lock = Any()
+
+    /** What [putBack] is to open yet. */
+    private var returning: Place? = null
+
     private val undoing = MutableStateFlow<Undo?>(null)
     private var expiry: Job? = null
 
@@ -107,9 +115,12 @@ class AgendaModel(
 
     /** Opens [itemId]; what the editor was typing for another stays until it types for this one ([ItemEditor.leave]). */
     fun open(itemId: String) {
-        if (opened.value != itemId) editor.leave()
-        creator.setAside()
-        opened.value = itemId
+        synchronized(lock) {
+            returning = null
+            if (opened.value != itemId) editor.leave()
+            creator.setAside()
+            opened.value = itemId
+        }
     }
 
     /**
@@ -119,7 +130,8 @@ class AgendaModel(
      */
     fun close() = if (opened.value != null && creator.form.value?.of == null) closeItem() else creator.setAside()
 
-    private fun closeItem() {
+    private fun closeItem() = synchronized(lock) {
+        returning = null
         editor.leave()
         opened.value = null
     }
@@ -129,6 +141,39 @@ class AgendaModel(
         forgetUndo()
         editor.leave()
         creator.leave()
+    }
+
+    /** What is open on the tab: the Item, and whether a form is, over it or else of a new one. */
+    data class Place(val itemId: String? = null, val hasForm: Boolean = false)
+
+    /** What is open now, or [returning], for the search to [putBack] once the Item it opens here is closed. */
+    fun place(): Place = synchronized(lock) { returning ?: Place(opened.value, creator.form.value != null) }
+
+    /**
+     * Closes what is open now and opens what was at [place], as the user would: the Item is pressed again, and then "고치기" when
+     * something typed waits there. At once, or in the first moments of a process as soon as the Items and the forms are read.
+     */
+    fun putBack(place: Place) {
+        creator.setAside()
+        closeItem()
+        synchronized(lock) { returning = place }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            creator.restored()
+            reopen(place, items.filterNotNull().first())
+        }
+    }
+
+    /** Opens what was at [place], unless something else was opened since, of the Items [shown] now: one in the trash, or gone, is not opened. */
+    private fun reopen(place: Place, shown: List<UserData.ItemView>) = synchronized(lock) {
+        if (returning !== place) return
+        returning = null
+        if (place.itemId == null) {
+            if (place.hasForm && null in creator.waiting.value) creator.start()
+            return
+        }
+        val view = shown.firstOrNull { it.id == place.itemId } ?: return
+        open(view.id)
+        if (place.hasForm && view.id in creator.waiting.value) creator.change(view)
     }
 
     /** What is typed on the forms ([ItemCreator.restore]). */

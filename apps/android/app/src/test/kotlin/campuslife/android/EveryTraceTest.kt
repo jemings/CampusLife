@@ -21,6 +21,8 @@ import campuslife.android.data.everything
 import campuslife.android.data.lose
 import campuslife.android.lectures.Lecture
 import campuslife.android.lectures.Thing
+import campuslife.android.search.Hit
+import campuslife.android.search.Shelf
 import campuslife.android.ui.CampusModel.Editing
 import campuslife.android.ui.CourseDraft
 import campuslife.android.ui.DeletingModel
@@ -85,6 +87,7 @@ class EveryTraceTest {
         Trace.FILE -> filesWithSecret(AppGraph.BLOBS).isNotEmpty()
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
+        Trace.SEARCH -> graph.search.holding().any { SECRET in it }
         Trace.FORMS -> words().any { SECRET in it }
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
     }
@@ -93,14 +96,15 @@ class EveryTraceTest {
     private fun words(): List<String> = graph.run {
         listOf(
             agenda.creator.typed(), cards.writer.typed(), inbox.begun.value, renaming.asked.value, campus.forms.value, trash.state.value.undo, binding.state.value.undo?.to,
-            lectures.open.value, lectures.material.value, stock.open.value, stock.evidence.material.value, citations.state.value, citations.evidence.material.value,
+            lectures.open.value, lectures.material.value, stock.open.value, stock.evidence.material.value,
+            searchDetails.lectures.open.value, searchDetails.stock.open.value, searchDetails.stock.evidence.material.value, citations.state.value, citations.evidence.material.value,
             deleting.state.value, quickNote.state.value,
         ).map { "$it" } + saved()
     }
 
     /** The saved state of each, as the system writes it. */
     private fun saved(): List<String> = graph.run {
-        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved())
+        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved(), search.saved())
     }.map { bundle ->
         val parcel = Parcel.obtain().apply { writeBundle(bundle) }
         val bytes = parcel.marshall()
@@ -150,6 +154,8 @@ class EveryTraceTest {
         shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.map { shadowOf(it.operation).savedIntent }
             .filter { it.action == AlarmScheduler.ACTION_FIRE }.forEach(graph.alarms::fired)
         runBlocking { graph.excerpts.of(ask()).last() }
+        // Typed in part: the words typed are the user's own and stay, what was found does not.
+        Shelf(app).answer(SECRET.take(2))
         return listOf(sound, photo, text, file, noted)
     }
 
@@ -321,6 +327,31 @@ class EveryTraceTest {
         for (id in listOf(lecture, task)) graph.items.delete(EntityRef(MutableEntity.ITEM, id))
         graph.trash.deleteForGood(setOf(lecture, task))
         until { typed().all { it == null } }
+    }
+
+    @Test
+    fun `no name of what is open in the search is kept after it is deleted for good`() = offMain {
+        fun until(holds: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!holds()) delay(20) } }
+        val lecture = Shelf(app).item(ItemKind.LECTURE_SESSION, "$SECRET 강의", fields = """{"course_id":"00000001-0000-4000-8000-000000000001","date":{"date":"2026-03-02","tz":"Asia/Seoul"}}""")
+        val capture = Shelf(app).file("$SECRET.txt", "자료")
+        val file = stock().of(capture).single()
+        Shelf(app).answer(SECRET.take(2))
+        val details = graph.searchDetails
+
+        graph.search.open(Hit.keyOf(Hit.What.ITEM, lecture))
+        until { SECRET in "${details.lectures.open.value}" }
+        graph.items.delete(EntityRef(MutableEntity.ITEM, lecture))
+        graph.trash.deleteForGood(setOf(lecture))
+        until { details.lectures.open.value == null && graph.search.open.value == null }
+
+        graph.search.open(Hit.keyOf(Hit.What.FILE, file.id))
+        until { SECRET in "${details.stock.evidence.material.value}" }
+        graph.deleting.ask(file, "원본")
+        until { graph.deleting.state.value.asked != null }
+        graph.deleting.confirm()
+
+        until { words().none { SECRET in it } && graph.search.holding().none { SECRET in it } }
+        assertEquals(null, graph.search.open.value)
     }
 
     /** The app may live on for the thirty days an Item is in the trash. */
