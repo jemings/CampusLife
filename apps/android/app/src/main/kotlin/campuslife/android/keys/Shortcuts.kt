@@ -91,9 +91,12 @@ enum class Act(
 
 private fun ctrl(vararg codes: Int): List<KeyChord> = codes.map { KeyChord(it, ctrl = true) }
 
-/** Which keys each act has. This never changes: a change of the user's makes another of [Shortcuts.table]. */
+/**
+ * Which keys each act has. This never changes: a change of the user's makes another of [Shortcuts.table]. An act that is fixed has
+ * its keys alone, whatever the changes are.
+ */
 class KeyTable internal constructor(changes: Map<Act, List<KeyChord>>) {
-    private val keys: Map<Act, List<KeyChord>> = changes.filterKeys { !it.isFixed }.let { changed ->
+    private val keys: Map<Act, List<KeyChord>> = changes.filterKeys { !it.isFixed }.mapValues { (_, its) -> its - FIXED }.let { changed ->
         val taken = changed.values.flatten().toSet()
         Act.entries.associateWith { act -> if (act.isFixed) act.defaults else changed[act] ?: (act.defaults - taken) }
     }
@@ -104,6 +107,10 @@ class KeyTable internal constructor(changes: Map<Act, List<KeyChord>>) {
     fun actOf(chord: KeyChord, typing: Boolean): Act? {
         val act = keys.entries.firstOrNull { (_, its) -> chord in its }?.key ?: return null
         return act.takeIf { !typing || (act.whileTyping && !chord.isForText) }
+    }
+
+    private companion object {
+        val FIXED = Act.entries.filter { it.isFixed }.flatMap { it.defaults }.toSet()
     }
 }
 

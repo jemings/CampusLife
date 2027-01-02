@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -90,6 +91,9 @@ internal fun Modifier.focusArea(requester: FocusRequester): Modifier {
 private class Here {
     var at: LayoutCoordinates? = null
     var isFocused = false
+
+    /** It lost the focus only as it was turned off. */
+    var isOwed = false
 }
 
 /** The first field of a form takes the focus as the user opens it, once: a fold does not bring it back from elsewhere. */
@@ -103,6 +107,28 @@ internal fun Modifier.firstFocus(): Modifier {
         asked = true
     }
     return focusRequester(field)
+}
+
+/**
+ * What had the focus as it was turned off, not [enabled], takes it again once it is on, where neither another field nor a button
+ * took it meanwhile.
+ */
+@Composable
+internal fun Modifier.keepsFocus(enabled: Boolean): Modifier {
+    val field = remember { FocusRequester() }
+    val here = remember { Here() }
+    val isOn by rememberUpdatedState(enabled)
+    val typed = hasKeyboard()
+    val shell = LocalShellFocus.current
+    val doers = LocalDoers.current
+    LaunchedEffect(enabled) {
+        if (enabled && here.isOwed && typed && !doers.typing && shell.child == null) field.requestFocus()
+        if (enabled) here.isOwed = false
+    }
+    return focusRequester(field).onFocusChanged {
+        if (here.isFocused && !it.isFocused && !isOn) here.isOwed = true
+        here.isFocused = it.isFocused
+    }
 }
 
 /**

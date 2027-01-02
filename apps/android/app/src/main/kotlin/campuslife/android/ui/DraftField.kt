@@ -24,7 +24,8 @@ import campuslife.android.keys.LocalDoers
  * The app's text field. Its text [value] is its owner's and may outlive it, so it keeps the cursor as the window changes,
  * and begins at the end of a text already there: a field given a String alone begins before it, and typing goes there.
  * [onValueChange] is told each text the user makes, and never one the owner made: not as the cursor moves, nor as the
- * field loses focus or leaves the screen.
+ * field loses focus or leaves the screen. One that had the focus as it was turned off, while its form is stored, has it again
+ * with a keyboard there ([keepsFocus]).
  */
 @Composable
 fun DraftField(
@@ -59,7 +60,7 @@ fun DraftField(
                 onValueChange(next.text)
             }
         },
-        modifier = modifier.onFocusChanged { if (it.isFocused) doers.typesIn(field) else doers.leaves(field) },
+        modifier = modifier.keepsFocus(enabled).onFocusChanged { if (it.isFocused) doers.typesIn(field) else doers.leaves(field) },
         enabled = enabled,
         label = label,
         supportingText = supportingText,

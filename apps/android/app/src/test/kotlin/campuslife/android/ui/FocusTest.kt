@@ -54,6 +54,7 @@ class FocusTest {
 
     private val doers = doers()
     private var isThere by mutableStateOf(true)
+    private var isStoring by mutableStateOf(false)
     private val button = hasText("단추")
     private val field = hasTestTag("field")
 
@@ -64,7 +65,7 @@ class FocusTest {
                 AppShell(AppLayout.of(currentWindowAdaptiveInfo()), Destination.HOME, onGo = {}, awaiting = 0, status = emptyList()) {
                     Column(Modifier.padding(24.dp)) {
                         if (isThere) Button(onClick = {}) { Text("단추") }
-                        DraftField("", {}, { Text("칸") }, Modifier.testTag("field"))
+                        DraftField("", {}, { Text("칸") }, Modifier.testTag("field"), enabled = !isStoring)
                     }
                 }
             }
@@ -153,6 +154,29 @@ class FocusTest {
         assertEquals(false, doers.typing)
     }
 
+    /** Has the field off while what is typed in it is stored, and [meanwhile] done. */
+    private fun store(meanwhile: () -> Unit = {}) {
+        isStoring = true
+        compose.waitForIdle()
+        assertEquals(false, doers.typing)
+        meanwhile()
+        isStoring = false
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `a field that was off while it was stored has the focus again, where nothing took it meanwhile`() {
+        show()
+        compose.onNode(field).requestFocus()
+        store()
+        compose.onNode(field).assertIsFocused()
+
+        store { compose.onNode(button).requestFocus() }
+        compose.onNode(button).assertIsFocused()
+        store()
+        compose.onNode(button).assertIsFocused()
+    }
+
     /** As of a phone whose keyboard slides under it: with it covered the system brings the soft one. */
     @Test
     fun `a keyboard that is there and covered is none, and open it is one`() {
@@ -180,6 +204,10 @@ class FocusTest {
         touch(true)
 
         compose.onNode(isFocused()).assertDoesNotExist()
+        // Nor does a field that was off: it would bring the soft keyboard back.
+        compose.onNode(field).requestFocus()
+        store()
+        compose.onNode(field).assertIsNotFocused()
         touch(false)
         press(KeyEvent.KEYCODE_TAB)
         // The first thing in the window, as ever.

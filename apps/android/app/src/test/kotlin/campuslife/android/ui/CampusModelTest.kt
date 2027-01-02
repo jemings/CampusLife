@@ -333,6 +333,28 @@ class CampusModelTest {
         }
     }
 
+    /** The field that has the focus loses it as the fields go off, and what is typed next goes nowhere. */
+    @Test
+    fun `what does not read is refused at once, and the fields take typing on`() {
+        val busy = Held()
+        val scope = CoroutineScope(SupervisorJob() + busy)
+        try {
+            val live = CampusModel(campus, settings, {}, scope)
+            live.edit(CampusModel.Editing.Term(null, TERM.copy(year = "20x")))
+
+            live.save()
+
+            val refused = requireNotNull(live.forms.value.shown)
+            assertEquals(CampusModel.Notice.BAD_YEAR to false, refused.notice to refused.storing)
+            live.type(CampusModel.Editing.Term(null, TERM))
+            live.save()
+            busy.runAll()
+            assertEquals(listOf(TERM.title), shown().terms.map { it.title })
+        } finally {
+            scope.cancel()
+        }
+    }
+
     /** Whichever thread is first, the one pressed first is stored first (#239 decision 2). */
     @Test
     fun `two editors saved one after the other are stored in that order, whichever thread runs first`() {

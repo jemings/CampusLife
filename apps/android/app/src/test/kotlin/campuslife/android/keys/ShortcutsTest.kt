@@ -103,6 +103,16 @@ class ShortcutsTest {
     }
 
     @Test
+    fun `Esc given to another act stays what goes back`() {
+        val escape = shortcuts.table.value.keysOf(Act.BACK)
+        changes.value = mapOf(Act.SAVE to escape + KeyChord(KeyEvent.KEYCODE_J, ctrl = true), Act.SEARCH to escape)
+
+        assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE))
+        assertEquals(Act.BACK, act(KeyEvent.KEYCODE_ESCAPE, typing = true))
+        assertEquals(listOf(listOf(KeyChord(KeyEvent.KEYCODE_J, ctrl = true)), emptyList(), escape), listOf(Act.SAVE, Act.SEARCH, Act.BACK).map { shortcuts.table.value.keysOf(it) })
+    }
+
+    @Test
     fun `a key is called as it is printed`() {
         assertEquals(listOf("Ctrl+[", "Ctrl+PageUp", "PageUp"), shortcuts.table.value.keysOf(Act.PAGE_PREVIOUS).map { it.name })
         assertEquals(
