@@ -406,8 +406,8 @@ class DeletingScreenTest {
 
         waitFor(hasText(text(R.string.deleting_again)))
         compose.onNodeWithText("고른 일 (할 일)").assertIsOn()
-        compose.onNodeWithText("그사이 만든 카드 (메모)").assertIsOn()
-        compose.onNodeWithText("그사이 만든 메모 (메모)").assertIsOff()
+        compose.onNodeWithText("그사이 만든 카드 (노트)").assertIsOn()
+        compose.onNodeWithText("그사이 만든 메모 (노트)").assertIsOff()
     }
 
     /** The list on the screen may be older than the rows. */

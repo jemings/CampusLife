@@ -42,12 +42,21 @@ import campuslife.wire.RelationData
 import campuslife.wire.RelationType
 import campuslife.wire.TaskFields
 import campuslife.wire.wireJson
+import java.io.File
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,14 +66,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
-import java.io.File
-import java.security.MessageDigest
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
-import java.util.UUID
-import kotlin.concurrent.thread
 
 /**
  * After a deletion for good no place the app has holds a byte or a word of it. The places are those of [Trace], which the deletion
@@ -92,6 +93,7 @@ class EveryTraceTest {
         Trace.DATABASE_FILE -> filesWithSecret(AppGraph.STORE).isNotEmpty()
         Trace.EXCERPTS -> graph.excerpts.kept(ask()) != null
         Trace.SEARCH -> graph.search.holding().any { SECRET in it }
+        Trace.NOTE_DRAFTS -> filesWithSecret(AppGraph.NOTE_DRAFTS).isNotEmpty()
         Trace.FORMS -> words().any { SECRET in it }
         Trace.NOTIFICATIONS -> notifications.activeNotifications.any { SECRET in it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
     }
@@ -103,12 +105,13 @@ class EveryTraceTest {
             lectures.open.value, lectures.material.value, stock.open.value, stock.evidence.material.value,
             searchDetails.lectures.open.value, searchDetails.stock.open.value, searchDetails.stock.evidence.material.value, citations.state.value, citations.evidence.material.value,
             deleting.state.value, quickNote.state.value,
+            (notes.waiting.value.values + listOfNotNull(notes.open.value)).map { it.typed },
         ).map { "$it" } + saved()
     }
 
     /** The saved state of each, as the system writes it. */
     private fun saved(): List<String> = graph.run {
-        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved(), search.saved())
+        listOfNotNull(agenda.creator.saved(), agenda.editor.saved(), cards.writer.saved(), renaming.saved(), inbox.begun.value.toBundle(), lectures.saved(), stock.saved(), unnamed.saved(), notes.saved(), search.saved())
     }.map { bundle ->
         val parcel = Parcel.obtain().apply { writeBundle(bundle) }
         val bytes = parcel.marshall()
@@ -146,8 +149,20 @@ class EveryTraceTest {
             val made = createItem(ItemData(ItemKind.TASK, "$SECRET 할 일", body = "$SECRET 글", fields = fields))
             apply(CreateRelation(UUID.randomUUID().toString(), "item:$made|evidence|capture:$text", RelationData("item:$made", RelationType.EVIDENCE, "capture:$text")))
         }
+        // A note made of it, with more typed on it than is stored: open, and as it was closed on a full disk.
+        val note = graph.owner.write {
+            createItem(ItemData(ItemKind.NOTE, "$SECRET 노트", body = "$SECRET 글", fields = JsonObject(emptyMap()))).also {
+                apply(CreateRelation(UUID.randomUUID().toString(), "item:$it|evidence|capture:$text", RelationData("item:$it", RelationType.EVIDENCE, "capture:$text")))
+            }
+        }
+        graph.notes.open(note)
+        until { graph.notes.open.value != null }
+        graph.notes.open.value!!.body.edit { append(" 더") }
+        graph.notes.keep()
+        until { filesWithSecret(AppGraph.NOTE_DRAFTS).isNotEmpty() }
+        File(app.filesDir, "${AppGraph.NOTE_DRAFTS}/$note.json.partial").writeText(SECRET)
         // Half changed, and left for another.
-        graph.agenda.creator.change(graph.items.items().single())
+        graph.agenda.creator.change(graph.items.items().single { it.kind == ItemKind.TASK })
         graph.agenda.creator.type { it.copy(body = "짧게") }
         graph.agenda.creator.setAside()
         // Made into no Item yet, each from what its Capture says.

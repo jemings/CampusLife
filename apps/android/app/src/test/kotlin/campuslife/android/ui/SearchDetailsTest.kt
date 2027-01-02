@@ -4,13 +4,17 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import campuslife.android.HubRows
 import campuslife.android.HubRows.id
+import campuslife.android.data.Notes
 import campuslife.android.data.UserData
+import campuslife.android.data.emptyFolder
 import campuslife.android.data.memoryDatabase
+import campuslife.android.data.ownerOf
 import campuslife.android.lectures.Playing
 import campuslife.android.lectures.Stop
 import campuslife.android.search.Hit
 import campuslife.android.ui.MaterialsModel.Step
 import campuslife.android.ui.MaterialsModel.Subject
+import campuslife.wire.ItemData
 import campuslife.wire.ItemKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -21,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,10 +44,12 @@ class SearchDetailsTest {
 
     private val store = ModelStore(memoryDatabase())
     private val rig by lazy { LecturesRig(store.db, folder.root) }
+    private val noteStore by lazy { Notes(ownerOf(store.db), emptyFolder()) }
+    private val notes by lazy { NotesModel(noteStore, store.scope()) }
     private val details by lazy {
         val scope = store.scope(Dispatchers.Default)
         val player = rig.onePlayer(scope)
-        SearchDetails(AgendaModel(UserData(store.db), TestClock { rig.now }, scope), rig.model(scope, player), rig.stock(scope, player), scope)
+        SearchDetails(AgendaModel(UserData(store.db), TestClock { rig.now }, scope), rig.model(scope, player), rig.stock(scope, player), scope, notes)
     }
     private val evidence get() = details.stock.evidence
 
@@ -64,6 +71,36 @@ class SearchDetailsTest {
     private fun open(at: Int): Boolean = details.open(Hit.keyOf(Hit.What.FILE, id(at)), null)
 
     private fun showing(sha256: String) = step { (it as? Step.Showing)?.file?.name == sha256 }
+
+    /** A note has one place where it is typed on, wherever it is open. */
+    @Test
+    fun `a note opens to be typed on, and what the tab had open is back after it, but for what was thrown away`() {
+        fun made(body: String) = UserData(store.db).create(ItemData(ItemKind.NOTE, "노트 $body", body = body, fields = JsonObject(emptyMap())))
+        val (tab, found) = made("하나") to made("둘")
+        fun find(id: String) = details.open(Hit.keyOf(Hit.What.ITEM, id), Hit(Hit.What.ITEM, id, ItemKind.NOTE, "노트", course = null, day = null, progress = null, others = emptyList()))
+        fun isOpen(id: String?) = eventually(notes.open) { it?.id == id }
+        notes.open(tab)
+        isOpen(tab)
+        find(found)
+        isOpen(found)!!.body.edit { append(" 더") }
+        val saved = details.saved()
+
+        details.close()
+
+        isOpen(tab)
+        eventually(noteStore.observe()) { all -> all.any { it.text.body == "둘 더" } }
+        details.restore(saved)
+        notes.open(found)
+        details.close()
+        isOpen(tab)
+
+        find(tab)
+        notes.throwAway { _, _ -> details.gone() }
+        isOpen(null)
+        find(found)
+        details.close()
+        isOpen(null)
+    }
 
     @Test
     fun `a file left before it was read is not opened as it is`() {

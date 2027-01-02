@@ -65,16 +65,16 @@ class ReviewTest {
         val capture = held(capture())
 
         assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "과제 2", ItemKind.ASSIGNMENT) }
-        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "메모", ItemKind.NOTE) }
+        assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "공지", ItemKind.ANNOUNCEMENT) }
         assertThrows(IllegalArgumentException::class.java) { review.makeItem(capture, "", ItemKind.TASK) }
         assertEquals(emptyList<Mutation>(), db.applied())
     }
 
     /** An Item no list shows would take what was captured out of the user's sight. */
     @Test
-    fun `a capture is made into an Item of each kind offered, and the list of the "할 일" tab shows it`() {
+    fun `a capture is made into an Item of each kind offered, and the "할 일" list or "노트" shows it`() {
         val kinds = Review.MADE_KINDS.toList()
-        assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY), kinds)
+        assertEquals(listOf(ItemKind.TASK, ItemKind.ASSIGNMENT, ItemKind.OPPORTUNITY, ItemKind.NOTE), kinds)
         val captures = kinds.map { held(capture()) }
         course()
 
@@ -83,7 +83,8 @@ class ReviewTest {
         val created = db.applied().filterIsInstance<CreateItem>()
         assertEquals(made.map { (kind, id) -> id to kind }, created.map { it.id to it.data.kind })
         val listed = AgendaList.of(UserData(db).items(), emptySet(), LocalDate.parse("2026-03-02")).rows
-        assertEquals(made.map { (_, id) -> id }.toSet(), listed.map { it.itemId }.toSet())
+        val notes = runBlocking { Notes(ownerOf(db), emptyFolder()).observe().first() }
+        assertEquals(made.toSet(), (listed.map { it.itemId } + notes.map { it.id }).map { id -> created.single { it.id == id }.data.kind to id }.toSet())
         assertEquals(emptyList<String>(), shown().captures.map { it.id })
     }
 

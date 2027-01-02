@@ -25,6 +25,7 @@ class ShortcutsTest {
             "GO_AGENDA" to (KeyEvent.KEYCODE_4 to CTRL),
             "GO_INBOX" to (KeyEvent.KEYCODE_5 to CTRL),
             "GO_LECTURES" to (KeyEvent.KEYCODE_6 to CTRL),
+            "GO_NOTES" to (KeyEvent.KEYCODE_7 to CTRL),
             "SEARCH" to (KeyEvent.KEYCODE_F to CTRL),
             "PAGE_PREVIOUS" to (KeyEvent.KEYCODE_LEFT_BRACKET to CTRL),
             "PAGE_PREVIOUS" to (KeyEvent.KEYCODE_PAGE_UP to CTRL),
