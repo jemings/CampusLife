@@ -13,11 +13,11 @@ import campuslife.wire.MutationSerializer
 import campuslife.wire.Patch
 import campuslife.wire.RelationData
 import campuslife.wire.RelationType
-import campuslife.wire.Seen
 import campuslife.wire.Restore
+import campuslife.wire.Seen
 import campuslife.wire.SetEntry
-import campuslife.wire.withExactNumbers
 import campuslife.wire.wireJson
+import campuslife.wire.withExactNumbers
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,10 +28,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Creates an Item from [data], its text NFC, and returns its id. */
-internal fun OwnerDevice.Writing.createItem(data: ItemData): String {
+/** Creates an Item from [data], its text NFC, and returns its id, which is [id] when its maker gave it one before. */
+internal fun OwnerDevice.Writing.createItem(data: ItemData, id: String = UUID.randomUUID().toString()): String {
     require(data.title.isNotEmpty()) { "an Item has a title" }
-    val id = UUID.randomUUID().toString()
     val canonical = data.copy(
         title = nfc(data.title),
         body = data.body?.let { nfc(it) },

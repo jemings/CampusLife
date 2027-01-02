@@ -296,7 +296,7 @@
     <string name="kind_assignment">과제</string>
     <string name="kind_exam">시험</string>
     <string name="kind_task">할 일</string>
-    <string name="kind_note">메모</string>
+    <string name="kind_note">노트</string>
     <string name="kind_event">행사</string>
     <string name="kind_announcement">공지</string>
     <string name="kind_opportunity">기회</string>
@@ -597,6 +597,23 @@
     <string name="transcript_empty">이 전사에는 내용이 없습니다.</string>
     <string name="transcript_now">지금</string>
     <string name="transcript_go">이 시각부터 듣기</string>
+
+    <!-- The notes (#310, D62). -->
+    <string name="tab_notes">노트</string>
+    <string name="notes_new">새 노트</string>
+    <string name="notes_empty">노트가 아직 없습니다.</string>
+    <string name="notes_none_open">목록에서 노트를 누르면 여기에 보입니다.</string>
+    <string name="note_close">노트 닫기</string>
+    <string name="note_title">제목</string>
+    <string name="note_body">내용</string>
+    <string name="note_stored">저장했습니다.</string>
+    <string name="note_waits">저장하지 못한 글이 있습니다.</string>
+    <string name="note_not_kept">적은 글이 지금은 이 화면에만 있습니다. 휴대폰의 저장 공간을 비운 뒤 ‘저장’을 누르세요.</string>
+    <string name="note_not_stored">노트를 저장하지 못했습니다. 적은 글은 휴대폰에 따로 남아 있습니다. 저장 공간을 확인하고 ‘저장’을 누르세요.</string>
+    <string name="note_changed">이 노트가 다른 곳에서 바뀌었습니다. 여기 적은 글은 아직 저장하지 않았습니다.</string>
+    <string name="note_as_new">새 노트로 저장</string>
+    <string name="note_overwrite">여기 적은 글로 바꾸기</string>
+    <string name="note_trashed">이 노트는 휴지통에 있습니다. 여기 적은 글은 그대로 있습니다.</string>
 
     <!-- The trash and what is deleted for good (#311, D53), in One UI's words. -->
     <string name="tab_trash">휴지통</string>

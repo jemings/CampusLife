@@ -29,6 +29,7 @@ private val PLACES = mapOf(
     Act.GO_AGENDA to Destination.AGENDA,
     Act.GO_INBOX to Destination.INBOX,
     Act.GO_LECTURES to Destination.LECTURES,
+    Act.GO_NOTES to Destination.NOTES,
 )
 
 /** What a key does on every destination (#310 decision 3); what has the focus is [focus]. */

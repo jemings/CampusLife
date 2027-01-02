@@ -37,12 +37,20 @@ fun SearchDetail(
     search: SearchModel,
     details: SearchDetails,
     agenda: AgendaModel,
+    notes: NotesModel,
     binding: BindingModel,
     cardsOf: CardsOfLecture,
     onThrowAway: (itemId: String, title: String) -> Unit,
+    onRestore: (itemId: String) -> Unit,
 ) = key(hit.key) {
     when {
         hit.kind == ItemKind.LECTURE_SESSION -> LectureFound(layout, details.lectures, search, binding, cardsOf) { onThrowAway(it.id, it.title) }
+        hit.kind == ItemKind.NOTE -> NoteEditor(notes, onClose = search::back, onRestore = onRestore, onThrowAway = {
+            notes.throwAway { id, title ->
+                search.closeGone()
+                onThrowAway(id, title)
+            }
+        })
         hit.what == Hit.What.ITEM -> AgendaDetail(agenda, onClose = search::back) {
             search.closeGone()
             onThrowAway(it.id, it.title)

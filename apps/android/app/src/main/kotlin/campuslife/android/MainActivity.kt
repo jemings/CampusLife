@@ -46,6 +46,7 @@ import campuslife.android.ui.InboxScreen
 import campuslife.android.ui.LecturesScreen
 import campuslife.android.ui.LocalDeletion
 import campuslife.android.ui.LocalRenaming
+import campuslife.android.ui.NotesScreen
 import campuslife.android.ui.RecordScreen
 import campuslife.android.ui.RenamingDialog
 import campuslife.android.ui.SearchDetail
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getBundle(LECTURES)?.let { graph.lectures.restore(it) }
             savedInstanceState.getBundle(STOCK)?.let { graph.stock.restore(it) }
             savedInstanceState.getBundle(UNNAMED)?.let { graph.unnamed.restore(it) }
+            savedInstanceState.getBundle(NOTES)?.let { graph.notes.restore(it) }
             savedInstanceState.getBundle(SEARCH)?.let { graph.search.restore(it) }
         }
         if (savedInstanceState == null) follow(intent)
@@ -121,6 +123,7 @@ class MainActivity : ComponentActivity() {
                     val inboxList = rememberLazyListState()
                     val cardsList = rememberLazyListState()
                     val lecturesList = rememberLazyListState()
+                    val notesList = rememberLazyListState()
                     val lecture by graph.lectures.open.collectAsStateWithLifecycle()
                     val lecturePage = rememberSaveable(lecture?.session, saver = LazyListState.Saver) { LazyListState() }
                     val cardPlace = rememberCardPlace(graph.cards)
@@ -131,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         if (searching) {
                             val cardsOf = remember { CardsOfLecture(::makeCard, { graph.search.open(Hit.keyOf(Hit.What.ITEM, it)) }, graph.cards.writer.waiting) }
                             SearchScreen(layout, graph.search) {
-                                SearchDetail(layout, it, graph.search, graph.searchDetails, graph.agenda, graph.binding, cardsOf, graph.trash::throwAway)
+                                SearchDetail(layout, it, graph.search, graph.searchDetails, graph.agenda, graph.notes, graph.binding, cardsOf, graph.trash::throwAway, graph.trash::restore)
                             }
                         } else when (tab) {
                             Destination.HOME -> {
@@ -177,6 +180,7 @@ class MainActivity : ComponentActivity() {
                                 onThrowAway = { graph.trash.throwAway(it.id, it.title) },
                                 cardsOf = CardsOfLecture(::makeCard, ::openItem, graph.cards.writer.waiting),
                             )
+                            Destination.NOTES -> NotesScreen(layout, graph.notes, graph.trash::throwAway, graph.trash::restore, list = notesList)
                             Destination.TRASH -> TrashScreen(graph.trash, graph.clock.instant(), damagedKept, alone)
                             Destination.CARDS -> CardsScreen(
                                 layout,
@@ -230,6 +234,7 @@ class MainActivity : ComponentActivity() {
         }
         // Another tab ends "되돌리기" (#117 decision 4); a screen made again on this one keeps it.
         if (at != Destination.AGENDA) graph.agenda.leave()
+        if (at != Destination.NOTES) graph.notes.leave()
         if (at != Destination.SETTINGS) graph.unnamed.evidence.hush()
         if (at != Destination.INBOX) graph.citations.hush()
         if (at != Destination.CARDS) graph.cardCitations.hush()
@@ -246,11 +251,18 @@ class MainActivity : ComponentActivity() {
         (application as CampusLifeApplication).graph.settingsModel.load()
     }
 
-    /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. */
+    /** The app may be gone after this with nothing more said, and so what is typed on a note is written now. */
+    override fun onPause() {
+        super.onPause()
+        (application as CampusLifeApplication).graph.notes.keep()
+    }
+
+    /** Nothing plays behind another app or a dark screen (#179 decision 4); an activity made again, as by a fold, is not left. What is typed on a note is stored. */
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return
         val graph = (application as CampusLifeApplication).graph
+        graph.notes.leave()
         graph.player.hush()
         // What is still looked up has no part in the player yet.
         graph.citations.hush()
@@ -334,6 +346,7 @@ class MainActivity : ComponentActivity() {
         graph.lectures.saved()?.let { outState.putBundle(LECTURES, it) }
         graph.stock.saved()?.let { outState.putBundle(STOCK, it) }
         graph.unnamed.saved()?.let { outState.putBundle(UNNAMED, it) }
+        graph.notes.saved()?.let { outState.putBundle(NOTES, it) }
         graph.search.saved()?.let { outState.putBundle(SEARCH, it) }
     }
 
@@ -348,6 +361,7 @@ class MainActivity : ComponentActivity() {
         AGENDA(R.string.tab_agenda, R.drawable.ic_agenda, inBar = true),
         INBOX(R.string.tab_inbox, R.drawable.ic_inbox, inBar = true),
         LECTURES(R.string.tab_lectures, R.drawable.ic_lectures, inBar = false),
+        NOTES(R.string.tab_notes, R.drawable.ic_notes, inBar = false),
         CARDS(R.string.tab_cards, R.drawable.ic_cards, inBar = false),
         CAMPUS(R.string.tab_campus, R.drawable.ic_campus, inBar = false),
         TRASH(R.string.tab_trash, R.drawable.ic_trash, inBar = false),
@@ -374,6 +388,7 @@ class MainActivity : ComponentActivity() {
         private const val LECTURES = "lectures"
         private const val STOCK = "stock"
         private const val UNNAMED = "unnamed"
+        private const val NOTES = "notes"
         private const val SEARCH = "search"
         private val RECORDING = setOf(AlarmScheduler.ACTION_RECORD, ACTION_SHOW_RECORDING)
         private val UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

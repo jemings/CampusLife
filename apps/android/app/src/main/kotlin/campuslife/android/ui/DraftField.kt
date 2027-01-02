@@ -49,8 +49,6 @@ fun DraftField(
     // The last text the owner has: the one drawn, or one it was told since.
     var last by remember { mutableStateOf(value) }
     SideEffect { last = value }
-    val doers = LocalDoers.current
-    val field = remember { Any() }
     OutlinedTextField(
         value = typed.copy(annotatedString = remember(value) { drawn(value) }),
         onValueChange = { next ->
@@ -60,7 +58,7 @@ fun DraftField(
                 onValueChange(next.text)
             }
         },
-        modifier = modifier.keepsFocus(enabled).onFocusChanged { if (it.isFocused) doers.typesIn(field) else doers.leaves(field) },
+        modifier = modifier.keepsFocus(enabled).tellsTyping(),
         enabled = enabled,
         label = label,
         supportingText = supportingText,
@@ -70,6 +68,14 @@ fun DraftField(
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
     )
+}
+
+/** While this text field has the focus, what writes in it is its own and no act's. */
+@Composable
+internal fun Modifier.tellsTyping(): Modifier {
+    val doers = LocalDoers.current
+    val field = remember { Any() }
+    return onFocusChanged { if (it.isFocused) doers.typesIn(field) else doers.leaves(field) }
 }
 
 /** Saves where the cursor is and not the text, which its owner has: a long one is more than the system keeps, and the app dies. */

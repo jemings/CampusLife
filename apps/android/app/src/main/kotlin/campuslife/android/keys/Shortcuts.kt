@@ -28,6 +28,7 @@ enum class Act(
     GO_AGENDA(R.string.tab_agenda, ctrl(KeyEvent.KEYCODE_4)),
     GO_INBOX(R.string.tab_inbox, ctrl(KeyEvent.KEYCODE_5)),
     GO_LECTURES(R.string.tab_lectures, ctrl(KeyEvent.KEYCODE_6)),
+    GO_NOTES(R.string.tab_notes, ctrl(KeyEvent.KEYCODE_7)),
     SEARCH(R.string.search, ctrl(KeyEvent.KEYCODE_F)),
     PAGE_PREVIOUS(R.string.act_page_previous, ctrl(KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.KEYCODE_PAGE_UP) + KeyChord(KeyEvent.KEYCODE_PAGE_UP), repeats = true),
     PAGE_NEXT(R.string.act_page_next, ctrl(KeyEvent.KEYCODE_RIGHT_BRACKET, KeyEvent.KEYCODE_PAGE_DOWN) + KeyChord(KeyEvent.KEYCODE_PAGE_DOWN), repeats = true),
