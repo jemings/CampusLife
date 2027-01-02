@@ -5,10 +5,6 @@ import android.app.Dialog
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
-import campuslife.android.CampusLifeApplication
-import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.rules.ExternalResource
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowKeyCharacterMap
@@ -29,18 +25,11 @@ private fun pressed(code: Int, meta: Int, repeat: Int, dispatch: (KeyEvent) -> B
     return taken.first()
 }
 
-/** The app with the keys [changes] gives its acts, as its user will change them: put in before the activity is there. */
-internal class ChangedKeys(vararg first: Pair<Act, List<KeyChord>>) : ExternalResource() {
-    val changes = MutableStateFlow(mapOf(*first))
-
-    override fun before() {
-        val graph = (RuntimeEnvironment.getApplication() as CampusLifeApplication).graph
-        ReflectionHelpers.setField(graph, "shortcuts\$delegate", lazyOf(Shortcuts(changes)))
-    }
-}
+/** Has the user's changes be [to] and no others, as far as they may. */
+internal fun Shortcuts.give(to: Map<Act, List<KeyChord>>) = check(putBack(to.entries.associate { (act, its) -> act.name to writtenOf(its) }))
 
 /** What a screen alone in a test has in place of the window's. */
-internal fun doers() = Doers(Shortcuts(MutableStateFlow(emptyMap())))
+internal fun doers() = Doers(Shortcuts())
 
 /** The first key of [act] on a screen alone in a test, with [repeat] more as it stays down: whether anything there did it. */
 internal fun Doers.press(act: Act, repeat: Int = 0): Boolean {
