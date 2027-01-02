@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.TestDriver
 import androidx.work.testing.WorkManagerTestInitHelper
 import campuslife.android.CampusLifeApplication
 import campuslife.android.R
@@ -61,6 +62,7 @@ class BackupWakingTest {
     private val app = ApplicationProvider.getApplicationContext<CampusLifeApplication>()
     private lateinit var rig: PhoneRig
     private lateinit var work: WorkManager
+    private lateinit var driver: TestDriver
     private lateinit var waking: BackupWaking
     private var following = CoroutineScope(Dispatchers.IO)
 
@@ -73,11 +75,15 @@ class BackupWakingTest {
     /** A phone of its own, with no work asked for. */
     private fun phone(folder: File) {
         rig = PhoneRig(gitHub, folder)
+        val ofApp = WorkManager.getInstance(app) as WorkManagerImpl
         WorkManagerTestInitHelper.initializeTestWorkManager(
             app,
             Configuration.Builder().setExecutor(SynchronousExecutor()).setWorkerFactory(BackupWorkerFactory { rig.backups }).build(),
         )
         work = WorkManager.getInstance(app)
+        driver = WorkManagerTestInitHelper.getTestDriver(app)!!
+        // The app itself has no repository here, and as it sees so it cancels the work there is.
+        WorkManagerImpl.setDelegate(ofApp)
         process()
     }
 
@@ -126,9 +132,9 @@ class BackupWakingTest {
     }
 
     /** What the phone does as the time and the network have come. */
-    private fun runNow(id: UUID = open()!!.id) = WorkManagerTestInitHelper.getTestDriver(app)!!.let {
-        it.setInitialDelayMet(id)
-        it.setAllConstraintsMet(id)
+    private fun runNow(id: UUID = open()!!.id) = driver.run {
+        setInitialDelayMet(id)
+        setAllConstraintsMet(id)
     }
 
     @Test
