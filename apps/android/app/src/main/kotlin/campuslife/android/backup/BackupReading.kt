@@ -34,7 +34,7 @@ class NoRoom : Exception("no room for the backup")
  * [spool] until it is closed. What the files say is not looked at here: that they are the very bytes of the commit is.
  * [goesOn] is called all the time and throws when the work is to stop.
  */
-class BackupReading(private val git: GitReading, private val spool: File, private val sleep: (ms: Long) -> Unit, private val goesOn: () -> Unit) : AutoCloseable {
+class BackupReading(private val git: GitReading, private val spool: File, private val room: () -> Long, private val sleep: (ms: Long) -> Unit, private val goesOn: () -> Unit) : AutoCloseable {
     /** The commit at the head of the default branch; null in a repository without one. */
     fun newest(): Stored? = git.head()?.let(::at)
 
@@ -104,9 +104,7 @@ class BackupReading(private val git: GitReading, private val spool: File, privat
     fun fetch(contents: Contents, tell: (Progress) -> Unit): Map<String, StoredFile> {
         val missing = contents.files.filterTo(LinkedHashMap()) { (path, file) -> file.size <= mostOf(path) }
         val all = missing.size
-        // One that is not there has no room at all.
-        val beside = spool.parentFile!!.also { it.mkdirs() }
-        if (beside.usableSpace < missing.values.sumOf { it.size } * COPIES + ROOM) throw NoRoom()
+        if (room() < missing.values.sumOf { it.size } * COPIES + ROOM) throw NoRoom()
         val kept = Spool()
         fun keep(path: String, bytes: ByteArray) {
             kept.add(path, bytes)

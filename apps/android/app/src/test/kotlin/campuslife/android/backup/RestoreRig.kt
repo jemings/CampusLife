@@ -64,8 +64,11 @@ internal class RestoreRig(gitHub: FakeGitHub, private val folder: File) : AutoCl
         return restoresOver({ busy })
     }
 
+    /** What the phone has free. */
+    var room: (File) -> Long = File::getUsableSpace
+
     fun restoresOver(busy: () -> Busy?): Restores {
-        val staging = Staging(ApplicationProvider.getApplicationContext(), phone.store::staging)
+        val staging = Staging(ApplicationProvider.getApplicationContext(), phone.store::staging) { room(it) }
         return Restores(old.connection, backups, phone.owner, phone.store, staging, busy, { begunAnew++ }, { elapsedMs }) {
             slept += it
             elapsedMs += it

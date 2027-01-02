@@ -10,12 +10,15 @@ import java.io.FileInputStream
 import java.util.UUID
 
 /** Makes a database of the rows of a backup beside the one in use, in the folder `root` of its own (D60). */
-class Staging(private val context: Context, root: () -> File) {
+class Staging(private val context: Context, root: () -> File, private val free: (File) -> Long = File::getUsableSpace) {
     private val root by lazy(root)
     private val folder get() = File(root, "store")
 
     /** Where the files it is made of are meanwhile. */
     val files get() = File(root, "files")
+
+    /** How many bytes can be written here. A folder that is not there has no room at all. */
+    fun room(): Long = free(root.also { it.mkdirs() })
 
     /** A database that is whole and on disk. Its owner has the count of the backup, in the new [epoch]. */
     class Made(val folder: File, val epoch: String)

@@ -358,8 +358,9 @@ class RestoresTest {
         rig.phone.course("새 휴대폰의 과목")
         val before = rig.phone.rows()
         val newest = runBlocking { rig.restores.look().newest!! }
-        val huge = Listed("0".repeat(40), 2_000_000)
-        val contents = BackupReading.Contents(newest.commit, (1..1_000_000).associate { "campuslife/rows/item/00/$it.json" to huge }, 0)
+        val contents = BackupReading.Contents(newest.commit, (1..100).associate { "campuslife/rows/item/00/$it.json" to Listed("0".repeat(40), 2_000_000) }, 0)
+        // For the files alone, and not for the database that is made of them.
+        rig.room = { 300_000_000 }
         gitHub.asked.clear()
 
         assertThrows(NoRoom::class.java) { runBlocking { rig.restores.restore(newest, contents, {}) {} } }

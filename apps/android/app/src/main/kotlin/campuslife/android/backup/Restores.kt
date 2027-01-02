@@ -135,7 +135,7 @@ class Restores(
     private suspend fun <T> reading(work: suspend CoroutineScope.(Place, BackupReading) -> T): T = withContext(Dispatchers.IO) {
         val approval = Paced(connection.held(), elapsed, sleep) { ensureActive() }
         val place = placeOf(Repositories(approval).standing())
-        BackupReading(GitReading(approval, place.repository, place.branch), staging.files, sleep) { ensureActive() }.use { work(place, it) }
+        BackupReading(GitReading(approval, place.repository, place.branch), staging.files, staging::room, sleep) { ensureActive() }.use { work(place, it) }
     }
 
     /** One that others can read, or that nobody may write to, can be read all the same. */
