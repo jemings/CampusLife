@@ -121,7 +121,7 @@ private fun Bundle.letters(): Int = keySet().sumOf { key ->
 /** The most the forms of a tab, or the titles typed on the Inbox, say in a saved state. */
 internal const val SAVED_CHARS = 100_000
 
-/** The most the one name, due time or reminder being typed says there. */
+/** The most the one name, due time or reminder being typed, or the words of the search, say there. */
 internal const val FIELD_CHARS = 10_000
 private const val TEXTS_SAVED = 10
 private const val OF = "of"

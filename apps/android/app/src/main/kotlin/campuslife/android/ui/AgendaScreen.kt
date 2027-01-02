@@ -112,31 +112,50 @@ fun AgendaScreen(layout: AppLayout, model: AgendaModel, modifier: Modifier = Mod
             )
         },
         detail = {
-            val id = open
-            when {
-                creating != null -> key(creating?.id) { ItemCreateScreen(model.creator, courses) }
-                // Each Item from its top, and not where the one before it was scrolled to.
-                id != null -> key(id) {
-                    ItemScreen(
-                        items?.let { shown -> ItemShown.of(shown.firstOrNull { it.id == id }) },
-                        conflicted = id in conflicted,
-                        onClose = model::close,
-                        editor = model.editor,
-                        onEdit = model.creator::change,
-                        isFormWaiting = id in waiting,
-                        beyondBody = model.beyondBody,
-                        onThrowAway = onThrowAway?.let {
-                            { view ->
-                                model.close()
-                                it(view)
-                            }
-                        },
-                    )
-                }
-                else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))
-            }
+            AgendaDetail(
+                model,
+                onClose = model::close,
+                onThrowAway = onThrowAway?.let { throwAway ->
+                    { view ->
+                        model.close()
+                        throwAway(view)
+                    }
+                },
+            )
         },
     )
+}
+
+/**
+ * The Item [AgendaModel.openItem] names, or the create form over it, as the "할 일" tab and the search show it. [onClose] is what
+ * its way back does, and [onThrowAway] closes the Item too.
+ */
+@Composable
+internal fun AgendaDetail(model: AgendaModel, onClose: () -> Unit, onThrowAway: ((UserData.ItemView) -> Unit)? = null) {
+    val open by model.openItem.collectAsStateWithLifecycle()
+    val items by model.items.collectAsStateWithLifecycle()
+    val conflicted by model.conflicted.collectAsStateWithLifecycle()
+    val creating by model.creator.form.collectAsStateWithLifecycle()
+    val waiting by model.creator.waiting.collectAsStateWithLifecycle()
+    val courses by model.courses.collectAsStateWithLifecycle()
+    val id = open
+    when {
+        creating != null -> key(creating?.id) { ItemCreateScreen(model.creator, courses) }
+        // Each Item from its top, and not where the one before it was scrolled to.
+        id != null -> key(id) {
+            ItemScreen(
+                items?.let { shown -> ItemShown.of(shown.firstOrNull { it.id == id }) },
+                conflicted = id in conflicted,
+                onClose = onClose,
+                editor = model.editor,
+                onEdit = model.creator::change,
+                isFormWaiting = id in waiting,
+                beyondBody = model.beyondBody,
+                onThrowAway = onThrowAway,
+            )
+        }
+        else -> Text(stringResource(R.string.agenda_none_open), Modifier.padding(16.dp))
+    }
 }
 
 /** Says that something half typed waits where this stands: nothing else tells of it. */

@@ -147,7 +147,7 @@ class DeletingTest {
         assertEquals(setOf(original("다른 사진")), phone.files.all())
         assertEquals(1, things(other).size)
         val gone = Deleting.Gone(plan.originals, emptySet())
-        assertEquals(listOf(Trace.RECORDING_FOLDER, Trace.PHOTO_FOLDER, Trace.EXCERPTS, Trace.FORMS, Trace.NOTIFICATIONS).map { it to gone }, cleared)
+        assertEquals(listOf(Trace.RECORDING_FOLDER, Trace.PHOTO_FOLDER, Trace.EXCERPTS, Trace.SEARCH, Trace.FORMS, Trace.NOTIFICATIONS).map { it to gone }, cleared)
     }
 
     @Test
@@ -584,7 +584,7 @@ class DeletingTest {
         assertEquals(Deleting.Outcome.Deleted(filesLeft = false), deleting.delete(thing(capture), asked(thing(capture)), emptySet()))
 
         assertEquals(emptyList<Thing>(), things(capture))
-        assertEquals(listOf(Trace.EXCERPTS, Trace.FORMS, Trace.NOTIFICATIONS), cleared.map { it.first }.takeLast(3))
+        assertEquals(listOf(Trace.EXCERPTS, Trace.SEARCH, Trace.FORMS, Trace.NOTIFICATIONS), cleared.map { it.first }.takeLast(4))
         statements.execSQL("DROP TRIGGER disk_full")
         phone.time.pass(Duration.ofDays(1))
         phone.owner.look()

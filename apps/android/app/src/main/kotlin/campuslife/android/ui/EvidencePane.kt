@@ -105,7 +105,8 @@ internal fun CitedPane(session: Session, open: OpenMaterial?, sources: EvidenceS
 /**
  * The evidence [evidence] has open, wherever it was cited (#236 decision 11): how far it came, as [session] has it, and
  * once it is here, its pages, photo or sound at the place [open] names. [open] is null for an original alone, as one saved
- * for a process that ended. [found] has the recording a part that plays is of; [gone] says that its file left the list.
+ * for a process that ended. [found] has the recording a part that plays is of; [gone] says that its file left the list. [onClose] is
+ * what its way back does.
  */
 @Composable
 internal fun EvidencePane(
@@ -115,6 +116,7 @@ internal fun EvidencePane(
     evidence: EvidenceModel,
     viewer: MaterialViewer,
     gone: String?,
+    onClose: () -> Unit = evidence::close,
 ) {
     val heard by evidence.heard.collectAsStateWithLifecycle()
     val recordingNow by evidence.recording.collectAsStateWithLifecycle()
@@ -129,7 +131,7 @@ internal fun EvidencePane(
         // Said beside the file being fetched, or that did not come, as beside one that plays.
         val said = saidOf(heard?.playing, recordingNow)
         Column(line.semantics { liveRegion = LiveRegionMode.Polite }) { said.forEach { Text(stringResource(it)) } }
-        MaterialOpen(session, evidence, Modifier.weight(1f), title = title, beside = { DeletesOpen(found, session.subject.key) }, viewer = { viewing, room ->
+        MaterialOpen(session, evidence.closedBy(onClose), Modifier.weight(1f), title = title, beside = { DeletesOpen(found, session.subject.key) }, viewer = { viewing, room ->
             when (val place = open?.place) {
                 null -> Unit
                 is Place.InPages -> Placed(place, viewing.drawn(open.drawing, evidence, session), evidence, room, viewer)
@@ -139,6 +141,11 @@ internal fun EvidencePane(
             }
         })
     }
+}
+
+/** These, but for what closes the material, which is [onClose]. */
+private fun MaterialActions.closedBy(onClose: () -> Unit): MaterialActions = object : MaterialActions by this {
+    override fun close() = onClose()
 }
 
 /** The viewer of the document [session] shows is told how it went to draw it, as [drawing] has it, and tells [actions] how it goes. */

@@ -79,13 +79,17 @@ fun AppShell(
     onGo: (Destination) -> Unit,
     awaiting: Int,
     status: List<StatusLine>,
+    /** Opens the search, which the top of every destination leads to; null where there is none. */
+    onSearch: (() -> Unit)? = null,
+    /** Whether the search is what shows: it has a top of its own. */
+    searching: Boolean = false,
     content: @Composable (AppLayout) -> Unit,
 ) {
     NavigationSuiteScaffold(
         navigationSuiteType = layout.navigation,
         navigationItems = {
             if (layout.rail) {
-                RailItems(layout, shown, onGo, awaiting)
+                RailItems(layout, shown, onGo, awaiting, onSearch)
             } else {
                 for (each in Destination.entries.filter { it.inBar }) NavigationItem(layout, each, shown, onGo, awaiting)
             }
@@ -96,7 +100,7 @@ fun AppShell(
         val least = with(LocalDensity.current) { LEAST_PANE.toPx() }
         // Measured by where they are in the window: a padding would add the keyboard to the bar it covers.
         Column(Modifier.fillMaxSize().fitInside(WindowInsetsRulers.SafeDrawing.current).then(place)) {
-            if (!layout.rail) TopRow(shown, onGo)
+            if (!layout.rail && !searching) TopRow(shown, onGo, onSearch)
             StatusArea(status)
             content(sides?.let { (left, right) -> layout.within(left, right, least) } ?: layout)
         }
@@ -157,18 +161,25 @@ private fun Modifier.atMostHalf(): Modifier = layout { measurable, room ->
  * them, so they scroll here, with the one [shown] in view.
  */
 @Composable
-private fun RailItems(layout: AppLayout, shown: Destination, onGo: (Destination) -> Unit, awaiting: Int) {
+private fun RailItems(layout: AppLayout, shown: Destination, onGo: (Destination) -> Unit, awaiting: Int, onSearch: (() -> Unit)?) {
     val scroll = rememberScrollState()
     val selected = remember { BringIntoViewRequester() }
     LaunchedEffect(shown, scroll.viewportSize) { selected.bringIntoView() }
     // A screen reader counts the places that are a group's own children, so the group is this column, not the rail around it.
-    Column(Modifier.selectableGroup().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
-        for (each in Destination.entries) {
-            val place = Modifier.heightIn(min = RAIL_ITEM_HEIGHT)
-            NavigationItem(layout, each, shown, onGo, awaiting, if (each == shown) place.bringIntoViewRequester(selected) else place)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (onSearch != null) SearchButton(onSearch)
+        Column(Modifier.selectableGroup().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(RAIL_ITEM_GAP)) {
+            for (each in Destination.entries) {
+                val place = Modifier.heightIn(min = RAIL_ITEM_HEIGHT)
+                NavigationItem(layout, each, shown, onGo, awaiting, if (each == shown) place.bringIntoViewRequester(selected) else place)
+            }
         }
     }
 }
+
+@Composable
+private fun SearchButton(onSearch: () -> Unit) =
+    IconButton(onClick = onSearch) { Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search)) }
 
 @Composable
 private fun NavigationItem(
@@ -200,7 +211,7 @@ private fun NavigationItem(
 
 /** The name of the destination [shown], which the bar may not hold, and the ones the bar has no room for. */
 @Composable
-private fun TopRow(shown: Destination, onGo: (Destination) -> Unit) {
+private fun TopRow(shown: Destination, onGo: (Destination) -> Unit, onSearch: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -208,6 +219,7 @@ private fun TopRow(shown: Destination, onGo: (Destination) -> Unit) {
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
         )
+        if (onSearch != null) SearchButton(onSearch)
         Box {
             IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.nav_more)) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

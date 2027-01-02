@@ -9,11 +9,13 @@ import campuslife.wire.ItemData
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
@@ -77,6 +79,13 @@ class ItemCreator(
     /** The forms an Item was opened over ([setAside]), by [Form.key]. */
     private val aside = MutableStateFlow<Map<String?, Form>>(emptyMap())
     private val forms = AtomicLong()
+
+    @Volatile
+    private var restoring: List<Job> = emptyList()
+
+    /** Nothing was opened, or set aside, since [restore]. */
+    @Volatile
+    private var isAsRestored = false
     private val saving = MutableStateFlow<Long?>(null)
     private val losing = MutableStateFlow<Lost?>(null)
 
@@ -119,11 +128,15 @@ class ItemCreator(
 
     /** Takes up what [saved] gave, over the Items and the lectures as [find] has them; over one that is gone since, nothing. */
     fun restore(saved: Bundle, find: (itemId: String) -> UserData.ItemView? = { null }) {
-        for (form in typedOf(saved)) {
+        isAsRestored = true
+        restoring = typedOf(saved).mapNotNull { form ->
             val over = form.of ?: form.draft.lecture?.id
-            if (over == null) restore(form, form.draft, form.began) else scope.launch { find(over)?.let { restore(form, it) } }
+            if (over == null) null.also { restore(form, form.draft, form.began) } else scope.launch { find(over)?.let { restore(form, it) } }
         }
     }
+
+    /** Waits until all that [restore] was given is open or set aside. */
+    internal suspend fun restored() = restoring.joinAll()
 
     private fun restore(saved: TypedForm, found: UserData.ItemView) =
         if (saved.of == null) restore(saved, saved.draft, saved.began) else restore(saved, saved.over(found), ItemChange.draftOf(found), found)
@@ -131,7 +144,10 @@ class ItemCreator(
     /** One that was open is set aside when another was opened since. */
     private fun restore(saved: TypedForm, draft: ItemCreate.Draft, began: ItemCreate.Draft, view: UserData.ItemView? = null) {
         val form = Form(forms.incrementAndGet(), draft, saved.reminder, of = view, began = began)
-        if (!saved.isOpen || !opened.compareAndSet(null, form)) aside.update { mapOf(form.key to form) + it }
+        val isOpen = saved.isOpen && opened.compareAndSet(null, form)
+        if (!isOpen) aside.update { mapOf(form.key to form) + it }
+        // [setAside] came before, and found nothing open.
+        if (isOpen && !isAsRestored) setAside()
     }
 
     /** Ends what is typed over an Item, or for a lecture, that is not [here] any more: it was deleted for good. */
@@ -152,6 +168,7 @@ class ItemCreator(
      * second time; [lost] tells if it fails. One whose save just [Form.failed] is, though [saving] may still name it.
      */
     fun setAside() {
+        isAsRestored = false
         // Read before the form is taken: a save that ends between the two has closed the form, or failed on it.
         val storing = saving.value
         val form = opened.getAndUpdate { null } ?: return

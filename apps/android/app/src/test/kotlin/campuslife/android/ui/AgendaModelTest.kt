@@ -20,12 +20,15 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -693,6 +696,59 @@ class AgendaModelTest {
     }
 
     /** Checks TASK as it was drawn, while another device had it blocked meanwhile. */
+    /**
+     * A process that has read its Items and is at the form of TASK that the one before it left open: what is at [Place] is
+     * to be put back, and [meanwhile] happens before that form is read.
+     */
+    private fun putBackLate(meanwhile: (AgendaModel) -> Unit): AgendaModel {
+        pull(task(TASK, "보고서", "planned"), task(OTHER, "발표", "planned"))
+        row(OTHER)
+        val view = model.items.value!!.single { it.id == TASK }
+        model.creator.change(view)
+        model.creator.type { it.copy(title = "보고서 급함") }
+        val later = AgendaModel(UserData(db), clock, store.scope(Dispatchers.Default))
+        val read = CountDownLatch(1)
+        later.creator.restore(model.creator.saved()!!) {
+            read.await(TIMEOUT, TimeUnit.MILLISECONDS)
+            view
+        }
+        eventually(later.items) { it?.size == 2 }
+
+        later.putBack(place)
+        meanwhile(later)
+        read.countDown()
+        runBlocking { withTimeout(TIMEOUT) { later.creator.restored() } }
+        return later
+    }
+
+    private val place = AgendaModel.Place(TASK, hasForm = true)
+
+    private fun <T> eventually(of: Flow<T>, holds: (T) -> Boolean): T = runBlocking { withTimeout(TIMEOUT) { of.first(holds) } }
+
+    @Test
+    fun `what the tab had open is put back once its form is read, and is its place until then`() {
+        val later = putBackLate {
+            assertNull(it.openItem.value)
+            assertEquals(place, it.place())
+        }
+
+        assertEquals("보고서 급함", eventually(later.creator.form) { it != null }?.draft?.title)
+        assertEquals(TASK, later.openItem.value)
+        assertEquals(place, later.place())
+    }
+
+    @Test
+    fun `what is opened before the tab is put back stays open`() {
+        val later = putBackLate { it.open(OTHER) }
+
+        // Nothing tells that what was to be put back is not.
+        Thread.sleep(200)
+
+        assertEquals(OTHER, later.openItem.value)
+        assertNull(later.creator.form.value)
+        assertEquals(setOf<String?>(TASK), later.creator.waiting.value.keys)
+    }
+
     private fun checkLost() {
         val drawn = row(TASK)
         pull(task(TASK, "보고서", "blocked"))
