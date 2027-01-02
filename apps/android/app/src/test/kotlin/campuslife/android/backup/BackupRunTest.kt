@@ -91,6 +91,8 @@ class BackupRunTest {
         for (empty in listOf(true, false)) for (lost in listOf(true, false)) for (trouble in listOf(Dies(), GitHubTrouble.Unreached(), GitHubTrouble.Offline(), GitHubTrouble.Down(502))) {
             var at = 0
             while (true) {
+                // There are hundreds of them, each with every version of 700 rows, in the memory all tests share.
+                gitHub.installations.clear()
                 val rig = BackupRig(gitHub, folder.newFolder())
                 if (!empty) {
                     repeat(3) { rig.phone.write("item", "id-$it") }
